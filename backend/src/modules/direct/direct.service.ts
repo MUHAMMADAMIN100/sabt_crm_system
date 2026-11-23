@@ -30,6 +30,8 @@ const PROFILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PROFILE_RETRY_MS = 10 * 60 * 1000;
 /** Эхо только что отправленного из CRM приходит за секунды. */
 const ECHO_WINDOW_MS = 2 * 60 * 1000;
+/** Эхо ответа ИИ узнаём по тексту в этом окне (ответ Instagram мог потеряться). */
+const AI_ECHO_WINDOW_MS = 10 * 60 * 1000;
 /** Маркер меняем на свежий, когда до конца осталось меньше месяца. */
 const REFRESH_BEFORE_MS = 30 * 24 * 60 * 60 * 1000;
 /** Instagram не продлевает маркер младше суток. */
@@ -259,8 +261,8 @@ export class DirectService implements OnApplicationBootstrap {
         // Своё сообщение CRM могло ещё ждать ответа API: эхо называет его
         // первым. Прерванное перезапуском (INTERRUPTED) тоже узнаём — значит,
         // оно всё-таки дошло, и повторять его нельзя.
-        const waiting: { id: string; status: string; authorId: string; sentAt: Date }[] = await em.query(
-          `SELECT id, status, "authorId", "sentAt" FROM direct_messages
+        const waiting: { id: string; status: string; authorId: string; byAi?: boolean; sentAt: Date }[] = await em.query(
+          `SELECT id, status, "authorId", "byAi", "sentAt" FROM direct_messages
             WHERE "conversationId" = $1 AND direction = 'out' AND "externalId" IS NULL
               AND ("authorId" IS NOT NULL OR "byAi" = true) AND text IS NOT DISTINCT FROM $2
               AND ((status IN ('sending', 'sent') AND "sentAt" >= $3)
@@ -277,9 +279,38 @@ export class DirectService implements OnApplicationBootstrap {
               WHERE id = $1`,
             [match.id, event.externalId],
           );
-          // Прерванное не дошло до «ответил» в transmit — отмечаем здесь.
-          if (match.status === 'failed') await this.answered(conversation.id, match.authorId, new Date(match.sentAt), em);
+          // Прерванное не дошло до «ответил» в transmit — отмечаем здесь
+          // (ответ ИИ — не в «Скорость ответа»: она про людей).
+          if (match.status === 'failed') await this.answered(conversation.id, match.authorId, new Date(match.sentAt), em, !match.byAi);
           return { conversationId: conversation.id, messageId: match.id, files: [], authorId: match.authorId, matched: true };
+        }
+
+        // Эхо ответа ИИ, не узнанное как ждущее: ответ Instagram потерялся
+        // (сообщение помечено «не отправлено»), эхо пришло позже или Instagram
+        // поправил пробелы. Это сообщение ИИ, а не человек в приложении:
+        // привязываем mid к строке ИИ, дубль «из приложения» не заводим —
+        // иначе ИИ на следующем ходу решит, что в чат написал сотрудник.
+        if (event.text) {
+          const recentAi: { id: string; text: string | null; externalId: string | null; status: string }[] = await em.query(
+            `SELECT id, text, "externalId", status FROM direct_messages
+              WHERE "conversationId" = $1 AND direction = 'out' AND "byAi" = true AND "sentAt" >= $2
+              ORDER BY "sentAt" DESC`,
+            [conversation.id, new Date(Date.now() - AI_ECHO_WINDOW_MS)],
+          );
+          const norm = (t: string | null) => String(t || '').replace(/\s+/g, ' ').trim();
+          const ai = recentAi.find(r => norm(r.text) === norm(event.text));
+          if (ai) {
+            if (!ai.externalId) {
+              await em.query(
+                `UPDATE direct_messages SET "externalId" = $2, error = NULL,
+                        status = CASE WHEN status IN ('sending', 'failed') THEN 'sent' ELSE status END
+                  WHERE id = $1`,
+                [ai.id, event.externalId],
+              );
+              if (ai.status === 'failed') await this.answered(conversation.id, null, event.sentAt, em, false);
+            }
+            return { conversationId: conversation.id, messageId: ai.id, files: [], matched: true };
+          }
         }
 
         const messages = em.getRepository(DirectMessage);
@@ -307,7 +338,7 @@ export class DirectService implements OnApplicationBootstrap {
     }
     if (result.files.length) this.background(this.fetchFiles(result.conversationId, result.files));
     // Написали прямо в приложении Instagram — человек в разговоре, ИИ молчит.
-    if (!result.matched && !(await this.echoOfAi(result.conversationId, event.text))) this.staffWrote(result.conversationId, 'app');
+    if (!result.matched) this.staffWrote(result.conversationId, 'app');
     // Сообщение из CRM дошло — а ответ API мог потеряться (сбой, перезапуск):
     // закрепление по первому ответу не должно от этого зависеть.
     if (result.authorId) {
@@ -1179,19 +1210,6 @@ export class DirectService implements OnApplicationBootstrap {
     return { status: last?.status ?? null };
   }
 
-  /** Эхо, не узнанное как ждущее, — всё же недавний ответ ИИ (Instagram мог
-   *  поправить пробелы)? Тогда это не человек в приложении. */
-  private async echoOfAi(conversationId: string, text: string | null): Promise<boolean> {
-    if (!text) return false;
-    const rows: { text: string | null }[] = await this.messagesRepo.query(
-      `SELECT text FROM direct_messages
-        WHERE "conversationId" = $1 AND direction = 'out' AND "byAi" = true AND "sentAt" >= $2`,
-      [conversationId, new Date(Date.now() - ECHO_WINDOW_MS)],
-    );
-    const norm = (t: string | null) => String(t || '').replace(/\s+/g, ' ').trim();
-    return rows.some(r => norm(r.text) === norm(text));
-  }
-
   /** ИИ передаёт клиента менеджеру: закрепление свободного чата и отметка в
    *  ленте. false — чат уже кто-то взял. */
   async assignFromAi(conversationId: string, managerId: string | null, eventText: string): Promise<boolean> {
@@ -1209,9 +1227,27 @@ export class DirectService implements OnApplicationBootstrap {
     return true;
   }
 
+  /** ИИ отпустил свободный чат без человека в разговоре (выключили, сбой):
+   *  менеджеры узнают о нём, как узнали бы о сообщении клиента без ИИ. */
+  async announceFree(conversationId: string): Promise<void> {
+    const last = await this.messagesRepo.findOne({ where: { conversationId, direction: 'in' }, order: { sentAt: 'DESC' } });
+    if (!last) return;
+    const files = await this.attachments.find({ where: { messageId: last.id } });
+    await this.announce(conversationId, messagePreview(last, files.map(a => a.kind)), false);
+  }
+
   /** Сообщение изменилось (например, готова расшифровка голосового) — обновить у всех. */
   async refreshMessage(conversationId: string, messageId: string): Promise<void> {
     await this.pushMessage(conversationId, messageId, undefined, false);
+  }
+
+  /** ИИ передал клиента без номера: клиент ждёт ответа в Директе — чат в «Ждут ответа». */
+  async markWaiting(conversationId: string): Promise<void> {
+    await this.conversations.query(
+      `UPDATE direct_conversations SET "waitingSince" = COALESCE("waitingSince", now()), "updatedAt" = now() WHERE id = $1`,
+      [conversationId],
+    );
+    await this.pushConversation(conversationId);
   }
 
   /** Чат привязан к лиду (созданному ИИ или найденному прошлому). */

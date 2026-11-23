@@ -83,11 +83,10 @@ describe('runAgent — разговор ИИ с клиентом', () => {
     expect(r.askedPhone).toBe(false);
   });
 
-  it('не крутится бесконечно: не больше 4 обращений к ИИ', async () => {
+  it('не крутится бесконечно: 4 шага + один запрос текста, дальше — сбой, а не тишина', async () => {
     const f = fakeChat([{ calls: [['set_direction', { direction: 'smm' }]] }]);
-    const r = await runAgent(input(), f.chat);
-    expect(f.calls()).toBe(4);
-    expect(r.direction).toBe('smm');
+    await expect(runAgent(input(), f.chat)).rejects.toThrow(/пуст/i);
+    expect(f.calls()).toBe(5);
   });
 
   it('после передачи без прощального текста — своё короткое прощание', async () => {
@@ -146,5 +145,33 @@ describe('runAgent — разговор ИИ с клиентом', () => {
     }), f.chat);
     const roles = f.seen[0].filter(m => m.role !== 'system').map(m => m.role);
     expect(roles).toEqual(['user', 'assistant', 'assistant', 'user']);
+  });
+});
+
+describe('runAgent — ответ есть всегда (ревью 23.11.2026)', () => {
+  it('все шаги ушли на инструменты — ещё один запрос за текстом ответа', async () => {
+    const f = fakeChat([
+      { calls: [['set_direction', { direction: 'smm' }]] },
+      { calls: [['set_direction', { direction: 'smm' }]] },
+      { calls: [['set_direction', { direction: 'smm' }]] },
+      { calls: [['set_direction', { direction: 'smm' }]] },
+      { content: 'Подскажите, пожалуйста, как к вам обращаться?' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.reply).toBe('Подскажите, пожалуйста, как к вам обращаться?');
+  });
+
+  it('ИИ так и не написал текст и не передал клиента — это сбой, а не тишина', async () => {
+    const f = fakeChat([{ content: '   ' }]);
+    await expect(runAgent(input(), f.chat)).rejects.toThrow(/пуст/i);
+  });
+
+  it('просьба написать номер полностью после отвергнутого номера — не новая попытка', async () => {
+    const f = fakeChat([
+      { calls: [['save_contact', { phone: '12345' }]] },
+      { content: 'Кажется, в номере не хватает цифр — напишите номер телефона полностью, пожалуйста.' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.askedPhone).toBe(false);
   });
 });

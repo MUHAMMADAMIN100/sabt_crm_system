@@ -436,6 +436,7 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
       query: jest.fn(async (sql: string) => {
         queries.push(sql);
         if (/FOR UPDATE/.test(sql) && /"externalId" IS NULL/.test(sql)) return opts.waiting ?? [];
+        if (/"byAi" = true AND "sentAt" >=/.test(sql)) return opts.recentAi ?? [];
         return [];
       }),
       getRepository: () => ({ create: (x: any) => x, save: jest.fn(async (x: any) => { const row = { id: 'm-new', ...x }; saved.push(row); return row; }) }),
@@ -486,12 +487,30 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
     expect(staff).toHaveBeenCalledWith('c1', 'app');
   });
 
-  it('эхо, не узнанное по тексту, но совпадающее с недавним ответом ИИ, — не остановка', async () => {
-    const { s } = make({ recentAi: [{ text: 'Здравствуйте!  Чем можем помочь?' }] });
+  it('эхо, не узнанное как ждущее, но совпадающее с недавним ответом ИИ: без дубля, mid — строке ИИ, не остановка', async () => {
+    const { s, saved, queries } = make({ recentAi: [{ id: 'ai-1', text: 'Здравствуйте!  Чем можем помочь?', externalId: null, status: 'failed' }] });
     const staff = jest.fn();
     s.onStaffOutgoing(staff);
     await s.applyEcho(echo('Здравствуйте! Чем можем помочь?'));
     expect(staff).not.toHaveBeenCalled();
+    expect(saved.filter(m => m.direction === 'out')).toHaveLength(0);
+    expect(queries.some(q => /UPDATE direct_messages SET "externalId"/.test(q))).toBe(true);
+    expect(s.answered).toHaveBeenCalledWith('c1', null, expect.any(Date), expect.anything(), false);
+  });
+
+  it('эхо прерванного перезапуском ответа ИИ — не в «Скорость ответа» (ответ не человека)', async () => {
+    const { s } = make({ waiting: [{ id: 'ai-msg', status: 'failed', authorId: null, byAi: true, sentAt: new Date() }] });
+    await s.applyEcho(echo());
+    expect(s.answered).toHaveBeenCalledWith('c1', null, expect.any(Date), expect.anything(), false);
+  });
+
+  it('ИИ отпустил свободный чат — менеджеры узнают о нём, как о новом сообщении', async () => {
+    const { s } = make();
+    s.announce = jest.fn(async () => undefined);
+    s.messagesRepo.findOne = jest.fn(async () => ({ id: 'm-in', text: 'Нужен сайт', direction: 'in' }));
+    s.attachments.find = jest.fn(async () => []);
+    await s.announceFree('c1');
+    expect(s.announce).toHaveBeenCalledWith('c1', 'Нужен сайт', false);
   });
 
   it('сотрудник отправил из CRM — ИИ узнаёт сразу (источник crm)', async () => {
@@ -549,5 +568,17 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
       await job;
       expect(s.announce).toHaveBeenCalledTimes(took ? 0 : 1);
     }
+  });
+});
+
+describe('Директ: чат после передачи без номера — в «Ждут ответа» (23.11.2026)', () => {
+  it('markWaiting ставит «ждёт ответа», если его нет, и обновляет чат у всех', async () => {
+    const s: any = Object.create(DirectService.prototype);
+    const sqls: string[] = [];
+    s.conversations = { query: jest.fn(async (sql: string) => { sqls.push(sql); return []; }) };
+    s.pushConversation = jest.fn(async () => undefined);
+    await s.markWaiting('c1');
+    expect(sqls[0]).toMatch(/"waitingSince" = COALESCE\("waitingSince", now\(\)\)/);
+    expect(s.pushConversation).toHaveBeenCalledWith('c1');
   });
 });

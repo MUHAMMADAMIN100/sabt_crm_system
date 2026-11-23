@@ -7,6 +7,7 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import { readFile } from 'fs/promises';
 import { extname } from 'path';
 import { Repository } from 'typeorm';
@@ -25,7 +26,7 @@ import { transcribe } from '../../voice-assistant/ai/speech';
 import { AiDirection, AiHandoverReason, DirectAiHandover, DirectAiSession } from './direct-ai.entity';
 import { AgentTurn, runAgent } from './direct-ai.agent';
 import { AI_LABEL, DEFAULT_ABOUT } from './direct-ai.prompt';
-import { chooseReturning, clockStart, mayEngage, STAFF_QUIET_MS } from './direct-ai.rules';
+import { chooseReturning, mayEngage, STAFF_QUIET_MS } from './direct-ai.rules';
 import { DirectAiDistribution } from './direct-ai.distribution';
 
 /** Клиенты пишут по 2–3 сообщения подряд — ждём тишины и отвечаем одним. */
@@ -33,7 +34,7 @@ export const AI_DEBOUNCE_MS = 6000;
 /** Сколько сообщений переписки видит ИИ. */
 const HISTORY_LIMIT = 40;
 /** Файл голосового скачивается фоном — ждём его не дольше. */
-const VOICE_WAIT_MS = 20_000;
+const VOICE_WAIT_MS = 15_000;
 const SETTINGS_KEY = 'ai';
 const STATUS_KEY = 'ai_status';
 /** Сигнал «ИИ не работает» основателю — не чаще раза в час. */
@@ -51,6 +52,16 @@ const REASON_TEXT: Record<AiHandoverReason, string> = {
   silent: 'клиент замолчал на час',
   ai_failed: 'ИИ не смог ответить',
 };
+
+/** После этих передач клиент ждёт ответа менеджера в Директе. */
+const WAITING_REASONS = new Set<AiHandoverReason>(['phone_refused', 'needs_human', 'ai_failed']);
+/** ИИ отпустил чат без человека в разговоре — объявить менеджерам. */
+const ANNOUNCE_ON_STOP = new Set(['disabled', 'error', 'staff_app']);
+/** Общий срок хода ИИ (расшифровка + ответ). */
+export const AI_TURN_TIMEOUT_MS = 90_000;
+
+/** Ответ ИИ не ушёл в Instagram — это не «ИИ не отвечает». */
+class SendFailed extends Error {}
 
 const STOP_TEXT: Record<string, string> = {
   staff_crm: 'сотрудник ответил клиенту',
@@ -83,6 +94,7 @@ export class DirectAiService implements OnModuleInit {
   private ticking = false;
   /** Ход ИИ — подменяется в тестах. */
   private agent = runAgent;
+  private turnTimeoutMs = AI_TURN_TIMEOUT_MS;
 
   constructor(
     @InjectRepository(DirectAiSession) private readonly sessions: Repository<DirectAiSession>,
@@ -153,25 +165,19 @@ export class DirectAiService implements OnModuleInit {
   async respond(conversationId: string): Promise<void> {
     const session = await this.claim(conversationId);
     if (!session) return;
+    let plan: { reason: AiHandoverReason; topic: string | null; summary: string | null } | null = null;
     try {
       const busy = await this.humanIn(conversationId);
       if (busy) {
         if (busy !== 'gone') await this.stop(conversationId, busy);
         return;
       }
-      await this.transcribePending(conversationId, session.answeredUntil);
-      const { turns, lastClientAt } = await this.history(conversationId);
-      if (!lastClientAt || (session.answeredUntil && new Date(session.answeredUntil) >= lastClientAt)) return;
+      // Общий срок хода: дольше — клиент уходит людям, а не ждёт (ревью 23.11.2026).
+      const turn = await this.withDeadline(this.think(conversationId, session));
+      if (!turn) return;
+      const { result, lastClientAt } = turn;
 
-      const settings = await this.loadSettings();
-      const result = await this.agent({
-        about: settings.about || DEFAULT_ABOUT,
-        history: turns,
-        known: { name: session.name, phone: session.phone, direction: session.direction, phoneAsks: session.phoneAsks || 0 },
-        now: new Date(),
-      });
-
-      // Пока ИИ думал, в чат мог написать человек или чат могли взять.
+      // Пока ИИ думал, в чат мог написать человек, чат могли взять, а ход — перехватить.
       const fresh = await this.sessions.findOne({ where: { conversationId } });
       if (!fresh || fresh.state !== 'active') return;
       const late = await this.humanIn(conversationId);
@@ -179,11 +185,14 @@ export class DirectAiService implements OnModuleInit {
         if (late !== 'gone') await this.stop(conversationId, late);
         return;
       }
+      if (!(await this.confirmClaim(conversationId, session.busyToken))) return;
 
-      if (result.reply) await this.direct.sendAiText(conversationId, result.reply);
+      const sent = result.reply ? await this.direct.sendAiText(conversationId, result.reply) : null;
+      if (sent?.status === 'failed') throw new SendFailed('ответ ИИ не ушёл в Instagram');
+      const phone = result.phone ?? session.phone;
       await this.sessions.update(conversationId, {
         name: result.name ?? session.name,
-        phone: result.phone ?? session.phone,
+        phone,
         direction: result.direction ?? session.direction,
         phoneAsks: (session.phoneAsks || 0) + (result.askedPhone ? 1 : 0),
         summary: result.handover?.summary ?? session.summary,
@@ -194,7 +203,10 @@ export class DirectAiService implements OnModuleInit {
       await this.markStatus(true);
 
       if (result.handover) {
-        await this.handover(conversationId, result.handover.reason, { topic: result.handover.topic, summary: result.handover.summary });
+        plan = { reason: result.handover.reason, topic: result.handover.topic, summary: result.handover.summary };
+      } else if (phone) {
+        // Решение 8: номер получен — ИИ благодарит и замолкает. Модель не передала — передаём кодом.
+        plan = { reason: 'phone_received', topic: null, summary: session.summary ?? null };
       } else if (await this.newClientSince(conversationId, lastClientAt)) {
         this.schedule(conversationId);
       }
@@ -202,27 +214,56 @@ export class DirectAiService implements OnModuleInit {
       const reason = this.explain(error);
       this.logger.warn(`ИИ не ответил в чате ${conversationId}: ${reason}`);
       await this.sessions.update(conversationId, { error: reason.slice(0, 500) }).catch(() => undefined);
-      await this.markStatus(false, reason).catch(() => undefined);
-      // Клиент не должен остаться без ответа: сразу к менеджеру. Не вышло и
-      // это — ИИ замолкает, чат остаётся людям (не крутим прощание по кругу).
-      await this.handover(conversationId, 'ai_failed', {}).catch(async e => {
-        this.logger.error(`Передача после сбоя ИИ в чате ${conversationId}: ${e?.message || e}`);
-        await this.stop(conversationId, 'error').catch(() => undefined);
-      });
+      // «ИИ не отвечает» — про сам ИИ; сбой отправки в Instagram — не он.
+      if (!(error instanceof SendFailed)) await this.markStatus(false, reason).catch(() => undefined);
+      // Клиент не должен остаться без ответа: сразу к менеджеру.
+      plan = { reason: 'ai_failed', topic: null, summary: null };
     } finally {
       await this.release(conversationId).catch(() => undefined);
     }
+    if (plan) {
+      // Передача сломалась — ИИ замолкает, чат людям (не крутим прощание по кругу).
+      await this.handover(conversationId, plan.reason, { topic: plan.topic, summary: plan.summary }).catch(async e => {
+        this.logger.error(`Передача клиента в чате ${conversationId}: ${e?.message || e}`);
+        await this.stop(conversationId, 'error').catch(() => undefined);
+      });
+    }
   }
 
-  /** Человек уже в разговоре? Сотрудник писал клиенту (из CRM или приложения)
-   *  или чат закрепили / завели лид. Ловит и гонку: админ ответил в первые
-   *  секунды, раньше, чем ИИ взял чат (его ответ чат не закрепляет). */
-  private async humanIn(conversationId: string): Promise<'staff_crm' | 'taken' | 'gone' | null> {
+  /** Расшифровать голосовые, собрать переписку, спросить ИИ. null — отвечать не на что. */
+  private async think(conversationId: string, session: DirectAiSession) {
+    await this.transcribePending(conversationId, session.answeredUntil);
+    const { turns, lastClientAt } = await this.history(conversationId);
+    if (!lastClientAt || (session.answeredUntil && new Date(session.answeredUntil) >= lastClientAt)) return null;
+    const settings = await this.loadSettings();
+    const result = await this.agent({
+      about: settings.about || DEFAULT_ABOUT,
+      history: turns,
+      known: { name: session.name, phone: session.phone, direction: session.direction, phoneAsks: session.phoneAsks || 0 },
+      now: new Date(),
+    });
+    return { result, lastClientAt };
+  }
+
+  private withDeadline<T>(work: Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('ИИ не ответил вовремя')), this.turnTimeoutMs);
+    });
+    return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+  }
+
+  /** Человек уже в разговоре, или ИИ выключен? Сотрудник писал клиенту (из CRM
+   *  или приложения), чат закрепили / завели лид. Ловит и гонку: админ ответил в
+   *  первые секунды, раньше, чем ИИ взял чат (его ответ чат не закрепляет). */
+  private async humanIn(conversationId: string): Promise<'staff_crm' | 'taken' | 'disabled' | 'gone' | null> {
     const conversation = await this.conversations.findOne({ where: { id: conversationId } });
     if (!conversation) return 'gone';
     const staffAt = await this.direct.lastStaffOutAt(conversationId);
     if (staffAt && Date.now() - staffAt.getTime() < STAFF_QUIET_MS) return 'staff_crm';
     if (conversation.assigneeId || conversation.leadId) return 'taken';
+    const settings = await this.loadSettings();
+    if (!settings.accounts[conversation.accountId]?.enabled) return 'disabled';
     return null;
   }
 
@@ -241,15 +282,15 @@ export class DirectAiService implements OnModuleInit {
   // ─── Передача клиента ─────────────────────────────────────────────────
 
   async handover(conversationId: string, reason: AiHandoverReason, opts: { topic?: string | null; summary?: string | null }): Promise<void> {
+    // Передаёт один процесс: ход ИИ, страховка и крон тишины могут сойтись.
+    if (!(await this.claimHandover(conversationId))) return;
     const session = await this.sessions.findOne({ where: { conversationId } });
     const conversation = await this.conversations.findOne({ where: { id: conversationId } });
     if (!conversation) return;
-    const done = () => this.sessions.update(conversationId, { state: 'done', busyUntil: null });
     // Клиента уже взял человек — передача не перебивает.
-    if (conversation.assigneeId || conversation.leadId) {
-      if (session) await done();
-      return;
-    }
+    if (conversation.assigneeId || conversation.leadId) return;
+    // Замолчал, но номер уже есть — это «номер получен»: лид, «Позвонить», контроль.
+    if (reason === 'silent' && session?.phone) reason = 'phone_received';
     const summary = opts.summary ?? session?.summary ?? null;
     const direction: AiDirection = session?.direction ?? 'unknown';
     const who = session?.name || conversation.contactName || (conversation.contactUsername ? `@${conversation.contactUsername}` : 'Клиент из Instagram');
@@ -259,19 +300,27 @@ export class DirectAiService implements OnModuleInit {
       const topic = opts.topic || 'другое';
       await this.direct.addSystemEvent(conversationId, `ИИ: пишут не про продажи — ${topic}${summary ? `. ${summary}` : ''}`);
       await this.handoversRepo.save(this.handoversRepo.create({ conversationId, reason, direction, topic, onShift: false }));
-      if (session) await done();
       await this.direct.pushConversation(conversationId);
       await this.signalFounders(`Директ: написали не про продажи (${topic})`, `${who}${summary ? ` — ${summary}` : ''}`, link);
       return;
     }
 
+    // Кому: вернувшийся клиент — своему менеджеру, иначе — по очереди.
     let manager: { id: string; name: string } | null = null;
     let onShift = false;
-    let leadId: string | null = null;
-
+    let attach: { id: string; status: string; ownerChanged: boolean } | null = null;
+    let previous: string | null = null;
+    let leadDirection: string | null = direction !== 'unknown' ? direction : null;
+    const pick = async () => {
+      const picked = await this.distribution.pick(direction);
+      manager = picked ? { id: picked.manager.id, name: picked.manager.name } : null;
+      onShift = !!picked?.onShift;
+      if (!leadDirection && picked?.manager.directions.length === 1) leadDirection = picked.manager.directions[0];
+    };
     if (reason !== 'silent') {
       const found = await this.distribution.findLeads(session?.phone ?? null, conversation.contactUsername);
       const choice = chooseReturning(found, direction);
+      previous = choice.previous;
       if (choice.attach) {
         const old = found.find(l => l.id === choice.attach)!;
         const owner = await this.distribution.owner(old.ownerId);
@@ -279,62 +328,75 @@ export class DirectAiService implements OnModuleInit {
           manager = { id: owner.id, name: owner.name };
           onShift = owner.onShift;
         } else {
-          const picked = await this.distribution.pick(direction);
-          manager = picked ? { id: picked.manager.id, name: picked.manager.name } : null;
-          onShift = !!picked?.onShift;
+          await pick();
         }
-        leadId = old.id;
-        await this.markLeadToCall(old.id, owner ? null : manager?.id ?? null);
+        attach = { id: old.id, status: old.status, ownerChanged: !owner };
       } else {
-        const picked = await this.distribution.pick(direction);
-        manager = picked ? { id: picked.manager.id, name: picked.manager.name } : null;
-        onShift = !!picked?.onShift;
-        const leadDirection = direction !== 'unknown'
-          ? direction
-          : picked?.manager.directions.length === 1 ? picked.manager.directions[0] : null;
-        const lead = await this.clients.create({
-          name: who,
-          contactPerson: session?.name ?? null,
-          contactPhone: session?.phone ?? null,
-          contactInstagram: conversation.contactUsername ? `@${conversation.contactUsername}` : null,
-          leadSource: 'instagram',
-          channel: 'instagram',
-          status: 'new',
-          problem: summary,
-          direction: leadDirection,
-          ownerId: manager?.id ?? null,
-          fromAi: true,
-          previousLeadId: choice.previous,
-          callRequested: true,
-          callRequestedAt: new Date(),
-          callRequestedByName: AI_LABEL,
-        } as any, manager?.id ?? null, { name: AI_LABEL } as any, { via: 'direct', force: true });
-        leadId = lead.id;
+        await pick();
       }
     } else {
-      const picked = await this.distribution.pick(direction);
-      manager = picked ? { id: picked.manager.id, name: picked.manager.name } : null;
-      onShift = !!picked?.onShift;
+      await pick();
     }
+    const chosen = manager as { id: string; name: string } | null;
 
-    const event = manager
-      ? `ИИ передал клиента: ${manager.name} — ${REASON_TEXT[reason]}`
+    // Сначала чат: успел взять человек — лид не заводим, никого не беспокоим.
+    const event = chosen
+      ? `ИИ передал клиента: ${chosen.name} — ${REASON_TEXT[reason]}`
       : `ИИ не нашёл менеджера продаж — ${REASON_TEXT[reason]}. Клиент ждёт`;
-    await this.direct.assignFromAi(conversationId, manager?.id ?? null, event);
+    if (!(await this.direct.assignFromAi(conversationId, chosen?.id ?? null, event))) return;
+
+    let leadId: string | null = null;
+    let leadStatus: string | null = null;
+    if (attach) {
+      await this.markLeadToCall(attach.id, attach.ownerChanged ? chosen?.id ?? null : null);
+      leadId = attach.id;
+      leadStatus = attach.status;
+    } else if (reason !== 'silent') {
+      const lead = await this.clients.create({
+        name: who,
+        contactPerson: session?.name ?? null,
+        contactPhone: session?.phone ?? null,
+        contactInstagram: conversation.contactUsername ? `@${conversation.contactUsername}` : null,
+        leadSource: 'instagram',
+        channel: 'instagram',
+        status: 'new',
+        problem: summary,
+        direction: leadDirection,
+        ownerId: chosen?.id ?? null,
+        fromAi: true,
+        previousLeadId: previous,
+        callRequested: true,
+        callRequestedAt: new Date(),
+        callRequestedByName: AI_LABEL,
+      } as any, chosen?.id ?? null, { name: AI_LABEL } as any, { via: 'direct', force: true });
+      leadId = lead.id;
+      leadStatus = 'new';
+    }
     if (leadId) await this.direct.linkLead(conversationId, leadId);
+    // Клиент без номера ждёт ответа в Директе — пусть чат будет в «Ждут ответа».
+    if (WAITING_REASONS.has(reason)) await this.direct.markWaiting(conversationId);
 
     const handoverAt = new Date();
-    const start = leadId && manager
-      ? clockStart(handoverAt, onShift, null, onShift ? null : await this.distribution.scheduleStart(manager.id, handoverAt))
+    const start = leadId && chosen
+      ? (onShift ? handoverAt : await this.distribution.clockFor(chosen.id, handoverAt))
       : null;
     await this.handoversRepo.save(this.handoversRepo.create({
-      conversationId, leadId, managerId: manager?.id ?? null, reason, direction, topic: null, onShift, clockStartAt: start,
+      conversationId, leadId, managerId: chosen?.id ?? null, reason, direction, topic: null, onShift, clockStartAt: start, leadStatus,
     }));
-    if (session) await done();
 
     const info = { who, phone: session?.phone ?? null, username: conversation.contactUsername, summary, reason };
-    if (manager) await this.notifyManager(manager.id, conversationId, leadId ? 'lead' : 'silent', info);
+    if (chosen) await this.notifyManager(chosen.id, conversationId, leadId ? 'lead' : 'silent', info);
     else await this.signalFounders('Директ: ИИ не нашёл менеджера продаж', `${who}${info.phone ? `, ${info.phone}` : ''} — ${REASON_TEXT[reason]}. Передайте чат вручную.`, link);
+  }
+
+  /** Захват передачи: из active в done один раз. */
+  private async claimHandover(conversationId: string): Promise<boolean> {
+    const res = await this.sessions.query(
+      `UPDATE direct_ai_sessions SET state = 'done', "busyUntil" = NULL, "busyToken" = NULL, "updatedAt" = now()
+        WHERE "conversationId" = $1 AND state = 'active' RETURNING "conversationId"`,
+      [conversationId],
+    );
+    return rowsOf(res).length > 0;
   }
 
   /** Повторный клиент: «Позвонить» на старом лиде; новый владелец — если прежний больше не ведёт клиентов. */
@@ -365,6 +427,12 @@ export class DirectAiService implements OnModuleInit {
     if (reason === 'error') {
       await this.signalFounders('ИИ не смог передать клиента', 'Чат свободен — передайте его менеджеру или ответьте сами.', `/direct?c=${conversationId}`);
     }
+    // ИИ отпустил чат, а человек сам за него не взялся — менеджеры узнают о
+    // клиенте, как узнали бы без ИИ (пока ИИ вёл чат, пуши молчали).
+    if (ANNOUNCE_ON_STOP.has(reason)) {
+      const conversation = await this.conversations.findOne({ where: { id: conversationId } });
+      if (conversation && !conversation.assigneeId) await this.direct.announceFree(conversationId);
+    }
     return true;
   }
 
@@ -383,6 +451,10 @@ export class DirectAiService implements OnModuleInit {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      // Страховка: ИИ ведёт чат, а клиент ждёт ответа дольше 3 минут — к людям.
+      await this.step('зависшие', async () => {
+        for (const id of await this.stuckConversations()) await this.handover(id, 'ai_failed', {});
+      });
       await this.step('неотвеченные', async () => {
         for (const id of await this.pendingConversations()) if (!this.timers.has(id)) await this.respond(id);
       });
@@ -420,12 +492,24 @@ export class DirectAiService implements OnModuleInit {
     return rows.map(r => r.conversationId);
   }
 
+  /** Клиент ждёт ответа ИИ дольше 3 минут, а хода нет (сбой, зависание, пустой ответ). */
+  private async stuckConversations(): Promise<string[]> {
+    const rows: any[] = await this.sessions.query(
+      `SELECT s."conversationId" FROM direct_ai_sessions s
+         JOIN direct_conversations c ON c.id = s."conversationId"
+        WHERE s.state = 'active' AND (s."busyUntil" IS NULL OR s."busyUntil" < now())
+          AND c."waitingSince" IS NOT NULL AND c."waitingSince" < now() - interval '3 minutes'
+        LIMIT 20`,
+    );
+    return rows.map(r => r.conversationId);
+  }
+
   /** ИИ ответил, а клиент молчит час — чат менеджеру без лида. */
   private async silentConversations(): Promise<string[]> {
     const rows: any[] = await this.sessions.query(
       `SELECT s."conversationId" FROM direct_ai_sessions s
         WHERE s.state = 'active' AND (s."busyUntil" IS NULL OR s."busyUntil" < now())
-          AND s."lastAiAt" IS NOT NULL AND s."lastAiAt" < now() - interval '1 hour'
+          AND COALESCE(s."lastAiAt", s."createdAt") < now() - interval '1 hour'
           AND NOT EXISTS (SELECT 1 FROM direct_messages m WHERE m."conversationId" = s."conversationId" AND m.direction = 'in'
                             AND m."sentAt" > COALESCE(s."answeredUntil", 'epoch'::timestamptz))
         LIMIT 20`,
@@ -439,7 +523,7 @@ export class DirectAiService implements OnModuleInit {
       `UPDATE direct_ai_handovers h SET "contactedAt" = now()
          FROM client_leads l
         WHERE l.id = h."leadId" AND h."contactedAt" IS NULL AND h."createdAt" > now() - interval '3 days'
-          AND (l."callRequested" = false OR l.status::text <> 'new'
+          AND (l."callRequested" = false OR l.status::text <> COALESCE(h."leadStatus", 'new')
                OR l."lastActivityAt" > h."createdAt" + interval '10 seconds'
                OR EXISTS (SELECT 1 FROM direct_messages m WHERE m."conversationId" = h."conversationId"
                             AND m.direction = 'out' AND m."byAi" = false AND m."sentAt" > h."createdAt"))`,
@@ -510,16 +594,37 @@ export class DirectAiService implements OnModuleInit {
 
   private async claim(conversationId: string): Promise<DirectAiSession | null> {
     const res = await this.sessions.query(
-      `UPDATE direct_ai_sessions SET "busyUntil" = now() + interval '3 minutes'
+      `UPDATE direct_ai_sessions SET "busyUntil" = now() + interval '3 minutes', "busyToken" = $2
         WHERE "conversationId" = $1 AND state = 'active' AND ("busyUntil" IS NULL OR "busyUntil" < now())
         RETURNING *`,
-      [conversationId],
+      [conversationId, randomUUID()],
     );
     return (rowsOf(res)[0] as DirectAiSession) ?? null;
   }
 
+  /** Ход всё ещё наш (его не перехватил другой процесс) — продлеваем и отвечаем. */
+  private async confirmClaim(conversationId: string, token: string | null): Promise<boolean> {
+    if (!token) return false;
+    const res = await this.sessions.query(
+      `UPDATE direct_ai_sessions SET "busyUntil" = now() + interval '3 minutes'
+        WHERE "conversationId" = $1 AND "busyToken" = $2 AND state = 'active' RETURNING "conversationId"`,
+      [conversationId, token],
+    );
+    return rowsOf(res).length > 0;
+  }
+
   private async release(conversationId: string): Promise<void> {
-    await this.sessions.query(`UPDATE direct_ai_sessions SET "busyUntil" = NULL WHERE "conversationId" = $1`, [conversationId]);
+    await this.sessions.query(`UPDATE direct_ai_sessions SET "busyUntil" = NULL, "busyToken" = NULL WHERE "conversationId" = $1`, [conversationId]);
+  }
+
+  /** Разговоры ИИ, которые он сейчас ведёт в аккаунте. */
+  private async activeSessionsOf(accountId: string): Promise<string[]> {
+    const rows: any[] = await this.sessions.query(
+      `SELECT s."conversationId" FROM direct_ai_sessions s JOIN direct_conversations c ON c.id = s."conversationId"
+        WHERE s.state = 'active' AND c."accountId" = $1`,
+      [accountId],
+    );
+    return rows.map(r => r.conversationId);
   }
 
   // ─── Переписка для ИИ ─────────────────────────────────────────────────
@@ -565,7 +670,7 @@ export class DirectAiService implements OnModuleInit {
         WHERE m."conversationId" = $1 AND m.direction = 'in' AND m.transcript IS NULL AND m."deletedAt" IS NULL
           AND m."sentAt" > COALESCE($2::timestamptz, 'epoch'::timestamptz)
           AND EXISTS (SELECT 1 FROM direct_attachments a WHERE a."messageId" = m.id AND a.kind = 'audio')
-        ORDER BY m."sentAt" LIMIT 5`,
+        ORDER BY m."sentAt" LIMIT 3`,
       [conversationId, since],
     );
     for (const { id } of pending) {
@@ -710,6 +815,10 @@ export class DirectAiService implements OnModuleInit {
     }
     await this.settings.save({ key: SETTINGS_KEY, value: next } as any);
     this.settingsCache = null;
+    // Выключили — разговоры ИИ этого аккаунта отдаются людям сразу, с уведомлением.
+    if (dto.accountId !== undefined && !dto.enabled) {
+      for (const id of await this.activeSessionsOf(dto.accountId)) await this.stop(id, 'disabled');
+    }
     return this.getSettings(user);
   }
 

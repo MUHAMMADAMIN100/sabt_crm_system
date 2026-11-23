@@ -1,4 +1,4 @@
-import { Candidate, chooseReturning, clockStart, mayEngage, nextWorkStart, normalizePhone, pickManager } from './direct-ai.rules';
+import { Candidate, chooseReturning, clockStart, inWorkHours, mayEngage, nextWorkStart, normalizePhone, pickManager } from './direct-ai.rules';
 
 describe('normalizePhone — номер клиента в любом виде', () => {
   it.each([
@@ -164,4 +164,24 @@ describe('nextWorkStart — начало ближайшего рабочего �
   it('плавающий график — начала нет', () => {
     expect(nextWorkStart(new Date('2026-11-23T15:00:00Z'), { ...sched, floating: true }, new Set())).toBeNull();
   });
+});
+
+describe('normalizePhone — форматы из ревью (23.11.2026)', () => {
+  it.each([
+    ['8 (988) 64-55-43', '+992 988 64 55 43'],
+    ['8 988 64 55 43', '+992 988 64 55 43'],
+    ['00992988645543', '+992 988 64 55 43'],
+    ['0079161234567', '+79161234567'],
+    ['988645543 900112233', '+992 988 64 55 43'],
+  ])('%s → %s', (raw, expected) => expect(normalizePhone(raw)).toBe(expected));
+});
+
+describe('inWorkHours — сейчас рабочее время менеджера по графику', () => {
+  const sched = { startTime: '09:00', endTime: '18:00', workdays: '1,2,3,4,5,6', floating: false };
+  it('понедельник 14:00 по Душанбе — да', () => expect(inWorkHours(new Date('2026-11-23T09:00:00Z'), sched, new Set())).toBe(true));
+  it('понедельник 20:00 — нет', () => expect(inWorkHours(new Date('2026-11-23T15:00:00Z'), sched, new Set())).toBe(false));
+  it('понедельник 08:00 — нет', () => expect(inWorkHours(new Date('2026-11-23T03:00:00Z'), sched, new Set())).toBe(false));
+  it('воскресенье 14:00 — нет', () => expect(inWorkHours(new Date('2026-11-29T09:00:00Z'), sched, new Set())).toBe(false));
+  it('день отсутствия — нет', () => expect(inWorkHours(new Date('2026-11-23T09:00:00Z'), sched, new Set(['2026-11-23']))).toBe(false));
+  it('плавающий график — неизвестно, нет', () => expect(inWorkHours(new Date('2026-11-23T09:00:00Z'), { ...sched, floating: true }, new Set())).toBe(false));
 });

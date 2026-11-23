@@ -124,6 +124,7 @@ export async function runAgent(input: AgentInput, chat: Chat = chatStep): Promis
   };
   const messages = toMessages(input);
   const phoneKnown = () => !!(result.phone || input.known.phone);
+  const turn = { phoneRejected: false };
 
   for (let step = 0; step < MAX_STEPS; step++) {
     const answer = await chat(messages, TOOLS);
@@ -133,10 +134,17 @@ export async function runAgent(input: AgentInput, chat: Chat = chatStep): Promis
     }
     messages.push({ role: 'assistant', content: answer.content, tool_calls: answer.toolCalls.map(c => ({ id: c.id, type: 'function', function: c.function })) });
     for (const call of answer.toolCalls) {
-      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown) });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown, turn) });
     }
     // Ход кончился на инструментах — последний текст (если был) и есть ответ.
     if (step === MAX_STEPS - 1) result.reply = clean(answer.content);
+  }
+
+  // Ход ушёл на инструменты, а текста нет — просим ответ ещё раз: молчать
+  // клиенту нельзя (ревью 23.11.2026).
+  if (!result.reply && !result.handover) {
+    messages.push({ role: 'user', content: '[Система]: теперь напиши клиенту ответ обычным текстом, без инструментов.' });
+    result.reply = clean((await chat(messages, TOOLS)).content);
   }
 
   // Цена в ответе — один раз просим переписать, потом — безопасная фраза.
@@ -149,11 +157,14 @@ export async function runAgent(input: AgentInput, chat: Chat = chatStep): Promis
   }
 
   if (!result.reply && result.handover) result.reply = DEFAULT_FAREWELL[result.handover.reason];
-  result.askedPhone = !!result.reply && !phoneKnown() && !result.handover && ASKS_PHONE.test(result.reply);
+  // Ни ответа, ни передачи — это сбой ИИ: сервис сразу отдаст клиента людям.
+  if (!result.reply) throw new Error('ИИ вернул пустой ответ');
+  // «Напишите номер полностью» после отвергнутого номера — не новая просьба.
+  result.askedPhone = !phoneKnown() && !result.handover && !turn.phoneRejected && ASKS_PHONE.test(result.reply);
   return result;
 }
 
-function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean): string {
+function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean, turn: { phoneRejected: boolean }): string {
   if (name === 'save_contact') {
     const notes: string[] = [];
     const nameArg = typeof args.name === 'string' ? args.name.trim().slice(0, 200) : '';
@@ -167,6 +178,7 @@ function applyTool(name: string, args: Record<string, any>, result: AgentResult,
         result.phone = phone;
         notes.push(`номер сохранён: ${phone}`);
       } else {
+        turn.phoneRejected = true;
         notes.push('номер неполный или не похож на телефон — вежливо попроси написать номер полностью');
       }
     }

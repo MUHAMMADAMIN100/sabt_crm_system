@@ -46,6 +46,10 @@ export class DirectAiSession {
   @Column({ type: 'timestamptz', nullable: true })
   busyUntil: Date | null;
 
+  /** Метка того, кто захватил ход: перед отправкой ответа проверяем, что ход всё ещё наш. */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  busyToken: string | null;
+
   /** Время последнего сообщения клиента, на которое ИИ уже ответил. */
   @Column({ type: 'timestamptz', nullable: true })
   answeredUntil: Date | null;
@@ -94,6 +98,10 @@ export class DirectAiHandover {
   /** Был ли менеджер на смене в момент передачи. */
   @Column({ type: 'boolean', default: false })
   onShift: boolean;
+
+  /** Этап лида в момент передачи: «связался» — если этап сменился. */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  leadStatus: string | null;
 
   /** С какого момента идут 30 минут на звонок. NULL — ещё не начались. */
   @Column({ type: 'timestamptz', nullable: true })

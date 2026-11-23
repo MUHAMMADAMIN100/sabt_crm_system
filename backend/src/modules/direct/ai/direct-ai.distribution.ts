@@ -9,7 +9,7 @@ import { User } from '../../users/user.entity';
 import { canLead } from '../direct-access';
 import { dushanbeToday, VACATION_NOW_SQL } from '../../employees/vacation';
 import { instagramKey, phoneKey } from '../../clients/lead-duplicates';
-import { Candidate, FoundLead, nextWorkStart, pickManager } from './direct-ai.rules';
+import { Candidate, FoundLead, inWorkHours, nextWorkStart, pickManager } from './direct-ai.rules';
 import type { AiDirection } from './direct-ai.entity';
 
 const ROLE_DIRECTION: Record<string, 'smm' | 'development'> = {
@@ -85,10 +85,15 @@ export class DirectAiDistribution {
       .map(r => ({ id: r.id, ownerId: r.ownerId, status: r.status, direction: r.direction, updatedAt: new Date(r.updatedAt) }));
   }
 
-  /** Начало ближайшего рабочего дня менеджера по графику после момента after. */
-  async scheduleStart(userId: string, after: Date): Promise<Date | null> {
+  /**
+   * С какого момента 30 минут на звонок, если менеджер не на смене: сейчас его
+   * рабочее время по графику — сразу; иначе — начало ближайшего рабочего дня
+   * (ночью, в выходной, в день отсутствия). Плавающий график — null: отсчёт
+   * начнётся, когда он откроет смену.
+   */
+  async clockFor(userId: string, at: Date): Promise<Date | null> {
     const rows: any[] = await this.users.query(
-      `SELECT "userId", "validFrom", "startTime", workdays, floating, "followsCompany"
+      `SELECT "userId", "validFrom", "startTime", "endTime", workdays, floating, "followsCompany"
          FROM work_schedules
         WHERE ("userId"::text = $1::text OR "userId" IS NULL) AND "validFrom" <= $2::date
         ORDER BY "validFrom" DESC`,
@@ -99,6 +104,7 @@ export class DirectAiDistribution {
     const row = mine && !mine.followsCompany ? mine : company;
     const sched = {
       startTime: row?.startTime || '09:00',
+      endTime: row?.endTime || '18:00',
       workdays: row?.workdays || '1,2,3,4,5,6',
       floating: !!row?.floating,
     };
@@ -106,6 +112,8 @@ export class DirectAiDistribution {
       `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM shift_absences WHERE "employeeId"::text = $1::text AND date >= $2::date`,
       [userId, dushanbeToday()],
     );
-    return nextWorkStart(after, sched, new Set(absences.map(a => a.d)));
+    const absent = new Set(absences.map(a => a.d));
+    if (inWorkHours(at, sched, absent)) return at;
+    return nextWorkStart(at, sched, absent);
   }
 }

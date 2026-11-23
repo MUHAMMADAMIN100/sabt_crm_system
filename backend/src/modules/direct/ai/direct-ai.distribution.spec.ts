@@ -15,3 +15,21 @@ describe('DirectAiDistribution — запросы к базе', () => {
     expect(directionsOf({ role: 'admin' })).toEqual([]);
   });
 });
+
+describe('DirectAiDistribution.clockFor — с какого момента 30 минут, если менеджер не на смене', () => {
+  const make = (sched: any) => {
+    const users = {
+      query: jest.fn(async (sql: string) => (/FROM work_schedules/.test(sql) ? [sched] : [])),
+    };
+    return new DirectAiDistribution(users as any);
+  };
+  const company = { userId: null, validFrom: '2000-01-01', startTime: '09:00', endTime: '18:00', workdays: '1,2,3,4,5,6', floating: false, followsCompany: false };
+
+  it('рабочее время (понедельник 14:00) — сразу', async () => {
+    const at = new Date('2026-11-23T09:00:00Z');
+    expect(await make(company).clockFor('m1', at)).toEqual(at);
+  });
+  it('вечер (понедельник 20:00) — со вторника 09:00', async () => {
+    expect(await make(company).clockFor('m1', new Date('2026-11-23T15:00:00Z'))).toEqual(new Date('2026-11-24T04:00:00Z'));
+  });
+});

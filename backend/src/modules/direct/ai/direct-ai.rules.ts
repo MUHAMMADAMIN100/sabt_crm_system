@@ -14,20 +14,44 @@ export const STAFF_QUIET_MS = 24 * HOUR_MS;
 const PHONE_CHUNK = /\+?\d[\d\s\-()]{6,}\d/g;
 
 /**
- * Номер клиента в одном виде. Таджикский (9 цифр или 992 + 9) —
+ * Номер клиента в одном виде. Таджикский (9 цифр, 992 + 9, или 8/0 + 9) —
  * «+992 988 64 55 43»; российский с 8 или 7 (11 цифр) — «+7…»; другой
- * международный — только если написан с «+». Остальное — не номер.
+ * международный — только если написан с «+» или «00». Два номера подряд —
+ * берём первый. Остальное — не номер.
  */
 export function normalizePhone(raw: string): string | null {
   for (const chunk of String(raw || '').match(PHONE_CHUNK) ?? []) {
-    const digits = chunk.replace(/\D/g, '');
-    if (digits.length < 9) continue;
-    const plus = chunk.trim().startsWith('+');
-    if (digits.length === 9) return tajik(digits);
-    if (digits.length === 12 && digits.startsWith('992')) return tajik(digits.slice(3));
-    if (digits.length === 11 && (digits.startsWith('8') || digits.startsWith('7'))) return `+7${digits.slice(1)}`;
-    if (plus && digits.length >= 10 && digits.length <= 15) return `+${digits}`;
+    const whole = classifyPhone(chunk);
+    if (whole) return whole;
+    // «988645543 900112233» — несколько номеров одной строкой: копим куски слева.
+    const parts = chunk.trim().split(/\s+/);
+    for (let i = 0; i < parts.length; i++) {
+      let acc = '';
+      for (let j = i; j < parts.length; j++) {
+        acc = acc ? `${acc} ${parts[j]}` : parts[j];
+        const n = acc.replace(/\D/g, '').length;
+        if (n > 15) break;
+        const found = n >= 9 ? classifyPhone(acc) : null;
+        if (found) return found;
+      }
+    }
   }
+  return null;
+}
+
+function classifyPhone(chunk: string): string | null {
+  const trimmed = chunk.trim();
+  let digits = trimmed.replace(/\D/g, '');
+  let plus = trimmed.startsWith('+');
+  if (!plus && digits.startsWith('00')) {
+    digits = digits.slice(2);
+    plus = true;
+  }
+  if (digits.length === 9) return tajik(digits);
+  if (digits.length === 12 && digits.startsWith('992')) return tajik(digits.slice(3));
+  if (digits.length === 10 && !plus && (digits.startsWith('8') || digits.startsWith('0'))) return tajik(digits.slice(1));
+  if (digits.length === 11 && (digits.startsWith('8') || digits.startsWith('7'))) return `+7${digits.slice(1)}`;
+  if (plus && digits.length >= 10 && digits.length <= 15) return `+${digits}`;
   return null;
 }
 
@@ -141,4 +165,27 @@ export function nextWorkStart(
     if (start.getTime() > after.getTime()) return start;
   }
   return null;
+}
+
+/**
+ * Сейчас рабочее время человека по графику (Душанбе): рабочий день, нет
+ * отсутствия, между началом и концом смены. Плавающий график — неизвестно (false).
+ */
+export function inWorkHours(
+  at: Date,
+  sched: { startTime: string; endTime: string; workdays: string; floating: boolean },
+  absent: Set<string>,
+): boolean {
+  if (sched.floating) return false;
+  const local = new Date(at.getTime() + DUSHANBE_OFFSET_MS);
+  const iso = local.toISOString().slice(0, 10);
+  const weekday = local.getUTCDay() || 7;
+  const days = new Set(String(sched.workdays || '').split(',').map(d => Number(d.trim())).filter(Boolean));
+  if (!days.has(weekday) || absent.has(iso)) return false;
+  const minutes = (hhmm: string, fallback: string) => {
+    const [h, m] = (hhmm || fallback).split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const now = local.getUTCHours() * 60 + local.getUTCMinutes();
+  return now >= minutes(sched.startTime, '09:00') && now < minutes(sched.endTime, '18:00');
 }
