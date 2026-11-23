@@ -22,6 +22,7 @@ import { ClientsService } from '../clients/clients.service';
 import { ClientLeadDirection } from '../clients/client-lead.entity';
 import { getSalesSegment } from '../../common/sales-segment';
 import { bindsOnReply, canLead, canReply, canTransfer, clearsUnreadOnOpen, isTop } from './direct-access';
+import { AI_LABEL } from './ai/direct-ai.prompt';
 
 /** Имя и фото человека спрашиваем заново раз в неделю — их меняют. */
 const PROFILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -77,7 +78,12 @@ const REACTION_FAILURE: Record<string, string> = {
 };
 
 /** Фильтры списка поверх вкладки. */
-export type ListFilters = { search?: string; assigneeId?: string; labelId?: string; lead?: 'with' | 'without'; reminder?: '1'; account?: string };
+export type ListFilters = { search?: string; assigneeId?: string; labelId?: string; lead?: 'with' | 'without'; reminder?: '1'; account?: string; ai?: '1' };
+
+/** Кто пишет клиенту, кроме ИИ: сотрудник из CRM или из приложения Instagram. */
+export type StaffSource = 'crm' | 'app';
+/** ИИ-ассистент решает, берёт ли он новое сообщение клиента (true — берёт). */
+export type ClientMessageHandler = (conversationId: string, messageId: string) => Promise<boolean>;
 
 /** Цитата в ленте: на что ответили. */
 type ReplyPreview = { id: string | null; direction: string | null; preview: string; author: string | null };
@@ -100,6 +106,9 @@ export class DirectService implements OnApplicationBootstrap {
   /** Когда последний раз записали событие аккаунта. */
   private readonly accountTouchedAt = new Map<string, number>();
   private lastWebhookSavedAt = 0;
+  /** ИИ-ассистент (23.11.2026): подписывается сам при старте — без циклической зависимости. */
+  private clientHandlers: ClientMessageHandler[] = [];
+  private staffListeners: Array<(conversationId: string, source: StaffSource) => void> = [];
 
   constructor(
     @InjectRepository(DirectConversation) private readonly conversations: Repository<DirectConversation>,
@@ -115,6 +124,40 @@ export class DirectService implements OnApplicationBootstrap {
     private readonly gateway: AppGateway,
     private readonly clients: ClientsService,
   ) {}
+
+  // ─── ИИ-ассистент: крючки (23.11.2026) ───────────────────────────────
+
+  /** Новое сообщение клиента: обработчик отвечает, взял ли чат ИИ. */
+  setClientMessageHandler(fn: ClientMessageHandler): void {
+    this.clientHandlers = [fn];
+  }
+
+  /** Сотрудник написал клиенту (из CRM или из приложения Instagram). */
+  onStaffOutgoing(fn: (conversationId: string, source: StaffSource) => void): void {
+    this.staffListeners.push(fn);
+  }
+
+  private async aiTakes(conversationId: string, messageId: string): Promise<boolean> {
+    let took = false;
+    for (const fn of this.clientHandlers) {
+      try {
+        took = (await fn(conversationId, messageId)) || took;
+      } catch (e: any) {
+        this.logger.warn(`ИИ-ассистент не принял сообщение ${messageId}: ${e?.message || e}`);
+      }
+    }
+    return took;
+  }
+
+  private staffWrote(conversationId: string, source: StaffSource): void {
+    for (const fn of this.staffListeners) {
+      try {
+        fn(conversationId, source);
+      } catch (e: any) {
+        this.logger.warn(`ИИ-ассистент не узнал об ответе сотрудника: ${e?.message || e}`);
+      }
+    }
+  }
 
   // ─── Что сообщает Instagram ─────────────────────────────────────────
 
@@ -195,8 +238,11 @@ export class DirectService implements OnApplicationBootstrap {
       if (created || stale) await this.refreshProfile(conversation.id);
       // Клиент ждёт, а тот, кто ведёт, больше не может ответить — чат открывается.
       const opened = await this.releaseStranded(conversation.id);
+      // Чат ведёт ИИ-ассистент — менеджеров не беспокоим: клиента им
+      // передаст сам ИИ (или сразу, если ИИ сломался).
+      const aiTook = await this.aiTakes(conversation.id, message.id);
       // Сообщаем о первом непрочитанном: следующие ждут, пока чат откроют.
-      if (unread === 1 || opened) await this.announce(conversation.id, preview, created);
+      if ((unread === 1 || opened) && !aiTook) await this.announce(conversation.id, preview, created);
       await this.fetchFiles(conversation.id, files);
     })());
     await this.pushMessage(conversation.id, message.id);
@@ -206,7 +252,7 @@ export class DirectService implements OnApplicationBootstrap {
   private async applyEcho(event: Extract<DirectEvent, { kind: 'message' }>): Promise<void> {
     if (await this.messagesRepo.findOne({ where: { externalId: event.externalId }, select: ['id'] })) return;
 
-    let result: { conversationId: string; messageId: string; files: DirectAttachment[]; authorId?: string };
+    let result: { conversationId: string; messageId: string; files: DirectAttachment[]; authorId?: string; matched?: boolean };
     try {
       result = await this.conversations.manager.transaction(async (em) => {
         const { conversation } = await this.openConversation(event.accountId, event.contactId, event.sentAt, em);
@@ -216,7 +262,7 @@ export class DirectService implements OnApplicationBootstrap {
         const waiting: { id: string; status: string; authorId: string; sentAt: Date }[] = await em.query(
           `SELECT id, status, "authorId", "sentAt" FROM direct_messages
             WHERE "conversationId" = $1 AND direction = 'out' AND "externalId" IS NULL
-              AND "authorId" IS NOT NULL AND text IS NOT DISTINCT FROM $2
+              AND ("authorId" IS NOT NULL OR "byAi" = true) AND text IS NOT DISTINCT FROM $2
               AND ((status IN ('sending', 'sent') AND "sentAt" >= $3)
                 OR (status = 'failed' AND error = 'INTERRUPTED' AND "sentAt" >= $4))
             ORDER BY "sentAt" ASC LIMIT 1
@@ -233,7 +279,7 @@ export class DirectService implements OnApplicationBootstrap {
           );
           // Прерванное не дошло до «ответил» в transmit — отмечаем здесь.
           if (match.status === 'failed') await this.answered(conversation.id, match.authorId, new Date(match.sentAt), em);
-          return { conversationId: conversation.id, messageId: match.id, files: [], authorId: match.authorId };
+          return { conversationId: conversation.id, messageId: match.id, files: [], authorId: match.authorId, matched: true };
         }
 
         const messages = em.getRepository(DirectMessage);
@@ -260,6 +306,8 @@ export class DirectService implements OnApplicationBootstrap {
       throw error;
     }
     if (result.files.length) this.background(this.fetchFiles(result.conversationId, result.files));
+    // Написали прямо в приложении Instagram — человек в разговоре, ИИ молчит.
+    if (!result.matched && !(await this.echoOfAi(result.conversationId, event.text))) this.staffWrote(result.conversationId, 'app');
     // Сообщение из CRM дошло — а ответ API мог потеряться (сбой, перезапуск):
     // закрепление по первому ответу не должно от этого зависеть.
     if (result.authorId) {
@@ -541,7 +589,13 @@ export class DirectService implements OnApplicationBootstrap {
 
   /** Агентство ответило: ожидание клиента закончилось, кто ответил — запоминаем,
    *  сколько ждал — в «Скорость ответа». userId null — ответ из приложения. */
-  private async answered(conversationId: string, userId: string | null, at: Date, em: EntityManager = this.conversations.manager): Promise<void> {
+  private async answered(conversationId: string, userId: string | null, at: Date, em: EntityManager = this.conversations.manager, record = true): Promise<void> {
+    // Ответил ИИ: клиент больше не ждёт, но «кто ответил» и «Скорость
+    // ответа» — про людей, их не трогаем.
+    if (!record) {
+      await em.query(`UPDATE direct_conversations SET "waitingSince" = NULL, "updatedAt" = now() WHERE id = $1`, [conversationId]);
+      return;
+    }
     const rows: { waited: Date | null }[] = await em.query(
       `WITH prev AS (SELECT id, "waitingSince" FROM direct_conversations WHERE id = $1 FOR UPDATE)
        UPDATE direct_conversations c
@@ -1111,6 +1165,70 @@ export class DirectService implements OnApplicationBootstrap {
     return { leadId: lead.id };
   }
 
+  // ─── Что делает ИИ-ассистент (23.11.2026) ─────────────────────────────
+
+  /** Ответ клиенту от имени ИИ: без автора-сотрудника, без закрепления. */
+  async sendAiText(conversationId: string, text: string): Promise<{ status: string | null }> {
+    const conversation = await this.conversations.findOne({ where: { id: conversationId } });
+    if (!conversation) throw new NotFoundException('Чат не найден');
+    let last: any = { status: null };
+    for (const part of splitText(text)) {
+      last = await this.deliver(null, conversation, { text: part }, '', undefined, null, true);
+      if (last?.status === 'failed') break;
+    }
+    return { status: last?.status ?? null };
+  }
+
+  /** Эхо, не узнанное как ждущее, — всё же недавний ответ ИИ (Instagram мог
+   *  поправить пробелы)? Тогда это не человек в приложении. */
+  private async echoOfAi(conversationId: string, text: string | null): Promise<boolean> {
+    if (!text) return false;
+    const rows: { text: string | null }[] = await this.messagesRepo.query(
+      `SELECT text FROM direct_messages
+        WHERE "conversationId" = $1 AND direction = 'out' AND "byAi" = true AND "sentAt" >= $2`,
+      [conversationId, new Date(Date.now() - ECHO_WINDOW_MS)],
+    );
+    const norm = (t: string | null) => String(t || '').replace(/\s+/g, ' ').trim();
+    return rows.some(r => norm(r.text) === norm(text));
+  }
+
+  /** ИИ передаёт клиента менеджеру: закрепление свободного чата и отметка в
+   *  ленте. false — чат уже кто-то взял. */
+  async assignFromAi(conversationId: string, managerId: string | null, eventText: string): Promise<boolean> {
+    if (managerId) {
+      const res = await this.conversations.query(
+        `UPDATE direct_conversations SET "assigneeId" = $2, "assignedAt" = now(), "updatedAt" = now()
+          WHERE id = $1 AND "assigneeId" IS NULL`,
+        [conversationId, managerId],
+      );
+      if (Number(Array.isArray(res) ? res[1] : 0) !== 1) return false;
+      this.audienceCache = null;
+    }
+    await this.addEvent(conversationId, null, eventText);
+    await this.pushConversation(conversationId);
+    return true;
+  }
+
+  /** Чат привязан к лиду (созданному ИИ или найденному прошлому). */
+  async linkLead(conversationId: string, leadId: string): Promise<void> {
+    await this.conversations.update(conversationId, { leadId });
+    await this.pushConversation(conversationId);
+  }
+
+  /** Отметка CRM в ленте чата — клиенту не уходит. */
+  async addSystemEvent(conversationId: string, text: string): Promise<void> {
+    await this.addEvent(conversationId, null, text);
+  }
+
+  /** Когда сотрудник (не ИИ) последний раз писал клиенту в этом чате. */
+  async lastStaffOutAt(conversationId: string): Promise<Date | null> {
+    const [row] = await this.messagesRepo.query(
+      `SELECT max("sentAt") AS at FROM direct_messages WHERE "conversationId" = $1 AND direction = 'out' AND "byAi" = false`,
+      [conversationId],
+    );
+    return row?.at ? new Date(row.at) : null;
+  }
+
   private async sendTexts(user: User, conversation: DirectConversation, text: string, publicBase: string, clientId?: string, replyTo: string | null = null) {
     const sent: any[] = [];
     for (const [i, part] of splitText(text).entries()) {
@@ -1123,13 +1241,16 @@ export class DirectService implements OnApplicationBootstrap {
   }
 
   /** Сначала пишем сообщение в переписку, потом отдаём Instagram: эхо найдёт его ждущим. */
-  private async deliver(user: User, conversation: DirectConversation, content: Content, publicBase: string, clientId?: string, replyTo: string | null = null) {
+  private async deliver(user: User | null, conversation: DirectConversation, content: Content, publicBase: string, clientId?: string, replyTo: string | null = null, ai = false) {
+    // Сотрудник пишет клиенту — ИИ в этом чате сразу замолкает.
+    if (!ai && user) this.staffWrote(conversation.id, 'crm');
     const sentAt = new Date();
     const message = await this.messagesRepo.save(this.messagesRepo.create({
       conversationId: conversation.id,
       direction: 'out',
       status: 'sending',
-      authorId: user.id,
+      authorId: ai ? null : user?.id ?? null,
+      byAi: ai,
       sentAt,
       text: 'text' in content ? content.text : null,
       replyToExternalId: replyTo,
@@ -1179,7 +1300,7 @@ export class DirectService implements OnApplicationBootstrap {
           WHERE id = $1`,
         [message.id, externalId],
       );
-      await this.answered(conversation.id, message.authorId, new Date());
+      await this.answered(conversation.id, message.authorId, new Date(), undefined, !message.byAi);
       await this.markToken(account, false);
       delivered = true;
     } catch (error) {
@@ -1581,7 +1702,7 @@ export class DirectService implements OnApplicationBootstrap {
   // ─── Сборка ответов ─────────────────────────────────────────────────
 
   private filtered(view: string | undefined, user: User, filters: ListFilters = {}) {
-    const { search, assigneeId, labelId, lead, reminder, account } = filters;
+    const { search, assigneeId, labelId, lead, reminder, account, ai } = filters;
     const qb = this.conversations.createQueryBuilder('c');
     const searching = !!(search || '').trim();
     // Архив — своя вкладка; поиск во «Всех» находит и архивные (как в Telegram).
@@ -1601,6 +1722,7 @@ export class DirectService implements OnApplicationBootstrap {
     if (labelId) {
       qb.andWhere(`EXISTS (SELECT 1 FROM direct_conversation_labels fl WHERE fl."conversationId" = c.id AND fl."labelId" = :labelId)`, { labelId });
     }
+    if (ai === '1') qb.andWhere(`EXISTS (SELECT 1 FROM direct_ai_sessions ais WHERE ais."conversationId" = c.id AND ais.state = 'active')`);
     if (lead === 'with') qb.andWhere('c.leadId IS NOT NULL');
     if (lead === 'without') qb.andWhere('c.leadId IS NULL');
     if (reminder) {
@@ -1620,7 +1742,7 @@ export class DirectService implements OnApplicationBootstrap {
     if (!ids.length) return map;
     const rows: any[] = await this.messagesRepo.query(
       `SELECT DISTINCT ON (m."conversationId") m."conversationId", m.id, m.direction, m.text, m.status,
-              m."authorId", m."sentAt", m."deletedAt",
+              m."authorId", m."byAi", m."sentAt", m."deletedAt",
               (SELECT a.kind FROM direct_attachments a WHERE a."messageId" = m.id ORDER BY a."createdAt" LIMIT 1) AS kind
          FROM direct_messages m
         WHERE m."conversationId" = ANY($1::uuid[]) AND m.direction NOT IN ('note', 'event')
@@ -1660,13 +1782,29 @@ export class DirectService implements OnApplicationBootstrap {
   private async decorate(rows: DirectConversation[], meId: string) {
     if (!rows.length) return [];
     const ids = rows.map(r => r.id);
-    const [last, labels] = await Promise.all([this.lastMessages(ids), this.labelsOf(ids)]);
+    const [last, labels, ai] = await Promise.all([this.lastMessages(ids), this.labelsOf(ids), this.aiStates(ids)]);
     const names = await this.namesOf(this.uniq([
       ...rows.flatMap(r => this.viewerIds(r.id)),
       ...rows.map(r => r.archivedById).filter(Boolean) as string[],
       ...[...last.values()].map(m => m.authorId).filter(Boolean) as string[],
     ]));
-    return rows.map(r => this.summary(r, last.get(r.id) ?? null, names, meId, labels.get(r.id) ?? []));
+    return rows.map(r => ({ ...this.summary(r, last.get(r.id) ?? null, names, meId, labels.get(r.id) ?? []), ai: ai.get(r.id) ?? null }));
+  }
+
+  /** Состояние ИИ-ассистента по чатам: active — ведёт, done — передал, stopped — остановлен. */
+  private async aiStates(ids: string[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (!ids.length) return map;
+    try {
+      const rows: { conversationId: string; state: string }[] = await this.messagesRepo.query(
+        `SELECT "conversationId", state FROM direct_ai_sessions WHERE "conversationId" = ANY($1::uuid[])`,
+        [ids],
+      );
+      for (const r of rows) map.set(r.conversationId, r.state);
+    } catch (e: any) {
+      this.logger.warn(`Состояние ИИ по чатам не прочитано: ${e?.message || e}`);
+    }
+    return map;
   }
 
   /** Как выглядят цитаты: mid → короткое описание сообщения, на которое ответили. */
@@ -1675,7 +1813,7 @@ export class DirectService implements OnApplicationBootstrap {
     const map = new Map<string, ReplyPreview>();
     if (!mids.length) return map;
     const rows: any[] = await this.messagesRepo.query(
-      `SELECT m.id, m."externalId", m.direction, m.text, m."authorId", m."deletedAt",
+      `SELECT m.id, m."externalId", m.direction, m.text, m."authorId", m."byAi", m."deletedAt",
               (SELECT a.kind FROM direct_attachments a WHERE a."messageId" = m.id ORDER BY a."createdAt" LIMIT 1) AS kind
          FROM direct_messages m WHERE m."externalId" = ANY($1::varchar[])`,
       [mids],
@@ -1686,7 +1824,7 @@ export class DirectService implements OnApplicationBootstrap {
         id: r.id,
         direction: r.direction,
         preview: messagePreview({ text: r.text, deletedAt: r.deletedAt }, r.kind ? [r.kind] : []),
-        author: r.direction === 'out' ? (r.authorId ? names.get(r.authorId) ?? 'Сотрудник' : 'Instagram') : null,
+        author: r.direction === 'out' ? (r.byAi ? AI_LABEL : r.authorId ? names.get(r.authorId) ?? 'Сотрудник' : 'Instagram') : null,
       });
     }
     return map;
@@ -1709,7 +1847,9 @@ export class DirectService implements OnApplicationBootstrap {
         direction: last.direction,
         status: last.status,
         at: last.sentAt,
-        author: last.authorId ? { id: last.authorId, name: names.get(last.authorId) ?? 'Сотрудник' } : null,
+        author: last.byAi
+          ? { id: 'ai', name: AI_LABEL }
+          : last.authorId ? { id: last.authorId, name: names.get(last.authorId) ?? 'Сотрудник' } : null,
       } : null,
       lastMessageAt: row.lastMessageAt,
       unreadCount: row.unreadCount,
@@ -1743,9 +1883,15 @@ export class DirectService implements OnApplicationBootstrap {
       text: m.text,
       status: m.status,
       error: m.error,
-      author: m.author ? { id: m.author.id, name: m.author.name } : (m.authorId ? { id: m.authorId, name: 'Сотрудник' } : null),
-      /** Исходящее без автора — написано в самом приложении Instagram. */
-      fromApp: m.direction === 'out' && !m.authorId,
+      author: m.byAi
+        ? { id: 'ai', name: AI_LABEL }
+        : m.author ? { id: m.author.id, name: m.author.name } : (m.authorId ? { id: m.authorId, name: 'Сотрудник' } : null),
+      /** Написал ИИ-ассистент. */
+      byAi: !!m.byAi,
+      /** Исходящее без автора и не ИИ — написано в самом приложении Instagram. */
+      fromApp: m.direction === 'out' && !m.authorId && !m.byAi,
+      /** Расшифровка голосового клиента. */
+      transcript: m.transcript ?? null,
       sentAt: m.sentAt,
       deleted: !!m.deletedAt,
       reaction: m.contactReaction,

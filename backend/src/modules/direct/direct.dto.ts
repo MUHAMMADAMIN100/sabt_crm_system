@@ -39,6 +39,10 @@ class DirectFiltersQuery extends CacheBustQuery {
   /** Чаты одного аккаунта Instagram (id аккаунта). */
   @IsOptional() @Matches(/^\d{1,32}$/)
   account?: string;
+
+  /** 1 — только чаты, которые сейчас ведёт ИИ-ассистент. */
+  @IsOptional() @IsIn(['1'])
+  ai?: '1';
 }
 
 export class DirectListQueryDto extends DirectFiltersQuery {

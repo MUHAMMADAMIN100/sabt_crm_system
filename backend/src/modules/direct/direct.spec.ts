@@ -422,3 +422,132 @@ describe('просмотр админом не снимает «непрочит
     expect(s.conversations.update).toHaveBeenLastCalledWith('c1', { markedUnread: true });
   });
 });
+
+describe('ИИ-ассистент в Директе: крючки и отправка (23.11.2026)', () => {
+  /** Сервис без Nest: только то, что трогают проверяемые методы. */
+  const make = (opts: { waiting?: any[]; recentAi?: any[] } = {}) => {
+    const s: any = Object.create(DirectService.prototype);
+    s.logger = { warn: jest.fn(), error: jest.fn() };
+    s.clientHandlers = [];
+    s.staffListeners = [];
+    const saved: any[] = [];
+    const queries: string[] = [];
+    const em = {
+      query: jest.fn(async (sql: string) => {
+        queries.push(sql);
+        if (/FOR UPDATE/.test(sql) && /"externalId" IS NULL/.test(sql)) return opts.waiting ?? [];
+        return [];
+      }),
+      getRepository: () => ({ create: (x: any) => x, save: jest.fn(async (x: any) => { const row = { id: 'm-new', ...x }; saved.push(row); return row; }) }),
+    };
+    s.conversations = {
+      manager: { transaction: async (cb: any) => cb(em) },
+      findOne: jest.fn(async () => ({ id: 'c1', contactId: 'client', accountId: 'acc', assigneeId: null })),
+      query: jest.fn(async () => [{ assigneeId: null }]),
+    };
+    s.messagesRepo = {
+      findOne: jest.fn(async () => null),
+      query: jest.fn(async (sql: string) => (/"byAi" = true/.test(sql) ? (opts.recentAi ?? []) : [])),
+      create: (x: any) => x,
+      save: jest.fn(async (x: any) => { const row = { id: 'm-out', ...x }; saved.push(row); return row; }),
+    };
+    s.attachments = { save: jest.fn(), create: (x: any) => x, find: jest.fn(async () => []) };
+    s.openConversation = jest.fn(async () => ({ conversation: { id: 'c1' }, created: false }));
+    s.saveIncomingAttachments = jest.fn(async () => []);
+    s.answered = jest.fn(async () => undefined);
+    s.users = { findOne: jest.fn(async () => ({ id: 'u1', name: 'Анна', role: 'sales_manager_smm' })) };
+    s.bindOnReplySafe = jest.fn(async () => undefined);
+    s.pushMessage = jest.fn(async () => undefined);
+    s.touchLastMessage = jest.fn(async () => undefined);
+    s.transmit = jest.fn(async () => ({ status: 'sent' }));
+    s.background = jest.fn();
+    return { s, saved, queries, em };
+  };
+  const echo = (text = 'Здравствуйте! Чем можем помочь?') => ({
+    kind: 'message' as const, outgoing: true, accountId: 'acc', contactId: 'client', externalId: 'mid-1',
+    text, sentAt: new Date(), attachments: [], replyToId: null,
+  });
+
+  it('эхо ждущего сообщения ИИ узнаётся (поиск ждущих включает byAi) и не останавливает ИИ', async () => {
+    const { s, queries } = make({ waiting: [{ id: 'ai-msg', status: 'sending', authorId: null, sentAt: new Date() }] });
+    const staff = jest.fn();
+    s.onStaffOutgoing(staff);
+    await s.applyEcho(echo());
+    expect(queries.find(q => /FOR UPDATE/.test(q))).toMatch(/"byAi" = true/);
+    expect(staff).not.toHaveBeenCalled();
+    expect(s.bindOnReplySafe).not.toHaveBeenCalled();
+  });
+
+  it('написанное в приложении Instagram останавливает ИИ (источник app)', async () => {
+    const { s } = make();
+    const staff = jest.fn();
+    s.onStaffOutgoing(staff);
+    await s.applyEcho(echo('Добрый день, это Анна из WebRand'));
+    expect(staff).toHaveBeenCalledWith('c1', 'app');
+  });
+
+  it('эхо, не узнанное по тексту, но совпадающее с недавним ответом ИИ, — не остановка', async () => {
+    const { s } = make({ recentAi: [{ text: 'Здравствуйте!  Чем можем помочь?' }] });
+    const staff = jest.fn();
+    s.onStaffOutgoing(staff);
+    await s.applyEcho(echo('Здравствуйте! Чем можем помочь?'));
+    expect(staff).not.toHaveBeenCalled();
+  });
+
+  it('сотрудник отправил из CRM — ИИ узнаёт сразу (источник crm)', async () => {
+    const { s } = make();
+    const staff = jest.fn();
+    s.onStaffOutgoing(staff);
+    await s.deliver({ id: 'u1', name: 'Анна' }, { id: 'c1' }, { text: 'Здравствуйте' }, '');
+    expect(staff).toHaveBeenCalledWith('c1', 'crm');
+  });
+
+  it('sendAiText пишет «от ИИ» без автора и не считается ответом сотрудника', async () => {
+    const { s, saved } = make();
+    const staff = jest.fn();
+    s.onStaffOutgoing(staff);
+    await s.sendAiText('c1', 'Здравствуйте! Чем можем помочь?');
+    const out = saved.find(m => m.direction === 'out');
+    expect(out).toEqual(expect.objectContaining({ byAi: true, authorId: null, text: 'Здравствуйте! Чем можем помочь?' }));
+    expect(staff).not.toHaveBeenCalled();
+    expect(s.transmit).toHaveBeenCalled();
+  });
+
+  it('сообщение ИИ в ленте: подпись «ИИ-ассистент», не «из приложения»', () => {
+    const { s } = make();
+    s.files = { signedPath: () => '' };
+    const dto = s.messageDto({ id: 'm', direction: 'out', authorId: null, author: null, byAi: true, transcript: null, text: 'Привет', sentAt: new Date() }, []);
+    expect(dto.fromApp).toBe(false);
+    expect(dto.byAi).toBe(true);
+    expect(dto.author).toEqual({ id: 'ai', name: 'ИИ-ассистент' });
+  });
+
+  it('у голосового клиента в ленте — расшифровка', () => {
+    const { s } = make();
+    s.files = { signedPath: () => '' };
+    const dto = s.messageDto({ id: 'm', direction: 'in', authorId: null, author: null, byAi: false, transcript: 'Нужен сайт', text: null, sentAt: new Date() }, []);
+    expect(dto.transcript).toBe('Нужен сайт');
+  });
+
+  it('новое сообщение клиента: ИИ взял чат — менеджеров не беспокоим; не взял — как раньше', async () => {
+    for (const took of [true, false]) {
+      const { s } = make();
+      s.announce = jest.fn(async () => undefined);
+      s.releaseStranded = jest.fn(async () => false);
+      s.refreshProfile = jest.fn(async () => undefined);
+      s.fetchFiles = jest.fn(async () => undefined);
+      s.em = undefined;
+      s.conversations.manager.transaction = async (cb: any) => cb({
+        query: jest.fn(async () => [{ unreadCount: 1 }]),
+        getRepository: () => ({ create: (x: any) => x, save: jest.fn(async (x: any) => ({ id: 'm-in', ...x })) }),
+      });
+      s.openConversation = jest.fn(async () => ({ conversation: { id: 'c1', profileCheckedAt: new Date() }, created: false }));
+      s.setClientMessageHandler(jest.fn(async () => took));
+      let job: Promise<void> | null = null;
+      s.background = (p: Promise<void>) => { job = p; };
+      await s.applyIncoming({ ...echo('Нужен сайт'), outgoing: false });
+      await job;
+      expect(s.announce).toHaveBeenCalledTimes(took ? 0 : 1);
+    }
+  });
+});
