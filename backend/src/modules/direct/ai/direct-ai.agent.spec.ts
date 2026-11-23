@@ -1,0 +1,150 @@
+import { AgentInput, runAgent } from './direct-ai.agent';
+import type { ChatMessage, ChatReply, ToolCall, ToolSpec } from '../../voice-assistant/ai/chat';
+
+/** Поддельный ИИ: отдаёт заранее заданные ответы по очереди и запоминает, что ему прислали. */
+function fakeChat(replies: Array<{ content?: string | null; calls?: Array<[string, Record<string, unknown>]> }>) {
+  const seen: ChatMessage[][] = [];
+  let n = 0;
+  const chat = async (messages: ChatMessage[], _tools: ToolSpec[]): Promise<ChatReply> => {
+    seen.push(JSON.parse(JSON.stringify(messages)));
+    const r = replies[Math.min(n, replies.length - 1)];
+    n++;
+    const toolCalls: ToolCall[] = (r.calls ?? []).map(([name, args], i) => ({
+      id: `c${n}_${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) },
+    }));
+    return { content: r.content ?? null, toolCalls, provider: 'openai' };
+  };
+  return { chat, seen, calls: () => n };
+}
+
+const input = (over: Partial<AgentInput> = {}): AgentInput => ({
+  about: 'WebRand — digital-агентство: сайты, дизайн, СММ.',
+  history: [{ role: 'client', text: 'Здравствуйте, нужен сайт для кафе', at: new Date('2026-11-23T10:00:00Z') }],
+  known: { name: null, phone: null, direction: null, phoneAsks: 0 },
+  now: new Date('2026-11-23T10:00:05Z'),
+  ...over,
+});
+
+describe('runAgent — разговор ИИ с клиентом', () => {
+  it('сохраняет номер в едином виде и передаёт клиента', async () => {
+    const f = fakeChat([
+      { calls: [['save_contact', { name: 'Алишер', phone: '988645543' }], ['set_direction', { direction: 'development' }]] },
+      { calls: [['handover', { reason: 'phone_received', summary: 'Сайт для кафе' }]] },
+      { content: 'Спасибо, Алишер! Менеджер скоро вам позвонит.' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.phone).toBe('+992 988 64 55 43');
+    expect(r.name).toBe('Алишер');
+    expect(r.direction).toBe('development');
+    expect(r.handover).toEqual({ reason: 'phone_received', topic: null, summary: 'Сайт для кафе' });
+    expect(r.reply).toBe('Спасибо, Алишер! Менеджер скоро вам позвонит.');
+  });
+
+  it('неполный номер не сохраняется, ИИ получает «переспросите»', async () => {
+    const f = fakeChat([
+      { calls: [['save_contact', { phone: '123' }]] },
+      { content: 'Кажется, в номере не хватает цифр — напишите, пожалуйста, полностью.' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.phone).toBeNull();
+    const toolAnswer = f.seen[1].find(m => m.role === 'tool') as { content: string };
+    expect(toolAnswer.content).toMatch(/неполн/i);
+  });
+
+  it('передача «номер получен» без номера отвергается', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'phone_received', summary: 'x' }]] },
+      { content: 'Подскажите, пожалуйста, ваш номер телефона.' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.handover).toBeNull();
+    const toolAnswer = f.seen[1].find(m => m.role === 'tool') as { content: string };
+    expect(toolAnswer.content).toMatch(/номер/i);
+  });
+
+  it('номер, известный с прошлого хода, позволяет передать клиента', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'phone_received', summary: 'СММ для салона' }]] },
+      { content: 'Спасибо! Менеджер свяжется с вами.' },
+    ]);
+    const r = await runAgent(input({ known: { name: 'Мадина', phone: '+992 900 11 22 33', direction: 'smm', phoneAsks: 1 } }), f.chat);
+    expect(r.handover?.reason).toBe('phone_received');
+  });
+
+  it('просьба номера в ответе считается попыткой', async () => {
+    const f = fakeChat([{ content: 'Оставьте, пожалуйста, ваш номер телефона — менеджер перезвонит.' }]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.askedPhone).toBe(true);
+  });
+
+  it('обычный ответ без просьбы номера — не попытка', async () => {
+    const f = fakeChat([{ content: 'Здравствуйте! Подскажите, какой сайт нужен — визитка или с меню и заказами?' }]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.askedPhone).toBe(false);
+  });
+
+  it('не крутится бесконечно: не больше 4 обращений к ИИ', async () => {
+    const f = fakeChat([{ calls: [['set_direction', { direction: 'smm' }]] }]);
+    const r = await runAgent(input(), f.chat);
+    expect(f.calls()).toBe(4);
+    expect(r.direction).toBe('smm');
+  });
+
+  it('после передачи без прощального текста — своё короткое прощание', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'not_sales', topic: 'вакансия', summary: 'Ищет работу дизайнером' }]] },
+      { content: null },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.handover).toEqual({ reason: 'not_sales', topic: 'вакансия', summary: 'Ищет работу дизайнером' });
+    expect(r.reply).toBeTruthy();
+  });
+
+  it('цена в ответе — ИИ переписывает без цены', async () => {
+    const f = fakeChat([
+      { content: 'Сайт стоит от 3000 сомони.' },
+      { content: 'Стоимость зависит от задачи — её рассчитает менеджер.' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.reply).toBe('Стоимость зависит от задачи — её рассчитает менеджер.');
+    expect(r.reply).not.toMatch(/сомони/);
+  });
+
+  it('цена осталась и во второй раз — безопасная фраза вместо ответа', async () => {
+    const f = fakeChat([{ content: 'Сайт стоит 3000 сомони.' }]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.reply).not.toMatch(/\d/);
+  });
+
+  it('длинный ответ и разметка режутся', async () => {
+    const f = fakeChat([{ content: '**Здравствуйте!** ' + 'а'.repeat(900) }]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.reply!.length).toBeLessThanOrEqual(600);
+    expect(r.reply).not.toContain('**');
+  });
+
+  it('подсказка: описание компании, запрет цен, язык клиента, известное о клиенте', async () => {
+    const f = fakeChat([{ content: 'Здравствуйте!' }]);
+    await runAgent(input({ known: { name: 'Мадина', phone: null, direction: null, phoneAsks: 2 } }), f.chat);
+    const system = f.seen[0].filter(m => m.role === 'system').map(m => (m as { content: string }).content).join('\n');
+    expect(system).toContain('WebRand — digital-агентство: сайты, дизайн, СММ.');
+    expect(system).toMatch(/цен/i);
+    expect(system).toMatch(/язык/i);
+    expect(system).toContain('Мадина');
+    expect(system).toMatch(/2 из 2/);
+  });
+
+  it('история: клиент — user, ИИ и сотрудники — assistant', async () => {
+    const f = fakeChat([{ content: 'Хорошо!' }]);
+    await runAgent(input({
+      history: [
+        { role: 'client', text: 'Привет', at: new Date('2026-11-23T09:00:00Z') },
+        { role: 'ai', text: 'Здравствуйте! Чем помочь?', at: new Date('2026-11-23T09:00:10Z') },
+        { role: 'staff', text: 'Добрый день, это Анна', at: new Date('2026-11-22T09:00:00Z') },
+        { role: 'client', text: 'Нужен СММ', at: new Date('2026-11-23T09:01:00Z') },
+      ],
+    }), f.chat);
+    const roles = f.seen[0].filter(m => m.role !== 'system').map(m => m.role);
+    expect(roles).toEqual(['user', 'assistant', 'assistant', 'user']);
+  });
+});

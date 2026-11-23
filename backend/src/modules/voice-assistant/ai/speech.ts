@@ -44,25 +44,34 @@ export function speechPrompt(names: string): string {
     + (list ? ` Имена и названия: ${list}.` : '');
 }
 
-export async function transcribe(audio: Buffer, hint: string): Promise<Transcript> {
+/** Голосовые не из Telegram (клиенты Директа, 23.11.2026): свой формат
+ *  файла — OpenAI узнаёт его по имени — и своя подсказка вместо слов CRM. */
+export interface TranscribeOptions {
+  prompt?: string;
+  filename?: string;
+  mime?: string;
+}
+
+export async function transcribe(audio: Buffer, hint: string, opts: TranscribeOptions = {}): Promise<Transcript> {
   const providers = speechProviders();
   const errors: AiProviderError[] = [];
-  const prompt = speechPrompt(hint);
+  const prompt = opts.prompt ?? speechPrompt(hint);
+  const file = { name: opts.filename || 'voice.ogg', type: opts.mime || 'audio/ogg' };
   for (const p of providers) {
     try {
       let text = p.kind === 'gemini'
-        ? await viaGemini(p, audio, hint)
-        : await viaTranscriptions(p, audio, prompt);
+        ? await viaGemini(p, audio, hint, file.type)
+        : await viaTranscriptions(p, audio, prompt, undefined, file);
       if (looksLikeHintEcho(text, `${prompt} ${hint}`)) {
         // Эхо подсказки — переспрашиваем ту же модель без неё.
-        text = p.kind === 'gemini' ? await viaGemini(p, audio, '') : await viaTranscriptions(p, audio, '');
+        text = p.kind === 'gemini' ? await viaGemini(p, audio, '', file.type) : await viaTranscriptions(p, audio, '', undefined, file);
         if (looksLikeHintEcho(text, `${prompt} ${hint}`)) text = '';
       }
       // Определение языка на коротких записях ошибается («你好», «Hallo!»).
       // Сотрудники говорят по-русски или по-таджикски (кириллица) — если
       // пришёл чужой алфавит, переспрашиваем с языком «русский».
       if (p.kind === 'transcriptions' && text && cyrillicShare(text) < 0.3) {
-        const ru = await viaTranscriptions(p, audio, prompt, 'ru').catch(() => '');
+        const ru = await viaTranscriptions(p, audio, prompt, 'ru', file).catch(() => '');
         if (cyrillicShare(ru) > cyrillicShare(text) && !looksLikeHintEcho(ru, `${prompt} ${hint}`)) text = ru;
       }
       return { text: text.trim(), provider: p.id };
@@ -81,9 +90,12 @@ export class AllSpeechFailed extends Error {
   }
 }
 
-async function viaTranscriptions(p: SpeechProvider, audio: Buffer, hint: string, language?: string): Promise<string> {
+async function viaTranscriptions(
+  p: SpeechProvider, audio: Buffer, hint: string, language?: string,
+  file: { name: string; type: string } = { name: 'voice.ogg', type: 'audio/ogg' },
+): Promise<string> {
   const form = new FormData();
-  form.append('file', new Blob([new Uint8Array(audio)], { type: 'audio/ogg' }), 'voice.ogg');
+  form.append('file', new Blob([new Uint8Array(audio)], { type: file.type }), file.name);
   form.append('model', p.model);
   form.append('response_format', 'json');
   form.append('temperature', '0');
@@ -111,11 +123,11 @@ async function viaTranscriptions(p: SpeechProvider, audio: Buffer, hint: string,
   }
 }
 
-async function viaGemini(p: SpeechProvider, audio: Buffer, hint: string): Promise<string> {
+async function viaGemini(p: SpeechProvider, audio: Buffer, hint: string, mimeType = 'audio/ogg'): Promise<string> {
   const model = new GoogleGenerativeAI(p.key).getGenerativeModel({ model: p.model });
   try {
     const res = await model.generateContent([
-      { inlineData: { mimeType: 'audio/ogg', data: audio.toString('base64') } },
+      { inlineData: { mimeType, data: audio.toString('base64') } },
       {
         text: 'Распознай речь дословно (русский или таджикский). Верни только текст сказанного, '
           + `без пояснений. Возможные имена и названия: ${hint.slice(0, 1500)}`,

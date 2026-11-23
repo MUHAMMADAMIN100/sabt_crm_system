@@ -1,0 +1,193 @@
+/**
+ * Один ход ИИ-ассистента «Директа»: читает переписку, отвечает клиенту и
+ * через инструменты запоминает имя, номер, направление и решает передать
+ * клиента менеджеру. Ничего не пишет в базу — это делает DirectAiService.
+ */
+import { chatStep, type ChatMessage, type ToolSpec } from '../../voice-assistant/ai/chat';
+import type { AiDirection } from './direct-ai.entity';
+import { normalizePhone } from './direct-ai.rules';
+import { DEFAULT_FAREWELL, NO_PRICE_REPLY, systemPrompt, type KnownContact } from './direct-ai.prompt';
+
+export interface AgentTurn {
+  role: 'client' | 'ai' | 'staff';
+  text: string;
+  at: Date;
+}
+
+export interface AgentInput {
+  about: string;
+  history: AgentTurn[];
+  known: KnownContact;
+  now: Date;
+}
+
+export type AgentHandoverReason = 'phone_received' | 'phone_refused' | 'needs_human' | 'not_sales';
+
+export interface AgentResult {
+  reply: string | null;
+  name: string | null;
+  phone: string | null;
+  direction: AiDirection | null;
+  /** В ответе ИИ попросил номер — это попытка (не больше двух). */
+  askedPhone: boolean;
+  handover: { reason: AgentHandoverReason; topic: string | null; summary: string | null } | null;
+}
+
+type Chat = (messages: ChatMessage[], tools: ToolSpec[]) => Promise<{ content: string | null; toolCalls: { id: string; function: { name: string; arguments: string } }[] }>;
+
+/** Обращений к ИИ за ход — чтобы не крутиться бесконечно на инструментах. */
+const MAX_STEPS = 4;
+const MAX_REPLY = 600;
+const REASONS: AgentHandoverReason[] = ['phone_received', 'phone_refused', 'needs_human', 'not_sales'];
+const DIRECTIONS: AiDirection[] = ['smm', 'development', 'unknown'];
+
+const TOOLS: ToolSpec[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'save_contact',
+      description: 'Запомнить имя и/или номер телефона клиента, как только он их написал.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Как обращаться к клиенту' },
+          phone: { type: 'string', description: 'Номер телефона так, как его написал клиент' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_direction',
+      description: 'Что нужно клиенту: smm (соцсети, дизайн, брендинг, съёмка, реклама), development (сайты, приложения, боты, CRM, оплата), unknown.',
+      parameters: {
+        type: 'object',
+        properties: { direction: { type: 'string', enum: DIRECTIONS } },
+        required: ['direction'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'handover',
+      description: 'Закончить разговор и передать клиента людям.',
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', enum: REASONS },
+          topic: { type: 'string', description: 'Для not_sales: тема одним-двумя словами (вакансия, жалоба, сотрудничество…)' },
+          summary: { type: 'string', description: '1–2 строки по-русски для менеджера: что хочет клиент' },
+        },
+        required: ['reason', 'summary'],
+      },
+    },
+  },
+];
+
+/** Цена в тексте: число рядом с валютой или валюта перед числом. */
+const PRICE = /\d[\d\s.,]*\s*(сомон|смн|tjs|сом(?![а-яё])|somoni|\$|usd|долл|руб|₽|€|евро)|(\$|€)\s*\d/i;
+/** Просьба номера: сам ИИ попросил телефон в ответе. */
+const ASKS_PHONE = /номер|телефон|рақам|raqam|phone|number/i;
+
+const parse = (raw: string): Record<string, any> => {
+  try {
+    const v = JSON.parse(raw || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+};
+
+const clean = (text: string | null): string | null => {
+  if (!text) return null;
+  const plain = text.replace(/\*\*(.+?)\*\*/gs, '$1').replace(/__(.+?)__/gs, '$1').replace(/^#+\s*/gm, '').trim();
+  if (!plain) return null;
+  return plain.length > MAX_REPLY ? plain.slice(0, MAX_REPLY).trim() : plain;
+};
+
+function toMessages(input: AgentInput): ChatMessage[] {
+  const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(input.about, input.known, input.now) }];
+  for (const t of input.history) {
+    if (!t.text) continue;
+    if (t.role === 'client') messages.push({ role: 'user', content: t.text });
+    else if (t.role === 'ai') messages.push({ role: 'assistant', content: t.text });
+    else messages.push({ role: 'assistant', content: `[Менеджер WebRand]: ${t.text}` });
+  }
+  return messages;
+}
+
+export async function runAgent(input: AgentInput, chat: Chat = chatStep): Promise<AgentResult> {
+  const result: AgentResult = {
+    reply: null, name: null, phone: null, direction: null, askedPhone: false, handover: null,
+  };
+  const messages = toMessages(input);
+  const phoneKnown = () => !!(result.phone || input.known.phone);
+
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const answer = await chat(messages, TOOLS);
+    if (!answer.toolCalls.length) {
+      result.reply = clean(answer.content);
+      break;
+    }
+    messages.push({ role: 'assistant', content: answer.content, tool_calls: answer.toolCalls.map(c => ({ id: c.id, type: 'function', function: c.function })) });
+    for (const call of answer.toolCalls) {
+      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown) });
+    }
+    // Ход кончился на инструментах — последний текст (если был) и есть ответ.
+    if (step === MAX_STEPS - 1) result.reply = clean(answer.content);
+  }
+
+  // Цена в ответе — один раз просим переписать, потом — безопасная фраза.
+  if (result.reply && PRICE.test(result.reply)) {
+    messages.push({ role: 'assistant', content: result.reply });
+    messages.push({ role: 'user', content: '[Система]: в твоём ответе есть цена. Цены называть нельзя. Перепиши ответ без цен и сумм, тем же языком.' });
+    const again = await chat(messages, []);
+    const fixed = clean(again.content);
+    result.reply = fixed && !PRICE.test(fixed) ? fixed : NO_PRICE_REPLY;
+  }
+
+  if (!result.reply && result.handover) result.reply = DEFAULT_FAREWELL[result.handover.reason];
+  result.askedPhone = !!result.reply && !phoneKnown() && !result.handover && ASKS_PHONE.test(result.reply);
+  return result;
+}
+
+function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean): string {
+  if (name === 'save_contact') {
+    const notes: string[] = [];
+    const nameArg = typeof args.name === 'string' ? args.name.trim().slice(0, 200) : '';
+    if (nameArg) {
+      result.name = nameArg;
+      notes.push(`имя сохранено: ${nameArg}`);
+    }
+    if (typeof args.phone === 'string' && args.phone.trim()) {
+      const phone = normalizePhone(args.phone);
+      if (phone) {
+        result.phone = phone;
+        notes.push(`номер сохранён: ${phone}`);
+      } else {
+        notes.push('номер неполный или не похож на телефон — вежливо попроси написать номер полностью');
+      }
+    }
+    return notes.join('; ') || 'нечего сохранять';
+  }
+  if (name === 'set_direction') {
+    const d = String(args.direction || '');
+    if (!DIRECTIONS.includes(d as AiDirection)) return 'неизвестное направление: smm, development или unknown';
+    result.direction = d as AiDirection;
+    return `направление: ${d}`;
+  }
+  if (name === 'handover') {
+    const reason = String(args.reason || '') as AgentHandoverReason;
+    if (!REASONS.includes(reason)) return 'неизвестная причина передачи';
+    if (reason === 'phone_received' && !phoneKnown()) {
+      return 'номер ещё не сохранён — сначала получи номер телефона и вызови save_contact';
+    }
+    const topic = typeof args.topic === 'string' && args.topic.trim() ? args.topic.trim().slice(0, 80) : null;
+    const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim().slice(0, 500) : null;
+    result.handover = { reason, topic, summary };
+    return 'передано — коротко попрощайся с клиентом на его языке';
+  }
+  return `нет такого инструмента: ${name}`;
+}
