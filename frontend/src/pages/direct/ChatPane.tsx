@@ -713,7 +713,7 @@ export default function ChatPane({ id, connected, onBack, focusMessageId, onFocu
         )}
 
         {c.ai === 'active' && (
-          <div className="flex items-center gap-2 border-b border-primary-100 bg-primary-50 px-4 py-1.5 text-[12.5px] text-primary-900 dark:border-primary-500/20 dark:bg-primary-500/10 dark:text-primary-100">
+          <div className="flex items-center gap-2 border-b border-primary-100 bg-primary-50 px-4 py-1.5 text-[12.5px] text-primary-900 dark:border-primary-800 dark:bg-primary-500/15 dark:text-primary-200">
             <Bot size={14} className="shrink-0" />
             <span className="min-w-0 flex-1">Отвечает ИИ-ассистент: возьмёт номер и передаст клиента менеджеру. Напишете сами — ИИ замолчит.</span>
             {canReplyHere && (
