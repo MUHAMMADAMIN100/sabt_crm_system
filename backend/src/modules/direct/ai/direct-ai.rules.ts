@@ -114,3 +114,31 @@ export function clockStart(handoverAt: Date, onShift: boolean, shiftStartedAt: D
     .sort((a, b) => a.getTime() - b.getTime());
   return later[0] ?? null;
 }
+
+/** Душанбе живёт по UTC+5 круглый год (без перевода часов). */
+const DUSHANBE_OFFSET_MS = 5 * HOUR_MS;
+
+/**
+ * Начало ближайшего рабочего дня человека после момента after: по его
+ * графику (время начала, дни недели 1 — пн … 7 — вс), пропуская дни
+ * отсутствия (YYYY-MM-DD по Душанбе). Плавающий график — начала нет (null).
+ */
+export function nextWorkStart(
+  after: Date,
+  sched: { startTime: string; workdays: string; floating: boolean },
+  absent: Set<string>,
+): Date | null {
+  if (sched.floating) return null;
+  const days = new Set(String(sched.workdays || '').split(',').map(d => Number(d.trim())).filter(Boolean));
+  const [h, m] = (sched.startTime || '09:00').split(':').map(Number);
+  const local = new Date(after.getTime() + DUSHANBE_OFFSET_MS);
+  for (let i = 0; i < 14; i++) {
+    const day = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + i));
+    const iso = day.toISOString().slice(0, 10);
+    const weekday = day.getUTCDay() || 7;
+    if (!days.has(weekday) || absent.has(iso)) continue;
+    const start = new Date(day.getTime() + ((h || 0) * 60 + (m || 0)) * 60_000 - DUSHANBE_OFFSET_MS);
+    if (start.getTime() > after.getTime()) return start;
+  }
+  return null;
+}

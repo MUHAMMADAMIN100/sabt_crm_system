@@ -1,4 +1,4 @@
-import { Candidate, chooseReturning, clockStart, mayEngage, normalizePhone, pickManager } from './direct-ai.rules';
+import { Candidate, chooseReturning, clockStart, mayEngage, nextWorkStart, normalizePhone, pickManager } from './direct-ai.rules';
 
 describe('normalizePhone — номер клиента в любом виде', () => {
   it.each([
@@ -142,5 +142,26 @@ describe('clockStart — с какого момента 30 минут на зв�
   it('моменты до передачи не в счёт; ничего не известно — null', () => {
     expect(clockStart(at, false, new Date('2026-11-23T04:00:00Z'), null)).toBeNull();
     expect(clockStart(at, false, null, null)).toBeNull();
+  });
+});
+
+describe('nextWorkStart — начало ближайшего рабочего дня по графику (Душанбе, UTC+5)', () => {
+  const sched = { startTime: '09:00', workdays: '1,2,3,4,5,6', floating: false };
+
+  it('вечер понедельника → вторник 09:00 по Душанбе (04:00 UTC)', () => {
+    // 23.11.2026 — понедельник; 15:00 UTC = 20:00 по Душанбе
+    expect(nextWorkStart(new Date('2026-11-23T15:00:00Z'), sched, new Set())).toEqual(new Date('2026-11-24T04:00:00Z'));
+  });
+  it('раннее утро — сегодня в 09:00', () => {
+    expect(nextWorkStart(new Date('2026-11-24T01:00:00Z'), sched, new Set())).toEqual(new Date('2026-11-24T04:00:00Z'));
+  });
+  it('суббота вечер → воскресенье выходной → понедельник', () => {
+    expect(nextWorkStart(new Date('2026-11-28T15:00:00Z'), sched, new Set())).toEqual(new Date('2026-11-30T04:00:00Z'));
+  });
+  it('день отсутствия пропускается', () => {
+    expect(nextWorkStart(new Date('2026-11-23T15:00:00Z'), sched, new Set(['2026-11-24']))).toEqual(new Date('2026-11-25T04:00:00Z'));
+  });
+  it('плавающий график — начала нет', () => {
+    expect(nextWorkStart(new Date('2026-11-23T15:00:00Z'), { ...sched, floating: true }, new Set())).toBeNull();
   });
 });

@@ -1,0 +1,265 @@
+import { DirectAiService } from './direct-ai.service';
+import { AllChatFailed } from '../../voice-assistant/ai/chat';
+import type { AgentResult } from './direct-ai.agent';
+
+/**
+ * Оркестровка ИИ-ассистента «Директа» на заглушках: SQL проверяется на стенде,
+ * здесь — решения: когда отвечать, когда молчать, кому и как передавать.
+ */
+const agentResult = (over: Partial<AgentResult> = {}): AgentResult => ({
+  reply: 'Здравствуйте! Чем можем помочь?', name: null, phone: null, direction: null, askedPhone: false, handover: null, ...over,
+});
+
+function make(over: Record<string, any> = {}) {
+  const s: any = Object.create(DirectAiService.prototype);
+  s.logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+  s.timers = new Map();
+  const session: any = { conversationId: 'c1', state: 'active', name: null, phone: null, direction: null, phoneAsks: 0, summary: null, answeredUntil: null };
+  s.sessions = {
+    findOne: jest.fn(async () => ({ ...session })),
+    update: jest.fn(async () => undefined),
+    query: jest.fn(async () => [[{ conversationId: 'c1' }], 1]),
+    insert: jest.fn(async () => undefined),
+  };
+  s.handoversRepo = { save: jest.fn(async (x: any) => x), create: (x: any) => x };
+  s.conversations = { findOne: jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId: null, leadId: null, contactName: 'Алишер', contactUsername: 'alisher' })) };
+  s.direct = {
+    sendAiText: jest.fn(async () => ({ status: 'sent' })),
+    assignFromAi: jest.fn(async () => true),
+    linkLead: jest.fn(async () => undefined),
+    addSystemEvent: jest.fn(async () => undefined),
+    lastStaffOutAt: jest.fn(async () => null),
+    pushConversation: jest.fn(async () => undefined),
+  };
+  s.clients = { create: jest.fn(async (dto: any) => ({ id: 'new-lead', ...dto })) };
+  s.distribution = {
+    pick: jest.fn(async () => ({ manager: { id: 'm1', name: 'Анна', directions: ['smm'], onShift: true, absent: false, lastAiAt: null }, onShift: true })),
+    findLeads: jest.fn(async () => []),
+    scheduleStart: jest.fn(async () => null),
+    owner: jest.fn(async () => null),
+  };
+  s.loadSettings = jest.fn(async () => ({ accounts: { acc: { enabled: true } }, about: 'О компании' }));
+  s.claim = jest.fn(async () => ({ ...session }));
+  s.release = jest.fn(async () => undefined);
+  s.history = jest.fn(async () => ({ turns: [{ role: 'client', text: 'Нужен СММ', at: new Date('2026-11-23T10:00:00Z') }], lastClientAt: new Date('2026-11-23T10:00:00Z') }));
+  s.transcribePending = jest.fn(async () => undefined);
+  s.newClientSince = jest.fn(async () => false);
+  s.agent = jest.fn(async () => agentResult());
+  s.schedule = jest.fn();
+  s.markStatus = jest.fn(async () => undefined);
+  s.signalFounders = jest.fn(async () => undefined);
+  s.notifyManager = jest.fn(async () => undefined);
+  s.markLeadToCall = jest.fn(async () => undefined);
+  Object.assign(s, over);
+  return { s, session };
+}
+
+describe('DirectAiService.handleClient — берёт ли ИИ сообщение', () => {
+  it('свободный чат, ИИ включён — создаёт разговор и ставит ответ в очередь', async () => {
+    const { s } = make();
+    s.sessions.findOne = jest.fn(async () => null);
+    expect(await s.handleClient('c1', 'm1')).toBe(true);
+    expect(s.sessions.insert).toHaveBeenCalled();
+    expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
+  it('ИИ выключен для аккаунта — не берёт', async () => {
+    const { s } = make({ loadSettings: jest.fn(async () => ({ accounts: {}, about: '' })) });
+    s.sessions.findOne = jest.fn(async () => null);
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+    expect(s.schedule).not.toHaveBeenCalled();
+  });
+
+  it('ИИ вёл разговор, а чат закрепили за менеджером — ИИ останавливается и не берёт', async () => {
+    const { s } = make();
+    s.conversations.findOne = jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId: 'm1', leadId: null }));
+    s.stop = jest.fn(async () => true);
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+    expect(s.stop).toHaveBeenCalledWith('c1', 'taken');
+  });
+
+  it('ИИ уже передал клиента — сообщение идёт людям', async () => {
+    const { s } = make();
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'done' }));
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+  });
+});
+
+describe('DirectAiService.respond — ход ИИ', () => {
+  it('отвечает клиенту и запоминает, на что ответил', async () => {
+    const { s } = make();
+    await s.respond('c1');
+    expect(s.direct.sendAiText).toHaveBeenCalledWith('c1', 'Здравствуйте! Чем можем помочь?');
+    expect(s.sessions.update).toHaveBeenCalledWith('c1', expect.objectContaining({ answeredUntil: new Date('2026-11-23T10:00:00Z') }));
+    expect(s.release).toHaveBeenCalledWith('c1');
+  });
+
+  it('сотрудник ответил, пока ИИ думал, — устаревший ответ не уходит', async () => {
+    const { s, session } = make();
+    s.sessions.findOne = jest.fn(async () => ({ ...session, state: 'stopped' }));
+    await s.respond('c1');
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+  });
+
+  it('клиент дописал, пока ИИ думал, — ответ уходит и назначается следующий ход', async () => {
+    const { s } = make({ newClientSince: jest.fn(async () => true) });
+    await s.respond('c1');
+    expect(s.direct.sendAiText).toHaveBeenCalled();
+    expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
+  it('попытка номера считается', async () => {
+    const { s } = make({ agent: jest.fn(async () => agentResult({ askedPhone: true })) });
+    await s.respond('c1');
+    expect(s.sessions.update).toHaveBeenCalledWith('c1', expect.objectContaining({ phoneAsks: 1 }));
+  });
+
+  it('ИИ недоступен — клиент уходит менеджеру без номера, основатель узнаёт', async () => {
+    const { s } = make({ agent: jest.fn(async () => { throw new AllChatFailed([]); }) });
+    s.handover = jest.fn(async () => undefined);
+    await s.respond('c1');
+    expect(s.handover).toHaveBeenCalledWith('c1', 'ai_failed', expect.anything());
+    expect(s.markStatus).toHaveBeenCalledWith(false, expect.any(String));
+    expect(s.release).toHaveBeenCalledWith('c1');
+  });
+
+  it('ИИ решил передать клиента — передача после ответа', async () => {
+    const { s } = make({
+      agent: jest.fn(async () => agentResult({
+        reply: 'Спасибо! Менеджер скоро позвонит.', phone: '+992 988 64 55 43', name: 'Алишер',
+        handover: { reason: 'phone_received', topic: null, summary: 'СММ для кафе' },
+      })),
+    });
+    s.handover = jest.fn(async () => undefined);
+    await s.respond('c1');
+    expect(s.direct.sendAiText).toHaveBeenCalledWith('c1', 'Спасибо! Менеджер скоро позвонит.');
+    expect(s.handover).toHaveBeenCalledWith('c1', 'phone_received', { topic: null, summary: 'СММ для кафе' });
+  });
+
+  it('ход уже занят другим — ничего не делает', async () => {
+    const { s } = make({ claim: jest.fn(async () => null) });
+    await s.respond('c1');
+    expect(s.agent).not.toHaveBeenCalled();
+  });
+});
+
+describe('DirectAiService.handover — кому и как передать', () => {
+  const withSession = (extra: any) => (s: any) => {
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'active', name: 'Алишер', phone: '+992 988 64 55 43', direction: 'smm', phoneAsks: 1, summary: 'СММ для кафе', ...extra }));
+  };
+
+  it('номер получен — лид «от ИИ» с «Позвонить» у менеджера на смене', async () => {
+    const { s } = make();
+    withSession({})(s);
+    await s.handover('c1', 'phone_received', { summary: 'СММ для кафе' });
+    expect(s.clients.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contactPhone: '+992 988 64 55 43', contactInstagram: '@alisher', fromAi: true, callRequested: true,
+        callRequestedByName: 'ИИ-ассистент', leadSource: 'instagram', status: 'new', direction: 'smm', ownerId: 'm1',
+      }),
+      'm1', expect.anything(), expect.objectContaining({ force: true }),
+    );
+    expect(s.direct.assignFromAi).toHaveBeenCalledWith('c1', 'm1', expect.stringContaining('Анна'));
+    expect(s.direct.linkLead).toHaveBeenCalledWith('c1', 'new-lead');
+    expect(s.notifyManager).toHaveBeenCalled();
+    expect(s.sessions.update).toHaveBeenCalledWith('c1', expect.objectContaining({ state: 'done' }));
+  });
+
+  it('менеджеров нет — лид без менеджера, чат свободный, сигнал основателю', async () => {
+    const { s } = make();
+    withSession({})(s);
+    s.distribution.pick = jest.fn(async () => null);
+    await s.handover('c1', 'phone_received', {});
+    expect(s.clients.create).toHaveBeenCalledWith(expect.objectContaining({ ownerId: null }), null, expect.anything(), expect.anything());
+    expect(s.direct.assignFromAi).toHaveBeenCalledWith('c1', null, expect.any(String));
+    expect(s.signalFounders).toHaveBeenCalled();
+  });
+
+  it('вернулся клиент с открытым лидом того же направления — к старому лиду и его менеджеру', async () => {
+    const { s } = make();
+    withSession({})(s);
+    s.distribution.findLeads = jest.fn(async () => [{ id: 'old', ownerId: 'm2', status: 'meeting', direction: 'smm', updatedAt: new Date() }]);
+    s.distribution.owner = jest.fn(async () => ({ id: 'm2', name: 'Бахром', onShift: false }));
+    await s.handover('c1', 'phone_received', {});
+    expect(s.clients.create).not.toHaveBeenCalled();
+    expect(s.direct.linkLead).toHaveBeenCalledWith('c1', 'old');
+    expect(s.direct.assignFromAi).toHaveBeenCalledWith('c1', 'm2', expect.any(String));
+    expect(s.markLeadToCall).toHaveBeenCalledWith('old', null);
+  });
+
+  it('вернулся клиент с закрытым лидом — новый лид со ссылкой на старый', async () => {
+    const { s } = make();
+    withSession({})(s);
+    s.distribution.findLeads = jest.fn(async () => [{ id: 'old', ownerId: 'm2', status: 'won', direction: 'smm', updatedAt: new Date() }]);
+    await s.handover('c1', 'phone_received', {});
+    expect(s.clients.create).toHaveBeenCalledWith(expect.objectContaining({ previousLeadId: 'old' }), 'm1', expect.anything(), expect.anything());
+  });
+
+  it('не про продажи — без лида и без менеджера, отметка и сигнал основателю', async () => {
+    const { s } = make();
+    withSession({})(s);
+    await s.handover('c1', 'not_sales', { topic: 'вакансия', summary: 'Ищет работу' });
+    expect(s.clients.create).not.toHaveBeenCalled();
+    expect(s.direct.assignFromAi).not.toHaveBeenCalled();
+    expect(s.direct.addSystemEvent).toHaveBeenCalledWith('c1', expect.stringContaining('вакансия'));
+    expect(s.signalFounders).toHaveBeenCalled();
+  });
+
+  it('клиент замолчал — менеджеру без лида и без «Позвонить»', async () => {
+    const { s } = make();
+    withSession({ phone: null })(s);
+    await s.handover('c1', 'silent', {});
+    expect(s.clients.create).not.toHaveBeenCalled();
+    expect(s.direct.assignFromAi).toHaveBeenCalledWith('c1', 'm1', expect.any(String));
+    expect(s.handoversRepo.save).toHaveBeenCalledWith(expect.objectContaining({ leadId: null, clockStartAt: null }));
+  });
+
+  it('чат уже взял человек — передача не перебивает', async () => {
+    const { s } = make();
+    withSession({})(s);
+    s.conversations.findOne = jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId: 'm9', leadId: null }));
+    await s.handover('c1', 'phone_received', {});
+    expect(s.clients.create).not.toHaveBeenCalled();
+    expect(s.sessions.update).toHaveBeenCalledWith('c1', expect.objectContaining({ state: 'done' }));
+  });
+});
+
+describe('DirectAiService.tick — поминутный крон', () => {
+  const quiet = (s: any) => {
+    s.pendingConversations = jest.fn(async () => []);
+    s.silentConversations = jest.fn(async () => []);
+    s.markContacted = jest.fn(async () => undefined);
+    s.refreshClocks = jest.fn(async () => undefined);
+    s.dueAlerts = jest.fn(async () => []);
+    s.claimAlert = jest.fn(async () => true);
+    s.alert = jest.fn(async () => undefined);
+  };
+
+  it('после перезапуска подхватывает неотвеченное сообщение', async () => {
+    const { s } = make();
+    quiet(s);
+    s.pendingConversations = jest.fn(async () => ['c1']);
+    s.respond = jest.fn(async () => undefined);
+    await s.tick();
+    expect(s.respond).toHaveBeenCalledWith('c1');
+  });
+
+  it('клиент молчит час после ИИ — передача «замолчал»', async () => {
+    const { s } = make();
+    quiet(s);
+    s.silentConversations = jest.fn(async () => ['c1']);
+    s.handover = jest.fn(async () => undefined);
+    await s.tick();
+    expect(s.handover).toHaveBeenCalledWith('c1', 'silent', {});
+  });
+
+  it('30 минут без звонка — сигнал один раз', async () => {
+    const { s } = make();
+    quiet(s);
+    s.dueAlerts = jest.fn(async () => [{ id: 'h1', conversationId: 'c1', managerId: 'm1', leadId: 'l1' }]);
+    s.claimAlert = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await s.tick();
+    await s.tick();
+    expect(s.alert).toHaveBeenCalledTimes(1);
+  });
+});

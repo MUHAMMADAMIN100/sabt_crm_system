@@ -1209,6 +1209,11 @@ export class DirectService implements OnApplicationBootstrap {
     return true;
   }
 
+  /** Сообщение изменилось (например, готова расшифровка голосового) — обновить у всех. */
+  async refreshMessage(conversationId: string, messageId: string): Promise<void> {
+    await this.pushMessage(conversationId, messageId, undefined, false);
+  }
+
   /** Чат привязан к лиду (созданному ИИ или найденному прошлому). */
   async linkLead(conversationId: string, leadId: string): Promise<void> {
     await this.conversations.update(conversationId, { leadId });
