@@ -791,9 +791,11 @@ export class KpiService {
 
       // ─── Sales: новые компании в базе (заведены в периоде) ─────────────
       case 'sales_new_companies': {
+        // Как в KPI: лиды от ИИ-ассистента Директа не в счёт (23.11.2026).
         const qb = this.leadRepo.createQueryBuilder('c')
           .where('c.ownerId = :uid', { uid: userId })
           .andWhere('c.createdAt BETWEEN :from AND :to', { from: sp.start, to: sp.until })
+          .andWhere('c.fromAi = false')
           .orderBy('c.createdAt', 'DESC');
         const leads = await applyDirection(qb).getMany();
         return leads.map(l => ({

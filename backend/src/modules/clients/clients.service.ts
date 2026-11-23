@@ -1212,8 +1212,11 @@ export class ClientsService implements OnModuleInit {
     const [settings, off, newCompanies, coldCalls, personalEmails, meetings, progressCount] = await Promise.all([
       loadSalesSettings(this.repo.manager),
       this.offDays(ownerId, p.fromIso, p.countedToIso, p.todayIso),
+      // Лиды от ИИ-ассистента Директа (23.11.2026) — не находка менеджера:
+      // они приходят по очереди, норма «Новые компании» — про свой поиск.
       safeCount(() => base()
         .andWhere('c.createdAt BETWEEN :from AND :to', { from: p.start, to: p.until })
+        .andWhere('c.fromAi = false')
         .getCount()),
       // «Звонки» — только события. Счёт по состоянию (callType=cold
       // и правка лида в периоде) остался лишь для периодов, целиком

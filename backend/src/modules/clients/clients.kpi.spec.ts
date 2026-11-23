@@ -129,6 +129,16 @@ describe('kpi() — нормы по рабочим дням и события', 
     expect(meet.params[3]).toEqual(NOW);
   });
 
+  it('«Новые компании в базе» не считают лиды, которые создал ИИ из Директа (23.11.2026)', async () => {
+    const { svc, repo } = makeService({ respond: respond({}), stateCount: 4 });
+    await svc.kpi('u1', undefined, '2026-11-09', '2026-11-15');
+    const qb = repo.createQueryBuilder();
+    const conditions = qb.andWhere.mock.calls.map((c: any[]) => String(c[0]));
+    const created = conditions.findIndex((c: string) => c.includes('c.createdAt BETWEEN'));
+    expect(created).toBeGreaterThanOrEqual(0);
+    expect(conditions).toContain('c.fromAi = false');
+  });
+
   it('нормы — из настроек продаж по направлению менеджера', async () => {
     const settings = [{ key: 'kpi_norms', value: { smm: { meetings: 3, cold_calls: 40 }, development: { meetings: 1 } } }];
     const extra: Responder = sql => (sql.includes('FROM sales_settings') ? settings : undefined);
