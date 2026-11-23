@@ -4,6 +4,7 @@ import {
   DirectAttachment, DirectConversation, DirectConversationLabel, DirectLabel, DirectMessage, DirectReminder, DirectReply,
   DirectSetting, DirectTemplate,
 } from './direct.entity';
+import { DirectAiHandover, DirectAiSession } from './ai/direct-ai.entity';
 import { User } from '../users/user.entity';
 import { DirectService } from './direct.service';
 import { DirectToolsService } from './direct-tools.service';
@@ -22,6 +23,7 @@ import { ClientsModule } from '../clients/clients.module';
     TypeOrmModule.forFeature([
       DirectConversation, DirectMessage, DirectAttachment, DirectReply, DirectSetting, User,
       DirectLabel, DirectConversationLabel, DirectTemplate, DirectReminder,
+      DirectAiSession, DirectAiHandover,
     ]),
     NotificationsModule,
     GatewayModule,

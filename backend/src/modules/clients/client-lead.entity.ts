@@ -249,6 +249,16 @@ export class ClientLead {
   @Column({ type: 'uuid', nullable: true })
   projectId: string | null;
 
+  // ─── ИИ-ассистент Директа (23.11.2026, миграция 1838) ─────────────────
+
+  /** Лид создал ИИ из Директа: не идёт в KPI «Новые компании в базе». */
+  @Column({ default: false })
+  fromAi: boolean;
+
+  /** Вернувшийся клиент: прошлый лид (закрытый или другого направления). */
+  @Column({ type: 'uuid', nullable: true })
+  previousLeadId: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

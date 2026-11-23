@@ -181,6 +181,14 @@ export class DirectMessage {
   @Column({ type: 'uuid', nullable: true })
   authorId: string | null;
 
+  /** Написал ИИ-ассистент (authorId при этом NULL; 23.11.2026). */
+  @Column({ type: 'boolean', default: false })
+  byAi: boolean;
+
+  /** Расшифровка голосового клиента — её читает ИИ и видит команда. */
+  @Column({ type: 'text', nullable: true })
+  transcript: string | null;
+
   /** Момент сообщения по Instagram (для своих — момент отправки). */
   @Column({ type: 'timestamptz' })
   sentAt: Date;
