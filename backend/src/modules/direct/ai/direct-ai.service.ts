@@ -25,7 +25,7 @@ import { transcribe } from '../../voice-assistant/ai/speech';
 import { AiDirection, AiHandoverReason, DirectAiHandover, DirectAiSession } from './direct-ai.entity';
 import { AgentTurn, runAgent } from './direct-ai.agent';
 import { AI_LABEL, DEFAULT_ABOUT } from './direct-ai.prompt';
-import { chooseReturning, clockStart, mayEngage } from './direct-ai.rules';
+import { chooseReturning, clockStart, mayEngage, STAFF_QUIET_MS } from './direct-ai.rules';
 import { DirectAiDistribution } from './direct-ai.distribution';
 
 /** Клиенты пишут по 2–3 сообщения подряд — ждём тишины и отвечаем одним. */
@@ -58,6 +58,7 @@ const STOP_TEXT: Record<string, string> = {
   manual: 'остановлен вручную',
   taken: 'чат взял менеджер',
   disabled: 'ИИ выключен для аккаунта',
+  error: 'сбой при передаче клиента — ответьте клиенту сами',
 };
 
 const KIND_TEXT: Record<string, string> = {
@@ -153,10 +154,9 @@ export class DirectAiService implements OnModuleInit {
     const session = await this.claim(conversationId);
     if (!session) return;
     try {
-      const conversation = await this.conversations.findOne({ where: { id: conversationId } });
-      if (!conversation) return;
-      if (conversation.assigneeId || conversation.leadId) {
-        await this.stop(conversationId, 'taken');
+      const busy = await this.humanIn(conversationId);
+      if (busy) {
+        if (busy !== 'gone') await this.stop(conversationId, busy);
         return;
       }
       await this.transcribePending(conversationId, session.answeredUntil);
@@ -174,9 +174,9 @@ export class DirectAiService implements OnModuleInit {
       // Пока ИИ думал, в чат мог написать человек или чат могли взять.
       const fresh = await this.sessions.findOne({ where: { conversationId } });
       if (!fresh || fresh.state !== 'active') return;
-      const now = await this.conversations.findOne({ where: { id: conversationId } });
-      if (now?.assigneeId || now?.leadId) {
-        await this.stop(conversationId, 'taken');
+      const late = await this.humanIn(conversationId);
+      if (late) {
+        if (late !== 'gone') await this.stop(conversationId, late);
         return;
       }
 
@@ -203,12 +203,27 @@ export class DirectAiService implements OnModuleInit {
       this.logger.warn(`ИИ не ответил в чате ${conversationId}: ${reason}`);
       await this.sessions.update(conversationId, { error: reason.slice(0, 500) }).catch(() => undefined);
       await this.markStatus(false, reason).catch(() => undefined);
-      // Клиент не должен остаться без ответа: сразу к менеджеру.
-      await this.handover(conversationId, 'ai_failed', {})
-        .catch(e => this.logger.error(`Передача после сбоя ИИ в чате ${conversationId}: ${e?.message || e}`));
+      // Клиент не должен остаться без ответа: сразу к менеджеру. Не вышло и
+      // это — ИИ замолкает, чат остаётся людям (не крутим прощание по кругу).
+      await this.handover(conversationId, 'ai_failed', {}).catch(async e => {
+        this.logger.error(`Передача после сбоя ИИ в чате ${conversationId}: ${e?.message || e}`);
+        await this.stop(conversationId, 'error').catch(() => undefined);
+      });
     } finally {
       await this.release(conversationId).catch(() => undefined);
     }
+  }
+
+  /** Человек уже в разговоре? Сотрудник писал клиенту (из CRM или приложения)
+   *  или чат закрепили / завели лид. Ловит и гонку: админ ответил в первые
+   *  секунды, раньше, чем ИИ взял чат (его ответ чат не закрепляет). */
+  private async humanIn(conversationId: string): Promise<'staff_crm' | 'taken' | 'gone' | null> {
+    const conversation = await this.conversations.findOne({ where: { id: conversationId } });
+    if (!conversation) return 'gone';
+    const staffAt = await this.direct.lastStaffOutAt(conversationId);
+    if (staffAt && Date.now() - staffAt.getTime() < STAFF_QUIET_MS) return 'staff_crm';
+    if (conversation.assigneeId || conversation.leadId) return 'taken';
+    return null;
   }
 
   private explain(error: any): string {
@@ -347,6 +362,9 @@ export class DirectAiService implements OnModuleInit {
     const text = reason === 'manual' && byName ? `остановил(а) ${byName}` : STOP_TEXT[reason] ?? reason;
     await this.direct.addSystemEvent(conversationId, `ИИ остановлен: ${text}`);
     await this.direct.pushConversation(conversationId);
+    if (reason === 'error') {
+      await this.signalFounders('ИИ не смог передать клиента', 'Чат свободен — передайте его менеджеру или ответьте сами.', `/direct?c=${conversationId}`);
+    }
     return true;
   }
 
@@ -434,7 +452,7 @@ export class DirectAiService implements OnModuleInit {
       `UPDATE direct_ai_handovers h
           SET "clockStartAt" = GREATEST(ws."startedAt" AT TIME ZONE 'UTC', h."createdAt")
          FROM work_shifts ws
-        WHERE ws."employeeId" = h."managerId" AND ws."endedAt" IS NULL
+        WHERE ws."employeeId"::text = h."managerId"::text AND ws."endedAt" IS NULL
           AND h."leadId" IS NOT NULL AND h."contactedAt" IS NULL AND h."alertedAt" IS NULL
           AND h."createdAt" > now() - interval '3 days'
           AND (h."clockStartAt" IS NULL OR h."clockStartAt" > GREATEST(ws."startedAt" AT TIME ZONE 'UTC', h."createdAt"))`,

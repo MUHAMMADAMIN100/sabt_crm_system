@@ -28,14 +28,16 @@ export function directionsOf(u: { role?: string | null; secondaryRole?: string |
 export class DirectAiDistribution {
   constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
 
-  /** Менеджеры продаж, которые могут вести клиентов, — с сменой, отсутствием и очередью. */
+  /** Менеджеры продаж, которые могут вести клиентов, — со сменой, отсутствием и очередью.
+   *  Ключи сотрудников сравниваем текстом: shift_absences."employeeId" — varchar,
+   *  а users.id — uuid (и на старой схеме прода типы могут отличаться). */
   async candidates(): Promise<Candidate[]> {
     const today = dushanbeToday();
     const rows: any[] = await this.users.query(
       `SELECT u.id, u.name, u.role, u."secondaryRole", u."extraPermissions", u."deniedPermissions", u."isActive", u."isBlocked",
-              EXISTS (SELECT 1 FROM work_shifts ws WHERE ws."employeeId" = u.id AND ws."endedAt" IS NULL) AS "onShift",
-              (EXISTS (SELECT 1 FROM shift_absences sa WHERE sa."employeeId" = u.id AND sa.date = $1::date)
-                OR EXISTS (SELECT 1 FROM employees e WHERE e."userId" = u.id AND ${VACATION_NOW_SQL('e', '$1::date')})) AS absent,
+              EXISTS (SELECT 1 FROM work_shifts ws WHERE ws."employeeId"::text = u.id::text AND ws."endedAt" IS NULL) AS "onShift",
+              (EXISTS (SELECT 1 FROM shift_absences sa WHERE sa."employeeId"::text = u.id::text AND sa.date = $1::date)
+                OR EXISTS (SELECT 1 FROM employees e WHERE e."userId"::text = u.id::text AND ${VACATION_NOW_SQL('e', '$1::date')})) AS absent,
               (SELECT max(h."createdAt") FROM direct_ai_handovers h WHERE h."managerId" = u.id) AS "lastAiAt"
          FROM users u
         WHERE u."isActive" = true AND COALESCE(u."isBlocked", false) = false`,
@@ -88,7 +90,7 @@ export class DirectAiDistribution {
     const rows: any[] = await this.users.query(
       `SELECT "userId", "validFrom", "startTime", workdays, floating, "followsCompany"
          FROM work_schedules
-        WHERE ("userId" = $1 OR "userId" IS NULL) AND "validFrom" <= $2::date
+        WHERE ("userId"::text = $1::text OR "userId" IS NULL) AND "validFrom" <= $2::date
         ORDER BY "validFrom" DESC`,
       [userId, dushanbeToday()],
     );
@@ -101,7 +103,7 @@ export class DirectAiDistribution {
       floating: !!row?.floating,
     };
     const absences: any[] = await this.users.query(
-      `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM shift_absences WHERE "employeeId" = $1 AND date >= $2::date`,
+      `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM shift_absences WHERE "employeeId"::text = $1::text AND date >= $2::date`,
       [userId, dushanbeToday()],
     );
     return nextWorkStart(after, sched, new Set(absences.map(a => a.d)));

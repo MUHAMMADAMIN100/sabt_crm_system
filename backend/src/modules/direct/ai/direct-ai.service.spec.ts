@@ -304,3 +304,37 @@ describe('DirectAiService — настройки и остановка: кто �
     await expect(s.stopManual(smm, 'c1')).rejects.toThrow(/вправе/);
   });
 });
+
+describe('DirectAiService — передача сама сломалась', () => {
+  it('ошибка базы при передаче: ИИ не застревает — чат отдаётся людям', async () => {
+    const { s } = make({
+      agent: jest.fn(async () => agentResult({ reply: 'Спасибо!', phone: '+992 900 00 00 00', handover: { reason: 'phone_received', topic: null, summary: 'x' } })),
+    });
+    s.handover = jest.fn(async () => { throw new Error('оператор не существует: character varying = uuid'); });
+    s.stop = jest.fn(async () => true);
+    await s.respond('c1');
+    expect(s.stop).toHaveBeenCalledWith('c1', 'error');
+    expect(s.release).toHaveBeenCalledWith('c1');
+  });
+});
+
+describe('DirectAiService — человек успел ответить раньше, чем ИИ взял чат', () => {
+  it('админ ответил в первые секунды (чат не закрепляется) — ИИ не пишет поверх', async () => {
+    const { s } = make();
+    s.direct.lastStaffOutAt = jest.fn(async () => new Date(Date.now() - 3000));
+    s.stop = jest.fn(async () => true);
+    await s.respond('c1');
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+    expect(s.stop).toHaveBeenCalledWith('c1', 'staff_crm');
+  });
+
+  it('сотрудник написал, пока ИИ думал, — ответ не уходит', async () => {
+    const { s } = make();
+    let calls = 0;
+    s.direct.lastStaffOutAt = jest.fn(async () => (++calls > 1 ? new Date() : null));
+    s.stop = jest.fn(async () => true);
+    await s.respond('c1');
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+    expect(s.stop).toHaveBeenCalledWith('c1', 'staff_crm');
+  });
+});
