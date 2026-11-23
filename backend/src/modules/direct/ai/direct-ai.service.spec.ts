@@ -263,3 +263,44 @@ describe('DirectAiService.tick — поминутный крон', () => {
     expect(s.alert).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('DirectAiService — настройки и остановка: кто может', () => {
+  const admin = { id: 'a', role: 'admin', name: 'Админ' } as any;
+  const founder = { id: 'f', role: 'founder', name: 'Основатель' } as any;
+  const smm = { id: 'm1', role: 'sales_manager_smm', name: 'Анна' } as any;
+
+  const withAccounts = (s: any) => {
+    s.instagram = { accounts: jest.fn(async () => [{ accountId: 'acc', username: 'webrand.tj', primary: true }]) };
+    s.settings = { findOne: jest.fn(async () => null), save: jest.fn(async (x: any) => x) };
+    s.loadSettings = DirectAiService.prototype.loadSettings;
+    s.settingsCache = null;
+  };
+
+  it('настройки ИИ — основателю и админу; менеджеру продаж — 403', async () => {
+    const { s } = make();
+    withAccounts(s);
+    await expect(s.getSettings(smm)).rejects.toThrow(/основателя и администратора/);
+    await expect(s.saveSettings(smm, { accountId: 'acc', enabled: true })).rejects.toThrow(/основателя и администратора/);
+    const got = await s.getSettings(admin);
+    expect(got.accounts).toEqual([{ accountId: 'acc', username: 'webrand.tj', primary: true, enabled: false }]);
+    expect(got.about.length).toBeGreaterThan(50);
+  });
+
+  it('включение для аккаунта сохраняется; чужой аккаунт — 404', async () => {
+    const { s } = make();
+    withAccounts(s);
+    await s.saveSettings(founder, { accountId: 'acc', enabled: true });
+    expect(s.settings.save).toHaveBeenCalledWith(expect.objectContaining({ key: 'ai', value: expect.objectContaining({ accounts: { acc: { enabled: true } } }) }));
+    await expect(s.saveSettings(founder, { accountId: 'other', enabled: true })).rejects.toThrow(/не подключён/);
+  });
+
+  it('«Остановить ИИ»: менеджер — в свободном или своём чате; в чужом — 403', async () => {
+    const { s } = make();
+    s.stop = jest.fn(async () => true);
+    s.conversations.findOne = jest.fn(async () => ({ id: 'c1', assigneeId: null }));
+    expect(await s.stopManual(smm, 'c1')).toEqual({ stopped: true });
+    expect(s.stop).toHaveBeenCalledWith('c1', 'manual', 'Анна');
+    s.conversations.findOne = jest.fn(async () => ({ id: 'c1', assigneeId: 'other' }));
+    await expect(s.stopManual(smm, 'c1')).rejects.toThrow(/вправе/);
+  });
+});

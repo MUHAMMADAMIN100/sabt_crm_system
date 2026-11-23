@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Check, Phone, PhoneCall } from 'lucide-react'
+import { Bot, Check, Phone, PhoneCall } from 'lucide-react'
 import { Pagination } from '@/components/ui'
 import { isActive } from '@/lib/salesStages'
 import type { SalesLead } from '@/types/sales'
@@ -203,7 +203,7 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
 }
 
 function RowBadges({ lead }: { lead: SalesLead }) {
-  if (!lead.onHold && !lead.callRequested) return null
+  if (!lead.onHold && !lead.callRequested && !lead.fromAi) return null
   return (
     <span className="mt-1 flex flex-wrap gap-1">
       {lead.onHold && <span className="rounded bg-surface-200 px-1.5 py-0.5 text-[10px] font-semibold text-surface-700 dark:bg-surface-700 dark:text-surface-200">На паузе</span>}
@@ -211,6 +211,12 @@ function RowBadges({ lead }: { lead: SalesLead }) {
         <span className="inline-flex items-center gap-1 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-800/50 dark:text-amber-200"
           title={lead.callRequestedByName ? `Отметил: ${lead.callRequestedByName}` : undefined}>
           <PhoneCall size={10} aria-hidden="true" /> Позвонить
+        </span>
+      )}
+      {lead.fromAi && (
+        <span className="inline-flex items-center gap-1 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-800 dark:bg-primary-500/15 dark:text-primary-200"
+          title="Лид от ИИ-ассистента Директа">
+          <Bot size={10} aria-hidden="true" /> ИИ
         </span>
       )}
     </span>

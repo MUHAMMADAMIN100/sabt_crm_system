@@ -291,7 +291,7 @@ function MessageItem({
   const plain = media || bigEmoji
   const gradient = mine && !failed && !plain
   // Подпись автора — только если писал не я (коллега или из приложения).
-  const who = mine ? (m.fromApp ? 'из приложения' : m.author && m.author.id !== meId ? m.author.name.split(' ')[0] : null) : null
+  const who = mine ? (m.byAi ? 'ИИ-ассистент' : m.fromApp ? 'из приложения' : m.author && m.author.id !== meId ? m.author.name.split(' ')[0] : null) : null
   const quote = canQuote(m) && canAct && !!onReply
   const heart = m.direction === 'in' && !m.deleted && canAct && !!onReact && !pending
   const menu = !m.deleted && !pending && !!onMenu
@@ -379,6 +379,11 @@ function MessageItem({
             ) : (
               <div className={clsx(!plain && m.attachments.length > 0 && 'space-y-1.5 py-1 [&_img]:rounded-xl [&_video]:rounded-xl')}>
                 {m.attachments.map(a => <Attachment key={a.id} a={a} mine={gradient} onOpen={onOpenMedia} />)}
+                {m.transcript && (
+                  <p className="max-w-[320px] whitespace-pre-wrap break-words text-[13px] italic leading-snug opacity-80" title="Расшифровка голосового">
+                    «{m.transcript}»
+                  </p>
+                )}
                 {m.text && (
                   <p className="whitespace-pre-wrap break-words">
                     {bigEmoji ? m.text.trim() : <RichText text={m.text} onLight={gradient} />}

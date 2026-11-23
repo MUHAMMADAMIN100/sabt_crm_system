@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { format } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import toast from 'react-hot-toast'
-import { Pencil, PhoneCall, X } from 'lucide-react'
+import { Bot, Pencil, PhoneCall, X } from 'lucide-react'
 import { Skeleton } from '@/components/ui'
 import { clientsApi } from '@/services/api.service'
 import { salesKeys } from '@/lib/salesQueries'
@@ -158,6 +158,17 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
                 title={lead.callRequestedByName ? `Отметил: ${lead.callRequestedByName}` : undefined}>
                 <PhoneCall size={11} aria-hidden="true" /> Позвонить
               </span>
+            )}
+            {lead.fromAi && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-0.5 text-[11px] font-semibold text-primary-800 dark:bg-primary-500/15 dark:text-primary-200"
+                title="Клиент написал в Instagram, ИИ-ассистент взял номер и передал лид">
+                <Bot size={11} aria-hidden="true" /> От ИИ из Директа
+              </span>
+            )}
+            {lead.previousLeadId && (
+              <Link to={`/clients?id=${lead.previousLeadId}`} className="text-[11.5px] font-medium text-primary-700 hover:underline dark:text-primary-300">
+                Уже был клиентом — прошлый лид
+              </Link>
             )}
           </div>
           <OwnerControl lead={lead} me={me} />

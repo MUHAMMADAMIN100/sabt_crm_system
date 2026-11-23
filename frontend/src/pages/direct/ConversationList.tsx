@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject, type React
 import { useInfiniteQuery, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import clsx from 'clsx'
 import {
-  AlertCircle, Archive, BellRing, Check, Eye, Inbox, MoreHorizontal, Pin, Search, SlidersHorizontal, User as UserIcon, X,
+  AlertCircle, Archive, BellRing, Bot, Check, Eye, Inbox, MoreHorizontal, Pin, Search, SlidersHorizontal, User as UserIcon, X,
 } from 'lucide-react'
 import { directApi, type DirectConversation, type DirectFilters, type DirectView } from '@/services/direct.api'
 import { Spinner } from '@/components/ui'
@@ -38,7 +38,10 @@ const EMPTY: Record<DirectView, string> = {
 const PAGE = 50
 
 /** Ключ фильтров для кэша: пустая строка — фильтров нет. */
-const filtersKey = (f: DirectFilters) => [f.labelId || '', f.lead || '', f.reminder ? '1' : '', f.account || ''].join('|').replace(/^\|\|\|$/, '')
+const filtersKey = (f: DirectFilters) => {
+  const parts = [f.labelId || '', f.lead || '', f.reminder ? '1' : '', f.account || '', f.ai ? 'ai' : '']
+  return parts.every(p => !p) ? '' : parts.join('|')
+}
 
 /** Список чатов «Директа»: поиск по именам и по переписке, вкладки с числами,
  *  фильтры (метка, лид, напоминание), закреплённые сверху, меню у строки.
@@ -108,7 +111,7 @@ export default function ConversationList({ header, selectedId, onSelect, onOpenM
   const reminderOf = useMemo(() => new Map((reminders ?? []).map(r => [r.conversationId, r])), [reminders])
   const filterName = assigneeId ? managers?.find(m => m.id === assigneeId)?.name : undefined
   const fKey = filtersKey(query)
-  const activeFilters = (filters.labelId ? 1 : 0) + (filters.lead ? 1 : 0) + (filters.reminder ? 1 : 0)
+  const activeFilters = (filters.labelId ? 1 : 0) + (filters.lead ? 1 : 0) + (filters.reminder ? 1 : 0) + (filters.ai ? 1 : 0)
   const filterLabel = filters.labelId ? labels?.find(l => l.id === filters.labelId) : undefined
 
   const { data: counts } = useQuery({
@@ -267,6 +270,7 @@ export default function ConversationList({ header, selectedId, onSelect, onOpenM
             )}
             {filters.lead && <FilterChip onClear={() => setFilters(f => ({ ...f, lead: undefined }))}>{filters.lead === 'with' ? 'С лидом' : 'Без лида'}</FilterChip>}
             {filters.reminder && <FilterChip onClear={() => setFilters(f => ({ ...f, reminder: undefined }))}><BellRing size={11} /> С напоминанием</FilterChip>}
+            {filters.ai && <FilterChip onClear={() => setFilters(f => ({ ...f, ai: undefined }))}><Bot size={11} /> Ведёт ИИ</FilterChip>}
             <button type="button" onClick={() => setFilters({})} className="px-1 text-surface-500 hover:text-surface-800 hover:underline dark:hover:text-surface-200">Сбросить</button>
           </div>
         )}
@@ -351,6 +355,13 @@ export default function ConversationList({ header, selectedId, onSelect, onOpenM
             <BellRing size={14} className="text-surface-500" />
             <span className="flex-1 text-surface-800 dark:text-surface-100">Только с моими напоминаниями</span>
             {filters.reminder && <Check size={15} className="text-primary-600 dark:text-primary-300" />}
+          </button>
+          <button type="button" role="menuitemcheckbox" aria-checked={!!filters.ai}
+            onClick={() => setFilters(f => ({ ...f, ai: f.ai ? undefined : true }))}
+            className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-surface-100 dark:hover:bg-surface-700">
+            <Bot size={14} className="text-surface-500" />
+            <span className="flex-1 text-surface-800 dark:text-surface-100">Только те, что ведёт ИИ</span>
+            {filters.ai && <Check size={15} className="text-primary-600 dark:text-primary-300" />}
           </button>
           <div className="border-t border-surface-100 px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-surface-400 dark:border-surface-700">Метка</div>
           {!labels?.length ? (
@@ -469,6 +480,7 @@ function Row({ c, active, onSelect, showAssignee, reminder, via, onMenu }: {
             <span className={clsx('truncate text-[15px] leading-tight', bold ? 'font-semibold text-surface-900 dark:text-white' : 'text-surface-900 dark:text-surface-100')}>{c.contact.label}</span>
             {c.pinned && <Pin size={12} className="shrink-0 text-surface-400" aria-label="Закреплён" />}
             {c.lead && <span className="shrink-0 rounded bg-surface-200 px-1 text-[9.5px] font-semibold uppercase text-surface-600 dark:bg-surface-700 dark:text-surface-300">лид</span>}
+            {c.ai === 'active' && <Bot size={13} className="shrink-0 text-primary-600 dark:text-primary-300" aria-label="Отвечает ИИ" />}
             {c.archived && <Archive size={12} className="shrink-0 text-surface-400" aria-label="В архиве" />}
           </span>
           <span className={clsx('mt-0.5 flex min-w-0 items-center text-[14px] leading-tight', bold ? 'font-semibold text-surface-900 dark:text-white' : 'text-surface-500 dark:text-surface-400')}>

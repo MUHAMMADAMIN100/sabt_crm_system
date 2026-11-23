@@ -5,6 +5,7 @@ import clsx from 'clsx'
 import { AlertTriangle, AtSign, Copy, Plus, X } from 'lucide-react'
 import { directApi, type DirectAccount, type DirectStatusInfo } from '@/services/direct.api'
 import { duration } from './directTime'
+import AiPanel from './AiPanel'
 
 function Row({ label, value, tone = 'normal' }: { label: string; value: ReactNode; tone?: 'normal' | 'warn' | 'bad' | 'muted' }) {
   return (
@@ -151,6 +152,10 @@ export default function ConnectionPanel({ status }: { status: DirectStatusInfo }
           <Row label="Не хватает в Railway" tone="warn" value={missing.join(', ')} />
         )}
       </dl>
+
+      <div className="mt-4 border-t border-surface-100 pt-3 dark:border-surface-700/60">
+        <AiPanel />
+      </div>
     </div>
   )
 }

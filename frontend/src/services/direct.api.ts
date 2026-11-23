@@ -14,6 +14,8 @@ export interface DirectFilters {
   reminder?: boolean
   /** Чаты одного аккаунта Instagram (id аккаунта). */
   account?: string
+  /** Только чаты, которые сейчас ведёт ИИ-ассистент. */
+  ai?: boolean
 }
 
 export interface DirectLabel { id: string; name: string; color: string; sortOrder?: number }
@@ -56,6 +58,8 @@ export interface DirectConversation {
   /** «Пометили непрочитанным». */
   markedUnread: boolean
   labels: DirectLabel[]
+  /** ИИ-ассистент: active — ведёт разговор, done — передал клиента, stopped — остановлен. */
+  ai?: 'active' | 'done' | 'stopped' | null
 }
 
 export type DirectStatus = 'sending' | 'sent' | 'read' | 'failed'
@@ -87,6 +91,10 @@ export interface DirectMessage {
   error: string | null
   author: DirectPerson | null
   fromApp: boolean
+  /** Написал ИИ-ассистент. */
+  byAi?: boolean
+  /** Расшифровка голосового клиента. */
+  transcript?: string | null
   sentAt: string
   deleted: boolean
   /** Реакция клиента. */
@@ -271,6 +279,39 @@ export const directApi = {
   setReminder: (conversationId: string, remindAt: string, note?: string) =>
     api.post<DirectReminder[]>(`/direct/conversations/${conversationId}/reminders`, { remindAt, note: note || undefined }).then(r => r.data),
   removeReminder: (id: string) => api.delete<DirectReminder[]>(`/direct/reminders/${id}`).then(r => r.data),
+
+  // ИИ-ассистент (23.11.2026)
+  aiSettings: () => api.get<DirectAiSettings>('/direct/ai/settings').then(r => r.data),
+  saveAiSettings: (data: { accountId?: string; enabled?: boolean; about?: string }) =>
+    api.put<DirectAiSettings>('/direct/ai/settings', data).then(r => r.data),
+  aiHandovers: (limit = 30) => api.get<DirectAiHandover[]>('/direct/ai/handovers', { params: { limit } }).then(r => r.data),
+  stopAi: (id: string) => api.post<{ stopped: boolean }>(`/direct/conversations/${id}/ai/stop`).then(r => r.data),
+}
+
+/** Настройки ИИ-ассистента Директа (основатель и админ). */
+export interface DirectAiSettings {
+  accounts: { accountId: string; username: string | null; primary: boolean; enabled: boolean }[]
+  about: string
+  defaultAbout: string
+  /** На сервере есть ключ OpenAI. */
+  hasKey: boolean
+  status: { ok: boolean | null; error: string | null; at: string | null }
+}
+
+/** Кому и почему ИИ передал клиента. */
+export interface DirectAiHandover {
+  id: string
+  conversationId: string
+  client: string
+  manager: string | null
+  lead: { id: string; name: string } | null
+  reason: string
+  reasonText: string
+  topic: string | null
+  onShift: boolean
+  at: string
+  contactedAt: string | null
+  alertedAt: string | null
 }
 
 /** Фильтры в адрес запроса: пустые не шлём, «с напоминанием» — как reminder=1. */
@@ -279,6 +320,8 @@ function filterParams(p: DirectFilters & object) {
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(rest)) if (v !== undefined && v !== null && v !== '') out[k] = v
   if (reminder) out.reminder = '1'
+  if (out.ai) out.ai = '1'
+  else delete out.ai
   return out
 }
 

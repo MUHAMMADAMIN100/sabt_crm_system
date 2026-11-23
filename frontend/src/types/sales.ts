@@ -47,6 +47,10 @@ export interface SalesLead {
   callRequested?: boolean
   callRequestedAt?: string | null
   callRequestedByName?: string | null
+  /** Лид создал ИИ-ассистент Директа (23.11.2026): не идёт в KPI «Новые компании». */
+  fromAi?: boolean
+  /** Вернувшийся клиент: прошлый лид (закрытый или другого направления). */
+  previousLeadId?: string | null
   ownerId?: string | null
   owner?: { id: string; name: string } | null
   handoffAt?: string | null

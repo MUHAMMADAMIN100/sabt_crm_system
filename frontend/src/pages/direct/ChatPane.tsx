@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
 import {
-  Archive, ArrowDown, BellRing, ChevronLeft, Eye, Info, MoreHorizontal, Pin, Search, Upload,
+  Archive, ArrowDown, BellRing, Bot, ChevronLeft, Eye, Info, MoreHorizontal, Pin, Search, Upload,
 } from 'lucide-react'
 import { directApi, type DirectAttachment, type DirectMessage } from '@/services/direct.api'
 import { Spinner } from '@/components/ui'
@@ -421,6 +421,16 @@ export default function ChatPane({ id, connected, onBack, focusMessageId, onFocu
     onSuccess: (m: DirectMessage) => { upsertDirectMessage(qc, id, m); if (!isSocketConnected()) refresh() },
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Не получилось'),
   })
+  // «Остановить ИИ»: чат берёт человек, ИИ больше не отвечает (23.11.2026).
+  const stopAi = useMutation({
+    mutationFn: () => directApi.stopAi(id),
+    onSuccess: r => {
+      toast.success(r.stopped ? 'ИИ остановлен — теперь отвечаете вы' : 'ИИ уже не ведёт этот чат')
+      qc.invalidateQueries({ queryKey: ['direct', 'conversation', id] })
+      qc.invalidateQueries({ queryKey: ['direct', 'list'] })
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Не получилось остановить ИИ'),
+  })
   const removeNote = useMutation({
     mutationFn: directApi.deleteNote,
     onSuccess: refresh,
@@ -534,7 +544,12 @@ export default function ChatPane({ id, connected, onBack, focusMessageId, onFocu
   if (c.waitingSince) {
     subtitle.push({ key: 'wait', node: <span className="font-medium text-amber-700 dark:text-amber-300">ждёт {duration(Date.now() - new Date(c.waitingSince).getTime())}</span> })
   }
-  subtitle.push({ key: 'who', node: c.assignee ? (c.assignee.id === user?.id ? 'ведёте вы' : `ведёт ${shortName(c.assignee.name)}`) : 'свободный' })
+  subtitle.push({
+    key: 'who',
+    node: c.assignee
+      ? (c.assignee.id === user?.id ? 'ведёте вы' : `ведёт ${shortName(c.assignee.name)}`)
+      : c.ai === 'active' ? 'отвечает ИИ' : 'свободный',
+  })
   if (left !== null && left > 0 && left < 4 * 60 * 60 * 1000) {
     subtitle.push({
       key: 'left',
@@ -694,6 +709,19 @@ export default function ChatPane({ id, connected, onBack, focusMessageId, onFocu
           <div className="flex items-center gap-2 border-b border-surface-100 bg-surface-50 px-4 py-1.5 text-[12px] text-surface-600 dark:border-surface-800 dark:bg-surface-800/60 dark:text-surface-300">
             <Archive size={13} className="shrink-0" />
             <span className="min-w-0 flex-1">Чат в архиве{c.archived.by ? ` — убрал(а) ${c.archived.by}` : ''}. Вернётся сам, когда клиент напишет.</span>
+          </div>
+        )}
+
+        {c.ai === 'active' && (
+          <div className="flex items-center gap-2 border-b border-primary-100 bg-primary-50 px-4 py-1.5 text-[12.5px] text-primary-900 dark:border-primary-500/20 dark:bg-primary-500/10 dark:text-primary-100">
+            <Bot size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1">Отвечает ИИ-ассистент: возьмёт номер и передаст клиента менеджеру. Напишете сами — ИИ замолчит.</span>
+            {canReplyHere && (
+              <button type="button" onClick={() => stopAi.mutate()} disabled={stopAi.isPending}
+                className="shrink-0 rounded-md px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-60 dark:text-primary-200 dark:hover:bg-primary-500/20">
+                {stopAi.isPending ? 'Останавливаю…' : 'Остановить ИИ'}
+              </button>
+            )}
           </div>
         )}
 
