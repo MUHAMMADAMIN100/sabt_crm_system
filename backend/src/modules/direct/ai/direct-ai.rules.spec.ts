@@ -1,0 +1,146 @@
+import { Candidate, chooseReturning, clockStart, mayEngage, normalizePhone, pickManager } from './direct-ai.rules';
+
+describe('normalizePhone — номер клиента в любом виде', () => {
+  it.each([
+    ['988 64 55 43', '+992 988 64 55 43'],
+    ['+992988645543', '+992 988 64 55 43'],
+    ['992-98-864-55-43', '+992 988 64 55 43'],
+    ['8 (916) 123-45-67', '+79161234567'],
+    ['+7 916 123 45 67', '+79161234567'],
+    ['мой номер 988645543, звоните после 5', '+992 988 64 55 43'],
+    ['+44 20 7946 0958', '+442079460958'],
+  ])('%s → %s', (raw, expected) => {
+    expect(normalizePhone(raw)).toBe(expected);
+  });
+
+  it.each(['12345', 'позвоните мне', '', '98864554', '2079460958'])('«%s» — не номер', (raw) => {
+    expect(normalizePhone(raw)).toBeNull();
+  });
+});
+
+describe('mayEngage — берёт ли ИИ чат', () => {
+  const now = new Date('2026-11-23T10:00:00Z');
+  const free = { aiEnabled: true, assigneeId: null, leadId: null, sessionState: null, lastStaffOutAt: null } as const;
+
+  it('свободный чат без лида — берёт', () => expect(mayEngage(free, now)).toBe(true));
+  it('продолжает свою активную сессию', () => expect(mayEngage({ ...free, sessionState: 'active' }, now)).toBe(true));
+  it('ИИ выключен для аккаунта — нет', () => expect(mayEngage({ ...free, aiEnabled: false }, now)).toBe(false));
+  it('чат закреплён за менеджером — нет', () => expect(mayEngage({ ...free, assigneeId: 'm1' }, now)).toBe(false));
+  it('у чата уже есть лид — нет', () => expect(mayEngage({ ...free, leadId: 'l1' }, now)).toBe(false));
+  it('ИИ уже передал клиента — нет', () => expect(mayEngage({ ...free, sessionState: 'done' }, now)).toBe(false));
+  it('человек остановил ИИ — нет', () => expect(mayEngage({ ...free, sessionState: 'stopped' }, now)).toBe(false));
+  it('сотрудник писал 23 часа назад — нет', () => {
+    expect(mayEngage({ ...free, lastStaffOutAt: new Date(now.getTime() - 23 * 3600_000) }, now)).toBe(false);
+  });
+  it('сотрудник писал 25 часов назад — берёт', () => {
+    expect(mayEngage({ ...free, lastStaffOutAt: new Date(now.getTime() - 25 * 3600_000) }, now)).toBe(true);
+  });
+});
+
+describe('pickManager — кому отдать клиента', () => {
+  const c = (id: string, name: string, directions: ('smm' | 'development')[], extra: Partial<Candidate> = {}): Candidate => ({
+    id, name, directions, onShift: false, absent: false, lastAiAt: null, ...extra,
+  });
+
+  it('СММ-клиент — только менеджерам СММ', () => {
+    const r = pickManager([c('d', 'Дев', ['development']), c('s', 'Смм', ['smm'])], 'smm');
+    expect(r?.manager.id).toBe('s');
+  });
+
+  it('кто на смене — приоритетнее', () => {
+    const r = pickManager([
+      c('a', 'Анна', ['smm']),
+      c('b', 'Бахром', ['smm'], { onShift: true, lastAiAt: new Date('2026-11-23T09:00:00Z') }),
+    ], 'smm');
+    expect(r).toEqual({ manager: expect.objectContaining({ id: 'b' }), onShift: true });
+  });
+
+  it('никого на смене — по очереди среди всех', () => {
+    const r = pickManager([
+      c('a', 'Анна', ['smm'], { lastAiAt: new Date('2026-11-23T09:00:00Z') }),
+      c('b', 'Бахром', ['smm'], { lastAiAt: new Date('2026-11-23T08:00:00Z') }),
+    ], 'smm');
+    expect(r).toEqual({ manager: expect.objectContaining({ id: 'b' }), onShift: false });
+  });
+
+  it('отпуск/больничный — пропускается, даже если он первый в очереди', () => {
+    const r = pickManager([
+      c('a', 'Анна', ['smm'], { absent: true }),
+      c('b', 'Бахром', ['smm'], { lastAiAt: new Date('2026-11-23T08:00:00Z') }),
+    ], 'smm');
+    expect(r?.manager.id).toBe('b');
+  });
+
+  it('очередь: кто ни разу не получал — первым, равенство — по имени', () => {
+    const r = pickManager([
+      c('v', 'Вали', ['smm']),
+      c('a', 'Анна', ['smm']),
+      c('b', 'Бахром', ['smm'], { lastAiAt: new Date('2026-11-01T08:00:00Z') }),
+    ], 'smm');
+    expect(r?.manager.id).toBe('a');
+  });
+
+  it('направление непонятно — среди менеджеров обоих направлений', () => {
+    const r = pickManager([
+      c('s', 'Смм', ['smm'], { lastAiAt: new Date('2026-11-23T08:00:00Z') }),
+      c('d', 'Дев', ['development'], { lastAiAt: new Date('2026-11-22T08:00:00Z') }),
+    ], 'unknown');
+    expect(r?.manager.id).toBe('d');
+  });
+
+  it('у менеджера две роли продаж — подходит обоим направлениям', () => {
+    expect(pickManager([c('x', 'Икс', ['smm', 'development'])], 'development')?.manager.id).toBe('x');
+  });
+
+  it('никого нет или все отсутствуют — null', () => {
+    expect(pickManager([], 'smm')).toBeNull();
+    expect(pickManager([c('a', 'Анна', ['smm'], { absent: true })], 'smm')).toBeNull();
+    expect(pickManager([c('d', 'Дев', ['development'])], 'smm')).toBeNull();
+  });
+});
+
+describe('chooseReturning — клиент уже есть в базе', () => {
+  const lead = (id: string, status: string, direction: string | null, updatedAt: string) =>
+    ({ id, ownerId: 'o-' + id, status, direction, updatedAt: new Date(updatedAt) });
+
+  it('открытый лид того же направления — привязать к нему', () => {
+    expect(chooseReturning([lead('1', 'meeting', 'smm', '2026-11-01')], 'smm')).toEqual({ attach: '1', previous: null });
+  });
+  it('закрытый лид — новый, со ссылкой на прошлый', () => {
+    expect(chooseReturning([lead('1', 'won', 'smm', '2026-11-01')], 'smm')).toEqual({ attach: null, previous: '1' });
+    expect(chooseReturning([lead('1', 'lost', 'smm', '2026-11-01')], 'smm')).toEqual({ attach: null, previous: '1' });
+  });
+  it('другое направление — новый, со ссылкой на прошлый', () => {
+    expect(chooseReturning([lead('1', 'new', 'smm', '2026-11-01')], 'development')).toEqual({ attach: null, previous: '1' });
+  });
+  it('два открытых того же направления — самый свежий', () => {
+    expect(chooseReturning([
+      lead('old', 'new', 'smm', '2026-10-01'),
+      lead('fresh', 'waiting', 'smm', '2026-11-20'),
+    ], 'smm')).toEqual({ attach: 'fresh', previous: null });
+  });
+  it('лид без направления считается подходящим', () => {
+    expect(chooseReturning([lead('1', 'new', null, '2026-11-01')], 'smm')).toEqual({ attach: '1', previous: null });
+  });
+  it('направление непонятно — любой открытый', () => {
+    expect(chooseReturning([lead('1', 'proposal', 'development', '2026-11-01')], 'unknown')).toEqual({ attach: '1', previous: null });
+  });
+  it('ничего не найдено — пусто', () => {
+    expect(chooseReturning([], 'smm')).toEqual({ attach: null, previous: null });
+  });
+});
+
+describe('clockStart — с какого момента 30 минут на звонок', () => {
+  const at = new Date('2026-11-23T20:00:00Z');
+  it('менеджер на смене — с передачи', () => expect(clockStart(at, true, null, null)).toEqual(at));
+  it('не на смене — с ближайшего: смена или начало дня по графику', () => {
+    const shift = new Date('2026-11-24T04:10:00Z');
+    const day = new Date('2026-11-24T04:00:00Z');
+    expect(clockStart(at, false, shift, day)).toEqual(day);
+    expect(clockStart(at, false, shift, null)).toEqual(shift);
+  });
+  it('моменты до передачи не в счёт; ничего не известно — null', () => {
+    expect(clockStart(at, false, new Date('2026-11-23T04:00:00Z'), null)).toBeNull();
+    expect(clockStart(at, false, null, null)).toBeNull();
+  });
+});
