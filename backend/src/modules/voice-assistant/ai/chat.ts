@@ -137,8 +137,11 @@ async function callResponses(p: ChatProvider, messages: ChatMessage[], tools: To
     throw new AiProviderError(p.id, 'unknown', res.status, `неожиданный ответ: ${raw.slice(0, 120)}`);
   }
   const out: any[] = Array.isArray(json?.output) ? json.output : [];
-  const text = out
-    .filter((o) => o?.type === 'message')
+  // gpt-5.x иногда отдаёт ответ дважды: черновик (commentary) и итог
+  // (final_answer) — берём только итог, иначе текст удваивается (24.11.2026).
+  const said = out.filter((o) => o?.type === 'message');
+  const finals = said.filter((o) => o.phase === 'final_answer');
+  const text = (finals.length ? finals : said)
     .flatMap((o) => (Array.isArray(o.content) ? o.content : []))
     .filter((c: any) => c?.type === 'output_text')
     .map((c: any) => String(c.text || ''))
