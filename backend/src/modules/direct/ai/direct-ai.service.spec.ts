@@ -32,7 +32,12 @@ function make(over: Record<string, any> = {}) {
     pushConversation: jest.fn(async () => undefined),
     announceFree: jest.fn(async () => undefined),
     markWaiting: jest.fn(async () => undefined),
+    showAiTyping: jest.fn(async () => undefined),
+    profileReady: jest.fn(async () => undefined),
   };
+  s.presence = new Map();
+  s.presenceWaitMs = 3000;
+  s.profileWaitMs = 5000;
   s.clients = { create: jest.fn(async (dto: any) => ({ id: 'new-lead', ...dto })) };
   s.distribution = {
     pick: jest.fn(async () => ({ manager: { id: 'm1', name: 'Анна', directions: ['smm'], onShift: true, absent: false, lastAiAt: null }, onShift: true })),
@@ -66,6 +71,54 @@ describe('DirectAiService.handleClient — берёт ли ИИ сообщени
     expect(await s.handleClient('c1', 'm1')).toBe(true);
     expect(s.sessions.insert).toHaveBeenCalled();
     expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
+  it('ИИ взял сообщение — у клиента сразу «Просмотрено» и «печатает…»', async () => {
+    const { s } = make();
+    expect(await s.handleClient('c1', 'm1')).toBe(true);
+    expect(s.direct.showAiTyping).toHaveBeenCalledWith('c1');
+    expect(s.presence.has('c1')).toBe(true);
+  });
+
+  it('«печатает…» упало — ИИ всё равно берёт сообщение', async () => {
+    const { s } = make();
+    s.direct.showAiTyping = jest.fn(async () => { throw new Error('graph down'); });
+    expect(await s.handleClient('c1', 'm1')).toBe(true);
+    await expect(s.presence.get('c1')).resolves.toBeUndefined();
+  });
+
+  it('ИИ не взял сообщение — «печатает…» не шлём', async () => {
+    const { s } = make({ loadSettings: jest.fn(async () => ({ accounts: {}, about: '' })) });
+    s.sessions.findOne = jest.fn(async () => null);
+    await s.handleClient('c1', 'm1');
+    expect(s.direct.showAiTyping).not.toHaveBeenCalled();
+  });
+
+  it('ход стартует без паузы', () => {
+    jest.useFakeTimers();
+    try {
+      const { s } = make();
+      s.schedule = (DirectAiService.prototype as any).schedule;
+      s.respond = jest.fn(async () => undefined);
+      s.schedule('c1');
+      jest.advanceTimersByTime(0);
+      expect(s.respond).toHaveBeenCalledWith('c1');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('голосовое: готовность файла проверяется каждые 0,5 с', async () => {
+    jest.useFakeTimers();
+    try {
+      const { s } = make();
+      s.sessions.query = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ storedName: 'voice.m4a' }]);
+      const stored = s.waitStored('m1');
+      await jest.advanceTimersByTimeAsync(500);
+      await expect(stored).resolves.toBe('voice.m4a');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('ИИ выключен для аккаунта — не берёт', async () => {
@@ -106,11 +159,59 @@ describe('DirectAiService.respond — ход ИИ', () => {
     expect(s.direct.sendAiText).not.toHaveBeenCalled();
   });
 
-  it('клиент дописал, пока ИИ думал, — ответ уходит и назначается следующий ход', async () => {
+  it('клиент пишет без остановки — не больше 2 переписываний, ответ уходит, следующий ход после release', async () => {
+    const order: string[] = [];
     const { s } = make({ newClientSince: jest.fn(async () => true) });
+    s.release = jest.fn(async () => { order.push('release'); });
+    s.schedule = jest.fn(() => { order.push('schedule'); });
+    await s.respond('c1');
+    expect(s.agent).toHaveBeenCalledTimes(3);
+    expect(s.direct.sendAiText).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['release', 'schedule']);
+  });
+
+  it('клиент дописал, пока ИИ сочинял, — первый ответ не уходит, ИИ пишет заново с учётом всего', async () => {
+    const { s } = make({
+      newClientSince: jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false),
+      agent: jest.fn()
+        .mockResolvedValueOnce(agentResult({ reply: 'Здравствуйте!' }))
+        .mockResolvedValueOnce(agentResult({ reply: 'Здравствуйте! Да, поможем с сайтом для магазина.' })),
+    });
+    await s.respond('c1');
+    expect(s.agent).toHaveBeenCalledTimes(2);
+    expect(s.direct.sendAiText).toHaveBeenCalledTimes(1);
+    expect(s.direct.sendAiText).toHaveBeenCalledWith('c1', 'Здравствуйте! Да, поможем с сайтом для магазина.');
+    expect(s.schedule).not.toHaveBeenCalled();
+  });
+
+  it('ход перехватили во время переписывания — ничего не отправляем', async () => {
+    const { s } = make({
+      newClientSince: jest.fn(async () => true),
+      confirmClaim: jest.fn(async () => false),
+    });
+    await s.respond('c1');
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+    expect(s.release).toHaveBeenCalledWith('c1');
+  });
+
+  it('ответ не обгоняет «печатает…»: ждём его перед отправкой', async () => {
+    const { s } = make();
+    let shown!: () => void;
+    s.presence.set('c1', new Promise<void>(r => { shown = r; }));
+    const turn = s.respond('c1');
+    await new Promise(r => setTimeout(r, 20));
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+    shown();
+    await turn;
+    expect(s.direct.sendAiText).toHaveBeenCalled();
+  });
+
+  it('«печатает…» зависло — ответ всё равно уходит, не позже срока ожидания', async () => {
+    const { s } = make();
+    s.presenceWaitMs = 30;
+    s.presence.set('c1', new Promise<void>(() => undefined));
     await s.respond('c1');
     expect(s.direct.sendAiText).toHaveBeenCalled();
-    expect(s.schedule).toHaveBeenCalledWith('c1');
   });
 
   it('попытка номера считается', async () => {
@@ -168,6 +269,29 @@ describe('DirectAiService.handover — кому и как передать', () 
     expect(s.direct.linkLead).toHaveBeenCalledWith('c1', 'new-lead');
     expect(s.notifyManager).toHaveBeenCalled();
     expect(s.claimHandover).toHaveBeenCalledWith('c1');
+  });
+
+  it('передача ждёт профиль клиента (@ник для лида и повторного клиента)', async () => {
+    const { s } = make();
+    withSession({})(s);
+    let loaded!: () => void;
+    s.direct.profileReady = jest.fn(() => new Promise<void>(r => { loaded = r; }));
+    const job = s.handover('c1', 'phone_received', { summary: 'СММ для кафе' });
+    await new Promise(r => setTimeout(r, 20));
+    expect(s.conversations.findOne).not.toHaveBeenCalled();
+    loaded();
+    await job;
+    expect(s.direct.profileReady).toHaveBeenCalledWith('c1');
+    expect(s.clients.create).toHaveBeenCalled();
+  });
+
+  it('профиль завис — передача не ждёт дольше срока', async () => {
+    const { s } = make();
+    withSession({})(s);
+    s.profileWaitMs = 30;
+    s.direct.profileReady = jest.fn(() => new Promise<void>(() => undefined));
+    await s.handover('c1', 'phone_received', { summary: 'СММ для кафе' });
+    expect(s.clients.create).toHaveBeenCalled();
   });
 
   it('менеджеров нет — лид без менеджера, чат свободный, сигнал основателю', async () => {

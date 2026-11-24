@@ -29,8 +29,15 @@ import { AI_LABEL, DEFAULT_ABOUT } from './direct-ai.prompt';
 import { chooseReturning, mayEngage, STAFF_QUIET_MS } from './direct-ai.rules';
 import { DirectAiDistribution } from './direct-ai.distribution';
 
-/** Клиенты пишут по 2–3 сообщения подряд — ждём тишины и отвечаем одним. */
-export const AI_DEBOUNCE_MS = 6000;
+/** Клиент дописал, пока ИИ сочинял, — ответ пишется заново, но не больше
+ *  стольких раз подряд: иначе тому, кто пишет без остановки, ИИ не ответит. */
+export const MAX_REWRITES = 2;
+/** Ответ не уходит раньше «печатает…», но и не ждёт его дольше. */
+const PRESENCE_WAIT_MS = 3000;
+/** Передача клиента ждёт его профиль (@ник) не дольше. */
+const PROFILE_WAIT_MS = 5000;
+/** Как часто проверять, скачано ли голосовое. */
+const VOICE_POLL_MS = 500;
 /** Сколько сообщений переписки видит ИИ. */
 const HISTORY_LIMIT = 40;
 /** Файл голосового скачивается фоном — ждём его не дольше. */
@@ -85,11 +92,21 @@ export interface AiSettings {
 const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const frontBase = () => String(process.env.FRONTEND_URL || 'https://crm.webrand.tj').split(',')[0].trim().replace(/\/$/, '');
 const rowsOf = (res: any): any[] => (Array.isArray(res?.[0]) ? res[0] : Array.isArray(res) ? res : []);
+/** Дождаться дела, но не дольше ms; ошибка дела — тоже конец ожидания. */
+const within = (work: Promise<unknown>, ms: number): Promise<void> => {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, ms); });
+  return Promise.race([work.then(() => undefined, () => undefined), limit]).finally(() => clearTimeout(timer));
+};
 
 @Injectable()
 export class DirectAiService implements OnModuleInit {
   private readonly logger = new Logger(DirectAiService.name);
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  /** «Просмотрено» + «печатает…», ушедшие клиенту: ответ ИИ их не обгоняет. */
+  private readonly presence = new Map<string, Promise<void>>();
+  private presenceWaitMs = PRESENCE_WAIT_MS;
+  private profileWaitMs = PROFILE_WAIT_MS;
   private settingsCache: { at: number; value: AiSettings } | null = null;
   private ticking = false;
   /** Ход ИИ — подменяется в тестах. */
@@ -140,6 +157,14 @@ export class DirectAiService implements OnModuleInit {
       if (session?.state === 'active') await this.stop(conversationId, aiEnabled ? 'taken' : 'disabled');
       return false;
     }
+    // Клиент сразу видит, что его прочитали и отвечают (решение владельца 24.11.2026).
+    let shown: Promise<void>;
+    try {
+      shown = this.direct.showAiTyping(conversationId).catch(() => undefined);
+    } catch {
+      shown = Promise.resolve();
+    }
+    this.presence.set(conversationId, shown);
     if (!session) {
       await this.sessions.insert({ conversationId, state: 'active' }).catch(() => undefined); // гонка двух сообщений — запись уже есть
       await this.direct.pushConversation(conversationId);
@@ -148,14 +173,16 @@ export class DirectAiService implements OnModuleInit {
     return true;
   }
 
-  /** Ответ — после паузы: новое сообщение клиента перезапускает ожидание. */
+  /** Ход — сразу, без паузы (решение владельца 24.11.2026): дописанное клиентом
+   *  ловит переписывание в respond. Таймер с нулём — чтобы пачка сообщений из
+   *  одного вебхука дала один ход, а stop() снимал запланированный. */
   private schedule(conversationId: string): void {
     const prev = this.timers.get(conversationId);
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
       this.timers.delete(conversationId);
       this.respond(conversationId).catch(e => this.logger.error(`Ход ИИ в чате ${conversationId}: ${e?.message || e}`));
-    }, AI_DEBOUNCE_MS);
+    }, 0);
     timer.unref?.();
     this.timers.set(conversationId, timer);
   }
@@ -166,27 +193,36 @@ export class DirectAiService implements OnModuleInit {
     const session = await this.claim(conversationId);
     if (!session) return;
     let plan: { reason: AiHandoverReason; topic: string | null; summary: string | null } | null = null;
+    /** Ответили на сообщения до этого времени — написанное позже ждёт следующего хода. */
+    let answered: Date | null = null;
     try {
       const busy = await this.humanIn(conversationId);
       if (busy) {
         if (busy !== 'gone') await this.stop(conversationId, busy);
         return;
       }
-      // Общий срок хода: дольше — клиент уходит людям, а не ждёт (ревью 23.11.2026).
-      const turn = await this.withDeadline(this.think(conversationId, session));
-      if (!turn) return;
+      let turn: Awaited<ReturnType<DirectAiService['think']>>;
+      for (let rewrites = 0; ; rewrites++) {
+        // Общий срок хода: дольше — клиент уходит людям, а не ждёт (ревью 23.11.2026).
+        turn = await this.withDeadline(this.think(conversationId, session));
+        if (!turn) return;
+
+        // Пока ИИ думал, в чат мог написать человек, чат могли взять, а ход — перехватить.
+        const fresh = await this.sessions.findOne({ where: { conversationId } });
+        if (!fresh || fresh.state !== 'active') return;
+        const late = await this.humanIn(conversationId);
+        if (late) {
+          if (late !== 'gone') await this.stop(conversationId, late);
+          return;
+        }
+        if (!(await this.confirmClaim(conversationId, session.busyToken))) return;
+        // Клиент дописал, пока ИИ сочинял: этот ответ не уходит — ИИ пишет
+        // заново с учётом всех сообщений (решение владельца 24.11.2026).
+        if (rewrites >= MAX_REWRITES || !(await this.newClientSince(conversationId, turn.lastClientAt))) break;
+      }
       const { result, lastClientAt } = turn;
 
-      // Пока ИИ думал, в чат мог написать человек, чат могли взять, а ход — перехватить.
-      const fresh = await this.sessions.findOne({ where: { conversationId } });
-      if (!fresh || fresh.state !== 'active') return;
-      const late = await this.humanIn(conversationId);
-      if (late) {
-        if (late !== 'gone') await this.stop(conversationId, late);
-        return;
-      }
-      if (!(await this.confirmClaim(conversationId, session.busyToken))) return;
-
+      await this.typingShown(conversationId);
       const sent = result.reply ? await this.direct.sendAiText(conversationId, result.reply) : null;
       if (sent?.status === 'failed') throw new SendFailed('ответ ИИ не ушёл в Instagram');
       const phone = result.phone ?? session.phone;
@@ -207,8 +243,8 @@ export class DirectAiService implements OnModuleInit {
       } else if (phone) {
         // Решение 8: номер получен — ИИ благодарит и замолкает. Модель не передала — передаём кодом.
         plan = { reason: 'phone_received', topic: null, summary: session.summary ?? null };
-      } else if (await this.newClientSince(conversationId, lastClientAt)) {
-        this.schedule(conversationId);
+      } else {
+        answered = lastClientAt;
       }
     } catch (error: any) {
       const reason = this.explain(error);
@@ -227,7 +263,19 @@ export class DirectAiService implements OnModuleInit {
         this.logger.error(`Передача клиента в чате ${conversationId}: ${e?.message || e}`);
         await this.stop(conversationId, 'error').catch(() => undefined);
       });
+    } else if (answered && (await this.newClientSince(conversationId, answered).catch(() => false))) {
+      // Проверка — после release: сообщение, пришедшее раньше, не смогло взять ход
+      // (он был занят) и ждёт здесь; пришедшее позже возьмёт ход само.
+      this.schedule(conversationId);
     }
+  }
+
+  /** «Печатает…» этого чата ушло клиенту (или срок ожидания вышел). */
+  private async typingShown(conversationId: string): Promise<void> {
+    const shown = this.presence.get(conversationId);
+    if (!shown) return;
+    await within(shown, this.presenceWaitMs);
+    if (this.presence.get(conversationId) === shown) this.presence.delete(conversationId);
   }
 
   /** Расшифровать голосовые, собрать переписку, спросить ИИ. null — отвечать не на что. */
@@ -284,6 +332,9 @@ export class DirectAiService implements OnModuleInit {
   async handover(conversationId: string, reason: AiHandoverReason, opts: { topic?: string | null; summary?: string | null }): Promise<void> {
     // Передаёт один процесс: ход ИИ, страховка и крон тишины могут сойтись.
     if (!(await this.claimHandover(conversationId))) return;
+    // Номер в первом же сообщении: профиль ещё грузится параллельно с ИИ, а
+    // @ник нужен лиду и чтобы узнать повторного клиента (24.11.2026).
+    await within(this.direct.profileReady(conversationId), this.profileWaitMs);
     const session = await this.sessions.findOne({ where: { conversationId } });
     const conversation = await this.conversations.findOne({ where: { id: conversationId } });
     if (!conversation) return;
@@ -421,6 +472,7 @@ export class DirectAiService implements OnModuleInit {
     const timer = this.timers.get(conversationId);
     if (timer) clearTimeout(timer);
     this.timers.delete(conversationId);
+    this.presence.delete(conversationId);
     const text = reason === 'manual' && byName ? `остановил(а) ${byName}` : STOP_TEXT[reason] ?? reason;
     await this.direct.addSystemEvent(conversationId, `ИИ остановлен: ${text}`);
     await this.direct.pushConversation(conversationId);
@@ -700,7 +752,7 @@ export class DirectAiService implements OnModuleInit {
       );
       if (row?.storedName) return row.storedName;
       if (Date.now() > until) return null;
-      await new Promise(r => setTimeout(r, 2000));
+      await new Promise(r => setTimeout(r, VOICE_POLL_MS));
     }
   }
 
