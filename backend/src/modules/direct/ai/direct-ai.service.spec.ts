@@ -50,7 +50,7 @@ function make(over: Record<string, any> = {}) {
   s.release = jest.fn(async () => undefined);
   s.history = jest.fn(async () => ({ turns: [{ role: 'client', text: 'Нужен СММ', at: new Date('2026-11-23T10:00:00Z') }], lastClientAt: new Date('2026-11-23T10:00:00Z') }));
   s.transcribePending = jest.fn(async () => undefined);
-  s.newClientSince = jest.fn(async () => false);
+  s.clientWroteMore = jest.fn(async () => false);
   s.agent = jest.fn(async () => agentResult());
   s.schedule = jest.fn();
   s.markStatus = jest.fn(async () => undefined);
@@ -60,6 +60,7 @@ function make(over: Record<string, any> = {}) {
   s.claimHandover = jest.fn(async () => true);
   s.confirmClaim = jest.fn(async () => true);
   s.turnTimeoutMs = 5000;
+  s.rewriteBudgetMs = 10_000;
   Object.assign(s, over);
   return { s, session };
 }
@@ -161,7 +162,7 @@ describe('DirectAiService.respond — ход ИИ', () => {
 
   it('клиент пишет без остановки — не больше 2 переписываний, ответ уходит, следующий ход после release', async () => {
     const order: string[] = [];
-    const { s } = make({ newClientSince: jest.fn(async () => true) });
+    const { s } = make({ clientWroteMore: jest.fn(async () => true) });
     s.release = jest.fn(async () => { order.push('release'); });
     s.schedule = jest.fn(() => { order.push('schedule'); });
     await s.respond('c1');
@@ -172,7 +173,7 @@ describe('DirectAiService.respond — ход ИИ', () => {
 
   it('клиент дописал, пока ИИ сочинял, — первый ответ не уходит, ИИ пишет заново с учётом всего', async () => {
     const { s } = make({
-      newClientSince: jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false),
+      clientWroteMore: jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false),
       agent: jest.fn()
         .mockResolvedValueOnce(agentResult({ reply: 'Здравствуйте!' }))
         .mockResolvedValueOnce(agentResult({ reply: 'Здравствуйте! Да, поможем с сайтом для магазина.' })),
@@ -184,9 +185,58 @@ describe('DirectAiService.respond — ход ИИ', () => {
     expect(s.schedule).not.toHaveBeenCalled();
   });
 
+  it('дописанное ищется по тому, что ИИ видел (id сообщений), а не по времени Meta', async () => {
+    const { s } = make();
+    s.history = jest.fn(async () => ({
+      turns: [{ role: 'client', text: 'Нужен СММ', at: new Date('2026-11-23T10:00:00Z') }],
+      lastClientAt: new Date('2026-11-23T10:00:00Z'), seenIds: ['in-1'], clientLast: true,
+    }));
+    await s.respond('c1');
+    expect(s.clientWroteMore).toHaveBeenCalledWith('c1', ['in-1']);
+  });
+
+  it('ход с переписываниями укладывается в общий срок — потом клиент уходит людям', async () => {
+    const { s } = make({
+      clientWroteMore: jest.fn(async () => true),
+      agent: jest.fn()
+        .mockImplementationOnce(() => new Promise(r => setTimeout(() => r(agentResult()), 100)))
+        .mockImplementation(() => new Promise(() => undefined)),
+    });
+    s.turnTimeoutMs = 150;
+    s.handover = jest.fn(async () => undefined);
+    const started = Date.now();
+    await s.respond('c1');
+    expect(Date.now() - started).toBeLessThan(220);
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+    expect(s.handover).toHaveBeenCalledWith('c1', 'ai_failed', expect.anything());
+  });
+
+  it('ход затянулся — больше не переписываем, уходит готовый ответ', async () => {
+    const { s } = make({
+      clientWroteMore: jest.fn(async () => true),
+      agent: jest.fn(() => new Promise(r => setTimeout(() => r(agentResult()), 40))),
+    });
+    s.rewriteBudgetMs = 50;
+    await s.respond('c1');
+    expect(s.agent).toHaveBeenCalledTimes(2);
+    expect(s.direct.sendAiText).toHaveBeenCalledTimes(1);
+  });
+
+  it('сотрудник ответил, пока ждали «печатает…», — ответ ИИ не уходит', async () => {
+    const { s } = make();
+    s.presence.set('c1', new Promise<void>(r => setTimeout(() => {
+      s.direct.lastStaffOutAt = jest.fn(async () => new Date());
+      r();
+    }, 30)));
+    s.stop = jest.fn(async () => true);
+    await s.respond('c1');
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+    expect(s.stop).toHaveBeenCalledWith('c1', 'staff_crm');
+  });
+
   it('ход перехватили во время переписывания — ничего не отправляем', async () => {
     const { s } = make({
-      newClientSince: jest.fn(async () => true),
+      clientWroteMore: jest.fn(async () => true),
       confirmClaim: jest.fn(async () => false),
     });
     await s.respond('c1');
@@ -212,6 +262,29 @@ describe('DirectAiService.respond — ход ИИ', () => {
     s.presence.set('c1', new Promise<void>(() => undefined));
     await s.respond('c1');
     expect(s.direct.sendAiText).toHaveBeenCalled();
+  });
+
+  it('клиент написал последним (сообщение пришло позже, со старым временем Meta) — ИИ отвечает', async () => {
+    const { s, session } = make();
+    s.claim = jest.fn(async () => ({ ...session, answeredUntil: new Date('2026-11-23T10:00:00Z') }));
+    s.history = jest.fn(async () => ({
+      turns: [{ role: 'client', text: 'Нужен СММ', at: new Date('2026-11-23T10:00:00Z') }],
+      lastClientAt: new Date('2026-11-23T10:00:00Z'), seenIds: ['in-1', 'in-2'], clientLast: true,
+    }));
+    await s.respond('c1');
+    expect(s.agent).toHaveBeenCalled();
+    expect(s.direct.sendAiText).toHaveBeenCalled();
+  });
+
+  it('последним был ответ ИИ и нового нет — молчим', async () => {
+    const { s, session } = make();
+    s.claim = jest.fn(async () => ({ ...session, answeredUntil: new Date('2026-11-23T10:00:00Z') }));
+    s.history = jest.fn(async () => ({
+      turns: [{ role: 'client', text: 'Нужен СММ', at: new Date('2026-11-23T10:00:00Z') }],
+      lastClientAt: new Date('2026-11-23T10:00:00Z'), seenIds: ['in-1'], clientLast: false,
+    }));
+    await s.respond('c1');
+    expect(s.agent).not.toHaveBeenCalled();
   });
 
   it('попытка номера считается', async () => {

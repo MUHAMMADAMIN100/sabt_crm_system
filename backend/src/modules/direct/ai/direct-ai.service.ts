@@ -32,6 +32,8 @@ import { DirectAiDistribution } from './direct-ai.distribution';
 /** Клиент дописал, пока ИИ сочинял, — ответ пишется заново, но не больше
  *  стольких раз подряд: иначе тому, кто пишет без остановки, ИИ не ответит. */
 export const MAX_REWRITES = 2;
+/** Ход идёт дольше — больше не переписываем: уходит готовый ответ (ревью 24.11.2026). */
+const REWRITE_BUDGET_MS = 10_000;
 /** Ответ не уходит раньше «печатает…», но и не ждёт его дольше. */
 const PRESENCE_WAIT_MS = 3000;
 /** Передача клиента ждёт его профиль (@ник) не дольше. */
@@ -112,6 +114,7 @@ export class DirectAiService implements OnModuleInit {
   /** Ход ИИ — подменяется в тестах. */
   private agent = runAgent;
   private turnTimeoutMs = AI_TURN_TIMEOUT_MS;
+  private rewriteBudgetMs = REWRITE_BUDGET_MS;
 
   constructor(
     @InjectRepository(DirectAiSession) private readonly sessions: Repository<DirectAiSession>,
@@ -173,9 +176,9 @@ export class DirectAiService implements OnModuleInit {
     return true;
   }
 
-  /** Ход — сразу, без паузы (решение владельца 24.11.2026): дописанное клиентом
-   *  ловит переписывание в respond. Таймер с нулём — чтобы пачка сообщений из
-   *  одного вебхука дала один ход, а stop() снимал запланированный. */
+  /** Ход — сразу, без паузы (решение владельца 24.11.2026). Один ответ на
+   *  несколько сообщений подряд дают захват хода (claim) и переписывание в
+   *  respond, а не таймер: он лишь даёт stop() снять запланированный ход. */
   private schedule(conversationId: string): void {
     const prev = this.timers.get(conversationId);
     if (prev) clearTimeout(prev);
@@ -193,8 +196,9 @@ export class DirectAiService implements OnModuleInit {
     const session = await this.claim(conversationId);
     if (!session) return;
     let plan: { reason: AiHandoverReason; topic: string | null; summary: string | null } | null = null;
-    /** Ответили на сообщения до этого времени — написанное позже ждёт следующего хода. */
-    let answered: Date | null = null;
+    /** Сообщения клиента, на которые ушёл ответ: пришедшее помимо них ждёт следующего хода. */
+    let answered: string[] | null = null;
+    const started = Date.now();
     try {
       const busy = await this.humanIn(conversationId);
       if (busy) {
@@ -203,9 +207,13 @@ export class DirectAiService implements OnModuleInit {
       }
       let turn: Awaited<ReturnType<DirectAiService['think']>>;
       for (let rewrites = 0; ; rewrites++) {
-        // Общий срок хода: дольше — клиент уходит людям, а не ждёт (ревью 23.11.2026).
-        turn = await this.withDeadline(this.think(conversationId, session));
+        // Общий срок хода — один на все переписывания: дольше — клиент уходит
+        // людям, а не ждёт (ревью 23.11 и 24.11.2026).
+        turn = await this.withDeadline(this.think(conversationId, session), started + this.turnTimeoutMs - Date.now());
         if (!turn) return;
+        // Ответ не обгоняет «печатает…»; ждём ДО проверок ниже — чтобы ответ
+        // сотрудника за это время тоже остановил ИИ.
+        await this.typingShown(conversationId);
 
         // Пока ИИ думал, в чат мог написать человек, чат могли взять, а ход — перехватить.
         const fresh = await this.sessions.findOne({ where: { conversationId } });
@@ -218,11 +226,11 @@ export class DirectAiService implements OnModuleInit {
         if (!(await this.confirmClaim(conversationId, session.busyToken))) return;
         // Клиент дописал, пока ИИ сочинял: этот ответ не уходит — ИИ пишет
         // заново с учётом всех сообщений (решение владельца 24.11.2026).
-        if (rewrites >= MAX_REWRITES || !(await this.newClientSince(conversationId, turn.lastClientAt))) break;
+        if (rewrites >= MAX_REWRITES || Date.now() - started > this.rewriteBudgetMs) break;
+        if (!(await this.clientWroteMore(conversationId, turn.seenIds))) break;
       }
-      const { result, lastClientAt } = turn;
+      const { result, lastClientAt, seenIds } = turn;
 
-      await this.typingShown(conversationId);
       const sent = result.reply ? await this.direct.sendAiText(conversationId, result.reply) : null;
       if (sent?.status === 'failed') throw new SendFailed('ответ ИИ не ушёл в Instagram');
       const phone = result.phone ?? session.phone;
@@ -244,7 +252,7 @@ export class DirectAiService implements OnModuleInit {
         // Решение 8: номер получен — ИИ благодарит и замолкает. Модель не передала — передаём кодом.
         plan = { reason: 'phone_received', topic: null, summary: session.summary ?? null };
       } else {
-        answered = lastClientAt;
+        answered = seenIds;
       }
     } catch (error: any) {
       const reason = this.explain(error);
@@ -263,7 +271,7 @@ export class DirectAiService implements OnModuleInit {
         this.logger.error(`Передача клиента в чате ${conversationId}: ${e?.message || e}`);
         await this.stop(conversationId, 'error').catch(() => undefined);
       });
-    } else if (answered && (await this.newClientSince(conversationId, answered).catch(() => false))) {
+    } else if (answered && (await this.clientWroteMore(conversationId, answered).catch(() => false))) {
       // Проверка — после release: сообщение, пришедшее раньше, не смогло взять ход
       // (он был занят) и ждёт здесь; пришедшее позже возьмёт ход само.
       this.schedule(conversationId);
@@ -281,8 +289,12 @@ export class DirectAiService implements OnModuleInit {
   /** Расшифровать голосовые, собрать переписку, спросить ИИ. null — отвечать не на что. */
   private async think(conversationId: string, session: DirectAiSession) {
     await this.transcribePending(conversationId, session.answeredUntil);
-    const { turns, lastClientAt } = await this.history(conversationId);
-    if (!lastClientAt || (session.answeredUntil && new Date(session.answeredUntil) >= lastClientAt)) return null;
+    const { turns, lastClientAt, seenIds = [], clientLast = false } = await this.history(conversationId);
+    if (!lastClientAt) return null;
+    // Отвечать есть на что: клиент писал позже ответа — или последним в чат
+    // пришло его сообщение (Meta прислала его позже, со старым временем).
+    const newer = !session.answeredUntil || new Date(session.answeredUntil) < lastClientAt;
+    if (!newer && !clientLast) return null;
     const settings = await this.loadSettings();
     const result = await this.agent({
       about: settings.about || DEFAULT_ABOUT,
@@ -290,13 +302,13 @@ export class DirectAiService implements OnModuleInit {
       known: { name: session.name, phone: session.phone, direction: session.direction, phoneAsks: session.phoneAsks || 0 },
       now: new Date(),
     });
-    return { result, lastClientAt };
+    return { result, lastClientAt, seenIds };
   }
 
-  private withDeadline<T>(work: Promise<T>): Promise<T> {
+  private withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('ИИ не ответил вовремя')), this.turnTimeoutMs);
+      timer = setTimeout(() => reject(new Error('ИИ не ответил вовремя')), Math.max(0, ms));
     });
     return Promise.race([work, limit]).finally(() => clearTimeout(timer));
   }
@@ -634,10 +646,14 @@ export class DirectAiService implements OnModuleInit {
     );
   }
 
-  private async newClientSince(conversationId: string, at: Date): Promise<boolean> {
+  /** Клиент прислал то, чего ИИ не видел? Сверяем по самим сообщениям, а не
+   *  по времени Meta: уведомления приходят не по порядку, у фото, отправленных
+   *  разом, время одно (ревью 24.11.2026). 10 минут — больше любого хода. */
+  private async clientWroteMore(conversationId: string, seenIds: string[]): Promise<boolean> {
     const [row] = await this.sessions.query(
-      `SELECT EXISTS (SELECT 1 FROM direct_messages WHERE "conversationId" = $1 AND direction = 'in' AND "sentAt" > $2) AS fresh`,
-      [conversationId, at],
+      `SELECT EXISTS (SELECT 1 FROM direct_messages WHERE "conversationId" = $1 AND direction = 'in'
+          AND "createdAt" > now() - interval '10 minutes' AND NOT (id = ANY($2::uuid[]))) AS fresh`,
+      [conversationId, seenIds],
     );
     return !!row?.fresh;
   }
@@ -681,27 +697,33 @@ export class DirectAiService implements OnModuleInit {
 
   // ─── Переписка для ИИ ─────────────────────────────────────────────────
 
-  private async history(conversationId: string): Promise<{ turns: AgentTurn[]; lastClientAt: Date | null }> {
+  /** Переписка в том порядке, в каком она дошла до CRM: сообщение, которое
+   *  Meta прислала позже, ИИ видит после своего ответа — как неотвеченное. */
+  private async history(conversationId: string): Promise<{ turns: AgentTurn[]; lastClientAt: Date | null; seenIds: string[]; clientLast: boolean }> {
     const rows: any[] = await this.sessions.query(
-      `SELECT m.direction, m.text, m."authorId", m."byAi", m."sentAt", m.transcript, m."deletedAt",
+      `SELECT m.id, m.direction, m.text, m."authorId", m."byAi", m."sentAt", m.transcript, m."deletedAt",
               COALESCE((SELECT array_agg(a.kind ORDER BY a."createdAt") FROM direct_attachments a WHERE a."messageId" = m.id), '{}') AS kinds
          FROM direct_messages m
         WHERE m."conversationId" = $1 AND m.direction IN ('in', 'out')
-        ORDER BY m."sentAt" DESC, m.id DESC
+        ORDER BY m."createdAt" DESC, m.id DESC
         LIMIT ${HISTORY_LIMIT}`,
       [conversationId],
     );
     rows.reverse();
     let lastClientAt: Date | null = null;
+    const seenIds: string[] = [];
     const turns: AgentTurn[] = [];
     for (const r of rows) {
       const at = new Date(r.sentAt);
-      if (r.direction === 'in' && (!lastClientAt || at > lastClientAt)) lastClientAt = at;
+      if (r.direction === 'in') {
+        seenIds.push(r.id);
+        if (!lastClientAt || at > lastClientAt) lastClientAt = at;
+      }
       const text = this.turnText(r);
       if (!text) continue;
       turns.push({ role: r.direction === 'in' ? 'client' : r.byAi ? 'ai' : 'staff', text, at });
     }
-    return { turns, lastClientAt };
+    return { turns, lastClientAt, seenIds, clientLast: rows[rows.length - 1]?.direction === 'in' };
   }
 
   private turnText(r: { text: string | null; transcript: string | null; deletedAt: Date | null; kinds: string[] }): string {
@@ -720,7 +742,8 @@ export class DirectAiService implements OnModuleInit {
     const pending: { id: string }[] = await this.sessions.query(
       `SELECT m.id FROM direct_messages m
         WHERE m."conversationId" = $1 AND m.direction = 'in' AND m.transcript IS NULL AND m."deletedAt" IS NULL
-          AND m."sentAt" > COALESCE($2::timestamptz, 'epoch'::timestamptz)
+          -- Голосовое, что Meta прислала позже ответа (со старым временем), — тоже.
+          AND (m."sentAt" > COALESCE($2::timestamptz, 'epoch'::timestamptz) OR m."createdAt" > now() - interval '10 minutes')
           AND EXISTS (SELECT 1 FROM direct_attachments a WHERE a."messageId" = m.id AND a.kind = 'audio')
         ORDER BY m."sentAt" LIMIT 3`,
       [conversationId, since],
