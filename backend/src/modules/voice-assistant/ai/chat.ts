@@ -25,6 +25,19 @@ export interface ChatReply {
 
 const TIMEOUT_MS = 60_000;
 
+export interface ChatOptions {
+  /** Без рассуждения модели: ответ за ~2 с вместо ~5 с (ИИ «Директа», 24.11.2026). */
+  fast?: boolean;
+}
+
+/** Самое быстрое рассуждение, какое модель принимает; '' — у модели его нет. */
+export function fastestEffort(model: string): '' | 'none' | 'minimal' | 'low' {
+  if (/^(gpt-5\.\d|gpt-6)/.test(model)) return 'none';
+  if (/^gpt-5(-mini|-nano)?(-\d{4}-\d{2}-\d{2})?$/.test(model)) return 'minimal';
+  if (/^o\d/.test(model)) return 'low';
+  return '';
+}
+
 /**
  * Один шаг разговора с ИИ. Идём по поставщикам по порядку; preferred — тот,
  * что уже ответил в этом разговоре (чтобы шаги одной команды шли через
@@ -34,6 +47,7 @@ export async function chatStep(
   messages: ChatMessage[],
   tools: ToolSpec[],
   preferred?: ProviderId,
+  options: ChatOptions = {},
 ): Promise<ChatReply> {
   const all = chatProviders();
   const ordered = preferred
@@ -42,7 +56,7 @@ export async function chatStep(
   const errors: AiProviderError[] = [];
   for (const p of ordered) {
     try {
-      return await callProvider(p, messages, tools);
+      return await callProvider(p, messages, tools, options);
     } catch (e: any) {
       errors.push(e instanceof AiProviderError ? e : new AiProviderError(p.id, 'unknown', null, String(e?.message || e)));
     }
@@ -56,14 +70,14 @@ export class AllChatFailed extends Error {
   }
 }
 
-async function callProvider(p: ChatProvider, messages: ChatMessage[], tools: ToolSpec[]): Promise<ChatReply> {
+async function callProvider(p: ChatProvider, messages: ChatMessage[], tools: ToolSpec[], options: ChatOptions): Promise<ChatReply> {
   try {
-    return await callOnce(p, messages, tools);
+    return await callOnce(p, messages, tools, options);
   } catch (e: any) {
     // Новые модели OpenAI (gpt-5.4+) в chat/completions не принимают
     // reasoning_effort вместе с инструментами — повторяем с 'none'.
     if (e instanceof AiProviderError && e.status === 400 && /reasoning/i.test(e.message) && !(p as any).noReasoning) {
-      return callOnce({ ...p, reasoning: 'none' as any, noReasoning: true } as any, messages, tools);
+      return callOnce({ ...p, reasoning: 'none' as any, noReasoning: true } as any, messages, tools, options);
     }
     throw e;
   }
@@ -75,7 +89,7 @@ async function callProvider(p: ChatProvider, messages: ChatMessage[], tools: Too
  * инструментами разрешено только reasoning_effort='none', и модель чаще
  * ошибается — прогон 09.11.2026). OPENAI_API_MODE=chat — старый путь.
  */
-async function callResponses(p: ChatProvider, messages: ChatMessage[], tools: ToolSpec[]): Promise<ChatReply> {
+async function callResponses(p: ChatProvider, messages: ChatMessage[], tools: ToolSpec[], options: ChatOptions): Promise<ChatReply> {
   const instructions = messages.filter((m) => m.role === 'system').map((m) => (m as any).content).join('\n\n');
   const input: any[] = [];
   for (const m of messages) {
@@ -100,7 +114,9 @@ async function callResponses(p: ChatProvider, messages: ChatMessage[], tools: To
     body.tools = tools.map((t) => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters, strict: false }));
     body.tool_choice = 'auto';
   }
-  const effort = process.env.OPENAI_REASONING || (/^(gpt-5|gpt-6|o\d)/.test(p.model) ? 'low' : '');
+  const effort = options.fast
+    ? fastestEffort(p.model)
+    : process.env.OPENAI_REASONING || (/^(gpt-5|gpt-6|o\d)/.test(p.model) ? 'low' : '');
   if (effort && !(p as any).noReasoning) body.reasoning = { effort };
 
   let res: Response;
@@ -138,8 +154,8 @@ async function callResponses(p: ChatProvider, messages: ChatMessage[], tools: To
   return { content: text || null, toolCalls, provider: p.id };
 }
 
-async function callOnce(p: ChatProvider, messages: ChatMessage[], tools: ToolSpec[]): Promise<ChatReply> {
-  if (p.id === 'openai' && process.env.OPENAI_API_MODE !== 'chat') return callResponses(p, messages, tools);
+async function callOnce(p: ChatProvider, messages: ChatMessage[], tools: ToolSpec[], options: ChatOptions): Promise<ChatReply> {
+  if (p.id === 'openai' && process.env.OPENAI_API_MODE !== 'chat') return callResponses(p, messages, tools, options);
   const body: Record<string, any> = {
     model: p.model,
     messages,
@@ -150,7 +166,8 @@ async function callOnce(p: ChatProvider, messages: ChatMessage[], tools: ToolSpe
   }
   if (p.id === 'openai') {
     body.max_completion_tokens = 4000;
-    if (p.reasoning) body.reasoning_effort = p.reasoning;
+    const reasoning = options.fast && !(p as any).noReasoning ? fastestEffort(p.model) || undefined : p.reasoning;
+    if (reasoning) body.reasoning_effort = reasoning;
     else body.temperature = 0.1;
   } else if (p.id === 'groq') {
     body.max_completion_tokens = 4000;
