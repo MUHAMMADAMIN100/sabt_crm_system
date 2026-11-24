@@ -174,4 +174,27 @@ describe('runAgent — ответ есть всегда (ревью 23.11.2026)'
     const r = await runAgent(input(), f.chat);
     expect(r.askedPhone).toBe(false);
   });
+
+  // Без рассуждения модель передаёт «нужен менеджер» сразу (замер 24.11.2026:
+  // 6 из 6) — правило «сначала попроси номер» держит код.
+  it('«нужен менеджер», а номер ещё не просили — передача отклонена, ИИ просит номер', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'needs_human', summary: 'Просит живого менеджера' }]] },
+      { content: 'Конечно! Оставьте, пожалуйста, номер телефона — менеджер позвонит.' },
+    ]);
+    const r = await runAgent(input({ history: [{ role: 'client', text: 'Мне нужен живой менеджер', at: new Date('2026-11-23T10:00:00Z') }] }), f.chat);
+    expect(r.handover).toBeNull();
+    expect(r.askedPhone).toBe(true);
+    const toolAnswer = f.seen[1].find(m => m.role === 'tool') as { content: string };
+    expect(toolAnswer.content).toMatch(/сначала.*номер/i);
+  });
+
+  it('номер уже просили — «нужен менеджер» передаёт клиента', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'needs_human', summary: 'Просит живого менеджера' }]] },
+      { content: 'Хорошо, подключаю менеджера.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 1 } }), f.chat);
+    expect(r.handover?.reason).toBe('needs_human');
+  });
 });

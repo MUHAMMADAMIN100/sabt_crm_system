@@ -137,7 +137,7 @@ export async function runAgent(input: AgentInput, chat: Chat = fastChat): Promis
     }
     messages.push({ role: 'assistant', content: answer.content, tool_calls: answer.toolCalls.map(c => ({ id: c.id, type: 'function', function: c.function })) });
     for (const call of answer.toolCalls) {
-      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown, turn) });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown, turn, input.known.phoneAsks > 0) });
     }
     // Ход кончился на инструментах — последний текст (если был) и есть ответ.
     if (step === MAX_STEPS - 1) result.reply = clean(answer.content);
@@ -167,7 +167,7 @@ export async function runAgent(input: AgentInput, chat: Chat = fastChat): Promis
   return result;
 }
 
-function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean, turn: { phoneRejected: boolean }): string {
+function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean, turn: { phoneRejected: boolean }, askedBefore: boolean): string {
   if (name === 'save_contact') {
     const notes: string[] = [];
     const nameArg = typeof args.name === 'string' ? args.name.trim().slice(0, 200) : '';
@@ -198,6 +198,11 @@ function applyTool(name: string, args: Record<string, any>, result: AgentResult,
     if (!REASONS.includes(reason)) return 'неизвестная причина передачи';
     if (reason === 'phone_received' && !phoneKnown()) {
       return 'номер ещё не сохранён — сначала получи номер телефона и вызови save_contact';
+    }
+    // Правило подсказки «сначала попроси номер» держит код: без рассуждения
+    // модель передаёт «нужен менеджер» сразу (замер 24.11.2026).
+    if (reason === 'needs_human' && !phoneKnown() && !askedBefore) {
+      return 'номер ещё не просили — сначала вежливо попроси номер телефона (менеджер позвонит и всё решит); передавать пока рано';
     }
     const topic = typeof args.topic === 'string' && args.topic.trim() ? args.topic.trim().slice(0, 80) : null;
     const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim().slice(0, 500) : null;
