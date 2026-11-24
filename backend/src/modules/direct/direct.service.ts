@@ -103,6 +103,8 @@ export class DirectService implements OnApplicationBootstrap {
   /** Кто имеет доступ к «Директу» — кэш на минуту. */
   private audienceCache: { at: number; all: string[]; push: string[] } | null = null;
   private readonly profileAttempts = new Map<string, number>();
+  /** Загрузка профиля, что идёт сейчас: передача клиента от ИИ ждёт имя и @ник (24.11.2026). */
+  private readonly profileLoads = new Map<string, Promise<void>>();
   /** Когда последний раз слали «печатает» в чат. */
   private readonly typingAt = new Map<string, number>();
   /** Когда последний раз записали событие аккаунта. */
@@ -237,15 +239,20 @@ export class DirectService implements OnApplicationBootstrap {
     // После записи — фоном: профиль, уведомления, файлы. Meta уже получит 200.
     this.background((async () => {
       const stale = !conversation.profileCheckedAt || Date.now() - new Date(conversation.profileCheckedAt).getTime() > PROFILE_TTL_MS;
-      if (created || stale) await this.refreshProfile(conversation.id);
+      // Профиль — параллельно с ИИ: ответ клиенту его не ждёт (24.11.2026).
+      const profile = created || stale ? this.loadProfile(conversation.id) : null;
       // Клиент ждёт, а тот, кто ведёт, больше не может ответить — чат открывается.
       const opened = await this.releaseStranded(conversation.id);
       // Чат ведёт ИИ-ассистент — менеджеров не беспокоим: клиента им
       // передаст сам ИИ (или сразу, если ИИ сломался).
       const aiTook = await this.aiTakes(conversation.id, message.id);
+      // Файлы — сразу: голосовое нужно ИИ для ответа.
+      const fetched = this.fetchFiles(conversation.id, files)
+        .catch(error => this.logger.error(`Файлы сообщения ${message.id} не скачаны: ${String(error)}`));
+      if (profile) await profile;
       // Сообщаем о первом непрочитанном: следующие ждут, пока чат откроют.
       if ((unread === 1 || opened) && !aiTook) await this.announce(conversation.id, preview, created);
-      await this.fetchFiles(conversation.id, files);
+      await fetched;
     })());
     await this.pushMessage(conversation.id, message.id);
   }
@@ -404,6 +411,22 @@ export class DirectService implements OnApplicationBootstrap {
     return repo.save(list.map(a => repo.create({
       messageId, kind: a.kind, url: a.url, name: a.title ? a.title.slice(0, 255) : null,
     })));
+  }
+
+  /** Профиль — один запрос на чат за раз; кто ждёт — ждёт его. */
+  private loadProfile(conversationId: string): Promise<void> {
+    const running = this.profileLoads.get(conversationId);
+    if (running) return running;
+    const job = this.refreshProfile(conversationId)
+      .catch(error => this.logger.warn(`Профиль собеседника не получен: ${String(error)}`))
+      .finally(() => this.profileLoads.delete(conversationId));
+    this.profileLoads.set(conversationId, job);
+    return job;
+  }
+
+  /** Дождаться загрузки профиля (имя, @ник), если она идёт. */
+  async profileReady(conversationId: string): Promise<void> {
+    await this.profileLoads.get(conversationId);
   }
 
   /** Спрашивает у Instagram имя и фото человека. */
@@ -983,6 +1006,23 @@ export class DirectService implements OnApplicationBootstrap {
     await this.pushMessage(conversation.id, message.id, undefined, false);
     const fresh = await this.messagesRepo.findOneOrFail({ where: { id: message.id }, relations: ['author'] });
     return this.messageDto(fresh, await this.attachments.find({ where: { messageId: message.id } }), undefined, await this.replyPreviews([fresh]));
+  }
+
+  /** ИИ взял сообщение клиента: у клиента «Просмотрено» и «печатает…» (24.11.2026).
+   *  Тихо: не вышло — не беда, ответ ИИ уйдёт и так. */
+  async showAiTyping(conversationId: string): Promise<void> {
+    try {
+      const conversation = await this.conversations.findOne({ where: { id: conversationId } });
+      if (!conversation) return;
+      const account = await this.instagram.account(conversation.accountId);
+      if (!account || account.invalid) return;
+      await this.instagram.markSeen(account, conversation.contactId)
+        .catch(e => this.logger.debug(`«Просмотрено» не ушло: ${e?.message || e}`));
+      await this.instagram.typing(account, conversation.contactId)
+        .catch(e => this.logger.debug(`«Печатает» не ушло: ${e?.message || e}`));
+    } catch (e: any) {
+      this.logger.debug(`«Печатает» для ИИ не ушло: ${e?.message || e}`);
+    }
   }
 
   /** «Печатает…» у клиента, пока сотрудник набирает ответ. Тихо: не вышло — не беда. */

@@ -427,9 +427,10 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
   /** Сервис без Nest: только то, что трогают проверяемые методы. */
   const make = (opts: { waiting?: any[]; recentAi?: any[] } = {}) => {
     const s: any = Object.create(DirectService.prototype);
-    s.logger = { warn: jest.fn(), error: jest.fn() };
+    s.logger = { warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
     s.clientHandlers = [];
     s.staffListeners = [];
+    s.profileLoads = new Map();
     const saved: any[] = [];
     const queries: string[] = [];
     const em = {
@@ -568,6 +569,82 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
       await job;
       expect(s.announce).toHaveBeenCalledTimes(took ? 0 : 1);
     }
+  });
+
+  // ─── Скорость ответа ИИ (24.11.2026) ───────────────────────────────
+
+  const presence = (over: Record<string, any> = {}) => {
+    const { s } = make();
+    const order: string[] = [];
+    s.instagram = {
+      account: jest.fn(async () => ({ accountId: 'acc', token: 't' })),
+      markSeen: jest.fn(async () => { order.push('seen'); }),
+      typing: jest.fn(async () => { order.push('typing'); }),
+      ...over,
+    };
+    return { s, order };
+  };
+
+  it('ИИ взял сообщение: у клиента «Просмотрено», затем «печатает…»', async () => {
+    const { s, order } = presence();
+    await s.showAiTyping('c1');
+    expect(s.instagram.markSeen).toHaveBeenCalledWith({ accountId: 'acc', token: 't' }, 'client');
+    expect(s.instagram.typing).toHaveBeenCalledWith({ accountId: 'acc', token: 't' }, 'client');
+    expect(order).toEqual(['seen', 'typing']);
+  });
+
+  it('Instagram отверг «Просмотрено» — «печатает…» всё равно уходит, ошибка не всплывает', async () => {
+    const { s } = presence({ markSeen: jest.fn(async () => { throw new Error('(#100) unsupported'); }) });
+    await expect(s.showAiTyping('c1')).resolves.toBeUndefined();
+    expect(s.instagram.typing).toHaveBeenCalled();
+  });
+
+  it('аккаунт не подключён — ничего не шлём и не падаем', async () => {
+    const { s } = presence({ account: jest.fn(async () => null) });
+    await expect(s.showAiTyping('c1')).resolves.toBeUndefined();
+    expect(s.instagram.markSeen).not.toHaveBeenCalled();
+    expect(s.instagram.typing).not.toHaveBeenCalled();
+  });
+
+  it('новый клиент: ИИ берёт сообщение, не дожидаясь профиля; profileReady ждёт профиль', async () => {
+    const { s } = make();
+    let finishProfile!: () => void;
+    s.refreshProfile = jest.fn(() => new Promise<void>(r => { finishProfile = r; }));
+    s.releaseStranded = jest.fn(async () => false);
+    s.fetchFiles = jest.fn(async () => undefined);
+    s.announce = jest.fn(async () => undefined);
+    s.openConversation = jest.fn(async () => ({ conversation: { id: 'c1', profileCheckedAt: null }, created: true }));
+    const handler = jest.fn(async () => true);
+    s.setClientMessageHandler(handler);
+    let job: Promise<void> | null = null;
+    s.background = (p: Promise<void>) => { job = p; };
+    await s.applyIncoming({ ...echo('Нужен сайт'), outgoing: false });
+    await new Promise(r => setImmediate(r));
+    expect(handler).toHaveBeenCalled();
+    expect(s.fetchFiles).toHaveBeenCalled();
+    let ready = false;
+    const waiting = s.profileReady('c1').then(() => { ready = true; });
+    await new Promise(r => setImmediate(r));
+    expect(ready).toBe(false);
+    finishProfile();
+    await waiting;
+    await job;
+    expect(ready).toBe(true);
+    expect(s.refreshProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('профиль не грузится — profileReady не ждёт', async () => {
+    const { s } = make();
+    await expect(s.profileReady('c1')).resolves.toBeUndefined();
+  });
+
+  it('InstagramApi.markSeen шлёт sender_action mark_seen ключом аккаунта', async () => {
+    const api: any = Object.create(InstagramApi.prototype);
+    api.request = jest.fn(async () => ({}));
+    await api.markSeen({ accountId: 'acc', token: 't' }, 'client');
+    expect(api.request).toHaveBeenCalledWith('me/messages', {
+      method: 'POST', body: { recipient: { id: 'client' }, sender_action: 'mark_seen' }, token: 't',
+    });
   });
 });
 

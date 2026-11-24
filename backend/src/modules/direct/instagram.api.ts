@@ -257,6 +257,11 @@ export class InstagramApi {
     await this.request('me/messages', { method: 'POST', body: { recipient: { id: recipientId }, sender_action: 'typing_on' }, token: account.token });
   }
 
+  /** «Просмотрено» у клиента (ИИ взял его сообщение, 24.11.2026). */
+  async markSeen(account: InstagramAccount, recipientId: string): Promise<void> {
+    await this.request('me/messages', { method: 'POST', body: { recipient: { id: recipientId }, sender_action: 'mark_seen' }, token: account.token });
+  }
+
   /** Реакция ❤️ на сообщение клиента или её снятие. Instagram даёт только «love». */
   async react(account: InstagramAccount, recipientId: string, messageId: string, on: boolean): Promise<void> {
     await this.request('me/messages', {
