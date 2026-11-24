@@ -148,12 +148,13 @@ export class DirectAiService implements OnModuleInit {
     const settings = await this.loadSettings();
     const aiEnabled = !!settings.accounts[conversation.accountId]?.enabled;
     const session = await this.sessions.findOne({ where: { conversationId } });
-    const lastStaffOutAt = session ? null : await this.direct.lastStaffOutAt(conversationId);
+    const lastStaffOutAt = !session || session.state === 'stopped' ? await this.direct.lastStaffOutAt(conversationId) : null;
     const engage = mayEngage({
       aiEnabled,
       assigneeId: conversation.assigneeId,
       leadId: conversation.leadId,
       sessionState: session?.state ?? null,
+      stopReason: session?.stopReason ?? null,
       lastStaffOutAt,
     }, new Date());
     if (!engage) {
@@ -171,6 +172,18 @@ export class DirectAiService implements OnModuleInit {
     if (!session) {
       await this.sessions.insert({ conversationId, state: 'active' }).catch(() => undefined); // гонка двух сообщений — запись уже есть
       await this.direct.pushConversation(conversationId);
+    } else if (session.state === 'stopped') {
+      // Команда не писала клиенту сутки — ИИ снова ведёт чат, номер просит заново (24.11.2026).
+      const res = await this.sessions.query(
+        `UPDATE direct_ai_sessions SET state = 'active', "stopReason" = NULL, "phoneAsks" = 0, "busyUntil" = NULL, "busyToken" = NULL,
+                error = NULL, "updatedAt" = now()
+          WHERE "conversationId" = $1 AND state = 'stopped' RETURNING "conversationId"`,
+        [conversationId],
+      );
+      if (rowsOf(res).length) {
+        await this.direct.addSystemEvent(conversationId, 'ИИ снова ведёт чат: команда не писала клиенту больше суток');
+        await this.direct.pushConversation(conversationId);
+      }
     }
     this.schedule(conversationId);
     return true;

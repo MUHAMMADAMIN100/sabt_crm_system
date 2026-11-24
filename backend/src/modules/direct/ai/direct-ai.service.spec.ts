@@ -137,6 +137,24 @@ describe('DirectAiService.handleClient — берёт ли ИИ сообщени
     expect(s.stop).toHaveBeenCalledWith('c1', 'taken');
   });
 
+  it('ИИ был остановлен ответом сотрудника, команда молчит сутки — ИИ снова ведёт чат', async () => {
+    const { s } = make();
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'stopped', stopReason: 'staff_app' }));
+    s.direct.lastStaffOutAt = jest.fn(async () => new Date(Date.now() - 25 * 3600_000));
+    expect(await s.handleClient('c1', 'm1')).toBe(true);
+    expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/SET state = 'active'[\s\S]*WHERE "conversationId" = \$1 AND state = 'stopped'/), ['c1']);
+    expect(s.direct.addSystemEvent).toHaveBeenCalledWith('c1', expect.stringMatching(/ИИ снова ведёт чат/));
+    expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
+  it('ИИ остановлен кнопкой — сообщение идёт людям, ИИ не возвращается', async () => {
+    const { s } = make();
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'stopped', stopReason: 'manual' }));
+    s.direct.lastStaffOutAt = jest.fn(async () => new Date(Date.now() - 30 * 24 * 3600_000));
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+    expect(s.schedule).not.toHaveBeenCalled();
+  });
+
   it('ИИ уже передал клиента — сообщение идёт людям', async () => {
     const { s } = make();
     s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'done' }));

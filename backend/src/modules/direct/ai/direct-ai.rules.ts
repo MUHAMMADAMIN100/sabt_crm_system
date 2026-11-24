@@ -57,16 +57,20 @@ function classifyPhone(chunk: string): string | null {
 
 const tajik = (d: string) => `+992 ${d.slice(0, 3)} ${d.slice(3, 5)} ${d.slice(5, 7)} ${d.slice(7, 9)}`;
 
-/** Берёт ли ИИ этот чат: свободный, без лида, ИИ включён, людей в разговоре нет. */
+/** Берёт ли ИИ этот чат: свободный, без лида, ИИ включён, людей в разговоре нет.
+ *  Остановленный ИИ возвращается, когда команда не писала клиенту сутки
+ *  (решение владельца 24.11.2026); остановленный кнопкой — никогда. */
 export function mayEngage(c: {
   aiEnabled: boolean;
   assigneeId: string | null;
   leadId: string | null;
   sessionState: AiSessionState | null;
+  stopReason?: string | null;
   lastStaffOutAt: Date | null;
 }, now: Date): boolean {
   if (!c.aiEnabled || c.assigneeId || c.leadId) return false;
-  if (c.sessionState === 'done' || c.sessionState === 'stopped') return false;
+  if (c.sessionState === 'done') return false;
+  if (c.sessionState === 'stopped' && c.stopReason === 'manual') return false;
   if (c.lastStaffOutAt && now.getTime() - c.lastStaffOutAt.getTime() < STAFF_QUIET_MS) return false;
   return true;
 }

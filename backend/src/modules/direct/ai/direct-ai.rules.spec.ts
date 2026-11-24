@@ -28,7 +28,15 @@ describe('mayEngage — берёт ли ИИ чат', () => {
   it('чат закреплён за менеджером — нет', () => expect(mayEngage({ ...free, assigneeId: 'm1' }, now)).toBe(false));
   it('у чата уже есть лид — нет', () => expect(mayEngage({ ...free, leadId: 'l1' }, now)).toBe(false));
   it('ИИ уже передал клиента — нет', () => expect(mayEngage({ ...free, sessionState: 'done' }, now)).toBe(false));
-  it('человек остановил ИИ — нет', () => expect(mayEngage({ ...free, sessionState: 'stopped' }, now)).toBe(false));
+  it('сотрудник ответил только что — ИИ остановлен, не берёт', () =>
+    expect(mayEngage({ ...free, sessionState: 'stopped', stopReason: 'staff_app', lastStaffOutAt: new Date('2026-11-23T08:00:00Z') }, now)).toBe(false));
+  // Решение владельца 24.11.2026: сутки без команды — ИИ снова ведёт свободный чат.
+  it('ИИ остановлен ответом сотрудника, команда молчит больше суток — снова берёт', () =>
+    expect(mayEngage({ ...free, sessionState: 'stopped', stopReason: 'staff_app', lastStaffOutAt: new Date('2026-11-22T09:00:00Z') }, now)).toBe(true));
+  it('ИИ был выключен, сотрудники не писали — после включения снова берёт', () =>
+    expect(mayEngage({ ...free, sessionState: 'stopped', stopReason: 'disabled', lastStaffOutAt: null }, now)).toBe(true));
+  it('остановили кнопкой «Остановить ИИ» — не берёт никогда', () =>
+    expect(mayEngage({ ...free, sessionState: 'stopped', stopReason: 'manual', lastStaffOutAt: new Date('2026-10-01T09:00:00Z') }, now)).toBe(false));
   it('сотрудник писал 23 часа назад — нет', () => {
     expect(mayEngage({ ...free, lastStaffOutAt: new Date(now.getTime() - 23 * 3600_000) }, now)).toBe(false);
   });
