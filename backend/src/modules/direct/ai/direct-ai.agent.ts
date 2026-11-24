@@ -118,7 +118,10 @@ function toMessages(input: AgentInput): ChatMessage[] {
   return messages;
 }
 
-export async function runAgent(input: AgentInput, chat: Chat = chatStep): Promise<AgentResult> {
+/** Без рассуждения модели: ответ клиенту за ~2 с вместо ~5 с (решение владельца 24.11.2026). */
+const fastChat: Chat = (messages, tools) => chatStep(messages, tools, undefined, { fast: true });
+
+export async function runAgent(input: AgentInput, chat: Chat = fastChat): Promise<AgentResult> {
   const result: AgentResult = {
     reply: null, name: null, phone: null, direction: null, askedPhone: false, handover: null,
   };
