@@ -150,15 +150,17 @@ export class DirectAiService implements OnModuleInit {
     const settings = await this.loadSettings();
     const aiEnabled = !!settings.accounts[conversation.accountId]?.enabled;
     const session = await this.sessions.findOne({ where: { conversationId } });
-    const lastStaffOutAt = !session || session.state === 'stopped' ? await this.direct.lastStaffOutAt(conversationId) : null;
+    const lastStaffOutAt = !session || session.state !== 'active' ? await this.direct.lastStaffOutAt(conversationId) : null;
     // Лид, заведённый самим ИИ, пока менеджера нет, — не повод молчать.
-    const leadId = conversation.leadId && !(await this.ownLead(conversationId, conversation.leadId)) ? conversation.leadId : null;
+    const ownLead = !!conversation.leadId && (await this.ownLead(conversationId, conversation.leadId));
+    const leadId = ownLead ? null : conversation.leadId;
     const engage = mayEngage({
       aiEnabled,
       assigneeId: conversation.assigneeId,
       leadId,
       sessionState: session?.state ?? null,
       stopReason: session?.stopReason ?? null,
+      resumeDone: ownLead,
       lastStaffOutAt,
     }, new Date());
     if (!engage) {
@@ -186,6 +188,17 @@ export class DirectAiService implements OnModuleInit {
       );
       if (rowsOf(res).length) {
         await this.direct.addSystemEvent(conversationId, 'ИИ снова ведёт чат: команда не писала клиенту больше суток');
+        await this.direct.pushConversation(conversationId);
+      }
+    } else if (session.state === 'done') {
+      // Передал клиента, а менеджера так и нет — ИИ продолжает отвечать (25.11.2026).
+      const res = await this.sessions.query(
+        `UPDATE direct_ai_sessions SET state = 'active', "busyUntil" = NULL, "busyToken" = NULL, error = NULL, "updatedAt" = now()
+          WHERE "conversationId" = $1 AND state = 'done' RETURNING "conversationId"`,
+        [conversationId],
+      );
+      if (rowsOf(res).length) {
+        await this.direct.addSystemEvent(conversationId, 'ИИ продолжает отвечать клиенту: менеджера пока нет');
         await this.direct.pushConversation(conversationId);
       }
     }
@@ -691,7 +704,8 @@ export class DirectAiService implements OnModuleInit {
   private async ownLead(conversationId: string, leadId: string): Promise<boolean> {
     const [row] = await this.sessions.query(
       `SELECT EXISTS (SELECT 1 FROM direct_ai_handovers h JOIN client_leads l ON l.id = h."leadId"
-          WHERE h."conversationId" = $1 AND h."leadId" = $2 AND h."managerId" IS NULL AND l."ownerId" IS NULL) AS own`,
+          WHERE h."conversationId" = $1 AND h."leadId" = $2 AND h."managerId" IS NULL AND l."ownerId" IS NULL
+            AND h.reason IN ('phone_received', 'phone_refused', 'needs_human')) AS own`,
       [conversationId, leadId],
     );
     return !!row?.own;

@@ -182,6 +182,17 @@ describe('DirectAiService.handleClient — берёт ли ИИ сообщени
     expect(s.direct.sendAiText).toHaveBeenCalled();
   });
 
+  it('ИИ передал клиента до выкладки, менеджера так и нет — ИИ продолжает отвечать', async () => {
+    const { s } = make();
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'done' }));
+    s.conversations.findOne = jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId: null, leadId: 'ai-lead' }));
+    s.ownLead = jest.fn(async () => true);
+    expect(await s.handleClient('c1', 'm1')).toBe(true);
+    expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/SET state = 'active'[\s\S]*state = 'done'/), ['c1']);
+    expect(s.direct.addSystemEvent).toHaveBeenCalledWith('c1', expect.stringMatching(/менеджера пока нет/));
+    expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
   it('ИИ уже передал клиента — сообщение идёт людям', async () => {
     const { s } = make();
     s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'done' }));

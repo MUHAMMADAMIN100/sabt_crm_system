@@ -28,6 +28,11 @@ describe('mayEngage — берёт ли ИИ чат', () => {
   it('чат закреплён за менеджером — нет', () => expect(mayEngage({ ...free, assigneeId: 'm1' }, now)).toBe(false));
   it('у чата уже есть лид — нет', () => expect(mayEngage({ ...free, leadId: 'l1' }, now)).toBe(false));
   it('ИИ уже передал клиента — нет', () => expect(mayEngage({ ...free, sessionState: 'done' }, now)).toBe(false));
+  // 25.11.2026: передал без менеджера (лид ИИ ничей, чат свободный) — ИИ продолжает.
+  it('ИИ передал клиента, а менеджера нет — продолжает', () =>
+    expect(mayEngage({ ...free, sessionState: 'done', resumeDone: true }, now)).toBe(true));
+  it('…но сотрудник написал клиенту меньше суток назад — нет', () =>
+    expect(mayEngage({ ...free, sessionState: 'done', resumeDone: true, lastStaffOutAt: new Date('2026-11-23T09:00:00Z') }, now)).toBe(false));
   it('сотрудник ответил только что — ИИ остановлен, не берёт', () =>
     expect(mayEngage({ ...free, sessionState: 'stopped', stopReason: 'staff_app', lastStaffOutAt: new Date('2026-11-23T08:00:00Z') }, now)).toBe(false));
   // Решение владельца 24.11.2026: сутки без команды — ИИ снова ведёт свободный чат.

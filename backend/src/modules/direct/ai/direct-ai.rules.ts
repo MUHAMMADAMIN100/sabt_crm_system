@@ -66,10 +66,12 @@ export function mayEngage(c: {
   leadId: string | null;
   sessionState: AiSessionState | null;
   stopReason?: string | null;
+  /** ИИ передал клиента, а менеджера нет (лид ИИ ничей) — продолжает (25.11.2026). */
+  resumeDone?: boolean;
   lastStaffOutAt: Date | null;
 }, now: Date): boolean {
   if (!c.aiEnabled || c.assigneeId || c.leadId) return false;
-  if (c.sessionState === 'done') return false;
+  if (c.sessionState === 'done' && !c.resumeDone) return false;
   if (c.sessionState === 'stopped' && c.stopReason === 'manual') return false;
   if (c.lastStaffOutAt && now.getTime() - c.lastStaffOutAt.getTime() < STAFF_QUIET_MS) return false;
   return true;
