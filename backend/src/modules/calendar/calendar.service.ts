@@ -222,8 +222,9 @@ export class CalendarService {
     // SMM-команда видели в календаре, КОГДА съёмка. У съёмки нет исполнителя,
     // поэтому показываем всей производственной/управленческой команде (не МП
     // и не разработчикам), и не при фильтре по конкретному сотруднику/личном.
+    // designer слита с video_editor «Монтажёр-дизайнер» (18.11.2026).
     const SHOOT_ROLES = [
-      'admin', 'founder', 'smm_director', 'smm_specialist', 'videographer', 'video_editor', 'designer',
+      'admin', 'founder', 'smm_director', 'smm_specialist', 'videographer', 'video_editor',
     ];
     const showShoots = !employeeId && scope !== 'personal'
       && (SHOOT_ROLES.includes(role) || (!!viewerSecondaryRole && SHOOT_ROLES.includes(viewerSecondaryRole)));

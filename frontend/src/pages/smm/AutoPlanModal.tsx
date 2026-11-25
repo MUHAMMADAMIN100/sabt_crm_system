@@ -320,7 +320,7 @@ export default function AutoPlanModal({ projectId, window: w, hasCycle, color, i
           <Stepper value={r.shootTime} onMinus={() => upd({ shootTime: shiftTime(r.shootTime, -30) })} onPlus={() => upd({ shootTime: shiftTime(r.shootTime, 30) })}
             minusLabel="Снимать на 30 минут раньше" plusLabel="Снимать на 30 минут позже" />
         </div>
-        <span className="text-[12.5px] text-gray-500 dark:text-gray-400">Монтаж — за день до выхода рилса, он уходит в кабинет монтажёра. Дизайн поста — за день до поста.</span>
+        <span className="text-[12.5px] text-gray-500 dark:text-gray-400">Монтаж — за день до выхода рилса, дизайн поста — за день до поста; оба уходят в кабинет монтажёра-дизайнера.</span>
       </Section>
 
       <div className="flex flex-col gap-2">

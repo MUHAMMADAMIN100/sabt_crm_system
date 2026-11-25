@@ -27,8 +27,9 @@ type ShiftMonthLite = { days: Record<number, number>; lateDays: number[] };
 /** Руководство: KPI и профиля-аналитики у них нет. */
 const TOP_ROLES = ['admin', 'founder'];
 /** Команда руководителя СММ — ему можно ставить им цели. */
-const SMM_TEAM = ['smm_specialist', 'videographer', 'video_editor', 'designer', 'targetologist', 'stories_checker'];
-const PRODUCTION = ['videographer', 'video_editor', 'designer'];
+// designer слита с video_editor «Монтажёр-дизайнер» (18.11.2026).
+const SMM_TEAM = ['smm_specialist', 'videographer', 'video_editor', 'targetologist', 'stories_checker'];
+const PRODUCTION = ['videographer', 'video_editor'];
 /** Сколько целей на месяц (макет: «1–3 цели»). */
 const MAX_GOALS = MAX_GOALS_PER_MONTH;
 /** История смен для серии и очков — полгода. */

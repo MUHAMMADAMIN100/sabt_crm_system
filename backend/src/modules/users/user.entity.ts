@@ -17,6 +17,8 @@ export enum UserRole {
    *  редактирование/удаление, задачи, участники), но БЕЗ финансов. */
   SMM_DIRECTOR    = 'smm_director',
   SMM_SPECIALIST  = 'smm_specialist',
+  /** УПРАЗДНЕНА 18.11.2026: слита с VIDEO_EDITOR в «Монтажёр-дизайнер».
+   *  Значение оставлено ради старых записей; не назначается (assignableRole). */
   DESIGNER        = 'designer',
   /** Менеджер продаж по SMM-направлению. */
   SALES_MANAGER_SMM = 'sales_manager_smm',
@@ -30,9 +32,10 @@ export enum UserRole {
    *  недостатки задачами-замечаниями. Без SMM-доски и финансов. */
   PM_DEV          = 'pm_dev',
   DEVELOPER       = 'developer',
-  /** Видеограф — исполнитель производства контента (права как у designer). */
+  /** Видеограф — исполнитель производства контента. */
   VIDEOGRAPHER    = 'videographer',
-  /** Монтажёр — исполнитель видео-продакшна. */
+  /** «Монтажёр-дизайнер» (18.11.2026): монтаж рилсов и макеты постов —
+   *  один человек. Получил всё, что было у роли designer. */
   VIDEO_EDITOR    = 'video_editor',
   /** Продюсер (29.10.2026) — один на команду, отвечает за съёмки. В CRM
    *  почти не работает: съёмки приходят в Telegram накануне и по субботам. */
@@ -46,7 +49,12 @@ export enum UserRole {
   EMPLOYEE        = 'employee',
 }
 
-/* Удалённые роли (25.09.2026): co_founder, video_director, storymaker,
+/* Слитые роли (18.11.2026): designer → video_editor «Монтажёр-дизайнер».
+ * Значение designer в enum осталось (старые записи, PG-enum), назначать его
+ * нельзя — см. RETIRED_ROLES / assignableRole в auth/roles.helper.ts и
+ * миграцию MergeEditorDesigner.
+ *
+ * Удалённые роли (25.09.2026): co_founder, video_director, storymaker,
  * organizer, scriptwriter, qa, publisher. Существующие пользователи
  * мигрируются (RemoveUnusedRoles):
  *   video_director → videographer; storymaker → smm_specialist;

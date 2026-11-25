@@ -6,10 +6,11 @@
  * строками, как в task-access.ts.
  */
 
-/** Кому SMM-специалист ставит задачи (кроме себя) — по основной ИЛИ второй роли. */
-export const DELEGATE_ROLES: string[] = ['designer', 'producer', 'video_editor', 'videographer'];
+/** Кому SMM-специалист ставит задачи (кроме себя) — по основной ИЛИ второй роли.
+ *  designer упразднена 18.11.2026: её люди теперь video_editor «Монтажёр-дизайнер». */
+export const DELEGATE_ROLES: string[] = ['producer', 'video_editor', 'videographer'];
 
-export const DELEGATE_DENIED = 'SMM-специалист ставит задачи дизайнерам, продюсеру, монтажёрам и видеографам';
+export const DELEGATE_DENIED = 'SMM-специалист ставит задачи монтажёрам-дизайнерам, продюсеру и видеографам';
 export const DELEGATE_PROJECT_DENIED = 'SMM-специалист ставит задачи без проекта или по своему SMM-проекту';
 
 /** «Ждёт проверки» — только то, что сдано за последние столько дней. */

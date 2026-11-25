@@ -38,7 +38,8 @@ export function HeadSmmWidgets() {
 
   // Рейтинг SMM-специалистов по качеству (меньше rework rate — лучше)
   const smmEmployees = (workloads ?? []).filter((w: any) =>
-    ['smm_specialist', 'designer', 'videographer'].includes(w.role),
+    // designer слита с video_editor «Монтажёр-дизайнер» (18.11.2026).
+    ['smm_specialist', 'video_editor', 'videographer'].includes(w.role),
   )
   const smmRanked = smmEmployees.slice().sort((a: any, b: any) => a.tasksInProgress - b.tasksInProgress)
 
@@ -119,7 +120,7 @@ export function PmWidgets() {
   const mySMMSpecialists = new Set<string>()
   for (const p of myProjects) {
     for (const m of (p.members || [])) {
-      if (['smm_specialist', 'designer', 'videographer'].includes(m.role)) {
+      if (['smm_specialist', 'video_editor', 'videographer'].includes(m.role)) {
         mySMMSpecialists.add(m.id)
       }
     }

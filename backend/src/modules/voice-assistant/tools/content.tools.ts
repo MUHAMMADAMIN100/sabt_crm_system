@@ -93,7 +93,7 @@ export const contentItem: ToolDef<{ item: string }> = {
     required: ['item'],
     additionalProperties: false,
   },
-  available: (u) => hasRole(u, [...CALENDAR_ROLES, 'videographer', 'video_editor', 'designer']),
+  available: (u) => hasRole(u, [...CALENDAR_ROLES, 'videographer', 'video_editor']),
   async run(args, ctx) {
     const e = itemEntry(ctx, args.item);
     const it = await loadItem(ctx, e.id);
@@ -333,7 +333,7 @@ export const contentDelete: ToolDef<{ item: string }> = {
   },
 };
 
-// ─── Исполнители: видеограф, монтажёр, дизайнер ─────────────────────────
+// ─── Исполнители: видеограф, монтажёр-дизайнер ──────────────────────────
 
 export const videographers: ToolDef<Record<string, never>> = {
   name: 'videographers',
@@ -357,13 +357,14 @@ export const videographers: ToolDef<Record<string, never>> = {
 
 interface AssignArgs { item: string; person?: string; unassign?: boolean }
 
-const ROLE_WORD: Record<string, string> = { shoot: 'ВИДЕОГРАФА', edit: 'МОНТАЖЁРА', design: 'ДИЗАЙНЕРА' };
+// Монтаж и дизайн — одна роль «Монтажёр-дизайнер» (18.11.2026).
+const ROLE_WORD: Record<string, string> = { shoot: 'ВИДЕОГРАФА', edit: 'МОНТАЖЁРА-ДИЗАЙНЕРА', design: 'МОНТАЖЁРА-ДИЗАЙНЕРА' };
 
 export const contentAssign: ToolDef<AssignArgs> = {
   name: 'content_assign',
   kind: 'write',
   description:
-    'Назначить исполнителя на карточку подготовки: видеографа на СЪЁМКУ, монтажёра на МОНТАЖ, дизайнера на ДИЗАЙН '
+    'Назначить исполнителя на карточку подготовки: видеографа на СЪЁМКУ, монтажёра-дизайнера на МОНТАЖ и ДИЗАЙН '
     + '(«поставь Ахмада на съёмку рилса про осень», «монтаж отдай Фирузу»). Метка I… — именно карточки съёмки/монтажа/дизайна '
     + '(из smm_plan, видны как «Съёмка/Монтаж/Дизайн «…»»), не самой публикации. person — метка E… сотрудника нужной роли; '
     + 'unassign=true снимает исполнителя. Назначает руководство (основатель/админ); видеограф может передать свою съёмку другому видеографу. '

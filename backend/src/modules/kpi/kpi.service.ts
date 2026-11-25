@@ -42,14 +42,16 @@ const TOP_ROLES = new Set<string>([
 const SMM_ROLES = new Set<string>([
   UserRole.SMM_SPECIALIST,
 ]);
-/** Производство контента: сдают карточки подготовки из контент-плана. */
+/** Производство контента: сдают карточки подготовки из контент-плана.
+ *  «Монтажёр-дизайнер» (18.11.2026, роль designer слита с video_editor) —
+ *  и монтаж, и дизайн: CONTENT_ON_TIME_SQL берёт все карточки подготовки,
+ *  где он исполнитель, независимо от этапа. */
 const PRODUCTION_ROLES = new Set<string>([
-  UserRole.VIDEOGRAPHER, UserRole.VIDEO_EDITOR, UserRole.DESIGNER,
+  UserRole.VIDEOGRAPHER, UserRole.VIDEO_EDITOR,
 ]);
 const PRODUCTION_LABEL: Record<string, string> = {
   [UserRole.VIDEOGRAPHER]: 'Съёмки в срок',
-  [UserRole.VIDEO_EDITOR]: 'Монтаж в срок',
-  [UserRole.DESIGNER]: 'Макеты в срок',
+  [UserRole.VIDEO_EDITOR]: 'Монтаж и макеты в срок',
 };
 
 /**
@@ -61,7 +63,8 @@ const PRODUCTION_LABEL: Record<string, string> = {
  * последнее изменение: любая поздняя правка делала бы сданное просрочкой.
  * Несданная карточка с днём в отпуске/отгуле сотрудника в план не идёт.
  *  · SMM-специалист — публикации своих проектов (назначен или участник);
- *  · видеограф, монтажёр, дизайнер — карточки подготовки, где он исполнитель.
+ *  · видеограф, монтажёр-дизайнер — карточки подготовки (съёмка, монтаж,
+ *    дизайн), где он исполнитель.
  * $1 = userIds, $2/$3 = границы периода, $4 = сегодня (Душанбе),
  * $5 = { userId: ['YYYY-MM-DD', …] } — дни отсутствия (jsonb).
  */

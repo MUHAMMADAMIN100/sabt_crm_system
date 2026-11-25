@@ -9,13 +9,13 @@ import clsx from 'clsx'
 
 /** Группировка исполнителей по специализации (роли). Каждая группа —
  *  свой блок с заголовком, чтобы PM видел список структурированно
- *  (1 SMM, 1 дизайнер, и т.д.). Порядок задаёт визуальный приоритет.
- *  Имя группы показывается в форме как «🎨 Дизайнеры». */
+ *  (1 SMM, 1 видеограф, и т.д.). Порядок задаёт визуальный приоритет.
+ *  Имя группы показывается в форме как «🎬 Видеографы».
+ *  Монтажёры и дизайнеры — одна группа (роль «Монтажёр-дизайнер», 18.11.2026). */
 const ASSIGNEE_GROUPS: Array<{ id: string; label: string; roles: string[] }> = [
   { id: 'smm',        label: '📱 SMM-специалисты',      roles: ['smm_specialist'] },
-  { id: 'design',     label: '🎨 Дизайнеры',           roles: ['designer'] },
   { id: 'video',      label: '🎬 Видеографы',           roles: ['videographer'] },
-  { id: 'editors',    label: '🎞 Монтажёры',            roles: ['video_editor'] },
+  { id: 'editors',    label: '🎞 Монтажёры-дизайнеры',  roles: ['video_editor'] },
   { id: 'targeting',  label: '🎯 Таргетологи',          roles: ['targetologist'] },
   { id: 'dev',        label: '💻 Разработка',           roles: ['developer', 'pm_dev'] },
   { id: 'sales',      label: '💰 Менеджеры по продажам',roles: ['sales_manager_smm', 'sales_manager_dev'] },
@@ -458,7 +458,7 @@ function AssigneeQueueEditor({ queue, employees, setQueue }: {
       </ol>
       <p className="text-[10px] text-surface-500 dark:text-surface-400 leading-snug">
         Один и тот же сотрудник может быть на нескольких шагах. Например: SMM пишет промпт →
-        Дизайнер делает макет → SMM публикует. Кнопка <Plus className="inline" size={9}/> — повторить.
+        Монтажёр-дизайнер делает макет → SMM публикует. Кнопка <Plus className="inline" size={9}/> — повторить.
       </p>
     </div>
   )
@@ -476,7 +476,7 @@ function AssigneeGroupedList({ employees, selected, onToggle, teamIds }: {
   teamIds?: Set<string>
 }) {
   // Группируем по user.role (+ secondaryRole — сотрудник с двумя ролями,
-  // например «Видеограф / Монтажёр», появляется в ОБЕИХ группах).
+  // например «Видеограф / Монтажёр-дизайнер», появляется в ОБЕИХ группах).
   // Если ни одна роль не покрыта — кладём в OTHER.
   const grouped = useMemo(() => {
     const buckets: Record<string, any[]> = {}

@@ -48,7 +48,7 @@ const ROLE_GROUPS: { value: string; label: string; roles: string[] }[] = [
   { value: 'sales',    label: 'Менеджеры продаж',   roles: ['sales_manager_smm', 'sales_manager_dev'] },
   { value: 'smm',      label: 'SMM',                roles: ['smm_specialist'] },
   { value: 'pm',       label: 'Руководители',       roles: ['smm_director'] },
-  { value: 'design',   label: 'Продакшн',           roles: ['designer', 'videographer', 'video_editor'] },
+  { value: 'design',   label: 'Продакшн',           roles: ['videographer', 'video_editor'] },
   { value: 'dev',      label: 'Разработчики',       roles: ['developer'] },
 ]
 
@@ -57,10 +57,9 @@ const ROLE_LABEL: Record<string, string> = {
   sales_manager_dev: 'МП (Разработка)',
   smm_specialist:    'SMM',
   smm_director:      'Рук. SMM',
-  designer:          'Дизайнер',
   developer:         'Разработчик',
   videographer:      'Видеограф',
-  video_editor:      'Монтажёр',
+  video_editor:      'Монтажёр-дизайнер',
   producer:          'Продюсер',
   employee:          'Сотрудник',
 }

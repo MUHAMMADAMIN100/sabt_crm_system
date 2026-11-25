@@ -161,7 +161,8 @@ function DashboardContent() {
   const navigate = useNavigate()
   // Команда разработки — разработчики и проект-менеджер по разработке.
   const isDevTeam = role === 'developer' || role === 'pm_dev'
-  const isWorkerView = ['smm_specialist', 'designer', 'video_editor', 'developer', 'videographer', 'targetologist', 'employee'].includes(role)
+  // designer слита с video_editor «Монтажёр-дизайнер» (18.11.2026).
+  const isWorkerView = ['smm_specialist', 'video_editor', 'developer', 'videographer', 'targetologist', 'employee'].includes(role)
   // «Сегодня» менеджера продаж — по основной роли; по второй — если основная
   // роль своего кабинета не имеет и иначе попала бы на общую панель
   // (руководитель или ПМ разработки со второй ролью МП, 15.11.2026): меню
@@ -250,10 +251,10 @@ function DashboardContent() {
 
   if (isWorkerView) {
     const isSmmSpecialist = role === 'smm_specialist'
-    // Производство (видеограф / монтажёр / дизайнер) — карточки, назначенные
-    // лично. Вторую роль тоже учитываем: «Видеограф / Монтажёр» — обычная
-    // связка, и тогда в одном списке и съёмки, и монтаж.
-    const PROD_ROLES = ['videographer', 'video_editor', 'designer']
+    // Производство (видеограф / монтажёр-дизайнер) — карточки, назначенные
+    // лично. Вторую роль тоже учитываем: «Видеограф / Монтажёр-дизайнер» —
+    // обычная связка, и тогда в одном списке и съёмки, и монтаж, и макеты.
+    const PROD_ROLES = ['videographer', 'video_editor']
     const isProduction = PROD_ROLES.includes(role) || PROD_ROLES.includes(user?.secondaryRole || '')
     return (
       <div className="space-y-6">
@@ -268,7 +269,7 @@ function DashboardContent() {
             <SmmSpecialistDashboard />
           </Suspense>
         )}
-        {/* Видеограф / монтажёр / дизайнер: съёмки, монтаж и макеты — свои. */}
+        {/* Видеограф / монтажёр-дизайнер: съёмки, монтаж и макеты — свои. */}
         {isProduction && (
           <Suspense fallback={<PageLoader />}>
             <ProductionDashboard />

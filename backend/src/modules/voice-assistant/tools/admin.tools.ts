@@ -21,9 +21,9 @@ const grant = (key: string) => (u: any) => hasGrant(u, key);
 
 const ROLE_RU: Record<string, string> = {
   admin: 'админ', founder: 'основатель', smm_director: 'руководитель СММ', dev_director: 'руководитель разработки',
-  smm_specialist: 'СММ-специалист', designer: 'дизайнер', sales_manager_smm: 'менеджер продаж СММ',
+  smm_specialist: 'СММ-специалист', sales_manager_smm: 'менеджер продаж СММ',
   sales_manager_dev: 'менеджер продаж разработки', pm_dev: 'проект-менеджер разработки', developer: 'разработчик',
-  videographer: 'видеограф', video_editor: 'монтажёр', producer: 'продюсер', targetologist: 'таргетолог',
+  videographer: 'видеограф', video_editor: 'монтажёр-дизайнер', producer: 'продюсер', targetologist: 'таргетолог',
   stories_checker: 'проверяющий сторис', employee: 'сотрудник',
 };
 
@@ -31,9 +31,9 @@ const ROLE_RU: Record<string, string> = {
 const POSITION_ROLE: Record<string, string> = {
   'Руководитель SMM': 'smm_director',
   'SMM специалист': 'smm_specialist',
-  'Дизайнер': 'designer',
+  // «Монтажёр-дизайнер» (18.11.2026): отдельных «Дизайнера» и «Монтажёра» нет.
   'Видеограф': 'videographer',
-  'Монтажёр': 'video_editor',
+  'Монтажёр-дизайнер': 'video_editor',
   'Продюсер': 'producer',
   'Проверяющий сторис': 'stories_checker',
   'Таргетолог': 'targetologist',
@@ -107,7 +107,7 @@ export const employeeCard: ToolDef<{ employee: string }> = {
   kind: 'read',
   description:
     'Карточка сотрудника: должность, телефон, Telegram, Instagram, дата рождения и найма, статус, заблокирован ли; '
-    + 'зарплата — только тем, кому она положена. «Какой телефон у Фирузы», «когда нанят Мухаммадамин», «кто на должности дизайнера». '
+    + 'зарплата — только тем, кому она положена. «Какой телефон у Фирузы», «когда нанят Мухаммадамин», «кто на должности монтажёра-дизайнера». '
     + 'Не для задач и смен сотрудника и не для списка всех (список — find_employees).',
   parameters: {
     type: 'object',
@@ -212,7 +212,7 @@ export const updateEmployeeCard: ToolDef<UpdateCardArgs> = {
   kind: 'write',
   description:
     'Изменить данные карточки сотрудника: имя, должность, телефон, Telegram, Instagram, дату рождения, «о себе», зарплату. '
-    + '«Запиши Фирузе новый телефон 900 11 22 33», «Telegram Фарзоны @farzona», «переведи Али на должность дизайнера». '
+    + '«Запиши Фирузе новый телефон 900 11 22 33», «Telegram Фарзоны @farzona», «переведи Али на должность видеографа». '
     + 'Смена должности меняет и роль в системе (как на сайте). НЕ для блокировки (block_employee), НЕ для доступов '
     + '(set_employee_access), НЕ для отпуска и статуса, НЕ для штрафов и премий.',
   parameters: {
@@ -280,7 +280,7 @@ export const createEmployee: ToolDef<CreateEmployeeArgs> = {
   kind: 'write',
   description:
     'Завести нового сотрудника, как кнопка «Добавить» на сайте: имя, должность, email — обязательно. Учётка создаётся '
-    + 'со стандартным паролем. «Добавь сотрудника Али, дизайнер, ali@gmail.com». Если email не назвали — спроси, не выдумывай. '
+    + 'со стандартным паролем. «Добавь сотрудника Али, монтажёр-дизайнер, ali@gmail.com». Если email не назвали — спроси, не выдумывай. '
     + 'Админов и основателей так не заводят. НЕ для клиентов и лидов (create_lead).',
   parameters: {
     type: 'object',

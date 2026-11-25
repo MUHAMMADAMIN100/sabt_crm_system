@@ -50,6 +50,11 @@ const SMM_SCOPE_ROLES = ['smm_director', 'smm_specialist', 'producer'];
 const DEV_SCOPE_ROLES = ['dev_director', 'pm_dev', 'developer'];
 /** Производственная команда проекта (smmData). */
 export const CREW_KEYS = ['videographerIds', 'videoEditorIds', 'designerIds'] as const;
+/** «Монтажёр-дизайнер» (18.11.2026): монтажёр и дизайнер — одна роль и одна
+ *  строка команды. Оба ключа smmData оставлены (по videoEditorIds раздаётся
+ *  монтаж, по designerIds — дизайн), пишутся одним и тем же списком, а
+ *  читаются объединением — на случай данных, записанных до слияния. */
+export const EDITOR_DESIGNER_KEYS = ['videoEditorIds', 'designerIds'] as const;
 
 /** Обе роли пользователя (основная и вторая). */
 export function rolesOf(u?: AccessUser | null): string[] {
@@ -78,6 +83,12 @@ export function smmSpecialistIdsOf(smmData: unknown): string[] {
 
 export function crewIdsOf(smmData: unknown): string[] {
   return CREW_KEYS.flatMap(k => idsOf((smmData as any)?.[k]));
+}
+
+/** Монтажёры-дизайнеры проекта: videoEditorIds ∪ designerIds без повторов,
+ *  порядок — как записаны (сначала videoEditorIds). */
+export function editorDesignerIdsOf(smmData: unknown): string[] {
+  return [...new Set(EDITOR_DESIGNER_KEYS.flatMap(k => idsOf((smmData as any)?.[k])))];
 }
 
 /** Свой проект: менеджер ∨ участник ∨ назначенный SMM-специалист. */
@@ -238,7 +249,9 @@ export function ownProjectSql(alias: string, param: string): string {
 }
 
 /** SQL-условие «в производственной команде проекта» (smmData:
- *  videographerIds / videoEditorIds / designerIds) — та же группа, которой
+ *  videographerIds / videoEditorIds / designerIds; последние два — один
+ *  список «Монтажёр-дизайнер», но старые данные могут быть только в одном
+ *  из них, поэтому проверяем оба) — та же группа, которой
  *  canViewProject открывает проект. Для списков, где «свой» проект узок:
  *  видеограф видит план съёмки, даже не будучи участником. */
 export function crewProjectSql(alias: string, param: string): string {

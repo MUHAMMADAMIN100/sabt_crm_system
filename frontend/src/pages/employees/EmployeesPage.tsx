@@ -110,9 +110,9 @@ export default function EmployeesPage() {
     'Администратор',
     'Руководитель SMM',
     'SMM специалист',
-    'Дизайнер',
+    // «Монтажёр-дизайнер» (18.11.2026): «Дизайнер» и «Монтажёр» слиты.
     'Видеограф',
-    'Монтажёр',
+    'Монтажёр-дизайнер',
     'Продюсер',
     'Проверяющий сторис',
     'Менеджер продаж (СММ)',
@@ -817,9 +817,8 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
     const positionToRoleMap: Record<string, string> = {
       'SMM специалист': 'smm_specialist',
       'Руководитель SMM': 'smm_director',
-      'Дизайнер': 'designer',
       'Видеограф': 'videographer',
-      'Монтажёр': 'video_editor',
+      'Монтажёр-дизайнер': 'video_editor',
       'Продюсер': 'producer',
       'Проверяющий сторис': 'stories_checker',
       'Таргетолог': 'targetologist',
@@ -872,9 +871,8 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
               {[
                 'Руководитель SMM',
                 'SMM специалист',
-                'Дизайнер',
                 'Видеограф',
-                'Монтажёр',
+                'Монтажёр-дизайнер',
                 'Продюсер',
                 'Проверяющий сторис',
                 'Таргетолог',
@@ -892,7 +890,7 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
             </select>
             {errors.position && <p className="text-xs text-red-400 mt-1">{String(errors.position.message)}</p>}
           </div>
-          {/* Вторая (дополнительная) роль — например «Видеограф / Монтажёр».
+          {/* Вторая (дополнительная) роль — например «Видеограф / Монтажёр-дизайнер».
               Видна и назначается только admin / founder.
               Права сотрудника = объединение обеих ролей. */}
           {canAssignSecondRole && (
@@ -901,9 +899,8 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
             <select {...register('secondaryRole')} className="input">
               <option value="">— Нет —</option>
               <option value="smm_specialist">SMM специалист</option>
-              <option value="designer">Дизайнер</option>
               <option value="videographer">Видеограф</option>
-              <option value="video_editor">Монтажёр</option>
+              <option value="video_editor">Монтажёр-дизайнер</option>
               <option value="producer">Продюсер</option>
               <option value="stories_checker">Проверяющий сторис</option>
               <option value="targetologist">Таргетолог</option>
@@ -916,7 +913,7 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
               <option value="employee">Сотрудник</option>
             </select>
             <p className="text-[11px] text-surface-400 mt-1">
-              Сотрудник получит права обеих ролей и появится в обеих группах исполнителей — например «Видеограф / Монтажёр».
+              Сотрудник получит права обеих ролей и появится в обеих группах исполнителей — например «Видеограф / Монтажёр-дизайнер».
             </p>
           </div>
           )}

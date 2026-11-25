@@ -301,6 +301,20 @@ describe('projects.tools', () => {
       expect(out.undo?.[0].body).toEqual({ videographerIds: [] });
     });
 
+    it('монтажёр-дизайнер (18.11.2026): состав — оба ключа smmData, «дизайнера» отдельно нет', async () => {
+      let sd: any = { videoEditorIds: [SABRINA], designerIds: ['old-des'] };
+      const api = fakeApi({
+        [`GET /projects/${PROJ}`]: () => baseProject({ projectType: 'SMM', smmData: sd }),
+        // Сервер пишет один список в оба ключа.
+        [`PATCH /projects/${PROJ}/smm-profile`]: (b) => { sd = { videoEditorIds: b.videoEditorIds, designerIds: b.videoEditorIds }; return {}; },
+      });
+      const out = await setProjectCrew.run({ project: 'P1', kind: 'video_editor', add: ['E1'] }, ctxWith(api));
+      expect(api.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ videoEditorIds: [SABRINA, 'old-des', FIRUZ] });
+      expect(out.undo?.[0].body).toEqual({ videoEditorIds: [SABRINA, 'old-des'] });
+      await expect(setProjectCrew.run({ project: 'P1', kind: 'designer', add: ['E1'] }, ctxWith(api)))
+        .rejects.toThrow('монтажёра-дизайнера');
+    });
+
     it('СММ-специалист не переставляет специалистов', async () => {
       const ctx = ctxWith(fakeApi({}), { role: 'smm_specialist' });
       await expect(setProjectCrew.run({ project: 'P1', kind: 'smm_specialist', add: ['E1'] }, ctx)).rejects.toThrow('права нет');

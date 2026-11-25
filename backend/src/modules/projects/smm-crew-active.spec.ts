@@ -48,20 +48,22 @@ function make(smmData: any) {
 }
 
 describe('команда SMM-проекта — только работающие (21.11.2026)', () => {
+  // «Монтажёр-дизайнер» (18.11.2026): videoEditorIds ∪ designerIds — один
+  // список; экран получает его как videoEditorIds / videoEditors.
   it('уволенный дизайнер в списке не показывается; виден тот, кто получит макеты', async () => {
     const { svc } = make({ designerIds: [SAF] });
     const p: any = await svc.getSmmProfile('p', { id: 'f', role: 'founder' });
-    expect(p.designerIds).toEqual([]);
-    expect(p.designers).toEqual([]);
-    expect(p.crewDefaults.designers).toMatchObject({ id: AZAM });
-    expect(p.crewCandidates.designers.map((u: any) => u.id)).toEqual([AZAM]);
+    expect(p.videoEditorIds).toEqual([]);
+    expect(p.videoEditors).toEqual([]);
+    expect(p.crewDefaults.videoEditors).toMatchObject({ id: AZAM });
+    expect(p.crewCandidates.videoEditors.map((u: any) => u.id)).toEqual([AZAM]);
   });
 
   it('работающий из команды — на месте, подсказка «по умолчанию» не нужна', async () => {
     const { svc } = make({ designerIds: [SAF, AZAM], videographerIds: [BEH] });
     const p: any = await svc.getSmmProfile('p', { id: 'f', role: 'founder' });
-    expect(p.designerIds).toEqual([AZAM]);
-    expect(p.crewDefaults.designers).toBeUndefined();
+    expect(p.videoEditorIds).toEqual([AZAM]);
+    expect(p.crewDefaults.videoEditors).toBeUndefined();
     expect(p.videographerIds).toEqual([BEH]);
     expect(p.crewDefaults.videographers).toBeUndefined();
   });
@@ -71,5 +73,6 @@ describe('команда SMM-проекта — только работающи�
     raw.getSmmProfile = jest.fn(async () => ({}));
     await raw.setSmmProfile('p', { designerIds: [SAF, AZAM] }, { id: 'f', role: 'founder' });
     expect(project.smmData.designerIds).toEqual([AZAM]);
+    expect(project.smmData.videoEditorIds).toEqual([AZAM]);
   });
 });

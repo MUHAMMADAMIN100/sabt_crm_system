@@ -27,7 +27,8 @@ export const DEPARTMENTS: DepartmentDef[] = [
   {
     key: 'smm',
     name: 'SMM-производство',
-    roles: ['smm_director', 'smm_specialist', 'designer', 'videographer', 'video_editor', 'producer', 'targetologist', 'stories_checker'],
+    // designer слита с video_editor «Монтажёр-дизайнер» (18.11.2026).
+    roles: ['smm_director', 'smm_specialist', 'videographer', 'video_editor', 'producer', 'targetologist', 'stories_checker'],
   },
   { key: 'dev', name: 'Разработка', roles: ['dev_director', 'pm_dev', 'developer'] },
   { key: 'management', name: 'Управление и финансы', roles: ['admin', 'founder', 'employee'] },

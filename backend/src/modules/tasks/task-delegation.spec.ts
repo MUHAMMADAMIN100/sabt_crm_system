@@ -12,9 +12,11 @@ describe('делегирование задач SMM-специалистом', (
     expect(isSmmSpecialistUser(null)).toBe(false);
   });
 
-  it('кому можно: дизайнер, продюсер, монтажёр, видеограф — основная роль в приоритете', () => {
-    expect(DELEGATE_ROLES).toEqual(['designer', 'producer', 'video_editor', 'videographer']);
-    expect(delegateRoleOf({ role: 'designer' })).toBe('designer');
+  it('кому можно: монтажёр-дизайнер, продюсер, видеограф — основная роль в приоритете', () => {
+    // designer слита с video_editor «Монтажёр-дизайнер» (18.11.2026).
+    expect(DELEGATE_ROLES).toEqual(['producer', 'video_editor', 'videographer']);
+    expect(delegateRoleOf({ role: 'video_editor' })).toBe('video_editor');
+    expect(delegateRoleOf({ role: 'designer' })).toBeNull();
     expect(delegateRoleOf({ role: 'employee', secondaryRole: 'videographer' })).toBe('videographer');
     expect(delegateRoleOf({ role: 'video_editor', secondaryRole: 'producer' })).toBe('video_editor');
     expect(delegateRoleOf({ role: 'sales_manager_smm' })).toBeNull();

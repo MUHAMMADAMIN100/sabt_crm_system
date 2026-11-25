@@ -10,7 +10,7 @@ import * as QRCode from 'qrcode';
 import { User, UserRole } from '../users/user.entity';
 import { Employee, EmployeeStatus } from '../employees/employee.entity';
 import { dushanbeToday, vacationNow } from '../employees/vacation';
-import { effectiveRoleOf } from './roles.helper';
+import { assignableRole, effectiveRoleOf } from './roles.helper';
 import { WorkSession } from './work-session.entity';
 import { RefreshToken } from './refresh-token.entity';
 import { SecurityEventType } from './security-event.entity';
@@ -286,7 +286,8 @@ export class AuthService implements OnModuleInit {
       name: dto.name,
       email: dto.email,
       password: dto.password,
-      role: dto.role || UserRole.EMPLOYEE,
+      // Упразднённая роль (designer, 18.11.2026) → «Монтажёр-дизайнер».
+      role: assignableRole(dto.role) || UserRole.EMPLOYEE,
     });
     await this.userRepo.save(user);
 

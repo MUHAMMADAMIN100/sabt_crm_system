@@ -28,10 +28,12 @@ const TOP = ['admin', 'founder'];
 const FOUNDERS = ['founder'];
 
 /** Все роли системы — для возможностей, которые нативно есть у каждого.
- *  Выдать такую нельзя (она и так есть), а вот ОТНЯТЬ запретом — можно. */
+ *  Выдать такую нельзя (она и так есть), а вот ОТНЯТЬ запретом — можно.
+ *  designer упразднена 18.11.2026 — слита с video_editor «Монтажёр-дизайнер»
+ *  (права у обеих и были одинаковые: только этот список). */
 const ALL_ROLES = [
   'admin', 'founder', 'smm_director', 'dev_director',
-  'smm_specialist', 'designer', 'sales_manager_smm', 'sales_manager_dev',
+  'smm_specialist', 'sales_manager_smm', 'sales_manager_dev',
   'pm_dev', 'developer', 'videographer', 'video_editor', 'producer', 'targetologist', 'employee',
 ];
 

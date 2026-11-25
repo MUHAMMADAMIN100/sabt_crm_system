@@ -12,7 +12,7 @@
 // день»):
 //   • задачу — любому сотруднику и на любой день;
 //   • карточку подготовки — на другой день или человеку той же роли:
-//     съёмку видеографу, монтаж монтажёру, дизайн дизайнеру;
+//     съёмку видеографу, монтаж и дизайн монтажёру-дизайнеру;
 //   • публикацию — только на другой день: исполнитель у неё от проекта;
 //   • сделанное не двигается.
 // Куда нельзя, клетки гаснут сразу при захвате — не надо угадывать.
@@ -75,9 +75,10 @@ const dayText = (d?: string | null) => (d ? `${Number(d.slice(8, 10))} ${MON[Num
 /** Этап подготовки словом — в чипе иначе не понять, что за карточка. */
 const PREP: Record<string, string> = { shoot: 'Съёмка', edit: 'Монтаж', design: 'Дизайн' }
 const PREP_ICON: Record<string, any> = { shoot: Video, edit: Scissors, design: Pencil }
-/** Кому по роли можно отдать карточку этого этапа. */
-const STAGE_ROLE: Record<string, string> = { shoot: 'videographer', edit: 'video_editor', design: 'designer' }
-const STAGE_WHO: Record<string, string> = { shoot: 'видеографу', edit: 'монтажёру', design: 'дизайнеру' }
+/** Кому по роли можно отдать карточку этого этапа. Монтаж и дизайн — одна
+ *  роль «Монтажёр-дизайнер» (18.11.2026), карточки по-прежнему разные. */
+const STAGE_ROLE: Record<string, string> = { shoot: 'videographer', edit: 'video_editor', design: 'video_editor' }
+const STAGE_WHO: Record<string, string> = { shoot: 'видеографу', edit: 'монтажёру-дизайнеру', design: 'монтажёру-дизайнеру' }
 
 type Item = {
   id: string
@@ -264,7 +265,7 @@ export default function WeekTasks() {
   const groups = useMemo(() => {
     const active = (Array.isArray(employees) ? employees : []).filter((e: any) => e.status !== 'inactive' && e.userId)
     const dep = (role?: string | null) => {
-      if (['smm_specialist', 'smm_director', 'designer', 'targetologist'].includes(role || '')) return 'SMM'
+      if (['smm_specialist', 'smm_director', 'targetologist'].includes(role || '')) return 'SMM'
       if (['videographer', 'video_editor'].includes(role || '')) return 'Видеография'
       if (['developer', 'pm_dev', 'dev_director'].includes(role || '')) return 'Разработка'
       if (['sales_manager_smm', 'sales_manager_dev'].includes(role || '')) return 'Продажи'

@@ -378,7 +378,8 @@ describe('TasksService', () => {
   describe('задачи от SMM-специалиста команде', () => {
     const P = '11111111-1111-4111-8111-111111111111';
     const smm = { id: 'smm-1', role: UserRole.SMM_SPECIALIST, name: 'Сабрина' };
-    const designer = { id: 'des-1', role: 'designer', secondaryRole: null, isActive: true, isBlocked: false };
+    // «Монтажёр-дизайнер» (18.11.2026): роль designer слита с video_editor.
+    const editor = { id: 'des-1', role: 'video_editor', secondaryRole: null, isActive: true, isBlocked: false };
     const accessRow = (smmData: any, memberIds: string[] = []) => ({
       id: P, projectType: 'SMM', managerId: 'pm', salesManagerId: null, smmData, isOneOffSystem: false, memberIds,
     });
@@ -390,8 +391,8 @@ describe('TasksService', () => {
       taskRepo.findOne.mockResolvedValue(makeTask({ id: 'task-new' }));
     });
 
-    it('ставит дизайнеру задачу без проекта', async () => {
-      userRepo.find.mockResolvedValue([designer]);
+    it('ставит монтажёру-дизайнеру задачу без проекта', async () => {
+      userRepo.find.mockResolvedValue([editor]);
       await service.create(dto({ assigneeIds: ['des-1'] }), 'smm-1', UserRole.SMM_SPECIALIST);
       expect(taskRepo.create).toHaveBeenCalledWith(expect.objectContaining({ assigneeId: 'des-1', createdById: 'smm-1' }));
       expect(assigneesRepo.save).toHaveBeenCalledWith([expect.objectContaining({ taskId: 'task-new', userId: 'des-1', position: 0 })]);
@@ -406,18 +407,18 @@ describe('TasksService', () => {
     it('менеджеру продаж — 403', async () => {
       userRepo.find.mockResolvedValue([{ id: 'sm-1', role: 'sales_manager_smm', secondaryRole: null, isActive: true, isBlocked: false }]);
       await expect(service.create(dto({ assigneeIds: ['sm-1'] }), 'smm-1', UserRole.SMM_SPECIALIST))
-        .rejects.toThrow('SMM-специалист ставит задачи дизайнерам, продюсеру, монтажёрам и видеографам');
+        .rejects.toThrow('SMM-специалист ставит задачи монтажёрам-дизайнерам, продюсеру и видеографам');
       expect(taskRepo.save).not.toHaveBeenCalled();
     });
 
     it('неактивному — 400', async () => {
-      userRepo.find.mockResolvedValue([{ ...designer, isActive: false }]);
+      userRepo.find.mockResolvedValue([{ ...editor, isActive: false }]);
       await expect(service.create(dto({ assigneeIds: ['des-1'] }), 'smm-1', UserRole.SMM_SPECIALIST))
         .rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('чужой проект — 403, свой (назначен специалистом) — можно', async () => {
-      userRepo.find.mockResolvedValue([designer]);
+      userRepo.find.mockResolvedValue([editor]);
       projectRepo.manager.query.mockResolvedValueOnce([accessRow({ smmSpecialistIds: ['other'] })]);
       await expect(service.create(dto({ assigneeIds: ['des-1'], projectId: P }), 'smm-1', UserRole.SMM_SPECIALIST))
         .rejects.toBeInstanceOf(ForbiddenException);
@@ -429,7 +430,7 @@ describe('TasksService', () => {
     });
 
     it('участник проекта — тоже свой проект', async () => {
-      userRepo.find.mockResolvedValue([designer]);
+      userRepo.find.mockResolvedValue([editor]);
       projectRepo.manager.query.mockResolvedValueOnce([accessRow({}, ['smm-1'])]);
       await service.create(dto({ assigneeIds: ['des-1'], projectId: P }), 'smm-1', UserRole.SMM_SPECIALIST);
       expect(taskRepo.save).toHaveBeenCalled();
@@ -444,8 +445,8 @@ describe('TasksService', () => {
       expect(projectRepo.manager.query).not.toHaveBeenCalled();
     });
 
-    it('дизайнер по-прежнему ставит только себе', async () => {
-      await service.create(dto({ assigneeIds: ['other'] }), 'des-1', 'designer');
+    it('монтажёр-дизайнер по-прежнему ставит только себе', async () => {
+      await service.create(dto({ assigneeIds: ['other'] }), 'des-1', 'video_editor');
       expect(taskRepo.create).toHaveBeenCalledWith(expect.objectContaining({ assigneeId: 'des-1' }));
     });
 
@@ -463,15 +464,15 @@ describe('TasksService', () => {
     it('исполнитель закрывает задачу от SMM без файла-результата, автору — Telegram', async () => {
       taskRepo.findOne.mockResolvedValue(makeTask({ assigneeId: 'des-1', createdById: 'smm-1', status: TaskStatus.IN_PROGRESS }));
       userRepo.findOne.mockResolvedValue({ id: 'smm-1', role: 'smm_specialist', secondaryRole: null });
-      await service.update('task-1', { status: TaskStatus.DONE }, { id: 'des-1', role: 'designer', name: 'Борис' });
+      await service.update('task-1', { status: TaskStatus.DONE }, { id: 'des-1', role: 'video_editor', name: 'Борис' });
       expect(taskRepo.update).toHaveBeenCalledWith('task-1', { status: TaskStatus.DONE, completedAt: expect.any(Date) });
       expect(telegram.sendToUser).toHaveBeenCalledWith('smm-1', expect.stringContaining('Задача выполнена'));
     });
 
-    it('задачу от коллеги-дизайнера без результата закрыть нельзя — как раньше', async () => {
+    it('задачу от коллеги-монтажёра без результата закрыть нельзя — как раньше', async () => {
       taskRepo.findOne.mockResolvedValue(makeTask({ assigneeId: 'des-1', createdById: 'des-2', status: TaskStatus.IN_PROGRESS }));
-      userRepo.findOne.mockResolvedValue({ id: 'des-2', role: 'designer', secondaryRole: null });
-      await expect(service.update('task-1', { status: TaskStatus.DONE }, { id: 'des-1', role: 'designer' }))
+      userRepo.findOne.mockResolvedValue({ id: 'des-2', role: 'video_editor', secondaryRole: null });
+      await expect(service.update('task-1', { status: TaskStatus.DONE }, { id: 'des-1', role: 'video_editor' }))
         .rejects.toBeInstanceOf(BadRequestException);
     });
   });
@@ -509,7 +510,7 @@ describe('TasksService', () => {
       taskRepo.findOne.mockResolvedValue(done({ reviewedAt: new Date() }));
       await expect(service.approveTask('task-1', smm)).rejects.toBeInstanceOf(BadRequestException);
       taskRepo.findOne.mockResolvedValue(done());
-      await expect(service.approveTask('task-1', { id: 'des-2', role: 'designer' })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.approveTask('task-1', { id: 'des-2', role: 'video_editor' })).rejects.toBeInstanceOf(ForbiddenException);
       taskRepo.findOne.mockResolvedValue(done({ assigneeId: 'smm-1' }));
       await expect(service.approveTask('task-1', smm)).rejects.toBeInstanceOf(ForbiddenException);
       expect(taskRepo.update).not.toHaveBeenCalled();
@@ -567,7 +568,7 @@ describe('TasksService', () => {
     });
 
     it('форма «Новая задача»: не SMM — 403', async () => {
-      await expect(service.getDelegationOptions({ id: 'des-1', role: 'designer' })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.getDelegationOptions({ id: 'des-1', role: 'video_editor' })).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('форма «Новая задача»: сначала команда проекта, затем по имени; себя нет', async () => {
@@ -577,12 +578,13 @@ describe('TasksService', () => {
         .mockResolvedValueOnce([{ id: P, name: 'Яблоко' }, { id: P2, name: 'Арбуз' }])
         .mockResolvedValueOnce([{
           id: P, projectType: 'SMM', managerId: null, salesManagerId: null,
+          // Старый ключ designerIds — тоже команда (монтажёр-дизайнер, 18.11.2026).
           smmData: { designerIds: ['des-2'] }, isOneOffSystem: false, memberIds: ['vg-1'],
         }]);
       userRepo.find.mockResolvedValue([
-        { id: 'smm-1', name: 'Я', role: 'smm_specialist', secondaryRole: 'designer' },
-        { id: 'des-1', name: 'Борис', avatar: 'a.png', role: 'designer', secondaryRole: null },
-        { id: 'des-2', name: 'Вера', avatar: null, role: 'designer', secondaryRole: null },
+        { id: 'smm-1', name: 'Я', role: 'smm_specialist', secondaryRole: 'video_editor' },
+        { id: 'des-1', name: 'Борис', avatar: 'a.png', role: 'video_editor', secondaryRole: null },
+        { id: 'des-2', name: 'Вера', avatar: null, role: 'video_editor', secondaryRole: null },
         { id: 'vg-1', name: 'Анна', avatar: null, role: 'employee', secondaryRole: 'videographer' },
         { id: 'pr-1', name: 'Глеб', role: 'producer', secondaryRole: null },
       ]);
@@ -590,8 +592,8 @@ describe('TasksService', () => {
       expect(res.projects).toEqual([{ id: P2, name: 'Арбуз' }, { id: P, name: 'Яблоко' }]);
       expect(res.people).toEqual([
         { id: 'vg-1', name: 'Анна', avatar: null, role: 'videographer', inTeam: true },
-        { id: 'des-2', name: 'Вера', avatar: null, role: 'designer', inTeam: true },
-        { id: 'des-1', name: 'Борис', avatar: 'a.png', role: 'designer', inTeam: false },
+        { id: 'des-2', name: 'Вера', avatar: null, role: 'video_editor', inTeam: true },
+        { id: 'des-1', name: 'Борис', avatar: 'a.png', role: 'video_editor', inTeam: false },
         { id: 'pr-1', name: 'Глеб', avatar: null, role: 'producer', inTeam: false },
       ]);
     });

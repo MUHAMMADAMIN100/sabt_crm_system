@@ -27,16 +27,17 @@ type CalData = { projects: (SmmProj & { mine?: boolean })[]; backlog: Ev[]; even
 type MKey = 'subs' | 'reach' | 'eng' | 'leads'
 type MPoint = { ym: string; subs: number | null; reach: number | null; eng: number | null; leads: number | null }
 type SmmSpec = { id: string; name: string; avatar: string | null; role: string }
-type CrewField = 'videographerIds' | 'videoEditorIds' | 'designerIds'
-type CrewOut = 'videographers' | 'videoEditors' | 'designers'
+type CrewField = 'videographerIds' | 'videoEditorIds'
+type CrewOut = 'videographers' | 'videoEditors'
 /** Строки «команда производства» в карточке проекта. Порядок = порядок
- *  работы над рилсом: сняли → смонтировали, и отдельно дизайн постов. */
+ *  работы над рилсом: сняли → смонтировали (и макеты постов).
+ *  «Монтажёр-дизайнер» (18.11.2026) — одна строка на монтаж и дизайн: сервер
+ *  отдаёт объединение videoEditorIds ∪ designerIds и пишет список в оба ключа. */
 const CREW_ROWS: { field: CrewField; out: CrewOut; label: string; roles?: string[] }[] = [
   // Видеографа за проектом закрепляет только руководитель видеографии: съёмки
   // по умолчанию его, и раздавать их — его работа (решение владельца, 18.09).
   { field: 'videographerIds', out: 'videographers', label: 'Видеограф', roles: ['admin', 'founder'] },
-  { field: 'videoEditorIds',  out: 'videoEditors',  label: 'Монтажёр' },
-  { field: 'designerIds',     out: 'designers',     label: 'Дизайнер' },
+  { field: 'videoEditorIds',  out: 'videoEditors',  label: 'Монтажёр-дизайнер' },
 ]
 
 type SmmProfile = { ownerName: string | null; keyDate: string | null; keyDateNote: string | null; collabSince: string | null; preferences: string | null; shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; metrics: MPoint[]; smmSpecialistIds?: string[]; smmSpecialists?: SmmSpec[]; tiktok?: boolean }
@@ -741,12 +742,13 @@ export default function SmmProjectPage() {
                 Строку видят владелец, админ и ответственный менеджер проекта;
                 остальным она не приходит. */}
             <ClientPaymentRow projectId={id!} />
-            {/* Видеографа, монтажёра и дизайнера здесь НЕ показываем (решение
+            {/* Видеографа и монтажёра-дизайнера здесь НЕ показываем (решение
                 владельца, 23.09.2026): специалист каждой роли в агентстве один,
-                съёмка, монтаж и дизайн уходят ему сами, и три одинаковые строки
+                съёмка, монтаж и дизайн уходят ему сами, и одинаковые строки
                 в карточке ничего не сообщали. Логика назначения на месте —
-                вернуть строки можно этим же блоком, когда появится второй
-                видеограф или дизайнер. Компонент CrewRow и toggleCrew для этого
+                вернуть строки (CREW_ROWS: «Видеограф», «Монтажёр-дизайнер»)
+                можно этим же блоком, когда появится второй видеограф или
+                монтажёр-дизайнер. Компонент CrewRow и toggleCrew для этого
                 оставлены. */}
             <div className={fRow}><span className="text-sm text-gray-500">День старта цикла</span>
               <span className="text-sm font-semibold text-right">{p.cycleStartDay ? `${p.cycleStartDay}-е число` : '—'}</span>
@@ -1138,7 +1140,7 @@ function CrewRow({ label, assigned, fallback, candidates, canAssign, onToggle, r
   label: string
   assigned: SmmSpec[]
   /** Кто закроет этап, если на проекте никого не назначали: главный видеограф
-   *  или единственный в агентстве монтажёр/дизайнер. Работа и так уходит ему —
+   *  или единственный в агентстве монтажёр-дизайнер. Работа и так уходит ему —
    *  показываем его, а не «Не назначен». */
   fallback?: SmmSpec | null
   candidates: SmmSpec[]

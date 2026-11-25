@@ -46,9 +46,9 @@ function ctxWith(api: any, user: Partial<any> = {}): ToolContext {
 }
 
 const aliRow = (over: Record<string, any> = {}) => ({
-  id: ALI_EMP, userId: ALI, fullName: 'Али Рахимов', position: 'Дизайнер', department: 'Общий',
+  id: ALI_EMP, userId: ALI, fullName: 'Али Рахимов', position: 'Монтажёр-дизайнер', department: 'Общий',
   email: 'ali@x.tj', phone: '900', status: 'active', salary: 5000,
-  user: { id: ALI, role: 'designer', isBlocked: false }, ...over,
+  user: { id: ALI, role: 'video_editor', isBlocked: false }, ...over,
 });
 
 describe('доступность по ролям', () => {
@@ -127,10 +127,12 @@ describe('карточка и изменение сотрудника', () => {
   it('создание требует email и должность из списка; роль берётся из должности', async () => {
     const api = fakeApi({ 'POST /employees': (b) => ({ id: 'new', ...b }) });
     const c = ctxWith(api);
-    await expect(createEmployee.preview!({ full_name: 'Нов', position: 'Дизайнер', email: 'не-почта' }, c)).rejects.toThrow(/email/i);
+    await expect(createEmployee.preview!({ full_name: 'Нов', position: 'Монтажёр-дизайнер', email: 'не-почта' }, c)).rejects.toThrow(/email/i);
     await expect(createEmployee.preview!({ full_name: 'Нов', position: 'Директор', email: 'a@b.tj' }, c)).rejects.toThrow(/должность/);
-    const out: any = await createEmployee.run({ full_name: 'Нов', position: 'Дизайнер', email: 'A@B.tj', telegram: 'nov' }, c);
-    expect(api.calls[0].body).toMatchObject({ fullName: 'Нов', email: 'a@b.tj', role: 'designer', department: 'Общий', hireDate: '2026-11-10', telegram: '@nov' });
+    // «Дизайнера» и «Монтажёра» по отдельности больше нет (18.11.2026).
+    await expect(createEmployee.preview!({ full_name: 'Нов', position: 'Дизайнер', email: 'a@b.tj' }, c)).rejects.toThrow(/должность/);
+    const out: any = await createEmployee.run({ full_name: 'Нов', position: 'Монтажёр-дизайнер', email: 'A@B.tj', telegram: 'nov' }, c);
+    expect(api.calls[0].body).toMatchObject({ fullName: 'Нов', email: 'a@b.tj', role: 'video_editor', department: 'Общий', hireDate: '2026-11-10', telegram: '@nov' });
     expect(out.undo[0]).toEqual({ method: 'DELETE', path: '/employees/new' });
   });
 });
@@ -146,7 +148,7 @@ describe('блокировка', () => {
   });
 
   it('уже заблокированного и себя блокировать нельзя, разблокировать незаблокированного — тоже', async () => {
-    const blocked = fakeApi({ 'GET /employees': () => [aliRow({ user: { role: 'designer', isBlocked: true, blockReason: 'ушёл' } })] });
+    const blocked = fakeApi({ 'GET /employees': () => [aliRow({ user: { role: 'video_editor', isBlocked: true, blockReason: 'ушёл' } })] });
     await expect(blockEmployee.preview!({ employee: 'Али' }, ctxWith(blocked))).rejects.toThrow(/уже заблокирован/);
     const free = fakeApi({ 'GET /employees': () => [aliRow()] });
     await expect(unblockEmployee.preview!({ employee: 'Али' }, ctxWith(free))).rejects.toThrow(/не заблокирован/);
@@ -164,7 +166,7 @@ describe('блокировка', () => {
 
   it('разблокировка: undo блокирует обратно с прежней причиной', async () => {
     const api = fakeApi({
-      'GET /employees': () => [aliRow({ user: { role: 'designer', isBlocked: true, blockReason: 'ушёл' } })],
+      'GET /employees': () => [aliRow({ user: { role: 'video_editor', isBlocked: true, blockReason: 'ушёл' } })],
       [`PATCH /users/${ALI}/unblock`]: () => ({}),
     });
     const out: any = await unblockEmployee.run({ employee: 'Али' }, ctxWith(api));
@@ -175,10 +177,10 @@ describe('блокировка', () => {
 describe('доступы', () => {
   const catalog = [
     { key: 'clients.view', label: 'Клиенты — просмотр', category: 'Клиенты', roles: ['admin', 'founder'], danger: false },
-    { key: 'tasks.delete', label: 'Задачи — удаление', category: 'Задачи', roles: ['designer'], danger: true },
+    { key: 'tasks.delete', label: 'Задачи — удаление', category: 'Задачи', roles: ['video_editor'], danger: true },
   ];
   const access = (over: Record<string, any> = {}) => [
-    { id: ALI, name: 'Али Рахимов', role: 'designer', secondaryRole: null, extraPermissions: [], deniedPermissions: [], isActive: true, ...over },
+    { id: ALI, name: 'Али Рахимов', role: 'video_editor', secondaryRole: null, extraPermissions: [], deniedPermissions: [], isActive: true, ...over },
     { id: ME, name: 'Тест Основатель', role: 'founder', secondaryRole: null, extraPermissions: [], deniedPermissions: [], isActive: true },
   ];
 

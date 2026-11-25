@@ -11,6 +11,7 @@ import { SecurityAuditService } from '../auth/security-audit.service';
 import { SecurityEventType } from '../auth/security-event.entity';
 import { RefreshToken } from '../auth/refresh-token.entity';
 import { sanitizeGrants, hasGrant, GRANTABLE } from '../auth/permissions';
+import { assignableRole } from '../auth/roles.helper';
 import { generateTempPassword } from '../../common/temp-password';
 import { USER_LEAVING, UserLeavingEvent } from '../../common/user-events';
 import { v4 as uuidv4 } from 'uuid';
@@ -168,6 +169,9 @@ export class UsersService implements OnModuleInit {
   }
 
   async update(id: string, dto: Partial<User>, actor?: Actor) {
+    // Упразднённую роль (designer, 18.11.2026) не назначаем — переводим в
+    // «Монтажёр-дизайнер» (video_editor).
+    if (dto?.role) dto = { ...dto, role: assignableRole(dto.role) };
     const user = await this.findOne(id);
     await this.assertCanManage(user, actor);
     const actorRole = actorOf(actor).role;

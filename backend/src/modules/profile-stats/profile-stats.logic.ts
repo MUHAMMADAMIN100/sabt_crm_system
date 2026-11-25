@@ -106,11 +106,11 @@ export interface Achievement {
 /** Направление работы — от него зависят серия и часть достижений. */
 export type WorkKind = 'smm' | 'production' | 'tasks';
 
-/** Карточки производства по роли: что именно сдаёт человек. */
+/** Карточки производства по роли: что именно сдаёт человек.
+ *  «Монтажёр-дизайнер» (18.11.2026) сдаёт и монтаж, и макеты — «работ». */
 export const PRODUCTION_UNIT: Record<string, { many: string; label: string }> = {
   videographer: { many: 'съёмок', label: 'Съёмки в срок' },
-  video_editor: { many: 'монтажей', label: 'Монтаж в срок' },
-  designer: { many: 'макетов', label: 'Макеты в срок' },
+  video_editor: { many: 'работ', label: 'Монтаж и макеты в срок' },
 };
 
 export interface AchievementInput {

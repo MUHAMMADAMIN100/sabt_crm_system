@@ -10,9 +10,9 @@ const logger = new Logger('VoicePrompt');
 
 const ROLE_RU: Record<string, string> = {
   admin: 'админ', founder: 'основатель', smm_director: 'руководитель СММ', dev_director: 'руководитель разработки',
-  smm_specialist: 'СММ-специалист', designer: 'дизайнер', sales_manager_smm: 'менеджер продаж (СММ)',
+  smm_specialist: 'СММ-специалист', sales_manager_smm: 'менеджер продаж (СММ)',
   sales_manager_dev: 'менеджер продаж (разработка)', pm_dev: 'проект-менеджер разработки', developer: 'разработчик',
-  videographer: 'видеограф', video_editor: 'монтажёр', producer: 'продюсер', targetologist: 'таргетолог',
+  videographer: 'видеограф', video_editor: 'монтажёр-дизайнер', producer: 'продюсер', targetologist: 'таргетолог',
   stories_checker: 'проверяющий сторис', employee: 'сотрудник',
 };
 

@@ -5,24 +5,37 @@
 
 import type { UserRole, User } from '@/store/auth.store'
 
-/** Maps role enum to a Russian display label */
+/** Maps role enum to a Russian display label. Это и список действующих ролей
+ *  (сводка «Роли: кто на них сидит» идёт по ключам) — упразднённых здесь нет. */
 export const ROLE_LABELS: Record<string, string> = {
   admin: 'Администратор',
   founder: 'Основатель',
   smm_director: 'Руководитель SMM',
   smm_specialist: 'SMM специалист',
-  designer: 'Дизайнер',
   sales_manager_smm: 'Менеджер продаж (СММ)',
   sales_manager_dev: 'Менеджер продаж (Разработка)',
   dev_director: 'Руководитель разработки',
   pm_dev: 'Проект-менеджер (Разработка)',
   developer: 'Разработчик',
   videographer: 'Видеограф',
-  video_editor: 'Монтажёр',
+  // «Монтажёр-дизайнер» (18.11.2026): роль designer слита с монтажёром.
+  video_editor: 'Монтажёр-дизайнер',
   producer: 'Продюсер',
   targetologist: 'Таргетолог',
   stories_checker: 'Проверяющий сторис',
   employee: 'Сотрудник',
+}
+
+/** Упразднённые роли → роль, которая их заменила (двойник RETIRED_ROLES в
+ *  backend/src/modules/auth/roles.helper.ts). Значение может прийти из старых
+ *  записей и журналов — показываем его как действующую роль. */
+export const RETIRED_ROLES: Record<string, UserRole> = {
+  designer: 'video_editor',
+}
+
+/** Действующая роль вместо упразднённой (остальное — как есть). */
+export function currentRole<T extends string | null | undefined>(role: T): T {
+  return (role && Object.prototype.hasOwnProperty.call(RETIRED_ROLES, role) ? RETIRED_ROLES[role] : role) as T
 }
 
 /**
@@ -32,12 +45,12 @@ export const ROLE_LABELS: Record<string, string> = {
 export function getUserPositionLabel(user: { role?: string; position?: string | null } | null | undefined): string {
   if (!user) return ''
   if (user.position && user.position.trim()) return user.position.trim()
-  return ROLE_LABELS[user.role || ''] || 'Сотрудник'
+  return ROLE_LABELS[currentRole(user.role) || ''] || 'Сотрудник'
 }
 
 export function getRoleLabel(role: string | undefined | null): string {
   if (!role) return 'Сотрудник'
-  return ROLE_LABELS[role] || role
+  return ROLE_LABELS[currentRole(role)] || role
 }
 
 export type Permission =
@@ -145,6 +158,8 @@ const PERMISSIONS: Record<UserRole, Permission[]> = {
     'notifications.view', 'profile.view', 'stories.manage', 'stories.view', 'time-tracker.use', 'notes.use',
     'ai.chat',
   ],
+  // designer упразднена 18.11.2026 — права те же, что у «Монтажёра-дизайнера»
+  // (video_editor ниже; у обеих ролей они и были одинаковые).
   designer: [
     'dashboard', 'projects.view',
     'tasks.view', 'tasks.create', 'tasks.edit', 'tasks.delete',
@@ -219,7 +234,7 @@ const PERMISSIONS: Record<UserRole, Permission[]> = {
     'ai.chat',
     'dev-tracker.view',
   ],
-  // Видеограф — исполнитель производства контента, права как у дизайнера.
+  // Видеограф — исполнитель производства контента, права как у монтажёра-дизайнера.
   videographer: [
     'dashboard', 'projects.view',
     'tasks.view', 'tasks.create', 'tasks.edit', 'tasks.delete',
@@ -228,7 +243,8 @@ const PERMISSIONS: Record<UserRole, Permission[]> = {
     'notifications.view', 'profile.view', 'time-tracker.use', 'notes.use',
     'ai.chat',
   ],
-  // Монтажёр — исполнитель видео-продакшна.
+  // Монтажёр-дизайнер (18.11.2026) — монтаж рилсов и макеты постов; вобрал
+  // роль designer (объединение прав обеих — списки совпадали).
   video_editor: [
     'dashboard', 'projects.view',
     'tasks.view', 'tasks.create', 'tasks.edit', 'tasks.delete',
@@ -478,7 +494,7 @@ export function canBookCasting(role?: string | null, secondaryRole?: string | nu
   return hasAnyRole(role, secondaryRole, [...CASTING_EDIT_ROLES, 'smm_specialist'])
 }
 
-/** Комбинированный лейбл ролей: «Видеограф / Монтажёр». */
+/** Комбинированный лейбл ролей: «Видеограф / Монтажёр-дизайнер». */
 export function getCombinedRoleLabel(
   role: string | undefined | null,
   secondaryRole?: string | null,

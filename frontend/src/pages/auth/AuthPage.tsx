@@ -12,9 +12,9 @@ import api from '@/lib/api'
 
 const ROLES: { value: string; label: string; position: string }[] = [
   { value: 'smm_specialist',   label: 'SMM специалист',       position: 'SMM специалист' },
-  { value: 'designer',         label: 'Дизайнер',             position: 'Дизайнер' },
   { value: 'videographer',     label: 'Видеограф',            position: 'Видеограф' },
-  { value: 'video_editor',     label: 'Монтажёр',             position: 'Монтажёр' },
+  // «Монтажёр-дизайнер» (18.11.2026): отдельных «Дизайнера» и «Монтажёра» нет.
+  { value: 'video_editor',     label: 'Монтажёр-дизайнер',    position: 'Монтажёр-дизайнер' },
   { value: 'producer',         label: 'Продюсер',             position: 'Продюсер' },
   { value: 'sales_manager_smm', label: 'Менеджер продаж (СММ)',        position: 'Менеджер продаж (СММ)' },
   { value: 'sales_manager_dev', label: 'Менеджер продаж (Разработка)', position: 'Менеджер продаж (Разработка)' },

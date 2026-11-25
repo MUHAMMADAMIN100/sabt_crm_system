@@ -358,7 +358,7 @@ export default function CalendarPage() {
   // (где он исполнитель или создатель). Без старт/конец проектов и без чужих
   // задач команды. См. оригинальный комментарий выше.
   const PERSONAL_VIEW_ROLES = [
-    'founder', 'developer', 'designer', 'videographer', 'smm_specialist',
+    'founder', 'developer', 'videographer', 'smm_specialist',
     'video_editor', 'employee', 'sales_manager_smm', 'sales_manager_dev',
     // ПМ по разработке ведёт личный календарь: только свои задачи (где он
     // исполнитель или автор), без чужих задач команды.

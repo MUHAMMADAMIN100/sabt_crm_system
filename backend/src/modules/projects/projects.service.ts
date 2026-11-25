@@ -71,6 +71,7 @@ import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ActivityAction } from '../activity-log/activity-log.entity';
 import { TelegramService } from '../telegram/telegram.service';
 import { AppGateway } from '../gateway/app.gateway';
+import { RETIRED_ROLES } from '../auth/roles.helper';
 
 /** Число дней в текущем месяце — для производной дневной нормы сторис (месяц / дни).
  *  Месяц — по Душанбе (15.11.2026): сервер в UTC, и в ночь на 1-е число
@@ -96,6 +97,14 @@ function smmDataEditor(view: Record<string, any>) {
       if (!unset.includes(key)) unset.push(key);
     },
   };
+}
+
+/** Роли вместе с упразднёнными, которые они заменили (18.11.2026: designer →
+ *  video_editor «Монтажёр-дизайнер»): человек со старой записью роли — тот же
+ *  монтажёр-дизайнер для команды проекта. */
+function withRetired(roles: readonly UserRole[]): UserRole[] {
+  const extra = Object.keys(RETIRED_ROLES).filter(k => roles.includes(RETIRED_ROLES[k] as UserRole)) as UserRole[];
+  return [...new Set<UserRole>([...roles, ...extra])];
 }
 
 @Injectable()
@@ -2408,17 +2417,22 @@ export class ProjectsService implements OnModuleInit {
 
   /** Производственная команда проекта: кто закрывает какой этап. Ключ —
    *  поле в smmData, roles — кем можно назначить (вторая роль тоже считается:
-   *  «Видеограф / Монтажёр» у нас обычная связка).
-   *  По этим полям content-plan раздаёт карточки подготовки исполнителям. */
-  private static readonly CREW_FIELDS = [
-    { key: 'videographerIds', out: 'videographers', roles: [UserRole.VIDEOGRAPHER] },
-    { key: 'videoEditorIds',  out: 'videoEditors',  roles: [UserRole.VIDEO_EDITOR] },
-    { key: 'designerIds',     out: 'designers',     roles: [UserRole.DESIGNER] },
-  ] as const;
+   *  «Видеограф / Монтажёр-дизайнер» у нас обычная связка).
+   *  По этим полям content-plan раздаёт карточки подготовки исполнителям.
+   *  «Монтажёр-дизайнер» (18.11.2026) — одна строка команды на монтаж и
+   *  дизайн. alsoKeys — ключи smmData, которые хранят тот же список: читаем
+   *  объединение videoEditorIds ∪ designerIds, пишем одно и то же в оба. */
+  private static readonly CREW_FIELDS: ReadonlyArray<{
+    key: string; alsoKeys: readonly string[]; out: string; roles: readonly UserRole[];
+  }> = [
+    { key: 'videographerIds', alsoKeys: [],              out: 'videographers', roles: [UserRole.VIDEOGRAPHER] },
+    { key: 'videoEditorIds',  alsoKeys: ['designerIds'], out: 'videoEditors',  roles: [UserRole.VIDEO_EDITOR] },
+  ];
 
   /** Единственный активный сотрудник с такой ролью (вторая роль тоже считается).
    *  Несколько или ни одного — null: угадывать за людей не беремся. */
-  private async soleActiveByRole(roles: readonly UserRole[]): Promise<User | null> {
+  private async soleActiveByRole(rolesIn: readonly UserRole[]): Promise<User | null> {
+    const roles = withRetired(rolesIn);
     const users = await this.userRepo.find({
       where: [
         { role: In(roles as any), isActive: true },
@@ -2439,11 +2453,12 @@ export class ProjectsService implements OnModuleInit {
     // менеджер: id храним в smmData, для отображения резолвим в мини-объекты
     // (имя/аватар) — чтобы их видели и те, кому недоступен /users.
     const specIds = strIds(sd.smmSpecialistIds);
+    // Список строки — объединение всех её ключей (монтажёр-дизайнер: оба).
     const crewIds: Record<string, string[]> = Object.fromEntries(
-      ProjectsService.CREW_FIELDS.map(f => [f.key, strIds(sd[f.key])]));
+      ProjectsService.CREW_FIELDS.map(f => [f.key, [...new Set([f.key, ...f.alsoKeys].flatMap(k => strIds(sd[k])))]]));
     const managerId = typeof sd.salesManagerId === 'string' ? sd.salesManagerId as string : null;
     const wanted = [...new Set([...specIds, ...Object.values(crewIds).flat(), ...(managerId ? [managerId] : [])])];
-    const candRoles = ProjectsService.CREW_FIELDS.flatMap(f => f.roles as readonly UserRole[]);
+    const candRoles = withRetired(ProjectsService.CREW_FIELDS.flatMap(f => f.roles));
 
     // Все запросы к людям — одновременно (19.10.2026: раньше шли по очереди,
     // и карточка проекта открывалась заметно дольше).
@@ -2458,8 +2473,8 @@ export class ProjectsService implements OnModuleInit {
         ],
       }).catch(() => [] as User[]),
       // Кого работа найдёт сама, если на проекте никого не назначали: главного
-      // видеографа, а для монтажа и дизайна — единственного в агентстве человека
-      // с этой ролью. Ровно та же логика, по которой content-plan раздаёт
+      // видеографа, а для монтажа и дизайна — единственного в агентстве
+      // монтажёра-дизайнера. Ровно та же логика, по которой content-plan раздаёт
       // карточки подготовки, — экран показывает того, кто реально получит работу.
       // Для всех трёх этапов: в списке может стоять только неактивный, и тогда
       // работа тоже уходит по общим правилам (кто активен — ясно ниже).
@@ -2469,7 +2484,7 @@ export class ProjectsService implements OnModuleInit {
           u = await this.userRepo.findOne({ where: { isDefaultVideographer: true, isActive: true } }).catch(() => null);
           if (!u) u = await this.soleActiveByRole([UserRole.VIDEOGRAPHER]);
         } else {
-          u = await this.soleActiveByRole(f.roles as readonly UserRole[]);
+          u = await this.soleActiveByRole(f.roles);
         }
         return [f.out, u] as const;
       })),
@@ -2494,7 +2509,7 @@ export class ProjectsService implements OnModuleInit {
     for (const [out, u] of defaults) if (u && !(crew[out] as any[]).length) crewDefaults[out] = mini(u);
     const crewCandidates: Record<string, any[]> = {};
     for (const f of ProjectsService.CREW_FIELDS) {
-      const roles = f.roles as readonly UserRole[];
+      const roles = withRetired(f.roles);
       crewCandidates[f.out] = candidates
         .filter(u => roles.includes(u.role) || (u.secondaryRole && roles.includes(u.secondaryRole)))
         .map(mini);
@@ -2617,18 +2632,22 @@ export class ProjectsService implements OnModuleInit {
       }
       setOrDel('smmSpecialistIds', valid.length ? valid : null);
     }
-    // Производственная команда проекта: видеограф, монтажёр, дизайнер.
+    // Производственная команда проекта: видеограф, монтажёр-дизайнер.
     // В отличие от smmSpecialistIds это назначение может делать и СММ-специалист:
     // распределить съёмку по своему проекту — его рабочая задача, а не передел
     // проектов. Принимаем только людей с подходящей ролью (или второй ролью).
+    // Монтажёра-дизайнера могут прислать под любым из его ключей (старый экран,
+    // голосовой помощник): берём объединение присланного и пишем в оба ключа.
     for (const f of ProjectsService.CREW_FIELDS) {
-      if (!(f.key in dto)) continue;
-      const raw = Array.isArray((dto as any)[f.key]) ? (dto as any)[f.key].filter((x: any) => typeof x === 'string') : [];
+      const sent = [f.key, ...f.alsoKeys].filter(k => k in dto);
+      if (!sent.length) continue;
+      const raw = sent.flatMap(k => (Array.isArray((dto as any)[k]) ? (dto as any)[k] : []) as any[])
+        .filter((x: any): x is string => typeof x === 'string');
       const uniq = [...new Set<string>(raw)].slice(0, 10);
       let valid: string[] = [];
       if (uniq.length) {
         const users = await this.userRepo.find({ where: { id: In(uniq) } });
-        const roles = f.roles as readonly UserRole[];
+        const roles = withRetired(f.roles);
         // Неактивного в команду не берём (21.11.2026): работа ему всё равно
         // не уйдёт, а в списке он сбивал бы с толку.
         const allowed = new Set(
@@ -2637,7 +2656,7 @@ export class ProjectsService implements OnModuleInit {
         );
         valid = uniq.filter(x => allowed.has(x));
       }
-      setOrDel(f.key, valid.length ? valid : null);
+      for (const k of [f.key, ...f.alsoKeys]) setOrDel(k, valid.length ? valid : null);
     }
     // Помесячные метрики: подписчики/охват/вовлечённость/заявки. Дедуп по ym, сортировка, cap 240.
     if ('metrics' in dto) {

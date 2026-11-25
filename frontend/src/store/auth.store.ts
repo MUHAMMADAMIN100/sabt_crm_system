@@ -16,6 +16,8 @@ export type UserRole =
   | 'founder'
   | 'smm_director'
   | 'smm_specialist'
+  /** Упразднена 18.11.2026: слита с video_editor «Монтажёр-дизайнер». Значение
+   *  оставлено ради старых записей; в списках и выборе ролей его нет. */
   | 'designer'
   | 'sales_manager_smm'
   | 'sales_manager_dev'
@@ -23,6 +25,7 @@ export type UserRole =
   | 'pm_dev'
   | 'developer'
   | 'videographer'
+  /** «Монтажёр-дизайнер» (18.11.2026): монтаж рилсов и макеты постов. */
   | 'video_editor'
   /** Продюсер — один на команду, отвечает за съёмки (29.10.2026). */
   | 'producer'

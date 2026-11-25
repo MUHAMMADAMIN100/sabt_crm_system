@@ -1,5 +1,6 @@
 import {
-  AchievementInput, Delivery, achievementsOf, deliveryStreak, goalProgress, levelOf, metricFits, pointsOf, storyStreak, streaks,
+  AchievementInput, Delivery, PRODUCTION_UNIT, achievementsOf, deliveryStreak, goalProgress, levelOf, metricFits, pointsOf,
+  storyStreak, streaks,
 } from './profile-stats.logic';
 
 // Личный профиль, вариант Б (решение владельца 17.10.2026): уровень, серии,
@@ -102,6 +103,15 @@ describe('achievementsOf — достижения', () => {
     const titles = achievementsOf(base({ kind: 'production', role: 'videographer' })).map(a => a.title);
     expect(titles).toContain('100 съёмок в срок');
     expect(titles).not.toContain('1 000 сторис');
+  });
+
+  it('монтажёр-дизайнер (18.11.2026): монтаж и макеты вместе — «работ»', () => {
+    const titles = achievementsOf(base({ kind: 'production', role: 'video_editor' })).map(a => a.title);
+    expect(titles).toContain('50 работ в срок');
+    expect(titles).toContain('100 работ в срок');
+    expect(PRODUCTION_UNIT.video_editor.label).toBe('Монтаж и макеты в срок');
+    // Отдельной роли «Дизайнер» нет.
+    expect(PRODUCTION_UNIT.designer).toBeUndefined();
   });
 
   it('«Месяц без просрочек» — прошедший месяц, где 3+ сдачи и все вовремя', () => {

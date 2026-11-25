@@ -13,6 +13,7 @@ import { AppGateway } from '../gateway/app.gateway';
 import { MailService } from '../mail/mail.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { hasGrant } from '../auth/permissions';
+import { assignableRole } from '../auth/roles.helper';
 import { directionScopeOf, isInDirectory } from '../../common/direction-scope';
 import { escapeHtml } from '../../common/html-escape';
 import { generateTempPassword } from '../../common/temp-password';
@@ -28,7 +29,6 @@ const ROLE_LABELS: Record<string, string> = {
   founder: 'Основатель',
   smm_director: 'Руководитель SMM',
   smm_specialist: 'SMM специалист',
-  designer: 'Дизайнер',
   sales_manager_smm: 'Менеджер продаж (СММ)',
   sales_manager_dev: 'Менеджер продаж (Разработка)',
   // Роли, добавленные позже, — подписи как на фронте (lib/permissions.ts).
@@ -37,7 +37,8 @@ const ROLE_LABELS: Record<string, string> = {
   stories_checker: 'Проверяющий сторис',
   developer: 'Разработчик',
   videographer: 'Видеограф',
-  video_editor: 'Монтажёр',
+  // «Монтажёр-дизайнер» (18.11.2026): роль designer слита с монтажёром.
+  video_editor: 'Монтажёр-дизайнер',
   producer: 'Продюсер',
   targetologist: 'Таргетолог',
   employee: 'Сотрудник',
@@ -167,8 +168,9 @@ export class EmployeesService implements OnModuleInit {
     const existing = await this.repo.findOne({ where: { email: dto.email } });
     if (existing) throw new ConflictException('Сотрудник с таким email уже существует');
 
-    // Resolve role: explicit > position-derived > default EMPLOYEE
-    const explicitRole = (dto as any).role as UserRole | undefined;
+    // Resolve role: explicit > position-derived > default EMPLOYEE.
+    // Упразднённую роль (designer, 18.11.2026) не назначаем — переводим.
+    const explicitRole = assignableRole((dto as any).role as UserRole | undefined);
     const derivedRole = this.positionToRole(dto.position);
     let newRole = explicitRole || derivedRole || UserRole.EMPLOYEE;
 
@@ -185,7 +187,7 @@ export class EmployeesService implements OnModuleInit {
 
     // Вторая роль при создании — валидируем значение (привилегированные
     // вторые роли запрещены всем, см. forbiddenSecondary).
-    const rawSecondary = (dto as any).secondaryRole as string | undefined;
+    const rawSecondary = assignableRole((dto as any).secondaryRole as string | undefined);
     const forbiddenSecondary = [UserRole.ADMIN, UserRole.FOUNDER];
     const newSecondary: UserRole | null =
       rawSecondary
@@ -394,7 +396,10 @@ export class EmployeesService implements OnModuleInit {
 
     // Strip role/secondaryRole from dto before updating employee
     // (обе роли принадлежат User, а не Employee)
-    const { role: newRoleParam, secondaryRole: secondaryRoleParam, ...empDto } = dto as any;
+    const { role: rawRoleParam, secondaryRole: rawSecondaryParam, ...empDto } = dto as any;
+    // Упразднённую роль (designer, 18.11.2026) не назначаем — переводим.
+    const newRoleParam = assignableRole(rawRoleParam as string | undefined);
+    const secondaryRoleParam = assignableRole(rawSecondaryParam as string | null | undefined);
     try {
       await this.repo.update(id, empDto);
     } catch (e: any) {
@@ -719,7 +724,8 @@ export class EmployeesService implements OnModuleInit {
     if (norm.includes('таргетолог') || norm.includes('targetolog')) return UserRole.TARGETOLOGIST;
     if (norm.includes('продюсер') || norm.includes('producer')) return UserRole.PRODUCER;
     if (norm.includes('smm')) return UserRole.SMM_SPECIALIST;
-    if (norm.includes('дизайнер') || norm.includes('designer')) return UserRole.DESIGNER;
+    // «Монтажёр-дизайнер» (18.11.2026): и дизайнер, и монтажёр — одна роль.
+    if (norm.includes('дизайнер') || norm.includes('designer')) return UserRole.VIDEO_EDITOR;
     if (norm.includes('монтаж') || norm.includes('editor')) return UserRole.VIDEO_EDITOR;
     if (norm.includes('видеограф') || norm.includes('videograph')) return UserRole.VIDEOGRAPHER;
     if (norm.includes('продаж') || norm.includes('sales'))

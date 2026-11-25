@@ -21,9 +21,10 @@ import { User, UserRole } from '../users/user.entity';
 import { AppGateway } from '../gateway/app.gateway';
 import { emitTasksChanged as sendTasksChanged, TasksChangedPayload } from '../gateway/tasks-changed';
 import { hasGrant } from '../auth/permissions';
+import { RETIRED_ROLES } from '../auth/roles.helper';
 import {
   AccessUser, assertCanEditSmmProject, assertCanViewProject, canViewProjectRow, directionTypesOf,
-  crewProjectSql, hasAnyRole, isSmmManagement, isTop, loadAccessRow, ownProjectSql, patchSmmData,
+  crewProjectSql, editorDesignerIdsOf, hasAnyRole, idsOf, isSmmManagement, isTop, loadAccessRow, ownProjectSql, patchSmmData,
 } from '../projects/project-access';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -299,21 +300,25 @@ export class ContentPlanService implements OnModuleInit {
     return new Date(sy, sm, sAnchor);
   }
 
-  /** Роль, которая закрывает этап подготовки. */
-  private static readonly PREP_ROLE = { shoot: 'videographer', edit: 'video_editor', design: 'designer' } as const;
-  /** Поле проекта с назначенными на этап людьми (smmData). */
-  private static readonly PREP_FIELD = { shoot: 'videographerIds', edit: 'videoEditorIds', design: 'designerIds' } as const;
+  /** Роль, которая закрывает этап подготовки. Монтаж и дизайн — одна роль
+   *  «Монтажёр-дизайнер» (18.11.2026); карточки остаются разными — это разная
+   *  работа, просто у одного человека. */
+  private static readonly PREP_ROLE = { shoot: 'videographer', edit: 'video_editor', design: 'video_editor' } as const;
 
   /** Единственный активный сотрудник с ролью (или второй ролью). Если таких
    *  ноль или несколько — null: угадывать за людей не беремся.
    *  exclude — уходящий сотрудник: при удалении он ещё активен, но в счёт
    *  уже не идёт. */
   private async soleUserWithRole(role: string, exclude?: string | null): Promise<string | null> {
+    // Упразднённая роль, которую заменила эта, считается ею же (18.11.2026:
+    // designer → video_editor «Монтажёр-дизайнер»): человек со старой
+    // записью — тоже монтажёр-дизайнер, и «единственным» другой не станет.
+    const roles = [role, ...Object.keys(RETIRED_ROLES).filter(k => RETIRED_ROLES[k] === role)];
     const users = await this.repo.manager.getRepository(User).find({
-      where: [{ role: role as any, isActive: true }, { secondaryRole: role as any, isActive: true }],
-      select: ['id'], take: 3,
+      where: [{ role: In(roles) as any, isActive: true }, { secondaryRole: In(roles) as any, isActive: true }],
+      select: ['id'], take: 4,
     });
-    const ids = users.map(u => u.id).filter(id => id !== exclude);
+    const ids = [...new Set(users.map(u => u.id))].filter(id => id !== exclude);
     return ids.length === 1 ? ids[0] : null;
   }
 
@@ -339,7 +344,7 @@ export class ContentPlanService implements OnModuleInit {
    *       Если основной не назначен — руководитель видеографии, чтобы съёмка
    *       не осталась ничьей;
    *    3. иначе — единственный в агентстве сотрудник с ролью этапа. Так решается
-   *       случай «дизайнер у нас один»: весь дизайн уходит ему сам;
+   *       случай «монтажёр-дизайнер у нас один»: монтаж и дизайн уходят ему сами;
    *    4. если таких несколько и на проекте никто не назначен — никто.
    *  Вторую роль учитываем: «Видеограф / Монтажёр» — обычная у нас связка.
    *
@@ -355,16 +360,19 @@ export class ContentPlanService implements OnModuleInit {
       // или останется ничьей, и руководитель назначит сам.
       const away = await this.usersOnVacation();
       if (exclude) away.add(exclude);
-      const assigned = (project?.smmData as any)?.[ContentPlanService.PREP_FIELD[stage]];
-      if (Array.isArray(assigned)) {
-        const ids = assigned.filter((x: any): x is string => typeof x === 'string' && UUID_RE.test(x) && !away.has(x));
-        if (ids.length) {
-          const active = new Set((await this.repo.manager.getRepository(User)
-            .find({ where: { id: In(ids), isActive: true }, select: ['id'] })).map(u => u.id));
-          // Порядок — как в проекте: первый назначенный, кто сейчас работает.
-          const first = ids.find(x => active.has(x));
-          if (first) return first;
-        }
+      // Назначенные на проект (smmData): съёмка — videographerIds, монтаж и
+      // дизайн — общий список монтажёров-дизайнеров (videoEditorIds ∪ designerIds,
+      // 18.11.2026). Порядок — как в проекте: первый назначенный, кто сейчас
+      // работает (неактивных и отпускников пропускаем, 21.11.2026).
+      const assigned = stage === 'shoot'
+        ? idsOf((project?.smmData as any)?.videographerIds)
+        : editorDesignerIdsOf(project?.smmData);
+      const ids = assigned.filter(x => UUID_RE.test(x) && !away.has(x));
+      if (ids.length) {
+        const active = new Set((await this.repo.manager.getRepository(User)
+          .find({ where: { id: In(ids), isActive: true }, select: ['id'] })).map(u => u.id));
+        const first = ids.find(x => active.has(x));
+        if (first) return first;
       }
       if (stage === 'shoot') {
         const main = await this.repo.manager.getRepository(User)
@@ -533,9 +541,9 @@ export class ContentPlanService implements OnModuleInit {
   }
 
   /** Назначить исполнителя карточке подготовки — перетаскиванием в «Задачах
-   *  недели» у основателя. Этап задаёт роль: съёмка — видеографу, монтаж —
-   *  монтажёру, дизайн — дизайнеру. Промахнулся строкой при перетаскивании —
-   *  сервер не даст отдать монтаж дизайнеру. Только админ и основатель:
+   *  недели» у основателя. Этап задаёт роль: съёмка — видеографу, монтаж и
+   *  дизайн — монтажёру-дизайнеру (18.11.2026). Промахнулся строкой при
+   *  перетаскивании — сервер не даст отдать съёмку не видеографу. Только админ и основатель:
    *  исполнитель передаёт свою съёмку через reassignShoot. */
   async assignPrep(
     itemId: string, userId: string | null,
@@ -552,12 +560,12 @@ export class ContentPlanService implements OnModuleInit {
       stage = String(parent?.contentType) === 'post' ? 'design' : 'shoot';
     }
     const need: Record<string, UserRole> = {
-      shoot: UserRole.VIDEOGRAPHER, edit: UserRole.VIDEO_EDITOR, design: UserRole.DESIGNER,
+      shoot: UserRole.VIDEOGRAPHER, edit: UserRole.VIDEO_EDITOR, design: UserRole.VIDEO_EDITOR,
     };
     const refuse: Record<string, string> = {
       shoot: 'Съёмку можно назначить только видеографу',
-      edit: 'Монтаж можно назначить только монтажёру',
-      design: 'Дизайн можно назначить только дизайнеру',
+      edit: 'Монтаж можно назначить только монтажёру-дизайнеру',
+      design: 'Дизайн можно назначить только монтажёру-дизайнеру',
     };
     if (userId) {
       const user = await this.repo.manager.getRepository(User).findOne({ where: { id: userId } });

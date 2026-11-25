@@ -61,7 +61,7 @@ describe('goals-access — кто что видит и правит', () => {
   });
 
   it('руководитель ставит цели членам своего отдела, но не себе и не руководству', () => {
-    expect(leadsMember({ id: 's' }, ['smm'], { id: 'x', role: 'designer' })).toBe(true);
+    expect(leadsMember({ id: 's' }, ['smm'], { id: 'x', role: 'video_editor' })).toBe(true);
     expect(leadsMember({ id: 's' }, ['smm'], { id: 'd', role: 'developer' })).toBe(false);
     expect(leadsMember({ id: 's' }, ['smm'], { id: 's', role: 'smm_director' })).toBe(false);
     expect(leadsMember({ id: 'f' }, ['management'], { id: 'a', role: 'admin' })).toBe(false);

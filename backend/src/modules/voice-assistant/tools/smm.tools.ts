@@ -175,12 +175,12 @@ export const moveContent: ToolDef<{ item: string; date: string; time?: string; p
   },
 };
 
-// ─── Моя работа (видеограф, монтажёр, дизайнер) ────────────────────────
+// ─── Моя работа (видеограф, монтажёр-дизайнер) ─────────────────────────
 
 export const myWork: ToolDef<{ date_from?: string; date_to?: string }> = {
   name: 'my_work',
   kind: 'read',
-  description: 'Мои карточки подготовки (съёмка, монтаж, дизайн) на даты — для видеографа, монтажёра, дизайнера. Метки I…',
+  description: 'Мои карточки подготовки (съёмка, монтаж, дизайн) на даты — для видеографа и монтажёра-дизайнера. Метки I…',
   parameters: {
     type: 'object',
     properties: {

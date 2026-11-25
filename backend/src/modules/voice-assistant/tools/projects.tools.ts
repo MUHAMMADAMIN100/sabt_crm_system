@@ -1004,12 +1004,22 @@ export const setSmmProjectManager: ToolDef<{ project: string; manager?: string }
   },
 };
 
-const CREW: Record<string, { key: string; label: string; role: string[] }> = {
+/** «Монтажёр-дизайнер» (18.11.2026) — одна строка команды: сервер пишет
+ *  список и в videoEditorIds, и в designerIds; текущий состав — объединение
+ *  обоих (also), на случай данных до слияния. */
+const CREW: Record<string, { key: string; also?: string[]; label: string; role: string[] }> = {
   smm_specialist: { key: 'smmSpecialistIds', label: 'СММ-специалисты', role: ['smm_specialist', 'smm_director'] },
   videographer: { key: 'videographerIds', label: 'видеографы', role: ['videographer'] },
-  video_editor: { key: 'videoEditorIds', label: 'монтажёры', role: ['video_editor'] },
-  designer: { key: 'designerIds', label: 'дизайнеры', role: ['designer'] },
+  video_editor: { key: 'videoEditorIds', also: ['designerIds'], label: 'монтажёры-дизайнеры', role: ['video_editor'] },
 };
+
+/** Кто сейчас в строке команды проекта (по всем её ключам smmData, без повторов). */
+function crewOf(smmData: any, crew: { key: string; also?: string[] }): string[] {
+  const ids = [crew.key, ...(crew.also || [])]
+    .flatMap((k) => (Array.isArray(smmData?.[k]) ? smmData[k] : []))
+    .filter((x: unknown): x is string => typeof x === 'string');
+  return [...new Set(ids)];
+}
 
 interface CrewArgs { project: string; kind: string; add?: string[]; remove?: string[] }
 
@@ -1017,7 +1027,7 @@ export const setProjectCrew: ToolDef<CrewArgs> = {
   name: 'set_project_crew',
   kind: 'write',
   description:
-    'Команда СММ-проекта: назначить или снять СММ-специалиста, видеографа, монтажёра, дизайнера. '
+    'Команда СММ-проекта: назначить или снять СММ-специалиста, видеографа, монтажёра-дизайнера. '
     + '«Назначь Фирузу СММ-специалистом на Кофеин», «видеограф на проект — Рустам». Только СММ-проекты; человек должен иметь подходящую роль. '
     + 'СММ-специалистов переставляют руководство и руководитель СММ (сам специалист и продюсер — нет). '
     + 'НЕ для общего состава проекта (set_project_members).',
@@ -1025,7 +1035,7 @@ export const setProjectCrew: ToolDef<CrewArgs> = {
     type: 'object',
     properties: {
       project: { type: 'string', description: 'Метка проекта P…' },
-      kind: { type: 'string', enum: Object.keys(CREW), description: 'smm_specialist, videographer, video_editor или designer.' },
+      kind: { type: 'string', enum: Object.keys(CREW), description: 'smm_specialist, videographer или video_editor (монтажёр-дизайнер: монтаж и дизайн).' },
       add: { type: 'array', items: { type: 'string' }, description: 'Метки E… кого назначить.' },
       remove: { type: 'array', items: { type: 'string' }, description: 'Метки E… кого снять.' },
     },
@@ -1037,7 +1047,7 @@ export const setProjectCrew: ToolDef<CrewArgs> = {
   async preview(args, ctx) {
     const e = projectEntry(ctx, args.project);
     const crew = CREW[args.kind];
-    if (!crew) throw new ToolError('Не понял, кого назначать: специалиста, видеографа, монтажёра или дизайнера.');
+    if (!crew) throw new ToolError('Не понял, кого назначать: специалиста, видеографа или монтажёра-дизайнера.');
     const add = people(ctx, args.add, 'add');
     const remove = people(ctx, args.remove, 'remove');
     if (!add.length && !remove.length) throw new ToolError('Не понял, кого назначить или снять.');
@@ -1048,7 +1058,7 @@ export const setProjectCrew: ToolDef<CrewArgs> = {
   async run(args, ctx): Promise<WriteOutcome> {
     const e = projectEntry(ctx, args.project);
     const crew = CREW[args.kind];
-    if (!crew) throw new ToolError('Не понял, кого назначать: специалиста, видеографа, монтажёра или дизайнера.');
+    if (!crew) throw new ToolError('Не понял, кого назначать: специалиста, видеографа или монтажёра-дизайнера.');
     if (args.kind === 'smm_specialist' && (ctx.user.role === 'smm_specialist' || ctx.user.role === 'producer')) {
       throw new ToolError('СММ-специалистов на проекты назначают руководство и руководитель СММ — у вас такого права нет.');
     }
@@ -1057,7 +1067,7 @@ export const setProjectCrew: ToolDef<CrewArgs> = {
     if (!add.length && !remove.length) throw new ToolError('Не понял, кого назначить или снять.');
     const p = await loadProject(ctx, e.id);
     if (p.projectType !== 'SMM') throw new ToolError('Такая команда бывает только у СММ-проектов.');
-    const current: string[] = Array.isArray(p.smmData?.[crew.key]) ? p.smmData[crew.key] : [];
+    const current: string[] = crewOf(p.smmData, crew);
     const next = new Set(current);
     for (const a of add) next.add(a.id);
     for (const r of remove) next.delete(r.id);
@@ -1068,7 +1078,7 @@ export const setProjectCrew: ToolDef<CrewArgs> = {
     try { await ctx.api.patch(`/projects/${e.id}/smm-profile`, { [crew.key]: [...next] }); } catch (err) { throw apiErr(err); }
     // Сервер молча отбрасывает людей с неподходящей ролью — проверяем результат, а не верим ответу.
     const after = await loadProject(ctx, e.id);
-    const saved: string[] = Array.isArray(after.smmData?.[crew.key]) ? after.smmData[crew.key] : [];
+    const saved: string[] = crewOf(after.smmData, crew);
     const rejected = added.filter((a) => !saved.includes(a.id));
     if (rejected.length) {
       throw new ToolError(`Не назначены: ${rejected.map((r) => r.label).join(', ')} — у них нет подходящей роли (${crew.label}).`);

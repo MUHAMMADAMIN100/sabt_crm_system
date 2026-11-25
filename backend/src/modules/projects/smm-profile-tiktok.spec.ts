@@ -107,3 +107,31 @@ describe('Профиль SMM-проекта — свой проект (15.11.202
     expect(project.smmData).toEqual({ shootAddress: 'Рудаки 10' });
   });
 });
+
+describe('Монтажёр-дизайнер — одна строка команды (18.11.2026)', () => {
+  it('список пишется в оба ключа, под каким бы ни пришёл; чужие роли отсекаются', async () => {
+    const { svc, project } = make({ smmSpecialistIds: ['s'], videoEditorIds: ['old'], designerIds: ['old2'] });
+    (svc as any).userRepo.find = jest.fn(async () => [
+      { id: 'ed', role: 'video_editor', secondaryRole: null },
+      { id: 'vg', role: 'videographer', secondaryRole: 'video_editor' },
+      { id: 'sm', role: 'sales_manager_smm', secondaryRole: null },
+    ]);
+    await svc.setSmmProfile('p', { designerIds: ['ed', 'sm', 'vg', 'ed'] }, { id: 's', role: 'smm_specialist' });
+    expect(project.smmData.videoEditorIds).toEqual(['ed', 'vg']);
+    expect(project.smmData.designerIds).toEqual(['ed', 'vg']);
+  });
+
+  it('оба ключа сразу — объединение; пустой список снимает оба', async () => {
+    const { svc, project } = make({ smmSpecialistIds: ['s'] });
+    (svc as any).userRepo.find = jest.fn(async () => [
+      { id: 'a', role: 'video_editor', secondaryRole: null },
+      { id: 'b', role: 'video_editor', secondaryRole: null },
+    ]);
+    await svc.setSmmProfile('p', { videoEditorIds: ['a'], designerIds: ['b', 'a'] }, { id: 's', role: 'smm_specialist' });
+    expect(project.smmData.videoEditorIds).toEqual(['a', 'b']);
+    expect(project.smmData.designerIds).toEqual(['a', 'b']);
+    await svc.setSmmProfile('p', { videoEditorIds: [] }, { id: 's', role: 'smm_specialist' });
+    expect(project.smmData.videoEditorIds).toBeUndefined();
+    expect(project.smmData.designerIds).toBeUndefined();
+  });
+});

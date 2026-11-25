@@ -96,8 +96,8 @@ describe('attach_task_result', () => {
   });
 
   it('права: нужен грант files.upload', () => {
-    expect(attachTaskResult.available!({ role: 'designer', extraPermissions: [], deniedPermissions: [] } as any)).toBe(true);
-    expect(attachTaskResult.available!({ role: 'designer', extraPermissions: [], deniedPermissions: ['files.upload'] } as any)).toBe(false);
+    expect(attachTaskResult.available!({ role: 'video_editor', extraPermissions: [], deniedPermissions: [] } as any)).toBe(true);
+    expect(attachTaskResult.available!({ role: 'video_editor', extraPermissions: [], deniedPermissions: ['files.upload'] } as any)).toBe(false);
   });
 });
 
@@ -142,7 +142,7 @@ describe('attach_transport_receipt', () => {
     const can = (role: string) => attachTransportReceipt.available!({ role, secondaryRole: null } as any);
     expect(can('smm_specialist')).toBe(true);
     expect(can('videographer')).toBe(true);
-    expect(can('designer')).toBe(false);
+    expect(can('video_editor')).toBe(false);
   });
 });
 

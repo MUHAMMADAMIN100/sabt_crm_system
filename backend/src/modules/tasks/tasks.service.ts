@@ -78,7 +78,8 @@ const TASK_GIVER_ROLES: string[] = [...MANAGEMENT_ROLES, UserRole.SMM_SPECIALIST
 const BROADCAST_ROLES: string[] = [
   UserRole.ADMIN, UserRole.FOUNDER,
 ];
-const WORKER_ROLES = [UserRole.SMM_SPECIALIST, UserRole.DESIGNER, UserRole.VIDEO_EDITOR, UserRole.SALES_MANAGER_SMM, UserRole.SALES_MANAGER_DEV, UserRole.VIDEOGRAPHER, UserRole.TARGETOLOGIST, UserRole.EMPLOYEE];
+// designer упразднена 18.11.2026 — её люди теперь video_editor «Монтажёр-дизайнер».
+const WORKER_ROLES = [UserRole.SMM_SPECIALIST, UserRole.VIDEO_EDITOR, UserRole.SALES_MANAGER_SMM, UserRole.SALES_MANAGER_DEV, UserRole.VIDEOGRAPHER, UserRole.TARGETOLOGIST, UserRole.EMPLOYEE];
 
 /** Что исполнитель/со-исполнитель (не автор и без PM-полномочий) может менять
  *  в задаче через PATCH (15.11.2026): статус и рабочие поля карточки —
@@ -222,7 +223,7 @@ export class TasksService implements OnModuleInit {
   }
 
   /** Правила делегирования SMM-специалиста (17.11.2026, docs/SMM_DELEGATION_SPEC.md §1):
-   *  кроме себя — только активные дизайнеры, продюсер, монтажёры и видеографы
+   *  кроме себя — только активные монтажёры-дизайнеры, продюсер и видеографы
    *  (основной или второй ролью); проект — без проекта или свой SMM-проект
    *  (назначенный специалист или участник). Задачу только себе ставит, как
    *  раньше, — эти проверки её не касаются. */
@@ -1740,7 +1741,7 @@ export class TasksService implements OnModuleInit {
   }
 
   /** Форма «Новая задача» SMM-специалиста (17.11.2026): кому можно поставить
-   *  и по каким проектам. people — активные дизайнеры, продюсер, монтажёры и
+   *  и по каким проектам. people — активные монтажёры-дизайнеры, продюсер и
    *  видеографы (основной или второй ролью), кроме самого пользователя;
    *  inTeam — в команде выбранного проекта (производство из smmData и
    *  участники); сначала команда, затем по имени. projects — его SMM-проекты
@@ -1859,7 +1860,7 @@ export class TasksService implements OnModuleInit {
     const task = await this.findOne(id);
     const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType))
       || await this.hasPmPowersOnProject(user.id, user.role, task.projectId);
-    // Автор принимает работу других — SMM-специалист у дизайнера, монтажёра…
+    // Автор принимает работу других — SMM-специалист у монтажёра-дизайнера, видеографа…
     const isReviewingAuthor = task.createdById === user.id && hasOtherAssignee(task as any, user.id);
     if (!isPM && !isReviewingAuthor) {
       throw new ForbiddenException('Принять задачу может руководитель или автор задачи');
