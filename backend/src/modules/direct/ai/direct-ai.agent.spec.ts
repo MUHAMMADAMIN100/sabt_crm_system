@@ -197,4 +197,53 @@ describe('runAgent — ответ есть всегда (ревью 23.11.2026)'
     const r = await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 1 } }), f.chat);
     expect(r.handover?.reason).toBe('needs_human');
   });
+
+  // 25.11.2026: ИИ прощался вопросом («Чем ещё помочь?») и замолкал — клиент ждал ответа.
+  it('прощание при передаче — без вопросов: прощание с вопросом ИИ переписывает', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'phone_refused', summary: 'Нужен СММ, номер не дал' }]] },
+      { content: 'Хорошо, продолжим здесь. Чем именно можем помочь?' },
+      { content: 'Хорошо, менеджер продолжит общение с вами здесь, в Директе.' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.reply).toBe('Хорошо, менеджер продолжит общение с вами здесь, в Директе.');
+  });
+
+  it('прощание с вопросом дважды — стандартное прощание', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'phone_refused', summary: 'x' }]] },
+      { content: 'Хорошо. Что ещё подсказать?' },
+      { content: 'Поняли. Есть ещё вопросы?' },
+    ]);
+    const r = await runAgent(input(), f.chat);
+    expect(r.reply).toBe('Хорошо, без проблем! Менеджер продолжит общение с вами здесь, в Директе.');
+  });
+
+  // 25.11.2026: менеджера нет — ИИ продолжает отвечать (решение владельца).
+  it('клиент уже передан команде — ИИ знает это из подсказки', async () => {
+    const f = fakeChat([{ content: 'SMM — это ведение соцсетей, контент и реклама.' }]);
+    await runAgent(input({ known: { name: null, phone: null, direction: 'smm', phoneAsks: 2, handedOver: true } }), f.chat);
+    expect((f.seen[0][0] as { content: string }).content).toMatch(/УЖЕ ПЕРЕДАН/);
+  });
+
+  it('клиент уже передан — повторная передача «нужен менеджер» отклоняется', async () => {
+    const f = fakeChat([
+      { calls: [['handover', { reason: 'needs_human', summary: 'x' }]] },
+      { content: 'Менеджер уже в курсе и свяжется с вами. SMM — это ведение соцсетей.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: 'smm', phoneAsks: 2, handedOver: true } }), f.chat);
+    expect(r.handover).toBeNull();
+    const toolAnswer = f.seen[1].find(m => m.role === 'tool') as { content: string };
+    expect(toolAnswer.content).toMatch(/уже передан/i);
+  });
+
+  it('клиент уже передан и дал номер — «номер получен» проходит', async () => {
+    const f = fakeChat([
+      { calls: [['save_contact', { phone: '900112233' }], ['handover', { reason: 'phone_received', summary: 'СММ' }]] },
+      { content: 'Спасибо! Менеджер свяжется с вами по этому номеру.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: 'smm', phoneAsks: 2, handedOver: true } }), f.chat);
+    expect(r.handover?.reason).toBe('phone_received');
+    expect(r.phone).toBe('+992 900 11 22 33');
+  });
 });
