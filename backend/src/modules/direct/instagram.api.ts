@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { DirectSetting } from './direct.entity';
 import { fetchFile, graphRequest, MessengerError, type DownloadedFile } from './meta-http';
+import { parseConversations, parseMessageRefs } from './instagram-sync';
 
 /**
  * Единственное место, где CRM ходит в Instagram по сети (тесты подменяют
@@ -255,6 +256,28 @@ export class InstagramApi {
   /** «Печатает…» у клиента. */
   async typing(account: InstagramAccount, recipientId: string): Promise<void> {
     await this.request('me/messages', { method: 'POST', body: { recipient: { id: recipientId }, sender_action: 'typing_on' }, token: account.token });
+  }
+
+  // ─── Conversations API: подтягивание переписок (26.11.2026) ─────────
+
+  /** Переписки аккаунта и когда в них писали (первая страница — самые свежие). */
+  async conversations(account: InstagramAccount): Promise<{ id: string; updatedAt: Date }[]> {
+    return parseConversations(await this.request('me/conversations', { query: { platform: 'instagram', limit: '25' }, token: account.token }));
+  }
+
+  /** Сообщения переписки: id и время (Instagram отдаёт 20 последних). */
+  async conversationMessages(account: InstagramAccount, conversationId: string): Promise<{ id: string; createdAt: Date }[]> {
+    return parseMessageRefs(await this.request(conversationId, { query: { fields: 'messages' }, token: account.token }));
+  }
+
+  /** Подробности сообщения. Поля вложений Meta описывает не везде — не принял, берём базовые. */
+  async message(account: InstagramAccount, messageId: string): Promise<unknown> {
+    try {
+      return await this.request(messageId, { query: { fields: 'id,created_time,from,to,message,attachments,shares,story' }, token: account.token });
+    } catch (error) {
+      if (!(error instanceof MessengerError) || error.code !== 100) throw error;
+      return this.request(messageId, { query: { fields: 'id,created_time,from,to,message' }, token: account.token });
+    }
   }
 
   /** «Просмотрено» у клиента (ИИ взял его сообщение, 24.11.2026). */

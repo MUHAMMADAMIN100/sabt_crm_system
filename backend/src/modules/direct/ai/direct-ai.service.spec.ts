@@ -270,9 +270,9 @@ describe('DirectAiService.respond — ход ИИ', () => {
   it('ход затянулся — больше не переписываем, уходит готовый ответ', async () => {
     const { s } = make({
       clientWroteMore: jest.fn(async () => true),
-      agent: jest.fn(() => new Promise(r => setTimeout(() => r(agentResult()), 40))),
+      agent: jest.fn(() => new Promise(r => setTimeout(() => r(agentResult()), 100))),
     });
-    s.rewriteBudgetMs = 50;
+    s.rewriteBudgetMs = 150;
     await s.respond('c1');
     expect(s.agent).toHaveBeenCalledTimes(2);
     expect(s.direct.sendAiText).toHaveBeenCalledTimes(1);

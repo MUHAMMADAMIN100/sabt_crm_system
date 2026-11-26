@@ -193,6 +193,42 @@ export class DirectService implements OnApplicationBootstrap {
     }
   }
 
+  // ─── Подтянутое из Instagram без уведомления (26.11.2026) ─────────────
+
+  /** Каких сообщений (по id Instagram) в CRM ещё нет. */
+  async unknownMessageIds(ids: string[]): Promise<string[]> {
+    if (!ids.length) return [];
+    const rows: { externalId: string }[] = await this.messagesRepo.query(
+      `SELECT "externalId" FROM direct_messages WHERE "externalId" = ANY($1::text[])`, [ids],
+    );
+    const known = new Set(rows.map(r => r.externalId));
+    return ids.filter(i => !known.has(i));
+  }
+
+  /** Сообщения, найденные подтягиванием: тот же путь, что у уведомлений Meta.
+   *  Страховка от дублей, если id у Conversations API и уведомления разойдутся:
+   *  в том же чате с той же стороны тот же текст ±5 секунд — уже есть. */
+  async applySynced(events: DirectEvent[]): Promise<number> {
+    let applied = 0;
+    const accounts = await this.instagram.accounts();
+    for (const event of events) {
+      if (event.kind !== 'message') continue;
+      if (!accounts.some(a => a.accountId === event.accountId)) continue;
+      const twin = await this.messagesRepo.query(
+        `SELECT m.id FROM direct_messages m JOIN direct_conversations c ON c.id = m."conversationId"
+          WHERE c."accountId" = $1 AND c."contactId" = $2 AND m.direction = $3
+            AND abs(extract(epoch FROM (m."sentAt" - $4::timestamptz))) <= 5
+            AND COALESCE(m.text, '') = COALESCE($5, '')
+          LIMIT 1`,
+        [event.accountId, event.contactId, event.outgoing ? 'out' : 'in', event.sentAt, event.text],
+      );
+      if (twin.length) continue;
+      await (event.outgoing ? this.applyEcho(event) : this.applyIncoming(event));
+      applied += 1;
+    }
+    return applied;
+  }
+
   private async applyIncoming(event: Extract<DirectEvent, { kind: 'message' }>): Promise<void> {
     if (await this.messagesRepo.findOne({ where: { externalId: event.externalId }, select: ['id'] })) return;
 

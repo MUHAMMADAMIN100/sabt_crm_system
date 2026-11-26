@@ -7,6 +7,7 @@ import {
 import { DirectAiHandover, DirectAiSession } from './ai/direct-ai.entity';
 import { DirectAiService } from './ai/direct-ai.service';
 import { DirectAiDistribution } from './ai/direct-ai.distribution';
+import { DirectSync } from './direct-sync.service';
 import { DirectAiController } from './ai/direct-ai.controller';
 import { User } from '../users/user.entity';
 import { DirectService } from './direct.service';
@@ -33,6 +34,6 @@ import { ClientsModule } from '../clients/clients.module';
     ClientsModule,
   ],
   controllers: [DirectController, DirectWebhookController, DirectAiController],
-  providers: [DirectService, DirectToolsService, DirectFiles, AudioConverter, InstagramApi, DirectAiService, DirectAiDistribution],
+  providers: [DirectService, DirectToolsService, DirectFiles, AudioConverter, InstagramApi, DirectAiService, DirectAiDistribution, DirectSync],
 })
 export class DirectModule {}

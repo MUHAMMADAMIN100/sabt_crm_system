@@ -648,6 +648,81 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
   });
 });
 
+describe('Директ: подтянутые из Instagram сообщения (26.11.2026)', () => {
+  const ev = (over: Record<string, any> = {}) => ({
+    kind: 'message' as const, outgoing: false, accountId: 'acc', contactId: 'client', externalId: 'mid.s1',
+    sentAt: new Date('2026-11-26T10:00:00Z'), text: 'Здравствуйте', attachments: [], replyToId: null, ...over,
+  });
+  const make = (twin: boolean) => {
+    const s: any = Object.create(DirectService.prototype);
+    s.logger = { warn: jest.fn(), log: jest.fn() };
+    s.instagram = { accounts: jest.fn(async () => [{ accountId: 'acc', primary: true }]) };
+    s.messagesRepo = { query: jest.fn(async () => (twin ? [{ id: 'm-old' }] : [])) };
+    s.applyIncoming = jest.fn(async () => undefined);
+    s.applyEcho = jest.fn(async () => undefined);
+    s.touchWebhook = jest.fn();
+    return s;
+  };
+
+  it('новое сообщение клиента идёт тем же путём, что из уведомления', async () => {
+    const s = make(false);
+    expect(await s.applySynced([ev()])).toBe(1);
+    expect(s.applyIncoming).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'mid.s1' }));
+    expect(s.touchWebhook).not.toHaveBeenCalled();
+  });
+
+  it('ответ агентства из приложения — как эхо', async () => {
+    const s = make(false);
+    await s.applySynced([ev({ outgoing: true, text: 'Добрый день' })]);
+    expect(s.applyEcho).toHaveBeenCalled();
+  });
+
+  it('такое же сообщение уже есть (тот же чат, сторона, текст, время ±5 с) — дубль не создаём', async () => {
+    const s = make(true);
+    expect(await s.applySynced([ev()])).toBe(0);
+    expect(s.applyIncoming).not.toHaveBeenCalled();
+    expect(s.messagesRepo.query).toHaveBeenCalledWith(expect.stringMatching(/abs\(extract\(epoch/), ['acc', 'client', 'in', new Date('2026-11-26T10:00:00Z'), 'Здравствуйте']);
+  });
+
+  it('чужой аккаунт — пропуск', async () => {
+    const s = make(false);
+    await s.applySynced([ev({ accountId: 'other' })]);
+    expect(s.applyIncoming).not.toHaveBeenCalled();
+  });
+
+  it('InstagramApi: список переписок, сообщения переписки, подробности сообщения', async () => {
+    const api: any = Object.create(InstagramApi.prototype);
+    api.request = jest.fn(async (path: string) => {
+      if (path === 'me/conversations') return { data: [{ id: 'c1', updated_time: '2026-11-26T10:00:00+0000' }] };
+      if (path === 'c1') return { messages: { data: [{ id: 'm1', created_time: '2026-11-26T10:00:00+0000' }] } };
+      return { id: 'm1', message: 'x' };
+    });
+    const acc = { accountId: 'acc', token: 't' };
+    expect(await api.conversations(acc)).toEqual([{ id: 'c1', updatedAt: new Date('2026-11-26T10:00:00Z') }]);
+    expect(api.request).toHaveBeenCalledWith('me/conversations', { query: { platform: 'instagram', limit: '25' }, token: 't' });
+    expect(await api.conversationMessages(acc, 'c1')).toEqual([{ id: 'm1', createdAt: new Date('2026-11-26T10:00:00Z') }]);
+    expect(api.request).toHaveBeenCalledWith('c1', { query: { fields: 'messages' }, token: 't' });
+    await api.message(acc, 'm1');
+    expect(api.request).toHaveBeenLastCalledWith('m1', { query: { fields: 'id,created_time,from,to,message,attachments,shares,story' }, token: 't' });
+  });
+
+  it('InstagramApi.message: поля вложений не приняты (код 100) — повтор с базовыми полями', async () => {
+    const api: any = Object.create(InstagramApi.prototype);
+    api.request = jest.fn()
+      .mockRejectedValueOnce(new MessengerError(100, null, 'Tried accessing nonexisting field (story)'))
+      .mockResolvedValueOnce({ id: 'm1', message: 'x' });
+    expect(await api.message({ accountId: 'acc', token: 't' }, 'm1')).toEqual({ id: 'm1', message: 'x' });
+    expect(api.request).toHaveBeenLastCalledWith('m1', { query: { fields: 'id,created_time,from,to,message' }, token: 't' });
+  });
+
+  it('unknownMessageIds — каких сообщений CRM ещё не знает', async () => {
+    const s: any = Object.create(DirectService.prototype);
+    s.messagesRepo = { query: jest.fn(async () => [{ externalId: 'a' }]) };
+    expect(await s.unknownMessageIds(['a', 'b'])).toEqual(['b']);
+    expect(await s.unknownMessageIds([])).toEqual([]);
+  });
+});
+
 describe('Директ: чат после передачи без номера — в «Ждут ответа» (23.11.2026)', () => {
   it('markWaiting ставит «ждёт ответа», если его нет, и обновляет чат у всех', async () => {
     const s: any = Object.create(DirectService.prototype);
