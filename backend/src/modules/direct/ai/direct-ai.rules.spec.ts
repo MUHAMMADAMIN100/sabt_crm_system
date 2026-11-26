@@ -1,4 +1,4 @@
-import { Candidate, chooseReturning, clockStart, inWorkHours, mayEngage, nextWorkStart, normalizePhone, pickManager } from './direct-ai.rules';
+import { Candidate, chooseReturning, clockStart, inWorkHours, mayAssist, mayEngage, nextWorkStart, normalizePhone, pickManager } from './direct-ai.rules';
 
 describe('normalizePhone — номер клиента в любом виде', () => {
   it.each([
@@ -16,6 +16,19 @@ describe('normalizePhone — номер клиента в любом виде', 
   it.each(['12345', 'позвоните мне', '', '98864554', '2079460958'])('«%s» — не номер', (raw) => {
     expect(normalizePhone(raw)).toBeNull();
   });
+});
+
+// 26.11.2026 (решение владельца): в чате менеджера ИИ отвечает сразу, кроме живого разговора.
+describe('mayAssist — отвечает ли ИИ в чате менеджера', () => {
+  const now = new Date('2026-11-26T10:00:00Z');
+  const base = { aiEnabled: true, stopReason: null, lastStaffOutAt: null } as const;
+  it('менеджер не писал — отвечает', () => expect(mayAssist(base, now)).toBe(true));
+  it('менеджер писал 11 минут назад — отвечает', () =>
+    expect(mayAssist({ ...base, lastStaffOutAt: new Date('2026-11-26T09:49:00Z') }, now)).toBe(true));
+  it('менеджер писал 5 минут назад (живой разговор) — молчит', () =>
+    expect(mayAssist({ ...base, lastStaffOutAt: new Date('2026-11-26T09:55:00Z') }, now)).toBe(false));
+  it('ИИ остановили кнопкой — молчит', () => expect(mayAssist({ ...base, stopReason: 'manual' }, now)).toBe(false));
+  it('ИИ выключен для аккаунта — молчит', () => expect(mayAssist({ ...base, aiEnabled: false }, now)).toBe(false));
 });
 
 describe('mayEngage — берёт ли ИИ чат', () => {

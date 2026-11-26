@@ -62,6 +62,8 @@ function make(over: Record<string, any> = {}) {
   s.turnTimeoutMs = 5000;
   s.rewriteBudgetMs = 10_000;
   s.ownLead = jest.fn(async () => false);
+  s.users = { findOne: jest.fn(async () => ({ id: 'm1', name: 'Сабрина Облокулова' })) };
+  s.assistPhone = jest.fn(async () => undefined);
   Object.assign(s, over);
   return { s, session };
 }
@@ -130,12 +132,13 @@ describe('DirectAiService.handleClient — берёт ли ИИ сообщени
     expect(s.schedule).not.toHaveBeenCalled();
   });
 
-  it('ИИ вёл разговор, а чат закрепили за менеджером — ИИ останавливается и не берёт', async () => {
+  // Было (23.11): чат менеджера ИИ не трогает никогда. Стало (26.11): молчит только в живом разговоре.
+  it('чат закрепили за менеджером, и он только что написал клиенту — ИИ не вмешивается', async () => {
     const { s } = make();
     s.conversations.findOne = jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId: 'm1', leadId: null }));
-    s.stop = jest.fn(async () => true);
+    s.direct.lastStaffOutAt = jest.fn(async () => new Date());
     expect(await s.handleClient('c1', 'm1')).toBe(false);
-    expect(s.stop).toHaveBeenCalledWith('c1', 'taken');
+    expect(s.schedule).not.toHaveBeenCalled();
   });
 
   it('ИИ был остановлен ответом сотрудника, команда молчит сутки — ИИ снова ведёт чат', async () => {
@@ -191,6 +194,72 @@ describe('DirectAiService.handleClient — берёт ли ИИ сообщени
     expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/SET state = 'active'[\s\S]*state = 'done'/), ['c1']);
     expect(s.direct.addSystemEvent).toHaveBeenCalledWith('c1', expect.stringMatching(/менеджера пока нет/));
     expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
+  // 26.11.2026: в чате менеджера ИИ отвечает сразу, кроме живого разговора.
+  const assigned = { id: 'c1', accountId: 'acc', assigneeId: 'm1', leadId: 'lead-1' };
+
+  it('чат менеджера, менеджер давно не писал — ИИ отвечает, а менеджер всё равно получает уведомление', async () => {
+    const { s } = make();
+    s.conversations.findOne = jest.fn(async () => assigned);
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'stopped', stopReason: 'staff_crm' }));
+    s.direct.lastStaffOutAt = jest.fn(async () => new Date(Date.now() - 60 * 60_000));
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+    expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/SET state = 'active'[\s\S]*state IN \('stopped', 'done'\)/), ['c1']);
+    expect(s.schedule).toHaveBeenCalledWith('c1');
+  });
+
+  it('чат менеджера, менеджер писал 3 минуты назад — ИИ молчит', async () => {
+    const { s } = make();
+    s.conversations.findOne = jest.fn(async () => assigned);
+    s.direct.lastStaffOutAt = jest.fn(async () => new Date(Date.now() - 3 * 60_000));
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+    expect(s.schedule).not.toHaveBeenCalled();
+  });
+
+  it('чат менеджера, ИИ остановлен кнопкой — молчит', async () => {
+    const { s } = make();
+    s.conversations.findOne = jest.fn(async () => assigned);
+    s.sessions.findOne = jest.fn(async () => ({ conversationId: 'c1', state: 'stopped', stopReason: 'manual' }));
+    expect(await s.handleClient('c1', 'm1')).toBe(false);
+    expect(s.schedule).not.toHaveBeenCalled();
+  });
+
+  it('чат менеджера: ИИ отвечает от имени команды, номер не просит, клиента не передаёт', async () => {
+    const { s } = make({ agent: jest.fn(async () => agentResult({ reply: 'Сабрина скоро ответит.', handover: { reason: 'needs_human', topic: null, summary: 'x' } })) });
+    s.conversations.findOne = jest.fn(async () => assigned);
+    s.handover = jest.fn(async () => undefined);
+    await s.respond('c1');
+    expect(s.agent).toHaveBeenCalledWith(expect.objectContaining({ known: expect.objectContaining({ assistManager: 'Сабрина', phoneAsks: 2 }) }));
+    expect(s.direct.sendAiText).toHaveBeenCalledWith('c1', 'Сабрина скоро ответит.');
+    expect(s.handover).not.toHaveBeenCalled();
+  });
+
+  it('чат менеджера: клиент написал номер — в лид и «Позвонить» этому же менеджеру', async () => {
+    const { s } = make({ agent: jest.fn(async () => agentResult({ reply: 'Спасибо! Сабрина свяжется.', phone: '+992 900 11 22 33' })) });
+    s.conversations.findOne = jest.fn(async () => assigned);
+    s.handover = jest.fn(async () => undefined);
+    await s.respond('c1');
+    expect(s.assistPhone).toHaveBeenCalledWith('c1', '+992 900 11 22 33', null);
+    expect(s.handover).not.toHaveBeenCalled();
+  });
+
+  it('чат менеджера: менеджер ответил, пока ИИ думал, — ответ ИИ не уходит', async () => {
+    const { s } = make();
+    s.conversations.findOne = jest.fn(async () => assigned);
+    let calls = 0;
+    s.direct.lastStaffOutAt = jest.fn(async () => (++calls > 1 ? new Date() : null));
+    s.stop = jest.fn(async () => true);
+    await s.respond('c1');
+    expect(s.direct.sendAiText).not.toHaveBeenCalled();
+  });
+
+  it('крон «замолчал на час» чаты менеджеров не трогает', async () => {
+    const { s } = make();
+    const sqls: string[] = [];
+    s.sessions.query = jest.fn(async (sql: string) => { sqls.push(sql); return []; });
+    await s.silentConversations();
+    expect(sqls[0]).toMatch(/"assigneeId" IS NOT NULL/);
   });
 
   it('ИИ уже передал клиента — сообщение идёт людям', async () => {

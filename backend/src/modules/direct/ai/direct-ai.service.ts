@@ -26,7 +26,7 @@ import { transcribe } from '../../voice-assistant/ai/speech';
 import { AiDirection, AiHandoverReason, DirectAiHandover, DirectAiSession } from './direct-ai.entity';
 import { AgentTurn, runAgent } from './direct-ai.agent';
 import { AI_LABEL, DEFAULT_ABOUT } from './direct-ai.prompt';
-import { chooseReturning, mayEngage, STAFF_QUIET_MS } from './direct-ai.rules';
+import { ASSIST_QUIET_MS, chooseReturning, mayAssist, mayEngage, STAFF_QUIET_MS } from './direct-ai.rules';
 import { DirectAiDistribution } from './direct-ai.distribution';
 
 /** Клиент дописал, пока ИИ сочинял, — ответ пишется заново, но не больше
@@ -150,6 +150,7 @@ export class DirectAiService implements OnModuleInit {
     const settings = await this.loadSettings();
     const aiEnabled = !!settings.accounts[conversation.accountId]?.enabled;
     const session = await this.sessions.findOne({ where: { conversationId } });
+    if (conversation.assigneeId) return this.assistClient(conversationId, aiEnabled, session);
     const lastStaffOutAt = !session || session.state !== 'active' ? await this.direct.lastStaffOutAt(conversationId) : null;
     // Лид, заведённый самим ИИ, пока менеджера нет, — не повод молчать.
     const ownLead = !!conversation.leadId && (await this.ownLead(conversationId, conversation.leadId));
@@ -167,14 +168,7 @@ export class DirectAiService implements OnModuleInit {
       if (session?.state === 'active') await this.stop(conversationId, aiEnabled ? 'taken' : 'disabled');
       return false;
     }
-    // Клиент сразу видит, что его прочитали и отвечают (решение владельца 24.11.2026).
-    let shown: Promise<void>;
-    try {
-      shown = this.direct.showAiTyping(conversationId).catch(() => undefined);
-    } catch {
-      shown = Promise.resolve();
-    }
-    this.presence.set(conversationId, shown);
+    this.showTyping(conversationId);
     if (!session) {
       await this.sessions.insert({ conversationId, state: 'active' }).catch(() => undefined); // гонка двух сообщений — запись уже есть
       await this.direct.pushConversation(conversationId);
@@ -204,6 +198,37 @@ export class DirectAiService implements OnModuleInit {
     }
     this.schedule(conversationId);
     return true;
+  }
+
+  /** Чат закреплён за менеджером: ИИ отвечает сразу, днём и ночью, если менеджер
+   *  не писал клиенту последние 10 минут (решение владельца 26.11.2026). Менеджер
+   *  узнаёт о сообщении как обычно — поэтому false. */
+  private async assistClient(conversationId: string, aiEnabled: boolean, session: DirectAiSession | null): Promise<boolean> {
+    const lastStaffOutAt = await this.direct.lastStaffOutAt(conversationId);
+    if (!mayAssist({ aiEnabled, stopReason: session?.stopReason ?? null, lastStaffOutAt }, new Date())) return false;
+    this.showTyping(conversationId);
+    if (!session) {
+      await this.sessions.insert({ conversationId, state: 'active' }).catch(() => undefined);
+    } else if (session.state !== 'active') {
+      await this.sessions.query(
+        `UPDATE direct_ai_sessions SET state = 'active', "stopReason" = NULL, "busyUntil" = NULL, "busyToken" = NULL, error = NULL, "updatedAt" = now()
+          WHERE "conversationId" = $1 AND state IN ('stopped', 'done') AND COALESCE("stopReason", '') <> 'manual'`,
+        [conversationId],
+      );
+    }
+    this.schedule(conversationId);
+    return false;
+  }
+
+  /** Клиент сразу видит, что его прочитали и отвечают (решение владельца 24.11.2026). */
+  private showTyping(conversationId: string): void {
+    let shown: Promise<void>;
+    try {
+      shown = this.direct.showAiTyping(conversationId).catch(() => undefined);
+    } catch {
+      shown = Promise.resolve();
+    }
+    this.presence.set(conversationId, shown);
   }
 
   /** Ход — сразу, без паузы (решение владельца 24.11.2026). Один ответ на
@@ -259,7 +284,7 @@ export class DirectAiService implements OnModuleInit {
         if (rewrites >= MAX_REWRITES || Date.now() - started > this.rewriteBudgetMs) break;
         if (!(await this.clientWroteMore(conversationId, turn.seenIds))) break;
       }
-      const { result, lastClientAt, seenIds } = turn;
+      const { result, lastClientAt, seenIds, assist } = turn;
 
       const sent = result.reply ? await this.direct.sendAiText(conversationId, result.reply) : null;
       if (sent?.status === 'failed') throw new SendFailed('ответ ИИ не ушёл в Instagram');
@@ -276,7 +301,11 @@ export class DirectAiService implements OnModuleInit {
       });
       await this.markStatus(true);
 
-      if (result.handover) {
+      if (assist) {
+        // Чат менеджера: клиента не передаём; номер — в лид и «Позвонить» ему же.
+        if (result.phone) await this.assistPhone(conversationId, result.phone, result.name ?? session.name ?? null);
+        answered = seenIds;
+      } else if (result.handover) {
         plan = { reason: result.handover.reason, topic: result.handover.topic, summary: result.handover.summary };
       } else if (phone) {
         // Решение 8: номер получен — ИИ благодарит и замолкает. Модель не передала — передаём кодом.
@@ -327,14 +356,18 @@ export class DirectAiService implements OnModuleInit {
     if (!newer && !clientLast) return null;
     const settings = await this.loadSettings();
     const conversation = await this.conversations.findOne({ where: { id: conversationId } });
-    const handedOver = !!conversation?.leadId && (await this.ownLead(conversationId, conversation.leadId));
+    const assistManager = conversation?.assigneeId ? await this.managerName(conversation.assigneeId) : null;
+    const handedOver = !assistManager && !!conversation?.leadId && (await this.ownLead(conversationId, conversation.leadId));
     const result = await this.agent({
       about: settings.about || DEFAULT_ABOUT,
       history: turns,
-      known: { name: session.name, phone: session.phone, direction: session.direction, phoneAsks: session.phoneAsks || 0, handedOver },
+      known: {
+        name: session.name, phone: session.phone, direction: session.direction,
+        phoneAsks: assistManager ? 2 : session.phoneAsks || 0, handedOver, assistManager,
+      },
       now: new Date(),
     });
-    return { result, lastClientAt, seenIds };
+    return { result, lastClientAt, seenIds, assist: !!assistManager };
   }
 
   private withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -352,9 +385,10 @@ export class DirectAiService implements OnModuleInit {
     const conversation = await this.conversations.findOne({ where: { id: conversationId } });
     if (!conversation) return 'gone';
     const staffAt = await this.direct.lastStaffOutAt(conversationId);
-    if (staffAt && Date.now() - staffAt.getTime() < STAFF_QUIET_MS) return 'staff_crm';
-    if (conversation.assigneeId) return 'taken';
-    if (conversation.leadId && !(await this.ownLead(conversationId, conversation.leadId))) return 'taken';
+    // Чат менеджера — ИИ молчит только в живом разговоре (10 минут, 26.11.2026).
+    const quiet = conversation.assigneeId ? ASSIST_QUIET_MS : STAFF_QUIET_MS;
+    if (staffAt && Date.now() - staffAt.getTime() < quiet) return 'staff_crm';
+    if (!conversation.assigneeId && conversation.leadId && !(await this.ownLead(conversationId, conversation.leadId))) return 'taken';
     const settings = await this.loadSettings();
     if (!settings.accounts[conversation.accountId]?.enabled) return 'disabled';
     return null;
@@ -626,7 +660,7 @@ export class DirectAiService implements OnModuleInit {
         WHERE s.state = 'active' AND (s."busyUntil" IS NULL OR s."busyUntil" < now())
           AND COALESCE(s."lastAiAt", s."createdAt") < now() - interval '1 hour'
           -- Клиент уже передан (лид есть, менеджера нет) — основатель знает, тишина не повод.
-          AND NOT EXISTS (SELECT 1 FROM direct_conversations c WHERE c.id = s."conversationId" AND c."leadId" IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM direct_conversations c WHERE c.id = s."conversationId" AND (c."leadId" IS NOT NULL OR c."assigneeId" IS NOT NULL))
           AND NOT EXISTS (SELECT 1 FROM direct_messages m WHERE m."conversationId" = s."conversationId" AND m.direction = 'in'
                             AND m."sentAt" > COALESCE(s."answeredUntil", 'epoch'::timestamptz))
         LIMIT 20`,
@@ -697,6 +731,40 @@ export class DirectAiService implements OnModuleInit {
       `Менеджер не связался с клиентом за 30 минут`,
       `${row?.manager || 'Менеджер'} — ${lead}${phone} (клиент от ИИ в Директе)`, link,
     );
+  }
+
+  /** Имя менеджера для клиента: «Сабрина», а не «Сабрина Облокулова». */
+  private async managerName(userId: string): Promise<string> {
+    const user = await this.users.findOne({ where: { id: userId } });
+    return String(user?.name || '').trim().split(/\s+/)[0] || 'менеджер';
+  }
+
+  /** Чат менеджера: клиент сам написал номер — в лид (нет лида — новый, у этого
+   *  менеджера) и «Позвонить» ему же (26.11.2026). */
+  private async assistPhone(conversationId: string, phone: string, name: string | null): Promise<void> {
+    const conversation = await this.conversations.findOne({ where: { id: conversationId } });
+    if (!conversation?.assigneeId) return;
+    const who = name || conversation.contactName || (conversation.contactUsername ? `@${conversation.contactUsername}` : 'Клиент из Instagram');
+    if (conversation.leadId) {
+      await this.users.query(
+        `UPDATE client_leads SET "contactPhone" = COALESCE(NULLIF("contactPhone", ''), $2), "callRequested" = true,
+                "callRequestedAt" = now(), "callRequestedByName" = $3, "updatedAt" = now()
+          WHERE id = $1`,
+        [conversation.leadId, phone, AI_LABEL],
+      );
+    } else {
+      const lead = await this.clients.create({
+        name: who, contactPerson: name, contactPhone: phone,
+        contactInstagram: conversation.contactUsername ? `@${conversation.contactUsername}` : null,
+        leadSource: 'instagram', channel: 'instagram', status: 'new', ownerId: conversation.assigneeId, fromAi: true,
+        callRequested: true, callRequestedAt: new Date(), callRequestedByName: AI_LABEL,
+      } as any, conversation.assigneeId, { name: AI_LABEL } as any, { via: 'direct', force: true });
+      await this.direct.linkLead(conversationId, lead.id);
+    }
+    await this.direct.addSystemEvent(conversationId, `ИИ: клиент оставил номер ${phone} — «Позвонить» у менеджера`);
+    await this.notifyManager(conversation.assigneeId, conversationId, 'lead', {
+      who, phone, username: conversation.contactUsername, summary: null, reason: 'phone_received',
+    });
   }
 
   /** Лид чата завёл сам ИИ, когда менеджера не нашлось, и у лида до сих пор нет

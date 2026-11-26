@@ -57,6 +57,16 @@ function classifyPhone(chunk: string): string | null {
 
 const tajik = (d: string) => `+992 ${d.slice(0, 3)} ${d.slice(3, 5)} ${d.slice(5, 7)} ${d.slice(7, 9)}`;
 
+/** Менеджер писал клиенту недавно — это живой разговор, ИИ не вмешивается. */
+export const ASSIST_QUIET_MS = 10 * 60 * 1000;
+
+/** Отвечает ли ИИ в чате, закреплённом за менеджером (решение владельца 26.11.2026):
+ *  сразу, днём и ночью, — кроме живого разговора и остановки кнопкой. */
+export function mayAssist(c: { aiEnabled: boolean; stopReason?: string | null; lastStaffOutAt: Date | null }, now: Date): boolean {
+  if (!c.aiEnabled || c.stopReason === 'manual') return false;
+  return !c.lastStaffOutAt || now.getTime() - c.lastStaffOutAt.getTime() >= ASSIST_QUIET_MS;
+}
+
 /** Берёт ли ИИ этот чат: свободный, без лида, ИИ включён, людей в разговоре нет.
  *  Остановленный ИИ возвращается, когда команда не писала клиенту сутки
  *  (решение владельца 24.11.2026); остановленный кнопкой — никогда. */

@@ -88,6 +88,8 @@ const TOOLS: ToolSpec[] = [
 
 /** Цена в тексте: число рядом с валютой или валюта перед числом. */
 const PRICE = /\d[\d\s.,]*\s*(сомон|смн|tjs|сом(?![а-яё])|somoni|\$|usd|долл|руб|₽|€|евро)|(\$|€)\s*\d/i;
+/** Именно просьба оставить номер («оставьте номер», «рақам фиристед»), а не «свяжется по этому номеру». */
+const REQUESTS_PHONE = /(оставьте|оставите|напишите|пришлите|отправьте|укажите|дайте|скиньте|поделитесь)[^.!?\n]{0,40}(номер|телефон)|(номер|телефон)[^.!?\n]{0,30}(оставьте|напишите|пришлите|отправьте|укажите)|рақам[^.!?\n]{0,40}(монед|нависед|фиристед|гузоред|диҳед)|(leave|send|share)[^.!?\n]{0,30}(number|phone)/i;
 /** Просьба номера: сам ИИ попросил телефон в ответе. */
 const ASKS_PHONE = /номер|телефон|рақам|raqam|phone|number/i;
 
@@ -137,7 +139,7 @@ export async function runAgent(input: AgentInput, chat: Chat = fastChat): Promis
     }
     messages.push({ role: 'assistant', content: answer.content, tool_calls: answer.toolCalls.map(c => ({ id: c.id, type: 'function', function: c.function })) });
     for (const call of answer.toolCalls) {
-      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown, turn, input.known.phoneAsks > 0, !!input.known.handedOver) });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: applyTool(call.function.name, parse(call.function.arguments), result, phoneKnown, turn, input.known.phoneAsks > 0, !!input.known.handedOver, !!input.known.assistManager) });
     }
     // Ход кончился на инструментах — последний текст (если был) и есть ответ.
     if (step === MAX_STEPS - 1) result.reply = clean(answer.content);
@@ -167,6 +169,15 @@ export async function runAgent(input: AgentInput, chat: Chat = fastChat): Promis
     result.reply = again && !again.includes('?') && !PRICE.test(again) ? again : DEFAULT_FAREWELL[result.handover.reason];
   }
 
+  // Чат менеджера: номер не просим (решение 26.11.2026) — переписать раз, потом стандартная фраза.
+  const assist = input.known.assistManager;
+  if (assist && result.reply && !phoneKnown() && REQUESTS_PHONE.test(result.reply)) {
+    messages.push({ role: 'assistant', content: result.reply });
+    messages.push({ role: 'user', content: `[Система]: номер не проси — клиента ведёт менеджер ${assist}. Перепиши ответ без просьбы номера, тем же языком.` });
+    const again = clean((await chat(messages, [])).content);
+    result.reply = again && !REQUESTS_PHONE.test(again) && !PRICE.test(again) ? again : `${assist} скоро ответит вам здесь, в Директе.`;
+  }
+
   if (!result.reply && result.handover) result.reply = DEFAULT_FAREWELL[result.handover.reason];
   // Ни ответа, ни передачи — это сбой ИИ: сервис сразу отдаст клиента людям.
   if (!result.reply) throw new Error('ИИ вернул пустой ответ');
@@ -175,7 +186,7 @@ export async function runAgent(input: AgentInput, chat: Chat = fastChat): Promis
   return result;
 }
 
-function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean, turn: { phoneRejected: boolean }, askedBefore: boolean, handedOver: boolean): string {
+function applyTool(name: string, args: Record<string, any>, result: AgentResult, phoneKnown: () => boolean, turn: { phoneRejected: boolean }, askedBefore: boolean, handedOver: boolean, assist = false): string {
   if (name === 'save_contact') {
     const notes: string[] = [];
     const nameArg = typeof args.name === 'string' ? args.name.trim().slice(0, 200) : '';
@@ -204,6 +215,8 @@ function applyTool(name: string, args: Record<string, any>, result: AgentResult,
   if (name === 'handover') {
     const reason = String(args.reason || '') as AgentHandoverReason;
     if (!REASONS.includes(reason)) return 'неизвестная причина передачи';
+    // Чат менеджера: ИИ только подстраховывает, клиента не передаёт (26.11.2026).
+    if (assist) return 'клиента уже ведёт менеджер — передавать не нужно, просто ответь клиенту';
     // Клиент уже передан команде (менеджера нет): повторно — только с номером.
     if (handedOver && reason !== 'phone_received') {
       return 'клиент уже передан команде, менеджер уведомлён — передавать снова не нужно, просто ответь клиенту';

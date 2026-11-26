@@ -246,4 +246,51 @@ describe('runAgent — ответ есть всегда (ревью 23.11.2026)'
     expect(r.handover?.reason).toBe('phone_received');
     expect(r.phone).toBe('+992 900 11 22 33');
   });
+
+  // 26.11.2026: ИИ в чате менеджера — подстраховка, клиента не передаёт.
+  it('чат менеджера — ИИ знает, кто ведёт клиента', async () => {
+    const f = fakeChat([{ content: 'Сабрина скоро ответит вам.' }]);
+    await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 2, assistManager: 'Сабрина' } }), f.chat);
+    expect((f.seen[0][0] as { content: string }).content).toMatch(/КЛИЕНТА ВЕДЁТ МЕНЕДЖЕР Сабрина/);
+  });
+
+  it('чат менеджера — передача отклоняется, номер сохраняется', async () => {
+    const f = fakeChat([
+      { calls: [['save_contact', { phone: '900112233' }], ['handover', { reason: 'phone_received', summary: 'x' }]] },
+      { content: 'Спасибо! Сабрина свяжется с вами.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 2, assistManager: 'Сабрина' } }), f.chat);
+    expect(r.handover).toBeNull();
+    expect(r.phone).toBe('+992 900 11 22 33');
+    const tools = f.seen[1].filter(m => m.role === 'tool') as { content: string }[];
+    expect(tools.some(t => /ведёт менеджер/.test(t.content))).toBe(true);
+  });
+
+  it('чат менеджера — ответ с просьбой номера ИИ переписывает', async () => {
+    const f = fakeChat([
+      { content: 'Да, это помощник WebRand. Если удобно, оставьте номер телефона.' },
+      { content: 'Да, это автоматический помощник WebRand — Сабрина скоро ответит вам здесь.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 2, assistManager: 'Сабрина' } }), f.chat);
+    expect(r.reply).toBe('Да, это автоматический помощник WebRand — Сабрина скоро ответит вам здесь.');
+  });
+
+  it('чат менеджера — просит номер и после переписывания: стандартная фраза с именем менеджера', async () => {
+    const f = fakeChat([
+      { content: 'Оставьте, пожалуйста, ваш номер.' },
+      { content: 'Напишите номер телефона, и менеджер перезвонит.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 2, assistManager: 'Сабрина' } }), f.chat);
+    expect(r.reply).toBe('Сабрина скоро ответит вам здесь, в Директе.');
+  });
+
+  it('чат менеджера — «свяжется по этому номеру» после номера клиента — не просьба, не переписываем', async () => {
+    const f = fakeChat([
+      { calls: [['save_contact', { phone: '900112233' }]] },
+      { content: 'Спасибо! Сабрина свяжется с вами по этому номеру.' },
+    ]);
+    const r = await runAgent(input({ known: { name: null, phone: null, direction: null, phoneAsks: 2, assistManager: 'Сабрина' } }), f.chat);
+    expect(r.reply).toBe('Спасибо! Сабрина свяжется с вами по этому номеру.');
+    expect(f.calls()).toBe(2);
+  });
 });
