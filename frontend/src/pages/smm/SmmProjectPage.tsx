@@ -250,7 +250,9 @@ export default function SmmProjectPage() {
   const saveMut = useMutation({
     mutationFn: (patch: Partial<SmmProfile>) => projectsApi.setSmmProfile(id!, patch as any),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['smm-profile', id] }); toast.success('Сохранено') },
-    onError: () => toast.error('Не удалось сохранить'),
+    // Причину отказа сервера показываем как есть (27.11.2026): «не ваш
+    // проект», «ссылка должна начинаться с https://» — иначе непонятно, что поправить.
+    onError: (e) => toast.error(serverMessage(e, 'Не удалось сохранить')),
   })
   // TikTok у проекта: по умолчанию дублируем (14.11.2026). Включает и
   // выключает SMM-специалист своего проекта и руководство SMM (17.11.2026) —
@@ -279,7 +281,7 @@ export default function SmmProjectPage() {
   const cycleMut = useMutation({
     mutationFn: (patch: { day?: number | null; normReels?: number | null; normPosts?: number | null; storiesPerMonth?: number | null }) => projectsApi.setSmmCycle(id!, patch),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['smm-calendar'] }); toast.success('Сохранено') },
-    onError: () => toast.error('Не удалось сохранить'),
+    onError: (e) => toast.error(serverMessage(e, 'Не удалось сохранить')),
   })
   const renameMut = useMutation({
     mutationFn: (name: string) => projectsApi.update(id!, { name }),

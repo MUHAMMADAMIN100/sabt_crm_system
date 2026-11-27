@@ -17,6 +17,7 @@ import { useOwnTasks, OwnDayTasks, OwnMark, OwnPopover, OwnBox, CellLines, CellP
 import { Ring, Metric } from './DaySummary'
 import { useHistoryOverlay } from '@/lib/navMemory'
 import ShootActors from '@/components/casting/ShootActors'
+import { serverMessage } from '@/lib/taskCabinet'
 
 const WEEK = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const dk = (d: Date) => format(d, 'yyyy-MM-dd')
@@ -241,7 +242,9 @@ export default function SmmSpecialistDashboard() {
       qc.setQueriesData({ queryKey: ['smm-calendar-overdue'] }, patch)
       return { prev }
     },
-    onError: (_e, _v, ctx: any) => { if (ctx?.prev) qc.setQueryData(['smm-calendar', from, to], ctx.prev) },
+    // Отказ сервера или обрыв связи — говорим об этом (27.11.2026): раньше
+    // галочка молча возвращалась, и человек думал, что отметил.
+    onError: (e, _v, ctx: any) => { if (ctx?.prev) qc.setQueryData(['smm-calendar', from, to], ctx.prev); toast.error(serverMessage(e, 'Отметка не сохранилась — попробуйте ещё раз')) },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['smm-calendar'] })
       qc.invalidateQueries({ queryKey: ['smm-calendar-overdue'] })
@@ -291,7 +294,7 @@ export default function SmmSpecialistDashboard() {
       patchEvent(v.itemId, e => ({ ...e, date: v.date, status: 'planned' }))
       return ctx
     },
-    onError: (_e, _v, ctx) => rollbackCal(ctx),
+    onError: (e, _v, ctx) => { rollbackCal(ctx); toast.error(serverMessage(e, 'Перенос не сохранился — попробуйте ещё раз')) },
     onSettled: refetchCal,
   })
   // Отмена: задача уходит из просрочек, но выполненной НЕ считается.
@@ -303,7 +306,7 @@ export default function SmmSpecialistDashboard() {
       patchEvent(v.itemId, e => ({ ...e, status: v.cancel ? 'cancelled' : 'planned' }))
       return ctx
     },
-    onError: (_e, _v, ctx) => rollbackCal(ctx),
+    onError: (e, _v, ctx) => { rollbackCal(ctx); toast.error(serverMessage(e, 'Не сохранилось — попробуйте ещё раз')) },
     onSettled: refetchCal,
   })
   const moveTo = (e: any, d: Date) => { if (e.itemId) moveMut.mutate({ itemId: e.itemId, date: dk(d) }) }
@@ -312,6 +315,18 @@ export default function SmmSpecialistDashboard() {
   const storyMut = useMutation({
     mutationFn: (v: { projectId: string; storiesCount: number }) =>
       storiesApi.upsert({ projectId: v.projectId, date: selKey, storiesCount: v.storiesCount }),
+    // Не сохранилось (27.11.2026) — убираем набранное число и говорим об этом:
+    // раньше счётчик продолжал показывать его, будто сторис отмечены. Если за
+    // это время нажали ещё раз, на экране уже другое число — его не трогаем.
+    onError: (e, v) => {
+      setPendingStory(prev => {
+        if (prev[v.projectId] !== v.storiesCount) return prev
+        const next = { ...prev }
+        delete next[v.projectId]
+        return next
+      })
+      toast.error(serverMessage(e, 'Сторис не сохранились — попробуйте ещё раз'))
+    },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['stories-my-month'] })
       qc.invalidateQueries({ queryKey: ['smm-calendar'] })
