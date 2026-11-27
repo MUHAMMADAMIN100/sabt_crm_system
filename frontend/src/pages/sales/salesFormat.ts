@@ -125,3 +125,23 @@ export function handoffProjectUrl(h: { direction: 'smm' | 'development'; project
   if (!h.projectId) return null
   return h.direction === 'smm' ? `/smm/projects/${h.projectId}` : `/dev/projects/${h.projectId}`
 }
+
+/**
+ * Комиссия для PUT /sales/settings (27.11.2026). Сервер объединяет присланное
+ * с сохранённым: менеджера, которого в запросе нет, он не трогает. Поэтому
+ * снятую комиссию шлём нулём (для сервера 0 — «снять»), а не пропускаем:
+ * раньше очищенное поле после «Сохранить» возвращало прежний процент.
+ * saved — что лежит на сервере; draft — проценты из полей формы
+ * (число больше нуля — поставить, 0 или null — комиссии нет).
+ */
+export function commissionPayload(
+  saved: Record<string, number> | null | undefined,
+  draft: Record<string, number | null>,
+): Record<string, number> {
+  const out: Record<string, number> = { ...(saved ?? {}) }
+  for (const [id, p] of Object.entries(draft)) {
+    if (p != null && p > 0) out[id] = p
+    else if (id in out) out[id] = 0
+  }
+  return out
+}
