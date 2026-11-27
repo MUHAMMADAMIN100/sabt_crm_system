@@ -7,7 +7,9 @@ import { CalendarDays, ClipboardList, Check, MoreHorizontal } from 'lucide-react
 import { format } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import clsx from 'clsx'
+import toast from 'react-hot-toast'
 import { useHistoryOverlay } from '@/lib/navMemory'
+import { serverMessage } from '@/lib/taskCabinet'
 
 /**
  * «Мои задачи» — обычные поручения в кабинете, ОТДЕЛЬНО от производственных
@@ -36,7 +38,12 @@ export default function MyPlainTasks({ hidePersonal = false }: { hidePersonal?: 
         ? old.map((t: any) => t.id === v.id ? { ...t, status: v.done ? 'done' : 'in_progress' } : t) : old)
       return { prev }
     },
-    onError: (_e, _v, ctx: any) => { if (ctx?.prev) qc.setQueryData(['my-tasks'], ctx.prev) },
+    // Сервер отказал (нужен результат, у задачи очередь исполнителей…) —
+    // показываем его причину (27.11.2026): раньше галочка молча снималась.
+    onError: (e, _v, ctx: any) => {
+      if (ctx?.prev) qc.setQueryData(['my-tasks'], ctx.prev)
+      toast.error(serverMessage(e, 'Не удалось отметить задачу'))
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: ['my-tasks'] }),
   })
 
