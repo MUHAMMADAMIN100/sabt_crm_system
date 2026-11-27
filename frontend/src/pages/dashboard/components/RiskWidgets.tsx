@@ -5,7 +5,7 @@ import {
   AlertTriangle, AlertCircle, CheckCircle2, ExternalLink, DollarSign, TrendingUp,
   Users, ListChecks, Briefcase, Hourglass, Zap,
 } from 'lucide-react'
-import { riskApi, projectsApi, tasksApi } from '@/services/api.service'
+import { riskApi, projectsApi, tasksApi, employeesApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
 
 type Level = 'green' | 'yellow' | 'red'
@@ -14,6 +14,17 @@ const LEVEL_CHIP: Record<Level, string> = {
   green:  'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
   yellow: 'bg-surface-100 text-surface-700 dark:bg-surface-900/30 dark:text-surface-400',
   red:    'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+}
+// Слова вместо ключей green / yellow / red (27.11.2026): в сводке руководителя
+// SMM они стояли как есть, по-английски.
+const LOAD_LABEL: Record<Level, string> = { green: 'норма', yellow: 'высокая', red: 'перегруз' }
+const RISK_LABEL: Record<Level, string> = { green: 'в порядке', yellow: 'внимание', red: 'риск' }
+
+/** Имя — ссылкой на карточку сотрудника, если она нашлась; иначе текстом. */
+function PersonLink({ empId, name, className }: { empId?: string; name: string; className?: string }) {
+  return empId
+    ? <Link to={`/employees/${empId}`} className={clsx('hover:text-surface-600', className)}>{name}</Link>
+    : <span className={className}>{name}</span>
 }
 
 const fmtMoney = (v: any) => v == null ? '—' : new Intl.NumberFormat('ru-RU').format(Number(v)) + ' сомони'
@@ -30,6 +41,13 @@ export function HeadSmmWidgets() {
   const { data: employeeRisks } = useQuery({ queryKey: ['risks-employees'], queryFn: riskApi.employeeRisks })
   const { data: workloads } = useQuery({ queryKey: ['workload-employees-all'], queryFn: () => riskApi.workloadEmployees() })
   const { data: pmWorkloads } = useQuery({ queryKey: ['workload-pm-all'], queryFn: () => riskApi.workloadPm() })
+  // Карточка сотрудника открывается по id сотрудника, а сводки отдают id
+  // пользователя (27.11.2026): раньше имена вели на страницу «Нет данных».
+  const { data: employees } = useQuery({ queryKey: ['employees'], queryFn: () => employeesApi.list() })
+  const empIdOf = new Map<string, string>()
+  for (const emp of (Array.isArray(employees) ? employees : [])) {
+    if (emp?.userId && emp?.id) empIdOf.set(emp.userId, emp.id)
+  }
 
   // Рейтинг PM по нагрузке (меньше — лучше)
   const pmRated = (pmWorkloads ?? []).slice().sort(
@@ -48,7 +66,7 @@ export function HeadSmmWidgets() {
 
   return (
     <section className="space-y-3">
-      <h2 className="font-semibold text-base flex items-center gap-2"><Zap size={16} className="text-surface-500" /> Сводка Head of SMM</h2>
+      <h2 className="font-semibold text-base flex items-center gap-2"><Zap size={16} className="text-surface-500" /> Сводка руководителя SMM</h2>
       <div className="grid grid-cols-2 gap-3">
         <Tile label="Перегруз команды" value={overloadedTeam} accent={overloadedTeam > 0 ? 'text-red-600' : 'text-gray-500'} />
         <Tile label="Сложные проекты" value={complexProjects} accent={complexProjects > 0 ? 'text-red-600' : 'text-gray-500'} />
@@ -56,12 +74,12 @@ export function HeadSmmWidgets() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-surface-50 dark:bg-gray-900 p-4">
-          <h3 className="text-sm font-medium mb-2">Рейтинг PM (свободные сверху)</h3>
+          <h3 className="text-sm font-medium mb-2">Менеджеры проектов (свободные сверху)</h3>
           {pmRated.length === 0 ? <p className="text-xs text-gray-500">Нет данных</p> : (
             <ul className="space-y-1 text-sm">
               {pmRated.slice(0, 5).map((p: any) => (
-                <li key={p.pmId} className="flex items-center justify-between">
-                  <Link to={`/employees/${p.pmId}`} className="hover:text-surface-600 truncate">{p.pmName}</Link>
+                <li key={p.pmId} className="flex items-center justify-between gap-2">
+                  <PersonLink empId={empIdOf.get(p.pmId)} name={p.pmName} className="truncate" />
                   <span className="text-xs text-gray-500 shrink-0">проверка {p.tasksOnReview} · доработка {p.tasksOnRework}</span>
                 </li>
               ))}
@@ -70,14 +88,14 @@ export function HeadSmmWidgets() {
         </div>
 
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-surface-50 dark:bg-gray-900 p-4">
-          <h3 className="text-sm font-medium mb-2">Рейтинг SMM (по загрузке)</h3>
+          <h3 className="text-sm font-medium mb-2">Команда SMM (свободные сверху)</h3>
           {smmRanked.length === 0 ? <p className="text-xs text-gray-500">Нет данных</p> : (
             <ul className="space-y-1 text-sm">
               {smmRanked.slice(0, 5).map((w: any) => (
-                <li key={w.userId} className="flex items-center justify-between">
-                  <Link to={`/employees/${w.userId}`} className="hover:text-surface-600 truncate">{w.userName}</Link>
-                  <span className={clsx('text-xs px-2 py-0.5 rounded-full font-medium', LEVEL_CHIP[w.overload as Level])}>
-                    {w.overload}
+                <li key={w.userId} className="flex items-center justify-between gap-2">
+                  <PersonLink empId={empIdOf.get(w.userId)} name={w.userName} className="truncate" />
+                  <span className={clsx('text-xs px-2 py-0.5 rounded-full font-medium shrink-0', LEVEL_CHIP[w.overload as Level])}>
+                    {LOAD_LABEL[w.overload as Level] ?? w.overload}
                   </span>
                 </li>
               ))}
@@ -91,9 +109,9 @@ export function HeadSmmWidgets() {
           <h3 className="text-sm font-medium mb-1 text-surface-700 dark:text-surface-400">Сотрудники в зоне риска</h3>
           <ul className="text-xs space-y-0.5 mt-2">
             {(employeeRisks ?? []).filter((e: any) => e.level !== 'green').slice(0, 5).map((e: any) => (
-              <li key={e.userId} className="flex items-center justify-between">
-                <Link to={`/employees/${e.userId}`} className="hover:text-surface-600">{e.userName}</Link>
-                <span>{e.level} · {e.score}</span>
+              <li key={e.userId} className="flex items-center justify-between gap-2">
+                <PersonLink empId={empIdOf.get(e.userId)} name={e.userName} className="truncate" />
+                <span className="shrink-0">{RISK_LABEL[e.level as Level] ?? e.level} · {e.score}</span>
               </li>
             ))}
           </ul>

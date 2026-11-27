@@ -17,6 +17,8 @@ import { escapeHtml } from '../../common/html-escape';
 /** Роли, которым разрешено ОТМЕЧАТЬ сторис (решение владельца, сент. 2026). Остальные — только чтение. */
 const STORY_WRITE_ROLES = ['admin', 'founder', 'smm_director', 'smm_specialist'];
 const STORY_MGMT_ROLES = ['admin', 'founder', 'smm_director'];
+/** id проекта — uuid; всё остальное база не примет. */
+const STORY_PROJECT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Кто ведёт сторис проекта: SMM-специалисты (основная или вторая
  *  роль) — участники проекта и назначенные через smmData.smmSpecialistIds,
  *  плюс назначенный туда же руководитель SMM (isAssignedStoryCrew).
@@ -95,9 +97,14 @@ export class StoriesService {
       if (!roles.some(r => STORY_WRITE_ROLES.includes(r))) {
         throw new ForbiddenException('Отмечать сторис могут SMM-специалисты и руководство');
       }
+      // Сторис ведут только у SMM-проектов, поэтому проект проверяем у всех,
+      // кто отмечает, — и у руководства тоже (27.11.2026).
+      const project = STORY_PROJECT_ID_RE.test(String(projectId || ''))
+        ? await this.projectRepo.findOne({ where: { id: projectId }, relations: ['members'] })
+        : null;
+      if (!project) throw new BadRequestException('Проект не найден');
+      if (project.projectType !== 'SMM') throw new BadRequestException('Сторис отмечают только у SMM-проектов');
       if (!roles.some(r => STORY_MGMT_ROLES.includes(r))) {
-        const project = await this.projectRepo.findOne({ where: { id: projectId }, relations: ['members'] });
-        if (!project) throw new BadRequestException('Проект не найден');
         const ids = (project.smmData as any)?.smmSpecialistIds;
         const assigned = Array.isArray(ids) && ids.includes(employeeId);
         const isMember = project.managerId === employeeId || (project.members || []).some(m => m.id === employeeId);

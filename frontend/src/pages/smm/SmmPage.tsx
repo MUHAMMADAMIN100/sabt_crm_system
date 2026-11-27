@@ -1158,7 +1158,9 @@ function ProjectCycleModal({ p, saving, clearing, onClose, onSave, onClear, onOp
             </div>
           ))}
         </div>
-        <button disabled={clearing} onClick={() => { if (window.confirm(`Удалить весь контент проекта «${p.name}» из Умного календаря? Доску это не затронет.`)) onClear() }}
+        {/* Текст предупреждения — про то, что удаляется на самом деле (27.11.2026):
+            раньше он обещал «Доску это не затронет», а про вышедшие публикации молчал. */}
+        <button disabled={clearing} onClick={() => { if (window.confirm(`Удалить ВЕСЬ контент проекта «${p.name}»?\n\nПропадут все рилсы, посты, съёмки, монтаж и макеты — и запланированные, и уже вышедшие, вместе с их задачами. Вернуть будет нельзя.`)) onClear() }}
           className="mt-4 text-xs font-medium text-red-500/80 hover:text-red-500 disabled:opacity-60">
           Очистить контент проекта
         </button>

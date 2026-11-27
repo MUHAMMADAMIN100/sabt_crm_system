@@ -7,7 +7,7 @@ import { Plus, Edit, Trash2, Copy, Power, Search } from 'lucide-react'
 import { smmTariffsApi } from '@/services/api.service'
 import { Modal, EmptyState, PageLoader, ConfirmDialog, FormField } from '@/components/ui'
 import { CollapsibleField } from '@/components/ui/CollapsibleField'
-import { hasPermission } from '@/lib/permissions'
+import { hasAnyRole, userCan } from '@/lib/permissions'
 import { useAuthStore } from '@/store/auth.store'
 
 interface Tariff {
@@ -32,8 +32,18 @@ const fmtMoney = (v: number | string | null | undefined) =>
   v == null ? '—' : new Intl.NumberFormat('ru-RU').format(Number(v)) + ' сомони'
 
 export default function TariffsPage() {
-  const role = useAuthStore(s => s.user?.role)
-  const canEdit = hasPermission(role as any, 'tariffs.manage')
+  const user = useAuthStore(s => s.user)
+  const role = user?.role
+  // Право — по основной или второй роли и личным доступам (27.11.2026): так
+  // пускает на страницу гард и так же проверяет сервер. Раньше смотрели только
+  // основную роль, и руководитель SMM второй ролью кнопок не видел.
+  const canEdit = userCan(user, 'tariffs.manage')
+  // Удаление — отдельное право сервера (tariffs.delete): администратор и
+  // основатель либо личный доступ. Остальным кнопку не показываем — раньше
+  // она была и у руководителя SMM, а сервер отвечал отказом.
+  const canDelete = !(user?.deniedPermissions || []).includes('tariffs.delete')
+    && (hasAnyRole(user?.role, user?.secondaryRole, ['admin', 'founder'])
+      || (user?.extraPermissions || []).includes('tariffs.delete'))
   // Цены тарифов видят и могут редактировать ТОЛЬКО founder/co_founder.
   // Остальные (admin, smm_director и т.д.) видят состав тарифа,
   // но саму цену не показываем.
@@ -161,6 +171,7 @@ export default function TariffsPage() {
               key={t.id}
               tariff={t}
               canEdit={canEdit}
+              canDelete={canDelete}
               canSeeFinance={canSeeFinance}
               onEdit={() => setEditTariff(t)}
               onClone={() => cloneMut.mutate(t.id)}
@@ -199,16 +210,17 @@ export default function TariffsPage() {
         onClose={() => setDeleteId(null)}
         onConfirm={() => deleteId && deleteMut.mutate(deleteId)}
         title="Удалить тариф?"
-        message="Если на тариф ссылаются проекты, удаление не пройдёт. Лучше выключите тариф (toggle), он останется в истории."
+        message="Если тариф стоит у проектов, удалить его не получится. Лучше выключите тариф — он останется в истории."
         danger
       />
     </div>
   )
 }
 
-function TariffCard({ tariff, canEdit, canSeeFinance, onEdit, onClone, onToggle, onDelete }: {
+function TariffCard({ tariff, canEdit, canDelete, canSeeFinance, onEdit, onClone, onToggle, onDelete }: {
   tariff: Tariff
   canEdit: boolean
+  canDelete: boolean
   canSeeFinance: boolean
   onEdit: () => void
   onClone: () => void
@@ -245,7 +257,7 @@ function TariffCard({ tariff, canEdit, canSeeFinance, onEdit, onClone, onToggle,
         </div>
       ) : (
         <div className="text-xs text-gray-400 dark:text-gray-500 italic mb-4">
-          Цена доступна основателю и сооснователю
+          Цену видит основатель
         </div>
       )}
 
@@ -272,9 +284,11 @@ function TariffCard({ tariff, canEdit, canSeeFinance, onEdit, onClone, onToggle,
           <button onClick={onToggle} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800" title={tariff.isActive ? 'Выключить' : 'Включить'}>
             <Power size={14} />
           </button>
-          <button onClick={onDelete} className="p-2 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 ml-auto" title="Удалить">
-            <Trash2 size={14} />
-          </button>
+          {canDelete && (
+            <button onClick={onDelete} className="p-2 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 ml-auto" title="Удалить">
+              <Trash2 size={14} />
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -300,6 +300,9 @@ export class AnalyticsService {
       .select('e.id', 'employeeId')
       .addSelect('u.id', 'userId')
       .addSelect('u.name', 'name')
+      // Роль — для кабинета руководителя SMM (27.11.2026): он отбирает свою
+      // команду по роли, а не только по тексту должности.
+      .addSelect('u.role', 'role')
       .addSelect('e.fullName', 'fullName')
       .addSelect('e.position', 'position')
       .addSelect('e.department', 'department')
@@ -318,7 +321,7 @@ export class AnalyticsService {
         ) THEN 1 ELSE 0 END)`, 'overdueTasks')
       .where('u.isActive = true')
       .andWhere('u.role NOT IN (:...adminRoles)', { adminRoles: ['admin', 'founder'] })
-      .groupBy('e.id, u.id, u.name, e.fullName, e.position, e.department, u.avatar')
+      .groupBy('e.id, u.id, u.name, u.role, e.fullName, e.position, e.department, u.avatar')
       .orderBy('"activeTasks"', 'DESC');
     this.scopeTeam(qb, 'u', scope);
     const data = await qb.getRawMany();
@@ -329,6 +332,7 @@ export class AnalyticsService {
       employeeId: d.employeeId,
       userId: d.userId,
       name: d.fullName || d.name,
+      role: d.role,
       position: d.position,
       department: d.department,
       avatar: d.avatar,
