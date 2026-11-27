@@ -67,6 +67,11 @@ export default function EmployeesPage() {
     const pos = emp.position?.toLowerCase() || ''
     const empRole = emp.user?.role || ''
     if (['founder'].includes(empRole) || pos === 'основатель' || pos === 'сооснователь') return false
+    // Другого администратора и помощника администратора правит только
+    // основатель — сервер всё равно откажет (27.11.2026). Свою карточку
+    // администратор правит сам.
+    const isAdminCard = [emp.user?.role, emp.user?.secondaryRole].includes('admin') || !!emp.isSubAdmin
+    if (isAdminCard && emp.userId !== user?.id) return false
     return canManage
   }
   // «Войти как» (13.11.2026): основатель — к любому, админ — к любому, кроме
@@ -156,19 +161,23 @@ export default function EmployeesPage() {
 
   const createMut = useMutation({
     mutationFn: employeesApi.create,
+    // Окно закрываем только после успеха (27.11.2026): раньше оно закрывалось
+    // сразу, и при ошибке (например, такой email уже есть) открывалось
+    // заново пустым — всё введённое пропадало.
     onMutate: async (data: any) => {
-      setShowCreate(false)
       await qc.cancelQueries({ queryKey: ['employees'] })
       const previous = qc.getQueryData(['employees'])
       const tempEmp = { id: `temp-${Date.now()}`, ...data, status: 'active', isSubAdmin: false }
       qc.setQueryData(['employees'], (old: any[]) => old ? [...old, tempEmp] : [tempEmp])
       return { previous }
     },
-    onError: (_err: any, _vars: any, context: any) => {
+    onError: (err: any, _vars: any, context: any) => {
       qc.setQueryData(['employees'], context?.previous)
-      setShowCreate(true)
+      // Текст сервера показывает форма; общий — только когда его нет.
+      if (!err?.response?.data?.message) toast.error(t('common.error'))
     },
     onSuccess: (data: any, vars: any) => {
+      setShowCreate(false)
       qc.invalidateQueries({ queryKey: ['employees'] }); qc.invalidateQueries({ queryKey: ['users'] }); qc.invalidateQueries({ queryKey: ['analytics-dashboard'] }); toast.success(t('employees.added'))
       // Сервер создал учётную запись — показываем её временный пароль один
       // раз, с копированием (15.11.2026). Если аккаунт не создавался, поля нет.
@@ -180,18 +189,21 @@ export default function EmployeesPage() {
   })
   const updateMut = useMutation({
     mutationFn: ({ id, data }: any) => employeesApi.update(id, data),
+    // Окно остаётся открытым до ответа сервера (27.11.2026): при отказе
+    // правки не теряются, а причину показывает сама форма.
     onMutate: async ({ id: empId, data }: any) => {
-      setEditEmp(null)
       await qc.cancelQueries({ queryKey: ['employees'] })
       const previous = qc.getQueryData(['employees'])
       qc.setQueryData(['employees'], (old: any[]) => old?.map((e: any) => e.id === empId ? { ...e, ...data } : e) ?? [])
       return { previous }
     },
-    onError: (_err: any, _vars: any, context: any) => {
+    onError: (err: any, _vars: any, context: any) => {
       qc.setQueryData(['employees'], context?.previous)
-      toast.error(t('common.error'))
+      // Текст сервера показывает форма; общий — только когда его нет.
+      if (!err?.response?.data?.message) toast.error(t('common.error'))
     },
     onSuccess: (resp: any) => {
+      setEditEmp(null)
       qc.invalidateQueries({ queryKey: ['employees'] })
       qc.invalidateQueries({ queryKey: ['users'] })
       if (resp?._warning) {
@@ -573,8 +585,10 @@ export default function EmployeesPage() {
         onClose={() => { setShowCreate(false); setEditEmp(null) }}
         onSubmit={data => editEmp ? updateMut.mutateAsync({ id: editEmp.id, data }) : createMut.mutateAsync(data as any)}
         loading={createMut.isPending || updateMut.isPending} />
+      {/* Удаление необратимо — называем человека и говорим, что пропадёт (27.11.2026). */}
       <ConfirmDialog open={!!deleteId} onClose={() => setDeleteId(null)}
-        onConfirm={() => deleteMut.mutate(deleteId!)} title={t('common.delete') + '?'} danger />
+        onConfirm={() => deleteMut.mutate(deleteId!)} title="Удалить сотрудника?" danger
+        message={`${allEmployees?.find((e: any) => e.id === deleteId)?.fullName || 'Сотрудник'}: учётная запись, комментарии, отчёты и учёт времени удалятся навсегда, а задачи останутся без исполнителя. Если человек просто ушёл — лучше «Заблокировать».`} />
 
       {/* Block modal */}
       <Modal open={!!blockEmp} onClose={() => { setBlockEmp(null); setBlockReason('') }} title="Заблокировать сотрудника" size="sm">
@@ -844,7 +858,9 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
         // '' → бэк снимет вторую роль; undefined → поле не трогается.
         ...(canAssignSecondRole ? { secondaryRole: data.secondaryRole || '' } : {}) })
     } catch (e: any) {
-      const msg: string = e?.response?.data?.message || ''
+      // Сервер отдаёт строку, а при ошибке проверки полей — список строк.
+      const raw = e?.response?.data?.message
+      const msg: string = Array.isArray(raw) ? raw.join('; ') : String(raw || '')
       if (msg.toLowerCase().includes('email')) {
         setError('email', { message: 'Этот email уже используется' })
       } else if (msg.toLowerCase().includes('телефон') || msg.toLowerCase().includes('phone')) {
@@ -884,6 +900,10 @@ function EmployeeForm({ open, onClose, onSubmit, initial, loading }: EmployeeFor
                 'Основатель',
               ]
                 .filter(p => isFounderActor || p !== 'Основатель' || p === initial?.position)
+                // Должность не из списка (вписана раньше текстом) остаётся вариантом
+                // (27.11.2026): иначе карточку не сохранить, не сменив её человеку.
+                .concat(initial?.position ? [initial.position] : [])
+                .filter((p, i, all) => all.indexOf(p) === i)
                 .map(p => (
                 <option key={p} value={p}>{p}</option>
               ))}

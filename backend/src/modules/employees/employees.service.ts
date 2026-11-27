@@ -92,6 +92,36 @@ export class EmployeesService implements OnModuleInit {
     return Array.isArray(data) ? (data.map(strip) as T) : (strip(data) as T);
   }
 
+  /** Поля учётной записи, которые в справочнике сотрудников нужны только
+   *  руководству (27.11.2026): личные доступы, блокировка и состояние входа.
+   *  Остальным хватает имени, роли, фото и статуса. */
+  private static readonly ACCOUNT_ADMIN_FIELDS = [
+    'extraPermissions', 'deniedPermissions', 'mustChangePassword', 'twoFactorEnabled',
+    'passwordChangedAt', 'blockReason', 'blockedAt', 'blockedById', 'blockedByName', 'blockedByRole',
+  ];
+
+  /** Убрать служебные поля учётки у связанного user — всем, кроме основателя
+   *  и администратора (основная или вторая роль). Свою запись не трогаем. */
+  private stripAccount<T extends Employee | Employee[]>(data: T, viewer?: any): T {
+    const top = [viewer?.role, viewer?.secondaryRole]
+      .some(r => EmployeesService.ELEVATED_ROLES.includes(r as UserRole));
+    if (top) return data;
+    const strip = (e: any) => {
+      const u = e?.user;
+      if (u && u.id !== viewer?.id) {
+        for (const f of EmployeesService.ACCOUNT_ADMIN_FIELDS) delete u[f];
+      }
+      return e;
+    };
+    return Array.isArray(data) ? (data.map(strip) as T) : (strip(data) as T);
+  }
+
+  /** Карточка (или список) для ответа API — те же правила, что при просмотре:
+   *  без оклада и служебных полей учётки для тех, кому они не положены. */
+  forViewer<T extends Employee | Employee[]>(data: T, viewer?: any): T {
+    return this.stripAccount(this.stripSalary(data, viewer), viewer);
+  }
+
   async findAll(search?: string, department?: string, status?: EmployeeStatus, viewer?: any) {
     const where: FindOptionsWhere<Employee> = {};
     if (department) where.department = department;
@@ -111,14 +141,18 @@ export class EmployeesService implements OnModuleInit {
     for (const emp of list) {
       if (!emp.avatar && emp.user?.avatar) emp.avatar = emp.user.avatar;
     }
-    return this.stripSalary(list, viewer);
+    return this.forViewer(list, viewer);
   }
 
   async findOne(id: string, viewer?: any) {
-    const emp = await this.repo.findOne({ where: { id }, relations: ['user'] });
+    let emp = await this.repo.findOne({ where: { id }, relations: ['user'] });
+    // Сводки и уведомления ссылаются на человека по id учётной записи
+    // (27.11.2026) — для просмотра находим карточку и по нему. Правки идут
+    // только по id самой карточки (внутренние вызовы без viewer).
+    if (!emp && viewer) emp = await this.repo.findOne({ where: { userId: id }, relations: ['user'] });
     if (!emp) throw new NotFoundException('Employee not found');
     if (!emp.avatar && emp.user?.avatar) emp.avatar = emp.user.avatar;
-    return viewer ? this.stripSalary(emp, viewer) : emp;
+    return viewer ? this.forViewer(emp, viewer) : emp;
   }
 
   /** Привилегированные роли — их выдача равносильна передаче ключей от всей

@@ -50,13 +50,15 @@ export class EmployeesController {
 
   @Patch(':id')
   @RequirePerm('employees.edit')
-  update(@Param('id') id: string, @Body() dto: UpdateEmployeeDto, @Request() req) {
+  async update(@Param('id') id: string, @Body() dto: UpdateEmployeeDto, @Request() req) {
     if ('salary' in dto && !hasGrant(req.user, 'employees.salary.view')) {
       throw new ForbiddenException('Только основатель или сооснователь может изменять зарплату сотрудника');
     }
-    return this.service.update(id, dto, {
+    const updated = await this.service.update(id, dto, {
       id: req.user.id, name: req.user.name, role: req.user.role, secondaryRole: req.user.secondaryRole,
     });
+    // Ответ — по тем же правилам, что и просмотр карточки (27.11.2026).
+    return this.service.forViewer(updated, req.user);
   }
 
   @Patch(':id/toggle-sub-admin')
@@ -68,8 +70,8 @@ export class EmployeesController {
 
   @Patch(':id/toggle-story-maker')
   @Roles(UserRole.ADMIN, UserRole.FOUNDER)
-  toggleStoryMaker(@Param('id') id: string) {
-    return this.service.toggleStoryMaker(id);
+  async toggleStoryMaker(@Param('id') id: string, @Request() req) {
+    return this.service.forViewer(await this.service.toggleStoryMaker(id), req.user);
   }
 
   @Delete(':id')

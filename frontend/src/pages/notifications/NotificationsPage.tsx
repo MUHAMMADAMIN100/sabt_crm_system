@@ -62,6 +62,15 @@ export default function NotificationsPage() {
     queryKey: ['notifications'],
     queryFn: () => notificationsApi.list(),
   })
+  // Сколько всего непрочитанных — тот же запрос, что у числа в меню
+  // (27.11.2026). Список показывает последние 50, а основателю — только
+  // критические, поэтому по одному списку не понять, есть ли что сбрасывать.
+  const { data: unreadData } = useQuery({
+    queryKey: ['unread-count'],
+    queryFn: notificationsApi.unreadCount,
+    staleTime: 30_000,
+  })
+  const unreadTotal = Math.max(0, Number(typeof unreadData === 'number' ? unreadData : unreadData?.count) || 0)
 
   const markRead = useMutation({
     mutationFn: notificationsApi.markRead,
@@ -124,6 +133,11 @@ export default function NotificationsPage() {
   const filtered = isFounder
     ? (notifications || []).filter((n: any) => NEGATIVE_TYPES.includes(n.type))
     : (notifications || [])
+  // Непрочитанные, которых в списке не видно: у основателя — обычные (не
+  // критические). Число у пункта меню считает и их, и без кнопки «Отметить
+  // все» его было нечем убрать (27.11.2026).
+  const shownUnread = filtered.filter((n: any) => !n.isRead).length
+  const hiddenUnread = Math.max(0, unreadTotal - shownUnread)
 
   return (
     <div className="space-y-5 max-w-2xl">
@@ -133,11 +147,11 @@ export default function NotificationsPage() {
           {isFounder && (
             <p className="text-xs text-surface-500 dark:text-surface-400 mt-0.5 flex items-center gap-1">
               <AlertTriangle size={11} className="shrink-0 text-surface-400" />
-              Показаны только критические уведомления
+              Показаны только критические уведомления{hiddenUnread > 0 ? ` · не прочитано обычных: ${hiddenUnread}` : ''}
             </p>
           )}
         </div>
-        {filtered.some((n: any) => !n.isRead) && (
+        {(shownUnread > 0 || unreadTotal > 0) && (
           <button type="button" onClick={() => markAll.mutate(undefined)} className="btn-secondary shrink-0 whitespace-nowrap text-xs">
             <CheckCheck size={14} /> {t('notifications.markAllRead')}
           </button>

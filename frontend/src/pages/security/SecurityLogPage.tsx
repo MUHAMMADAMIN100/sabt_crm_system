@@ -24,8 +24,9 @@ const TYPE_META: Record<string, { label: string; tone: 'success' | 'danger' | 'w
   password_change:      { label: 'Смена пароля',            tone: 'info',    icon: KeyRound },
   password_reset_req:   { label: 'Запрос сброса пароля',    tone: 'info',    icon: KeyRound },
   password_reset_done:  { label: 'Пароль сброшен',          tone: 'info',    icon: KeyRound },
-  token_refresh:        { label: 'Обновление токена',       tone: 'info',    icon: RefreshCw },
-  refresh_reuse:        { label: '🚨 Refresh re-use',        tone: 'danger',  icon: ShieldAlert },
+  // Подписи простыми словами (27.11.2026): было «Обновление токена» и «Refresh re-use».
+  token_refresh:        { label: 'Продление входа',         tone: 'info',    icon: RefreshCw },
+  refresh_reuse:        { label: 'Подозрительное продление входа', tone: 'danger', icon: ShieldAlert },
   forbidden_access:     { label: 'Попытка доступа выше роли', tone: 'danger', icon: Shield },
   role_changed:         { label: 'Смена роли',              tone: 'warn',    icon: UserCheck },
   user_blocked:         { label: 'Блокировка пользователя', tone: 'warn',    icon: UserX },
@@ -65,7 +66,7 @@ export default function SecurityLogPage() {
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold text-surface-900 dark:text-surface-100">Журнал безопасности</h1>
             <p className="text-sm text-surface-500 dark:text-surface-400">
-              Логин/выход, попытки доступа выше роли, кража refresh-токенов, действия админов
+              Входы и выходы, попытки открыть закрытые разделы, подозрительные входы, действия администраторов
             </p>
           </div>
         </div>
@@ -114,7 +115,7 @@ export default function SecurityLogPage() {
               <tr className="bg-surface-50 dark:bg-surface-900/50 text-left text-xs uppercase text-surface-500 dark:text-surface-400">
                 <th className="px-4 py-3">Время</th>
                 <th className="px-4 py-3">Событие</th>
-                <th className="px-4 py-3">Email / User</th>
+                <th className="px-4 py-3">Кто</th>
                 <th className="px-4 py-3">IP</th>
                 <th className="px-4 py-3">Детали</th>
               </tr>

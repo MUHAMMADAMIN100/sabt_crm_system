@@ -114,8 +114,9 @@ export class UsersController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  findOne(@Param('id') id: string, @Request() req) {
+    // Целиком — себе и руководству, остальным — краткая карточка (27.11.2026).
+    return this.usersService.findOneFor(id, req.user);
   }
 
   @Patch(':id')

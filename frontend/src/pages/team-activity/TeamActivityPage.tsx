@@ -647,7 +647,7 @@ function ShiftsToday({ finesOpen, onToggleFines }: { finesOpen: boolean; onToggl
   const qc = useQueryClient()
   const role = useAuthStore(s => s.user?.role)
   const canFine = role === 'founder'
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['work-shifts-team'],
     queryFn: () => workShiftsApi.team(),
     refetchInterval: 60_000,
@@ -677,7 +677,10 @@ function ShiftsToday({ finesOpen, onToggleFines }: { finesOpen: boolean; onToggl
   })
 
   const items: any[] = data?.items ?? []
-  if (!items.length) return null
+  // Раньше вкладка была просто пустой, пока смены грузятся или если их не
+  // удалось получить (27.11.2026).
+  if (isLoading) return <div className="flex justify-center py-16"><Loader2 className="animate-spin text-surface-500" /></div>
+  if (!items.length) return <p className="py-10 text-center text-sm text-gray-500">Данных о сменах за сегодня нет.</p>
 
   /** «2:48» — часы:минуты, чтобы колонка читалась в столбик. */
   const hm = (min: number) => {

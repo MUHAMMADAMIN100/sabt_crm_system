@@ -58,7 +58,7 @@ export default function SalesPlanPage() {
   const qc = useQueryClient()
   const [ym, setYm] = useState(currentYm)
   const key = ['sales-plans', ym]
-  const { data } = useQuery({ queryKey: key, queryFn: () => salesPlanApi.list(ym) })
+  const { data, isError } = useQuery({ queryKey: key, queryFn: () => salesPlanApi.list(ym) })
   const put = (d: SalesPlans) => qc.setQueryData(key, d)
   const onErr = (e: any) => toast.error(e?.response?.data?.message || 'Не получилось сохранить')
   const save = useMutation({
@@ -67,6 +67,8 @@ export default function SalesPlanPage() {
   })
   const copy = useMutation({ mutationFn: () => salesPlanApi.copy(ym), onSuccess: put, onError: onErr })
 
+  // Не загрузилось — говорим об этом, а не крутим загрузку без конца (27.11.2026).
+  if (isError && !data) return <EmptyState title="Не удалось загрузить план продаж" description="Проверьте связь и обновите страницу." />
   if (!data) return <PageLoader />
   const share = elapsedShare(ym)
   const pctOf = (r: SalesPlanRow) => (r.plan ? Math.round((r.received / r.plan) * 100) : 0)

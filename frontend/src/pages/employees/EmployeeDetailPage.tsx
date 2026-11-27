@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { employeesApi, tasksApi, storiesApi, usersApi } from '@/services/api.service'
@@ -75,8 +75,15 @@ export default function EmployeeDetailPage() {
 
   const { data: emp, isLoading } = useQuery({ queryKey: ['employee', id], queryFn: () => employeesApi.get(id!) })
 
+  // Сводки и уведомления ведут сюда по id учётной записи (27.11.2026): сервер
+  // находит карточку и по нему, а адрес приводим к id самой карточки — по
+  // нему идут правки. Раньше такая ссылка открывала пустую страницу.
+  useEffect(() => {
+    if (emp?.id && id && emp.id !== id) navigate(`/employees/${emp.id}`, { replace: true })
+  }, [emp?.id, id, navigate])
+
   const salaryMut = useMutation({
-    mutationFn: (salary: number) => employeesApi.update(id!, { salary }),
+    mutationFn: (salary: number) => employeesApi.update(emp?.id || id!, { salary }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['employee', id] })
       qc.invalidateQueries({ queryKey: ['employees'] })

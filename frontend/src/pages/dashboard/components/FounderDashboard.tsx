@@ -57,7 +57,7 @@ export default function FounderDashboard() {
           value={overview?.totalEmployees ?? 0}
           icon={Users}
           color="bg-surface-500"
-          sub={`${inactiveEmployees.length} неактивных`}
+          sub={`${inactiveEmployees.length} без задач`}
         />
         <StatCard
           title="Среднее время закрытия"
@@ -74,11 +74,13 @@ export default function FounderDashboard() {
         {/* Люди: неактивные + перегруженные */}
         <>
           <div className="card">
+            {/* Список — те, у кого нет ни одной открытой задачи (27.11.2026):
+                прежняя подпись «Неактивные сегодня» читалась как «не вышли». */}
             <h3 className="font-semibold text-sm text-surface-900 dark:text-surface-100 mb-3 flex items-center gap-2">
-              <UserX size={14} className="text-surface-500" /> Неактивные сегодня
+              <UserX size={14} className="text-surface-500" /> Без задач в работе
             </h3>
             {inactiveEmployees.length === 0 ? (
-              <p className="text-xs text-green-600 dark:text-green-400">Все активны ✓</p>
+              <p className="text-xs text-green-600 dark:text-green-400">У всех есть задачи ✓</p>
             ) : (
               <div className="space-y-2">
                 {inactiveEmployees.slice(0, 6).map((e: any) => (

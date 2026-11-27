@@ -11,6 +11,8 @@ interface AccessUser {
   id: string; name: string; email: string; role: string
   secondaryRole?: string | null; position?: string | null
   extraPermissions: string[]; deniedPermissions?: string[]; isActive: boolean
+  /** Помощник администратора — по роли ему положено то же, что администратору. */
+  isSubAdmin?: boolean
 }
 /** roles — роли, у которых возможность есть НАТИВНО (без персонального гранта). */
 interface Cap { key: string; label: string; category: string; roles?: string[]; danger?: boolean }
@@ -193,13 +195,22 @@ function AccessEditorModal({ user, caps, onClose, onSaved }: {
   const save = useMutation({
     mutationFn: () => usersApi.setAccess(user.id, [...granted], [...denied]),
     onSuccess: () => { toast.success('Доступы сохранены'); onSaved() },
-    onError: () => toast.error('Не удалось сохранить доступы'),
+    // Причину отказа называет сервер (свои доступы, учётка руководства,
+    // доступ, которого нет у выдающего) — показываем её (27.11.2026).
+    onError: (e: any) => {
+      const msg = e?.response?.data?.message
+      toast.error(typeof msg === 'string' && msg ? msg : 'Не удалось сохранить доступы', { duration: 6000 })
+    },
   })
+
+  // Помощник администратора работает с правами администратора — так же
+  // считает сервер (27.11.2026); в базе у него записана прежняя роль.
+  const baseRole = user.isSubAdmin && user.role !== 'founder' ? 'admin' : user.role
 
   /** Возможность есть у сотрудника по роли (или по второй роли). */
   const isByRole = (c: Cap) => {
     const roles = c.roles || []
-    return roles.includes(user.role) || (!!user.secondaryRole && roles.includes(user.secondaryRole))
+    return roles.includes(baseRole) || (!!user.secondaryRole && roles.includes(user.secondaryRole))
   }
 
   /** Итог — ровно то же правило, что на сервере в hasGrant(). */

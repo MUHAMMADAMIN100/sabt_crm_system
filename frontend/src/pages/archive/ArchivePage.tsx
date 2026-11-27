@@ -47,9 +47,11 @@ export default function ArchivePage() {
       qc.setQueryData(['projects-archived'], (old: any[]) => old?.filter((p: any) => p.id !== id) ?? [])
       return { previous }
     },
-    onError: (_err: any, _vars: any, context: any) => {
+    onError: (err: any, _vars: any, context: any) => {
       qc.setQueryData(['projects-archived'], context?.previous)
-      toast.error('Ошибка')
+      // Причину называет сервер (нет прав, проект уже восстановлен) — 27.11.2026.
+      const msg = err?.response?.data?.message
+      toast.error(typeof msg === 'string' && msg ? msg : 'Не удалось восстановить проект')
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['projects-archived'] })

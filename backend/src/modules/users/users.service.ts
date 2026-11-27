@@ -81,6 +81,22 @@ export class UsersService implements OnModuleInit {
     return user;
   }
 
+  /** Учётная запись для GET /users/:id (27.11.2026): целиком — самому
+   *  человеку и руководству (основатель, администратор — по основной или
+   *  второй роли); остальным — только то, что нужно, чтобы показать коллегу. */
+  async findOneFor(id: string, viewer?: { id?: string; role?: string | null; secondaryRole?: string | null }) {
+    const user = await this.findOne(id);
+    const top = [viewer?.role, viewer?.secondaryRole]
+      .some(r => r === UserRole.ADMIN || r === UserRole.FOUNDER);
+    if (top || (!!viewer?.id && viewer.id === user.id)) return user;
+    return {
+      id: user.id, name: user.name, email: user.email,
+      role: user.role, secondaryRole: user.secondaryRole ?? null,
+      avatar: user.avatar ?? null, isActive: user.isActive, isBlocked: user.isBlocked,
+      teamId: user.teamId ?? null,
+    };
+  }
+
   // ─── Доступы сотрудников (персональные гранты поверх роли) ─────────────
 
   /** Список сотрудников с их ролью и персональными доступами — для страницы
@@ -89,12 +105,16 @@ export class UsersService implements OnModuleInit {
     const users = await this.repo.find({ order: { createdAt: 'ASC' } });
     const emps = await this.employeeRepo.find();
     const posByUser = new Map(emps.filter(e => e.userId).map(e => [e.userId, e.position]));
+    // Помощник администратора работает как admin (effectiveRoleOf) — матрице
+    // доступов нужен этот признак, в базе у него прежняя роль (27.11.2026).
+    const subAdmins = new Set(emps.filter(e => e.userId && e.isSubAdmin).map(e => e.userId));
     return users.map(u => ({
       id: u.id,
       name: u.name,
       email: u.email,
       role: u.role,
       secondaryRole: u.secondaryRole || null,
+      isSubAdmin: subAdmins.has(u.id),
       position: posByUser.get(u.id) || null,
       extraPermissions: Array.isArray(u.extraPermissions) ? u.extraPermissions : [],
       deniedPermissions: Array.isArray(u.deniedPermissions) ? u.deniedPermissions : [],
@@ -122,7 +142,12 @@ export class UsersService implements OnModuleInit {
     // которого нет финансов, выдал бы их другому — и получил бы доступ через
     // подставное лицо.
     const actorUser = actor?.id ? await this.repo.findOne({ where: { id: actor.id } }) : null;
-    const notMine = clean.filter(k => !hasGrant(actorUser, k));
+    // Роль — действующая, из запроса (27.11.2026): помощник администратора
+    // работает как admin, а в базе у него записана прежняя роль.
+    const actorGrants = actorUser ? { ...actorUser, role: actor?.role || actorUser.role } : null;
+    // Основателю каталог открыт целиком: то, чего у него нет по роли
+    // («Календарь»), он по решению 11.10.2026 выдаёт лично.
+    const notMine = isFounderActor(actor) ? [] : clean.filter(k => !hasGrant(actorGrants, k));
     if (notMine.length > 0) {
       const labels = notMine.map(k => GRANTABLE[k]?.label || k).join(', ');
       throw new ForbiddenException(`Нельзя выдать доступ, которого нет у вас самих: ${labels}`);

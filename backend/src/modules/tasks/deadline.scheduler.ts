@@ -655,7 +655,8 @@ export class DeadlineScheduler implements OnModuleInit {
         type: NotificationType.NEW_REPORT,
         title: '📅 Итоги недели',
         message: `Выполнено задач: ${row.doneCount} · Часов: ${row.totalHours}`,
-        link: `/reports`,
+        // Без ссылки (27.11.2026): страницы «Отчёты» в приложении нет, и
+        // «Перейти» молча возвращало на главную.
       })
       if (row.email) {
         await this.mailService.sendWeeklyPersonalDigest(
@@ -690,7 +691,7 @@ export class DeadlineScheduler implements OnModuleInit {
         type: NotificationType.NEW_REPORT,
         title: '📊 Недельный отчёт по команде',
         message: `Выполнено задач командой: ${teamData.reduce((s, r) => s + r.doneCount, 0)}`,
-        link: `/reports`,
+        // Без ссылки — страницы «Отчёты» нет (27.11.2026).
       })
       if (sup.email) {
         await this.mailService.sendWeeklyTeamDigest(
