@@ -15,10 +15,13 @@ export default function ProducerDashboard() {
   const to = format(addDays(weekStart, 6), 'yyyy-MM-dd')
 
   const qc = useQueryClient()
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['producer-shoots', from, to],
     queryFn: () => producerApi.shoots(from, to),
   })
+  // Неделя не загрузилась (27.11.2026): раньше в каждом дне стояло «Съёмок
+  // нет», и сбой связи выглядел как свободная неделя.
+  const failed = isError && !data
   const items: ProducerShoot[] = data?.items || []
   // Смена недели (08.11.2026): прошлую неделю на экране не держим — её съёмки
   // в дни новой недели всё равно не попадут, и вышло бы ложное «Съёмок нет».
@@ -68,6 +71,12 @@ export default function ProducerDashboard() {
         Всё это приходит в Telegram — накануне и раз в неделю. Заходить сюда не обязательно, отмечать ничего не нужно.
       </div>
 
+      {failed && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          Съёмки не загрузились — проверьте интернет и обновите страницу.
+        </p>
+      )}
+
       <div className={clsx('grid gap-3 grid-cols-1 sm:grid-cols-2', days.length === 7 ? 'lg:grid-cols-7' : 'lg:grid-cols-6')}>
         {days.map(day => {
           const iso = format(day, 'yyyy-MM-dd')
@@ -84,6 +93,8 @@ export default function ProducerDashboard() {
               </div>
               {isLoading ? (
                 <span className="h-16 rounded-xl bg-surface-100 dark:bg-surface-800 animate-pulse" />
+              ) : failed ? (
+                <span className="px-0.5 text-[13px] text-surface-400">—</span>
               ) : list.length === 0 ? (
                 <span className="px-0.5 text-[13px] text-surface-400">Съёмок нет</span>
               ) : list.map(s => (

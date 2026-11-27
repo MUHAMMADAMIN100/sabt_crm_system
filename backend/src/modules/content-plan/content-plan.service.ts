@@ -510,7 +510,11 @@ export class ContentPlanService implements OnModuleInit {
     ).catch((e: any) => { this.logger.warn(`setDefaultVideographer backfill failed: ${e?.message || e}`); return []; });
 
     this.emitTasksChanged(undefined, { actorId: actor.id });
-    return { userId, moved: Array.isArray(moved) ? moved.length : 0 };
+    // UPDATE … RETURNING через manager.query отдаёт пару [строки, число]
+    // (27.11.2026): раньше считали длину самой пары, и «перенесено съёмок»
+    // всегда показывало 2 — даже когда не перенеслось ни одной.
+    const movedRows: any[] = Array.isArray(moved?.[0]) ? moved[0] : (Array.isArray(moved) ? moved : []);
+    return { userId, moved: movedRows.length };
   }
 
   /** Передать съёмку другому исполнителю. Только карточка съёмки и только у
@@ -670,6 +674,18 @@ export class ContentPlanService implements OnModuleInit {
     if (!Object.keys(upd).length) return { id, status: item.status };
     Object.assign(upd, publishedAtPatch(upd.status, item.status));
     await this.repo.update(id, upd);
+    // След в истории задачи (27.11.2026): перенос и отметку исполнителя из
+    // «Моих задач» журнал не видел — в отличие от правок из умного календаря
+    // (smartUpdateItem), и в «Истории» карточки их не было.
+    const wasDate = this.dayOf(item.publishDate);
+    const nowDate = patch.date !== undefined ? patch.date : wasDate;
+    if (patch.date !== undefined && wasDate !== nowDate) {
+      await this.logItemAction(item, ActivityAction.TASK_UPDATE, { kind: 'move', from: wasDate, to: nowDate }, { id: userId });
+    }
+    if (upd.status && upd.status !== item.status) {
+      await this.logItemAction(item, ActivityAction.TASK_STATUS,
+        { kind: 'status', from: item.status, to: upd.status, plannedDate: nowDate }, { id: userId });
+    }
     if (upd.status === ContentPlanStatus.PUBLISHED && item.status !== ContentPlanStatus.PUBLISHED) {
       await this.closeShootAfterEdit(item, { id: userId });
     }

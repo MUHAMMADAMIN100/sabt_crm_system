@@ -146,6 +146,32 @@ export function serverMessage(e: unknown, fallback: string): string {
   return typeof m === 'string' && m.trim() ? m : fallback
 }
 
+/** Очередь исполнителей (27.11.2026): у задачи несколько человек, работают
+ *  по порядку. Сервер не даёт закрыть такую задачу целиком, пока свою часть
+ *  не сдали все, и принимает «Моя часть готова» только от того, чей сейчас
+ *  шаг. Чей шаг для смотрящего:
+ *   'mine'    — его: «Готово» сдаёт его часть;
+ *   'passed'  — свою часть он сдал, задача у следующего;
+ *   'waiting' — до него ещё не дошло.
+ *  null — очереди нет, все уже отметились или человека в очереди нет:
+ *  обычная задача. holder — у кого задача сейчас (имя); more — свою часть
+ *  ещё не сдал кто-то другой (последний в очереди закрывает задачу обычным
+ *  «Готово», как и раньше). */
+export function queueStep(
+  t: CabinetTask, myId: string | null | undefined,
+): { state: 'mine' | 'passed' | 'waiting'; holder: string; more: boolean } | null {
+  const q = t.assignees ?? []
+  if (!myId || q.length < 2) return null
+  const idOf = (a: CabinetAssignee | null | undefined) => a?.userId ?? a?.user?.id ?? a?.id ?? null
+  if (!q.some(a => idOf(a) === myId)) return null
+  const cur = q.find(a => !a?.isDone)
+  if (!cur) return null
+  const more = q.some(a => !a?.isDone && idOf(a) !== myId)
+  if (idOf(cur) === myId) return { state: 'mine', holder: '', more }
+  const holder = cur.user?.name || cur.name || 'коллега'
+  return { state: q.some(a => !!a?.isDone && idOf(a) === myId) ? 'passed' : 'waiting', holder, more }
+}
+
 /** SMM-специалист — основной или второй ролью: ему кнопка «+ Задача». */
 export function isSmmSpecialist(user: { role?: string | null; secondaryRole?: string | null } | null | undefined): boolean {
   return !!user && (user.role === 'smm_specialist' || user.secondaryRole === 'smm_specialist')

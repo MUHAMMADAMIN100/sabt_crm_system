@@ -119,7 +119,8 @@ export default function PublicScriptPage() {
                   {data.shoot?.date && (
                     <Row label="Когда" value={`${dayLabel(data.shoot.date)}${data.shoot.time ? `, ${data.shoot.time}` : ''}`} />
                   )}
-                  {data.shoot?.date && !data.shoot.time && <Row label="Время" value="не указано — уточните у СММ" muted />}
+                  {/* Время съёмки с 09.11.2026 ставит продюсер — как и в сообщении Telegram. */}
+                  {data.shoot?.date && !data.shoot.time && <Row label="Время" value="не указано — уточните у продюсера" muted />}
                   {data.shoot && <Row label="Снимает" value={data.shoot.videographer || 'видеограф не назначен'} />}
                   {data.publishDate && <Row label="Выход" value={dayLabel(data.publishDate)} />}
                 </dl>

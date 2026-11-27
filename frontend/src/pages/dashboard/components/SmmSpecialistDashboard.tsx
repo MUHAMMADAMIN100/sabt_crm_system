@@ -823,6 +823,9 @@ export function TaskRow({ e, onToggle, onToggleTiktok, onInfo, onMove, onCancel,
   const tomorrow = addDays(new Date(), 1)
   // «На завтра» — только если завтра ещё внутри окна переноса.
   const tomorrowOk = !moveWindow?.max || dk(tomorrow) <= moveWindow.max
+  // Окно переноса закрыто (27.11.2026): день выхода публикации уже прошёл,
+  // сервер такой перенос не примет — кнопки переноса не показываем.
+  const todayOk = !moveWindow?.max || dk(new Date()) <= moveWindow.max
   // «закрыто 12 сент, план был 19 авг» — показываем, только если закрыли не в срок.
   const closedLate = done && e.changedAt && e.date && e.changedAt !== e.date
 
@@ -897,7 +900,7 @@ export function TaskRow({ e, onToggle, onToggleTiktok, onInfo, onMove, onCancel,
       </div>
 
       {/* Быстрое действие: перенести просрочку на сегодня. */}
-      {canAct && !!late && !done && !cancelled && (
+      {canAct && !!late && !done && !cancelled && todayOk && (
         <button onClick={ev => { ev.stopPropagation(); onMove!(new Date()) }}
           className="text-[11.5px] font-bold text-primary-600 dark:text-primary-400 border border-primary-200 dark:border-primary-800 bg-primary-50 dark:bg-primary-900/20 rounded-lg px-2.5 py-1.5 shrink-0 whitespace-nowrap hover:bg-primary-100 dark:hover:bg-primary-900/40">
           <span className="hidden sm:inline">На </span>сегодня
@@ -917,7 +920,7 @@ export function TaskRow({ e, onToggle, onToggleTiktok, onInfo, onMove, onCancel,
       )}
 
       <AnchoredMenu anchorRef={menuBtnRef} open={menu} onClose={() => setMenu(false)}>
-            {!cancelled && !done && (
+            {!cancelled && !done && todayOk && (
               <>
                 <p className="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-surface-400 dark:text-surface-500">Перенести</p>
                 <button onClick={pick(() => onMove!(new Date()))} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-surface-700 dark:text-surface-200 hover:bg-surface-50 dark:hover:bg-surface-800">
@@ -1018,8 +1021,11 @@ function historyText(h: any): string {
 /** Панель задачи. Экспортирована: её же использует кабинет производства
  *  (видеограф / монтажёр / дизайнер) — там canCancel=false, потому что
  *  отменить задачу может руководство, а не исполнитель. */
-export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, onToggleTiktok, onMove, onCancel, canCancel = true, showFile = true, moveWindow, assign, readOnly = false }: {
+export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, onToggleTiktok, onMove, onCancel, canCancel = true, showFile = true, moveWindow, assign, readOnly = false, emptyDescHint }: {
   e: any; pos: number; total: number
+  /** Что написать при пустом описании. Исполнителю (кабинет производства)
+   *  его не заполнить — там своя подсказка (27.11.2026). */
+  emptyDescHint?: string
   /** «Выложено в TikTok» (14.11.2026): задано и TikTok нужен — две кнопки. */
   onToggleTiktok?: () => void
   /** Только смотреть: без отметки, переноса и отмены. */
@@ -1054,6 +1060,10 @@ export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, on
   const todayKey = dk(new Date())
   const lateDays = !done && !cancelled && e.date && e.date < todayKey
     ? differenceInCalendarDays(new Date(todayKey + 'T00:00:00'), new Date(e.date + 'T00:00:00')) : 0
+  // Окно переноса исполнителя закрыто (27.11.2026): день выхода публикации
+  // прошёл, переносить некуда — кнопок переноса нет, вместо них подсказка.
+  const windowClosed = !!moveWindow?.max && moveWindow.max < todayKey
+  const canMove = canAct && !done && !cancelled && !windowClosed
 
   const [picking, setPicking] = useState(false)
   const [giving, setGiving] = useState(false)
@@ -1169,9 +1179,9 @@ export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, on
             <i className="w-[7px] h-[7px] rounded-full inline-block" style={{ background: projColor(e.projectId) }} />
             <b className="font-semibold text-surface-800 dark:text-surface-200">{e.projectName}</b>
             <span>· {whenLabel}</span>
-            <button onClick={() => canAct && !done && !cancelled && setPicking(v => !v)}
-              disabled={!canAct || done || cancelled}
-              title={canAct && !done && !cancelled ? 'Перенести на другую дату' : undefined}
+            <button onClick={() => canMove && setPicking(v => !v)}
+              disabled={!canMove}
+              title={canMove ? 'Перенести на другую дату' : undefined}
               className="font-semibold text-primary-600 dark:text-primary-400 border-b border-dashed border-primary-300 dark:border-primary-700 disabled:text-surface-700 dark:disabled:text-surface-300 disabled:border-transparent">
               {fullDay(e.date)}{e.kind === 'shoot' && e.time ? `, ${e.time}` : ''}
             </button>
@@ -1179,6 +1189,11 @@ export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, on
           {e.kind === 'shoot' && e.reelDate && (
             <p className="mt-1 text-[12px] text-surface-400 dark:text-surface-500">
               для {group === 'design' ? 'поста' : 'рилса'} · публикация {shortDay(e.reelDate)}
+            </p>
+          )}
+          {windowClosed && canAct && !done && !cancelled && (
+            <p className="mt-1 text-[12px] text-surface-400 dark:text-surface-500">
+              День выхода уже прошёл — перенести может СММ-специалист проекта.
             </p>
           )}
           {picking && moveWindow && (
@@ -1202,7 +1217,7 @@ export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, on
             {desc ? (
               <p className="text-[14.5px] sm:text-[14px] leading-relaxed whitespace-pre-wrap text-surface-800 dark:text-surface-200">{desc}</p>
             ) : (
-              <p className="text-[13px] italic text-surface-400 dark:text-surface-500">Описание пока не заполнено — добавьте его в контент-плане проекта.</p>
+              <p className="text-[13px] italic text-surface-400 dark:text-surface-500">{emptyDescHint || 'Описание пока не заполнено — добавьте его в контент-плане проекта.'}</p>
             )}
           </section>
 
@@ -1288,7 +1303,13 @@ export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, on
 
         {/* Действия. На телефоне отступ под полоску айфона. */}
         <div className="flex items-center gap-2 px-4 sm:px-5 pt-3 pb-[max(14px,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-surface-100 dark:border-surface-800">
-          {cancelled ? (
+          {cancelled && !canCancel ? (
+            // Исполнитель отменённую задачу не возвращает (27.11.2026): кнопка
+            // «Вернуть в работу» у него была, но ничего не делала.
+            <p className="flex-1 py-2 text-center text-[13px] text-surface-500 dark:text-surface-400">
+              Задача отменена — делать её не нужно.
+            </p>
+          ) : cancelled ? (
             <button onClick={() => onCancel(false)} disabled={!canAct}
               className="flex-1 h-[50px] sm:h-[42px] rounded-[14px] sm:rounded-xl border border-primary-200 dark:border-primary-800 text-primary-600 dark:text-primary-400 text-[15px] sm:text-[13.5px] font-bold flex items-center justify-center gap-2">
               <RotateCcw size={15} /> Вернуть в работу
@@ -1309,7 +1330,7 @@ export function TaskPanel({ e, pos, total, onPrev, onNext, onClose, onToggle, on
             </button>
           )}
 
-          {canAct && !done && !cancelled && (
+          {canMove && (
             <button onClick={() => setPicking(v => !v)} title="Перенести"
               className={clsx(iconBtn, twoMarks ? 'w-[50px] h-[50px] sm:w-[42px] sm:h-[42px]' : 'w-[50px] h-[50px] sm:w-auto sm:h-[42px] sm:px-3.5 gap-1.5', picking && 'border-primary-400 text-primary-600 dark:text-primary-400')}>
               {/* С двумя площадками места мало — только значок. */}

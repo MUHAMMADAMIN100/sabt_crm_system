@@ -277,13 +277,24 @@ const STATUS: Record<string, { cls: string }> = {
 
 function MineModal({ data, onClose }: { data: Mine; onClose: () => void }) {
   const qc = useQueryClient()
+  // Отзыв удаляет заявку вместе с фото чека, вернуть её нельзя (27.11.2026):
+  // первое нажатие спрашивает «Точно отозвать?», второе — отзывает. Пока идёт
+  // запрос, кнопка не нажимается — двойное нажатие давало «Заявка не найдена».
+  const [askId, setAskId] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
   async function cancel(id: string) {
+    if (busyId) return
+    if (askId !== id) { setAskId(id); return }
+    setBusyId(id)
     try {
       await transportApi.cancel(id)
       qc.invalidateQueries({ queryKey: ['transport-my'] })
       toast.success('Заявка отозвана')
     } catch (e) {
       toast.error(errText(e, 'Не удалось отозвать заявку'))
+    } finally {
+      setBusyId(null)
+      setAskId(null)
     }
   }
   return (
@@ -319,7 +330,11 @@ function MineModal({ data, onClose }: { data: Mine; onClose: () => void }) {
                   <a href={`${API}${r.receiptUrl}`} target="_blank" rel="noreferrer" className="text-[12px] font-semibold text-primary-600 dark:text-primary-400">чек</a>
                 )}
                 {r.status === 'pending' && (
-                  <button type="button" onClick={() => cancel(r.id)} className="ml-auto text-[12.5px] font-semibold text-surface-500 min-h-[36px] px-2">Отозвать</button>
+                  <button type="button" onClick={() => cancel(r.id)} disabled={busyId === r.id}
+                    className={clsx('ml-auto text-[12.5px] font-semibold min-h-[36px] px-2',
+                      askId === r.id ? 'text-red-600 dark:text-red-400' : 'text-surface-500')}>
+                    {busyId === r.id ? 'Отзываю…' : askId === r.id ? 'Точно отозвать?' : 'Отозвать'}
+                  </button>
                 )}
               </div>
             </div>

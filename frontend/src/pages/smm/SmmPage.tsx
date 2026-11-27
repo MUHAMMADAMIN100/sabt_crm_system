@@ -271,6 +271,14 @@ const parseUrlList = (v: string | null): string[] => (v ? v.split(',').filter(Bo
 // ═══════════════════════════════════════════════════════════════════════
 /** Наблюдателю авторасстановку не предлагаем — пустая карта «нечего расставлять». */
 const NO_AUTO = new Map<string, number>()
+/** Отказ сервера по правилам (27.11.2026) — например, продюсер ставит съёмку
+ *  в прошлое или позже выхода рилса: его текст понятнее общего «не удалось».
+ *  При сбое (не 400/403) — общий текст. */
+const refusalText = (e: any, fallback: string): string => {
+  const st = e?.response?.status
+  const m = e?.response?.data?.message
+  return (st === 400 || st === 403) && typeof m === 'string' && m.trim() ? m : fallback
+}
 /** Кто правит умный календарь (основной или второй ролью) — как на сервере. */
 const SMM_EDIT_ROLES = ['admin', 'founder', 'smm_director', 'smm_specialist', 'producer']
 /** Руководство СММ — правит любой проект. */
@@ -535,7 +543,7 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
       qc.setQueryData<CalData>(key, old => old ? { ...old, events: old.events.map(upd) } : old)
       return { prev, key }
     },
-    onError: (_e: any, _v: any, ctx: any) => { if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev); toast.error('Не удалось сохранить съёмку') },
+    onError: (e: any, _v: any, ctx: any) => { if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev); toast.error(refusalText(e, 'Не удалось сохранить съёмку')) },
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['smm-calendar'] }) },
   })
   const shootAddressOf = (pid: string) => rawProjects.find(p => p.id === pid)?.shootAddress ?? null
@@ -557,7 +565,7 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
       return { prev, key }
     },
     onSuccess: (_d, v) => toast.success(v.ids.length === 1 ? 'Съёмка перенесена' : `Перенесено съёмок: ${v.ids.length}`),
-    onError: (_e: any, _v: any, ctx: any) => { if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev); toast.error('Не удалось перенести съёмки') },
+    onError: (e: any, _v: any, ctx: any) => { if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev); toast.error(refusalText(e, 'Не удалось перенести съёмки')) },
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['smm-calendar'] }) },
   })
   /** Другие съёмки того же проекта в пределах двух недель, ещё не снятые и
@@ -673,9 +681,9 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
       })
       return { prev, key }
     },
-    onError: (_e, _vars, ctx: any) => {
+    onError: (e, _vars, ctx: any) => {
       if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev)
-      toast.error('Не удалось поставить дату')
+      toast.error(refusalText(e, 'Не удалось поставить дату'))
     },
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['smm-calendar'] }) },
   })
