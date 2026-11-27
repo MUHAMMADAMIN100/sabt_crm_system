@@ -26,6 +26,7 @@ import toast from 'react-hot-toast'
 import { prepareAvatar } from '@/lib/imageCompress'
 import { useBackTarget } from '@/lib/navMemory'
 import { useUrlState } from '@/lib/urlState'
+import { hasAnyRole } from '@/lib/permissions'
 
 const EMP_TABS = ['overview', 'workload', 'quality', 'risk', 'activity'] as const
 
@@ -75,7 +76,7 @@ export default function EmployeeDetailPage() {
   // «Активность» — журнал действий: сервер отдаёт его только администратору и
   // основателю. Остальным вкладку не показываем (27.11.2026): она была и у
   // руководителей направлений, но всегда писала «Нет активности».
-  const canSeeActivity = ['admin', 'founder'].includes(user?.role || '')
+  const canSeeActivity = hasAnyRole(user?.role, user?.secondaryRole, ['admin', 'founder'])
   const tabs = EMP_TABS.filter(tb => tb !== 'activity' || canSeeActivity)
   const activeTab = urlTab === 'activity' && !canSeeActivity ? 'overview' : urlTab
 
