@@ -22,7 +22,7 @@ export class TimeTrackerService {
   private async assertCanLogTo(taskId: string, userId: string, role: string, secondaryRole?: string | null) {
     const row = await loadTaskAccess(this.taskRepo.manager, taskId, userId);
     if (!row) throw new NotFoundException('Task not found');
-    if (isPmForTask({ id: userId, role, secondaryRole }, row.projectType)) return;
+    if (isPmForTask({ id: userId, role, secondaryRole }, row.projectType, row)) return;
     if (row.assigneeId !== userId && !row.co) {
       throw new ForbiddenException('Нельзя логировать время в чужую задачу');
     }
@@ -149,7 +149,7 @@ export class TimeTrackerService {
     if (log.employeeId !== userId) {
       // Чужую запись удаляет только руководитель своей сферы.
       const row = log.taskId ? await loadTaskAccess(this.taskRepo.manager, log.taskId, userId) : null;
-      if (!isPmForTask({ id: userId, role, secondaryRole }, row?.projectType)) {
+      if (!isPmForTask({ id: userId, role, secondaryRole }, row?.projectType, row)) {
         throw new ForbiddenException('Нельзя удалять чужие записи времени');
       }
     }

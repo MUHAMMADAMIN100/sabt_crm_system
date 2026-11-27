@@ -190,15 +190,16 @@ function CreateTaskModal({ open, status, users, projects, initialProjectId, init
   })
 
   const submit = () => {
-    if (canCreate === false) { toast.error('Создавать задачи могут CEO и PM разработки'); return }
+    if (canCreate === false) { toast.error('Создавать задачи могут руководитель и проект-менеджер разработки'); return }
     if (!title.trim()) { toast.error('Введите название задачи'); return }
     // Клиентские лимиты до отправки: бэк режет длинные строки 400/413 —
-    // лучше понятный тост, чем ошибка сервера. Лимиты щедрые (название 255,
-    // описание 5000, тег 50, ссылка/файл 2000), обычные задачи не задевают.
-    if (title.trim().length > 255) { toast.error('Название слишком длинное (максимум 255 символов)'); return }
+    // лучше понятный тост, чем ошибка сервера. Лимиты — как на сервере
+    // (27.11.2026: название 200, тегов 10, тег 50; раньше форма пускала 255 и
+    // 20, и сервер отвечал отказом на английском), описание — 5000.
+    if (title.trim().length > 200) { toast.error('Название слишком длинное (максимум 200 символов)'); return }
     if (description.trim().length > 5000) { toast.error('Описание слишком длинное (максимум 5000 символов)'); return }
     const tagList = tags.split(',').map(t => t.trim()).filter(Boolean)
-    if (tagList.length > 20) { toast.error('Слишком много тегов (максимум 20)'); return }
+    if (tagList.length > 10) { toast.error('Слишком много тегов (максимум 10)'); return }
     if (tagList.some(t => t.length > 50)) { toast.error('Тег слишком длинный (максимум 50 символов)'); return }
     if (createMut.isPending) return
     createMut.mutate({
@@ -228,7 +229,7 @@ function CreateTaskModal({ open, status, users, projects, initialProjectId, init
       <div className="space-y-4 dev-pop-enter">
         {canCreate === false && (
           <p className="text-xs rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 px-3 py-2">
-            У вас просмотр без создания — задачи ставят CEO и PM разработки. Вы можете двигать свои карточки и писать комментарии.
+            У вас просмотр без создания — задачи ставят руководитель и проект-менеджер разработки. Вы можете двигать свои карточки и писать комментарии.
           </p>
         )}
         <div
@@ -265,7 +266,7 @@ function CreateTaskModal({ open, status, users, projects, initialProjectId, init
             onChange={e => setTitle(e.target.value)}
             placeholder="Коротко: что нужно сделать"
             autoFocus
-            maxLength={255}
+            maxLength={200}
             aria-label="Название задачи"
             onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit() }}
           />
@@ -340,7 +341,7 @@ function CreateTaskModal({ open, status, users, projects, initialProjectId, init
         </div>
         <div className="flex gap-2 justify-end pt-1">
           <button className="btn-secondary" onClick={() => { reset(); onClose() }}>Отмена</button>
-          <button className="btn-primary" disabled={createMut.isPending || canCreate === false} onClick={submit} title={canCreate === false ? 'Создавать задачи могут CEO и PM разработки' : undefined}>
+          <button className="btn-primary" disabled={createMut.isPending || canCreate === false} onClick={submit} title={canCreate === false ? 'Создавать задачи могут руководитель и проект-менеджер разработки' : undefined}>
             {createMut.isPending ? 'Создание…' : 'Создать задачу'}
           </button>
         </div>
@@ -663,7 +664,7 @@ function QuickAdd({ placeholder, onSubmit, disabled }: {
     const v = value.trim()
     if (!v) return
     // Клиентский лимит до отправки (как в модалке создания).
-    if (v.length > 255) return
+    if (v.length > 200) return
     onSubmit(v)
     setValue('')
     // Фокус возвращаем после перерисовки — пользователь вводит дальше.
@@ -678,7 +679,7 @@ function QuickAdd({ placeholder, onSubmit, disabled }: {
       className="input !py-1.5 !min-h-[40px] text-sm"
       placeholder={placeholder}
       aria-label={placeholder}
-      maxLength={255}
+      maxLength={200}
       disabled={disabled}
     />
   )
@@ -1592,7 +1593,7 @@ function QuickSearchModal({ open, tasks, users, canManage, onClose, onPick, onCr
     setSlashError(null)
     // ── >create ──
     if (raw.startsWith('>')) {
-      if (canManage === false) { setSlashError('Создавать задачи могут CEO и PM разработки'); return }
+      if (canManage === false) { setSlashError('Создавать задачи могут руководитель и проект-менеджер разработки'); return }
       const body = raw.slice(1).trim().replace(/^create\s+/i, '')
       const tags = Array.from(body.matchAll(/#(\S+)/g))
         .map(m => m[1].replace(/[^0-9A-Za-zА-Яа-яЁё_-]+$/u, '').trim())
@@ -1631,7 +1632,7 @@ function QuickSearchModal({ open, tasks, users, canManage, onClose, onPick, onCr
     }
     // ── /assign ──
     if (low === 'assign' || low.startsWith('assign ')) {
-      if (canManage === false) { setSlashError('Назначать исполнителя могут CEO и PM разработки'); return }
+      if (canManage === false) { setSlashError('Назначать исполнителя могут руководитель и проект-менеджер разработки'); return }
       const rest = body.slice(6).trim().split(/\s+/).filter(Boolean)
       if (!rest.length || !rest[0].startsWith('@')) {
         setSlashError('Формат: /assign @имя текст поиска');
@@ -2647,7 +2648,7 @@ export default function DevBoardPage() {
     next.delete('create')
     setSearchParams(next, { replace: true })
     if (!canManage) {
-      toast.error('Создавать задачи могут CEO и PM разработки')
+      toast.error('Создавать задачи могут руководитель и проект-менеджер разработки')
       return
     }
     setCreateStatus('todo')
@@ -2819,7 +2820,7 @@ export default function DevBoardPage() {
     title: string,
     opts: { status?: DevTaskStatus; priority?: DevTaskPriority; assigneeId?: string | null; projectId?: string | null },
   ) => {
-    if (!canManage) { toast.error('Создавать задачи могут CEO и PM разработки'); return }
+    if (!canManage) { toast.error('Создавать задачи могут руководитель и проект-менеджер разработки'); return }
     createMut.mutate({
       title,
       status: opts.status ?? 'backlog',
@@ -2855,7 +2856,7 @@ export default function DevBoardPage() {
 
   // ── Slash-команды палитры ⌘K ─────────────────────────────────────────
   const slashCreate = (title: string, assigneeId: string | null, tags: string[]) => {
-    if (!canManage) { toast.error('Создавать задачи могут CEO и PM разработки'); return }
+    if (!canManage) { toast.error('Создавать задачи могут руководитель и проект-менеджер разработки'); return }
     createMut.mutate({
       title,
       status: 'backlog',
@@ -2873,7 +2874,7 @@ export default function DevBoardPage() {
     setSearchOpen(false)
   }
   const slashAssign = (id: string, assigneeId: string) => {
-    if (!canManage) { toast.error('Назначать исполнителя могут CEO и PM разработки'); return }
+    if (!canManage) { toast.error('Назначать исполнителя могут руководитель и проект-менеджер разработки'); return }
     updateMut.mutate({ id, data: { assigneeId } })
     setSearchOpen(false)
   }
@@ -3846,7 +3847,7 @@ export default function DevBoardPage() {
             // Создание задач — только CEO/PM (dev-tracker.manage).
             // Без права кнопки «+» скрыты, но URL ?create=1 мог открыть модалку —
             // здесь второй рубеж обороны с понятным текстом вместо 403.
-            if (!canManage) { toast.error('Создавать задачи могут CEO и PM разработки'); return }
+            if (!canManage) { toast.error('Создавать задачи могут руководитель и проект-менеджер разработки'); return }
             // Клик по дню календаря — модалка создания с проставленным дедлайном.
             setCreateDate(iso)
             setCreateStatus('todo')

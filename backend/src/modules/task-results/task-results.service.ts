@@ -56,7 +56,7 @@ export class TaskResultsService {
     if (result.submittedById !== userId) {
       // Чужой результат снимает только руководитель своей сферы.
       const row = await loadTaskAccess(this.taskRepo.manager, result.taskId, userId);
-      if (!isPmForTask({ id: userId, role, secondaryRole }, row?.projectType)) {
+      if (!isPmForTask({ id: userId, role, secondaryRole }, row?.projectType, row)) {
         throw new ForbiddenException('Not allowed');
       }
     }

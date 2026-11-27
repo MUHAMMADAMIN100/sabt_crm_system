@@ -9,7 +9,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { format, startOfMonth } from 'date-fns'
 import { isTaskOverdue } from '@/lib/taskStatus'
 import { useChartColors } from '@/lib/theme'
-import { isDevDirector, hasAnyRole } from '@/lib/permissions'
+import { isDevDirector, hasAnyRole, canSeeDevSection } from '@/lib/permissions'
+import { isDevProjectType } from '@/lib/projectType'
 import { storiesDailyTarget } from '@/pages/smm/smmShared'
 
 const FounderDashboard = lazy(() => import('./components/FounderDashboard'))
@@ -303,8 +304,15 @@ function LegacyDashboard({ isDevTeam, isManagerPlus, isAdmin }: {
 }) {
   const user = useAuthStore(s => s.user)
   const { t } = useTranslation()
+  const navigate = useNavigate()
   // Палитра графиков следует персональному цвету системы.
   const PIE_COLORS = useChartColors()
+  // 27.11.2026: руководителю и проект-менеджеру разработки сторис не нужны —
+  // их ведёт только СММ; блок «Истории сегодня» и его запросы не для них.
+  const showStories = !isAdmin && !['dev_director', 'pm_dev'].includes(user?.role || '')
+  // Проект разработки открываем его страницей в разделе «Разработка».
+  const seesDev = canSeeDevSection(user?.role, user?.secondaryRole)
+  const projectLink = (p: any) => (seesDev && isDevProjectType(p?.projectType) ? `/dev/projects/${p.id}` : `/projects/${p.id}`)
 
   const { data: overview, isLoading } = useQuery({
     queryKey: ['analytics-overview'],
@@ -343,19 +351,19 @@ function LegacyDashboard({ isDevTeam, isManagerPlus, isAdmin }: {
   const { data: todayStories } = useQuery({
     queryKey: ['stories-today', today],
     queryFn: () => storiesApi.my(today, today),
-    enabled: !isAdmin,
+    enabled: showStories,
   })
 
   const { data: monthStories } = useQuery({
     queryKey: ['stories-month', monthStart, today],
     queryFn: () => storiesApi.my(monthStart, today),
-    enabled: !isAdmin,
+    enabled: showStories,
   })
 
   const { data: allProjectsList } = useQuery({
     queryKey: ['projects'],
     queryFn: () => projectsApi.list(),
-    enabled: !isAdmin,
+    enabled: showStories,
   })
 
   // ── Employee story analytics (hooks must be before any early return) ──
@@ -420,6 +428,14 @@ function LegacyDashboard({ isDevTeam, isManagerPlus, isAdmin }: {
       {isDevTeam && (
         <Suspense fallback={null}>
           <MyDevCards />
+        </Suspense>
+      )}
+
+      {/* Руководителю разработки — KPI его команды первым блоком (27.11.2026:
+          раньше блок был только у того, кто ещё и менеджер продаж). */}
+      {isDevDirector(user) && (
+        <Suspense fallback={null}>
+          <DevTeamKpiWidget onCreateTask={uid => navigate(`/tasks?new=1&assignee=${uid}`)} />
         </Suspense>
       )}
 
@@ -585,7 +601,7 @@ function LegacyDashboard({ isDevTeam, isManagerPlus, isAdmin }: {
           )}
 
           {/* ── Stories analytics ── */}
-          {!isAdmin && (
+          {showStories && (
             <StoriesWidget
               myProjects={myProjects}
               todayStoryMap={todayStoryMap}
@@ -602,7 +618,7 @@ function LegacyDashboard({ isDevTeam, isManagerPlus, isAdmin }: {
             </div>
             <div className="space-y-3">
               {projects?.slice(0, 4).map((p: any) => (
-                <Link key={p.id} to={`/projects/${p.id}`} className="block hover:opacity-80">
+                <Link key={p.id} to={projectLink(p)} className="block hover:opacity-80">
                   <div className="flex items-center gap-2 mb-1">
                     {p.members?.length > 0 ? (
                       <div className="flex -space-x-1.5 shrink-0">

@@ -33,6 +33,10 @@ export interface TaskAccessRow {
   co: boolean;
   /** Участник проекта задачи. */
   member: boolean;
+  /** Роли автора и исполнителя (основная и вторая) — для задач без проекта
+   *  у руководителя направления (27.11.2026). */
+  creatorRoles?: Array<string | null>;
+  assigneeRoles?: Array<string | null>;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,12 +46,23 @@ export function isTaskPm(u?: { role?: string | null; secondaryRole?: string | nu
 }
 
 /** PM-роль действует в задаче: руководитель направления — только в своей
- *  сфере (безпроектные задачи направлением не ограничены). */
-export function isPmForTask(viewer: TaskViewer | null | undefined, projectType?: string | null): boolean {
+ *  сфере. Задача без проекта (27.11.2026) — его, если она общая, его
+ *  собственная либо автор или исполнитель из его команды: тот же круг, что
+ *  в его списке задач. row не передан — как раньше, без этой проверки. */
+export function isPmForTask(
+  viewer: TaskViewer | null | undefined,
+  projectType?: string | null,
+  row?: TaskAccessRow | null,
+): boolean {
   if (!isTaskPm(viewer)) return false;
   const dir = directionScopeOf(viewer as any);
-  if (!dir || !projectType) return true;
-  return dir.projectTypes.includes(projectType);
+  if (!dir) return true;
+  if (projectType) return dir.projectTypes.includes(projectType);
+  if (!row) return true;
+  if (row.scope === 'general') return true;
+  if (!!viewer?.id && (row.assigneeId === viewer.id || row.createdById === viewer.id)) return true;
+  const inTeam = (roles?: Array<string | null>) => (roles || []).some(r => !!r && dir.teamRoles.includes(r));
+  return inTeam(row.creatorRoles) || inTeam(row.assigneeRoles);
 }
 
 /** Строка доступа к задаче; null — задачи нет (или id не uuid). */
@@ -61,12 +76,16 @@ export async function loadTaskAccess(
     `SELECT t."assigneeId"::text AS "assigneeId", t."createdById"::text AS "createdById",
             t.scope::text AS scope, COALESCE(t."fromFounder", false) AS "fromFounder",
             p."projectType" AS "projectType", p."managerId"::text AS "managerId",
+            cu.role::text AS "creatorRole", cu."secondaryRole"::text AS "creatorRole2",
+            au.role::text AS "assigneeRole", au."secondaryRole"::text AS "assigneeRole2",
             EXISTS (SELECT 1 FROM task_assignees ta
                     WHERE ta."taskId" = t.id AND ta."userId"::text = $2) AS co,
             EXISTS (SELECT 1 FROM project_members pm
                     WHERE pm."projectsId" = t."projectId" AND pm."usersId"::text = $2) AS member
      FROM tasks t
      LEFT JOIN projects p ON p.id = t."projectId"
+     LEFT JOIN users cu ON cu.id = t."createdById"
+     LEFT JOIN users au ON au.id = t."assigneeId"
      WHERE t.id = $1`,
     [taskId, String(viewerId || '')],
   );
@@ -81,13 +100,15 @@ export async function loadTaskAccess(
     managerId: r.managerId ?? null,
     co: !!r.co,
     member: !!r.member,
+    creatorRoles: [r.creatorRole ?? null, r.creatorRole2 ?? null],
+    assigneeRoles: [r.assigneeRole ?? null, r.assigneeRole2 ?? null],
   };
 }
 
 /** Работать с задачей (чек-лист, результат): PM в своей сфере, исполнитель,
  *  со-исполнитель или автор. */
 export function canWorkOnTask(row: TaskAccessRow, viewer: TaskViewer): boolean {
-  return isPmForTask(viewer, row.projectType)
+  return isPmForTask(viewer, row.projectType, row)
     || row.assigneeId === viewer.id
     || row.createdById === viewer.id
     || row.co;

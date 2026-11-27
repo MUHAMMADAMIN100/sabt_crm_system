@@ -729,12 +729,21 @@ export default function DevTaskDetailPage() {
     if (!requireManage()) { setTitle(task?.title || ''); return }
     const v = title.trim()
     if (!v) { setTitle(task?.title || ''); return }
-    if (v.length > 255) { toast.error('Название слишком длинное (максимум 255 символов)'); setTitle(task?.title || ''); return }
+    if (v.length > 200) { toast.error('Название слишком длинное (максимум 200 символов)'); setTitle(task?.title || ''); return }
     if (v !== task?.title) updateMut.mutate({ title: v })
   }
 
+  // 27.11.2026: без права управления статус меняет только исполнитель задачи —
+  // как на сервере (/move) и на доске. Раньше карточка давала выбрать статус
+  // чужой задачи, а сервер отвечал отказом.
+  const canMove = (t: { assigneeId?: string | null }) => canManage || (!!user?.id && t.assigneeId === user.id)
+
   const changeStatus = (status: DevTaskStatus, taskId: string, current: DevTaskStatus) => {
     if (status === current) return
+    const target = task?.id === taskId
+      ? task
+      : (Array.isArray(task?.subtasks) ? task.subtasks : []).find(x => x.id === taskId)
+    if (target && !canMove(target)) { toast.error('Менять статус можно только у своих задач'); return }
     moveMut.mutate({ taskId, status, position: nextPosition(status, taskId) })
   }
 
@@ -988,7 +997,7 @@ export default function DevTaskDetailPage() {
           <input
             autoFocus
             aria-label="Название задачи"
-            maxLength={255}
+            maxLength={200}
             value={title}
             onChange={e => setTitle(e.target.value)}
             onBlur={commitTitle}
@@ -1042,7 +1051,7 @@ export default function DevTaskDetailPage() {
             label="Статус"
             value={task.status}
             options={statusOptions}
-            canEdit
+            canEdit={canMove(task)}
             onChange={v => changeStatus(v as DevTaskStatus, task.id, task.status)}
             renderValue={o => (
               <span className="inline-flex items-center gap-2 min-w-0">
@@ -1200,7 +1209,7 @@ export default function DevTaskDetailPage() {
               maxLength={1000}
               onBlur={e => {
                 const tags = e.target.value.split(',').map(t => t.trim()).filter(Boolean)
-                if (tags.length > 20) { toast.error('Слишком много тегов (максимум 20)'); return }
+                if (tags.length > 10) { toast.error('Слишком много тегов (максимум 10)'); return }
                 if (tags.some(t => t.length > 50)) { toast.error('Тег слишком длинный (максимум 50 символов)'); return }
                 const prev = Array.isArray(task.tags) ? task.tags : []
                 // Без изменений — без PATCH: лишний сетевой шум и запись в истории.
@@ -1346,7 +1355,7 @@ export default function DevTaskDetailPage() {
                 if (subtaskCreateMut.isPending) return
                 const v = newSubtask.trim()
                 if (!v) return
-                if (v.length > 255) { toast.error('Название слишком длинное (максимум 255 символов)'); return }
+                if (v.length > 200) { toast.error('Название слишком длинное (максимум 200 символов)'); return }
                 subtaskCreateMut.mutate(v)
               }}
             >
@@ -1355,7 +1364,7 @@ export default function DevTaskDetailPage() {
                 className="input !py-1.5 text-sm max-w-full min-h-[40px] sm:min-h-[34px]"
                 placeholder="Название подзадачи… Enter — создать, Esc — отмена"
                 aria-label="Название новой подзадачи"
-                maxLength={255}
+                maxLength={200}
                 value={newSubtask}
                 onChange={e => setNewSubtask(e.target.value)}
                 disabled={subtaskCreateMut.isPending}

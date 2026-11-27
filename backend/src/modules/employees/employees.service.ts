@@ -151,6 +151,12 @@ export class EmployeesService implements OnModuleInit {
     // только по id самой карточки (внутренние вызовы без viewer).
     if (!emp && viewer) emp = await this.repo.findOne({ where: { userId: id }, relations: ['user'] });
     if (!emp) throw new NotFoundException('Employee not found');
+    // 27.11.2026: карточка по прямой ссылке — тот же круг, что в списке
+    // (findAll): руководитель направления открывает свою команду и себя.
+    const scope = directionScopeOf(viewer);
+    if (scope && emp.userId !== viewer?.id && !isInDirectory(scope, emp.user as any)) {
+      throw new NotFoundException('Employee not found');
+    }
     if (!emp.avatar && emp.user?.avatar) emp.avatar = emp.user.avatar;
     return viewer ? this.forViewer(emp, viewer) : emp;
   }

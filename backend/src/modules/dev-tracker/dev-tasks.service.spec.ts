@@ -2819,4 +2819,30 @@ describe('DevTasksService', () => {
       await expect(service.clone('orig-1', 'a', true)).rejects.toThrow('Слишком много подзадач');
     });
   });
+
+  // 27.11.2026: исполнители доски — и те, у кого роль разработки вторая.
+  describe('listAssignees', () => {
+    it('роль разработки второй ролью — человек в списке, в ответе — она', async () => {
+      const find = jest.fn().mockResolvedValue([
+        { id: 'u-1', name: 'Анна', role: 'sales_manager_dev', secondaryRole: 'dev_director', avatar: null },
+        { id: 'u-2', name: 'Борис', role: 'developer', secondaryRole: null, avatar: 'b.png' },
+        { id: 'u-3', name: 'Вера', role: 'admin', secondaryRole: 'pm_dev', avatar: null },
+      ]);
+      (userRepo as any).find = find;
+
+      const list = await service.listAssignees();
+
+      // Запрос — «основная роль ИЛИ вторая», оба условия только по активным.
+      const where = find.mock.calls[0][0].where;
+      expect(Array.isArray(where)).toBe(true);
+      expect(where).toHaveLength(2);
+      expect(where.every((w: any) => w.isActive === true)).toBe(true);
+      expect(where[0].role).toBeDefined();
+      expect(where[1].secondaryRole).toBeDefined();
+      expect(list.map(u => [u.id, u.role])).toEqual([
+        ['u-1', 'dev_director'], ['u-2', 'developer'], ['u-3', 'admin'],
+      ]);
+      expect(list[1].avatarUrl).toBe('b.png');
+    });
+  });
 });

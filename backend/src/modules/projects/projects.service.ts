@@ -1701,10 +1701,12 @@ export class ProjectsService implements OnModuleInit {
     const rows: Array<{
       id: string; name: string; ownerId: string | null; projectId: string | null; projectName: string | null;
       ownerRole: string | null; ownerSecondaryRole: string | null; ownerActive: boolean | null;
+      direction?: string | null;
     }> =
       await this.repo.manager.query(
         `SELECT cl.id, cl.name, cl."ownerId" AS "ownerId", cl."projectId" AS "projectId", p.name AS "projectName",
-                u.role::text AS "ownerRole", u."secondaryRole"::text AS "ownerSecondaryRole", u."isActive" AS "ownerActive"
+                u.role::text AS "ownerRole", u."secondaryRole"::text AS "ownerSecondaryRole", u."isActive" AS "ownerActive",
+                COALESCE(cl."handoffData"->>'direction', cl.direction::text) AS "direction"
            FROM client_leads cl
            LEFT JOIN projects p ON p.id = cl."projectId"
            LEFT JOIN users u ON u.id = cl."ownerId"
@@ -1713,6 +1715,17 @@ export class ProjectsService implements OnModuleInit {
       );
     const lead = rows?.[0];
     if (!lead) throw new NotFoundException('Лид не найден');
+    // 27.11.2026: руководитель направления связывает проект только с лидом
+    // своего направления — как в списке «Заявки от продаж» (направление
+    // передачи, иначе лида). Руководство — с любым; лид без направления — тоже.
+    if (!isTop(actor) && lead.direction) {
+      const own: string[] = [];
+      if (hasAnyRole(actor, ['smm_director'])) own.push('smm');
+      if (hasAnyRole(actor, ['dev_director'])) own.push('development');
+      if (!own.includes(lead.direction)) {
+        throw new ForbiddenException('Этот клиент передан в другое направление');
+      }
+    }
     // Связанный проект удалили (projectName пуст) — лид снова свободен.
     if (lead.projectId && lead.projectName != null) {
       throw new ConflictException(`Лид «${lead.name}» уже связан с проектом «${lead.projectName}»`);
