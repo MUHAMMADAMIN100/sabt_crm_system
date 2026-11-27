@@ -707,16 +707,35 @@ export class FinanceService implements OnModuleInit {
       `ADD COLUMN IF NOT EXISTS comment text`,
     ]) await run(`ALTER TABLE finance_transactions ${col}`);
 
-    await run(`ALTER TABLE finance_transactions ALTER COLUMN type TYPE varchar(16) USING type::text`);
+    // Смена типа с USING переписывает таблицу операций целиком (и все её
+    // индексы) под блокировкой, даже когда тип уже нужный, — так было при
+    // каждом запуске сервера. Сначала смотрим, какой тип стоит сейчас, и
+    // меняем только то, что ещё не переведено (27.11.2026). Не узнали типы —
+    // выполняем всё, как раньше.
+    const txColumnTypes = new Map<string, string>();
+    try {
+      const cols: Array<{ name: string; type: string; len: number | null }> = await this.ds.query(
+        `SELECT column_name AS name, data_type AS type, character_maximum_length AS len
+           FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'finance_transactions'`);
+      for (const c of cols || []) txColumnTypes.set(c.name, `${c.type}:${c.len ?? ''}`);
+    } catch (e: any) {
+      this.logger.warn(`finance column types not read: ${String(e?.message || e).slice(0, 160)}`);
+    }
+    const isVarchar = (column: string, length: number) => txColumnTypes.get(column) === `character varying:${length}`;
+
+    if (!isVarchar('type', 16)) await run(`ALTER TABLE finance_transactions ALTER COLUMN type TYPE varchar(16) USING type::text`);
     await run(`ALTER TABLE finance_transactions ALTER COLUMN account DROP NOT NULL`);
-    await run(`ALTER TABLE finance_transactions ALTER COLUMN account TYPE varchar(32) USING account::text`);
+    if (!isVarchar('account', 32)) await run(`ALTER TABLE finance_transactions ALTER COLUMN account TYPE varchar(32) USING account::text`);
     await run(`ALTER TABLE finance_transactions ALTER COLUMN description DROP NOT NULL`);
     await run(`ALTER TABLE finance_transactions ALTER COLUMN category DROP NOT NULL`);
-    await run(`ALTER TABLE finance_transactions ALTER COLUMN category TYPE varchar(120) USING category::text`);
-    await run(`ALTER TABLE finance_transactions ALTER COLUMN status DROP DEFAULT`);
-    await run(`ALTER TABLE finance_transactions ALTER COLUMN status TYPE varchar(16) USING status::text`);
+    if (!isVarchar('category', 120)) await run(`ALTER TABLE finance_transactions ALTER COLUMN category TYPE varchar(120) USING category::text`);
+    if (!isVarchar('status', 16)) {
+      await run(`ALTER TABLE finance_transactions ALTER COLUMN status DROP DEFAULT`);
+      await run(`ALTER TABLE finance_transactions ALTER COLUMN status TYPE varchar(16) USING status::text`);
+    }
     await run(`ALTER TABLE finance_transactions ALTER COLUMN status SET DEFAULT 'completed'`);
-    await run(`ALTER TABLE finance_transactions ALTER COLUMN "paymentMethod" TYPE varchar(16) USING "paymentMethod"::text`);
+    if (!isVarchar('paymentMethod', 16)) await run(`ALTER TABLE finance_transactions ALTER COLUMN "paymentMethod" TYPE varchar(16) USING "paymentMethod"::text`);
     // Месяц начисления ЗП. Старые строки намеренно не переписываем: все
     // зарплатные выборки поддерживают fallback на месяц фактической даты.
     await run(`ALTER TABLE finance_transactions ADD COLUMN IF NOT EXISTS "salaryYm" varchar(7)`);
@@ -3158,9 +3177,11 @@ export class FinanceService implements OnModuleInit {
   }
 
   // ─── СЧЕТА и БАЛАНСЫ ─────────────────────────────────────────────
-  async accountsBalances() {
+  /** allTx — уже начатая загрузка всех операций (27.11.2026): «Планирование»
+   *  читает ту же таблицу целиком, второй раз за запрос её не грузим. */
+  async accountsBalances(allTx?: Promise<FinanceTransaction[]>) {
     const accounts = await this.accRepo.find({ order: { position: 'ASC', createdAt: 'ASC' } });
-    const txs = this.postedAsOf(await this.txRepo.find()).filter(t => t.affectsBalance !== false);
+    const txs = this.postedAsOf(await (allTx ?? this.txRepo.find())).filter(t => t.affectsBalance !== false);
     const perAccount = accounts.map(a => {
       let income = 0, expense = 0, transferIn = 0, transferOut = 0, saving = 0, legacySaving = 0;
       for (const t of txs) {
@@ -3249,9 +3270,11 @@ export class FinanceService implements OnModuleInit {
     months = Math.min(24, Math.max(3, Number(months) || 12));
     if (!['base', 'conservative', 'optimistic'].includes(scenario)) scenario = 'base';
     const yms = Array.from({ length: months }, (_, i) => shiftYm(start, i));
+    // Все операции нужны и остаткам счетов, и прогнозу — читаем один раз.
+    const allTxLoad = this.txRepo.find();
     let [balances, projects, employees, subscriptions, debts, plans, allTx, adjustments, categories] = await Promise.all([
-      this.accountsBalances(), this.projRepo.find(), this.empRepo.find(), this.subRepo.find(),
-      this.debtRepo.find(), this.ppRepo.find(), this.txRepo.find(), this.forecastAdjRepo.find({ order: { createdAt: 'DESC' } }),
+      this.accountsBalances(allTxLoad), this.projRepo.find(), this.empRepo.find(), this.subRepo.find(),
+      this.debtRepo.find(), this.ppRepo.find(), allTxLoad, this.forecastAdjRepo.find({ order: { createdAt: 'DESC' } }),
       this.catRepo.find(),
     ]);
     const instMap = await this.installmentsByEmployee();
@@ -3576,8 +3599,11 @@ export class FinanceService implements OnModuleInit {
     pageSize?: number;
   } = {}) {
     const m = await this.maps();
+    // От автора операции нужно только имя (27.11.2026): экраны финансов
+    // просят до 1000 операций разом, и к каждой ехала вся карточка сотрудника.
     const qb = this.txRepo.createQueryBuilder('t')
-      .leftJoinAndSelect('t.createdBy', 'createdBy');
+      .leftJoin('t.createdBy', 'createdBy')
+      .addSelect(['createdBy.id', 'createdBy.name']);
     if (f.status === 'cancelled') {
       qb.where(`COALESCE(t.status,'completed') = 'cancelled'`);
     } else if (f.status === 'all') {

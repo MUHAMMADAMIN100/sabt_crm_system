@@ -31,6 +31,15 @@ const FINISHED_TASK_STATUSES: TaskStatus[] = [
   TaskStatus.CANCELLED,
 ];
 
+/** Поля задачи, которые читает расчёт рисков (27.11.2026). Задачи для него
+ *  грузятся без описаний и без карточек исполнителя/автора: расчёту нужны
+ *  только счётчики и даты, а таблица задач растёт каждый день. Добавляете
+ *  в расчёт новое поле задачи — добавьте его и сюда. */
+const RISK_PROJECT_TASK_FIELDS: (keyof Task)[] = ['id', 'projectId', 'reworkCount', 'createdAt', 'updatedAt'];
+const RISK_EMPLOYEE_TASK_FIELDS: (keyof Task)[] = [
+  'id', 'assigneeId', 'status', 'reworkCount', 'updatedAt', 'estimatedHours', 'actualCompletionHours',
+];
+
 /** Действующие помесячные лимиты проекта по типам контента (15.11.2026).
  *  У индивидуального тарифа цифры лежат в project.customTariff (в
  *  справочнике нули) — раньше любой опубликованный пост такого проекта
@@ -392,12 +401,22 @@ export class RiskAnalyticsService {
         ? { isArchived: false, projectType: In(scope.projectTypes) as any }
         : { isArchived: false },
       relations: ['manager'],
+      // Участники и менеджер продаж расчёту не нужны (27.11.2026): их
+      // автоподгрузка умножала строки проектов на число участников.
+      loadEagerRelations: false,
     });
     if (projects.length === 0) return [];
     const projectIds = projects.map(p => p.id);
 
     // ─── Батч 1: все задачи всех проектов одним запросом ─────────────
-    const allTasks = await this.taskRepo.find({ where: { projectId: In(projectIds) } });
+    // Только поля, по которым считаются факторы (27.11.2026). Раньше задачи
+    // грузились целиком, с описанием и двумя карточками сотрудников на
+    // каждую — на «Рабочем столе» это тысячи широких строк ради трёх чисел.
+    const allTasks = await this.taskRepo.find({
+      where: { projectId: In(projectIds) },
+      select: RISK_PROJECT_TASK_FIELDS,
+      loadEagerRelations: false,
+    });
     const tasksByProject = new Map<string, Task[]>();
     for (const t of allTasks) {
       if (!t.projectId) continue;
@@ -579,7 +598,11 @@ export class RiskAnalyticsService {
     });
 
     // Подгрузка задач для следующих факторов
-    const tasks = await this.taskRepo.find({ where: { projectId: project.id } });
+    const tasks = await this.taskRepo.find({
+      where: { projectId: project.id },
+      select: RISK_PROJECT_TASK_FIELDS,
+      loadEagerRelations: false,
+    });
 
     // Факт. 2 — много правок (avg reworkCount > 2)
     const tasksWithRework = tasks.filter(t => (t.reworkCount ?? 0) > 0);
@@ -689,8 +712,12 @@ export class RiskAnalyticsService {
     if (users.length === 0) return [];
     const userIds = users.map(u => u.id);
 
-    // Один запрос — все задачи всех сотрудников.
-    const allTasks = await this.taskRepo.find({ where: { assigneeId: In(userIds) } });
+    // Один запрос — все задачи всех сотрудников; только нужные расчёту поля.
+    const allTasks = await this.taskRepo.find({
+      where: { assigneeId: In(userIds) },
+      select: RISK_EMPLOYEE_TASK_FIELDS,
+      loadEagerRelations: false,
+    });
     const tasksByUser = new Map<string, Task[]>();
     for (const t of allTasks) {
       if (!t.assigneeId) continue;
@@ -710,7 +737,11 @@ export class RiskAnalyticsService {
     if (scope && !isInDirection(scope, u)) {
       throw new ForbiddenException('Сотрудник не относится к вашему направлению');
     }
-    const tasks = await this.taskRepo.find({ where: { assigneeId: u.id } });
+    const tasks = await this.taskRepo.find({
+      where: { assigneeId: u.id },
+      select: RISK_EMPLOYEE_TASK_FIELDS,
+      loadEagerRelations: false,
+    });
     return this.computeEmployeeRiskSync(u, tasks);
   }
 

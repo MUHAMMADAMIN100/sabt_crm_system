@@ -118,6 +118,10 @@ export const ACTIVE_DAYS_SQL = `
   ) x
   GROUP BY uid`;
 
+/** Команда разработки: её KPI — задачи в срок и активные дни. */
+const isDevTeamRole = (role?: string | null): boolean =>
+  role === UserRole.DEVELOPER || role === UserRole.PM_DEV;
+
 /** Истории ведут SMM-специалисты (роль сторисмейкера упразднена, оставлена
  *  для совместимости) — метрика «План сторис» показывается им (основная или
  *  вторая роль). Руководителю SMM — по проектам, где его назначили
@@ -378,7 +382,24 @@ export class KpiService {
     const fromIso = this.isoDay(periodFrom);
     const toIso = this.isoDay(periodTo);
     const todayIso = this.todayLocal();
-    const offByUid = await this.offDaysBulk(userIds, fromIso, toIso);
+
+    // Кому что считать (27.11.2026). Руководству KPI не считается, у менеджера
+    // продаж он свой (ниже, из /clients/kpi) — общие агрегации им не нужны.
+    // «Активные дни» читает только команда разработки, публикации в срок —
+    // только SMM и производство. Раньше все запросы шли при любом составе,
+    // а профиль сотрудника считает KPI за семь месяцев подряд.
+    const counted = userIds
+      .map(uid => userMap.get(uid))
+      .filter((u): u is User => !!u && !TOP_ROLES.has(u.role) && !salesRoleOf(u));
+    const needActivity = counted.some(u => isDevTeamRole(u.role));
+    const needContent = counted.some(u => SMM_ROLES.has(u.role) || PRODUCTION_ROLES.has(u.role));
+    const needDelivery = needActivity || needContent;
+    const storyUserIds = counted.filter(u => isStoryMaker(u)).map(u => u.id);
+    const noRows = Promise.resolve([] as any[]);
+
+    const offByUid = needDelivery || storyUserIds.length
+      ? await this.offDaysBulk(userIds, fromIso, toIso)
+      : new Map<string, Set<string>>();
     const offJson = JSON.stringify(Object.fromEntries([...offByUid].map(([uid, days]) => [uid, [...days]])));
 
     // 2) Параллельно гонимся за всеми агрегациями.
@@ -386,30 +407,16 @@ export class KpiService {
     // выпилена, считать её больше не нужно.
     // «Соблюдено дедлайнов» больше не считается (15.11.2026): метрика была
     // только у продаж, а у них теперь один KPI — тот же, что /clients/kpi.
-    const [sessionRows, storyRows, projectRows, deliveryRows, contentRows] = await Promise.all([
+    // Суммы сторис и число проектов менеджера убраны (27.11.2026): их
+    // результат с отказа от этих метрик никто не читал.
+    const [sessionRows, deliveryRows, contentRows] = await Promise.all([
       // «Активных дней» (15.11.2026) — дни по Душанбе, когда человек работал:
       // была смена (work_shifts.date — уже дата Душанбе) или он был в
       // системе (вход или последний сигнал сессии). Раньше считали только
       // work_sessions.date — сессия заводится лишь при входе по паролю, а
       // дата в ней по UTC.
-      this.sessionRepo.manager.query(ACTIVE_DAYS_SQL, [userIds, fromIso, toIso])
+      !needActivity ? noRows : this.sessionRepo.manager.query(ACTIVE_DAYS_SQL, [userIds, fromIso, toIso])
         .catch(e => { this.logger.warn(`activity days KPI query failed: ${e?.message || e}`); return [] as any[]; }),
-      this.storyRepo.manager.query(
-        `SELECT "employeeId" AS uid, COALESCE(SUM("storiesCount"), 0)::int AS total
-         FROM story_logs
-         WHERE "employeeId" = ANY($1::uuid[])
-           AND date BETWEEN $2 AND $3
-         GROUP BY "employeeId"`,
-        [userIds, periodFrom, periodTo],
-      ).catch(() => [] as any[]),
-      this.projectRepo.manager.query(
-        `SELECT "managerId" AS uid, COUNT(*)::int AS cnt
-         FROM projects
-         WHERE "managerId" = ANY($1::uuid[])
-           AND "isArchived" = false
-         GROUP BY "managerId"`,
-        [userIds],
-      ),
       // Сдача задач в срок — метрика команды разработки. Нормы «столько-то
       // задач в месяц» у них нет: сколько выдали, столько и должны сдать.
       // ПЛАН   — задачи со сроком в периоде, срок которых уже наступил
@@ -420,7 +427,7 @@ export class KpiService {
       // Исполнителем считается и основной (assigneeId), и любой из
       // со-исполнителей (task_assignees) — на карточке доски их может быть
       // несколько, и зачёт должен получить каждый.
-      this.taskRepo.manager.query(
+      !needDelivery ? noRows : this.taskRepo.manager.query(
         `WITH mine AS (
            SELECT t.id, t.deadline, t.status::text AS status,
                   COALESCE(t."completedAt", t."reviewedAt", t."updatedAt") AS closed_at,
@@ -452,7 +459,7 @@ export class KpiService {
         [userIds, periodFrom, periodTo, new Date(), offJson],
       ).catch(e => { this.logger.warn(`task delivery KPI query failed: ${e?.message || e}`); return [] as any[]; }),
       // Публикации и карточки производства в срок — SMM и производство.
-      this.taskRepo.manager.query(
+      !needContent ? noRows : this.taskRepo.manager.query(
         CONTENT_ON_TIME_SQL,
         [userIds, fromIso, toIso, todayIso, offJson],
       ).catch(e => { this.logger.warn(`content on-time KPI query failed: ${e?.message || e}`); return [] as any[]; }),
@@ -461,10 +468,6 @@ export class KpiService {
     // 3) Индексируем по userId для быстрого доступа
     const activityByUid = new Map<string, number>();
     for (const r of sessionRows) activityByUid.set(r.uid, Number(r.days) || 0);
-    const storiesByUid = new Map<string, number>();
-    for (const r of storyRows) storiesByUid.set(r.uid, Number(r.total) || 0);
-    const projectsByUid = new Map<string, number>();
-    for (const r of projectRows) projectsByUid.set(r.uid, Number(r.cnt) || 0);
     const deliveryByUid = new Map<string, { planned: number; earned: number }>();
     for (const r of deliveryRows) {
       deliveryByUid.set(r.uid, { planned: Number(r.planned) || 0, earned: Number(r.earned) || 0 });
@@ -483,10 +486,6 @@ export class KpiService {
     // 3b) Сторисмейкеры — план сторис по проекто-дням, запрос на каждого.
     // Флаг isStoryMaker в employees означает «ведёт истории по ВСЕМ активным
     // SMM-проектам»; без флага человек отвечает только за свои проекты.
-    const storyUserIds = userIds.filter(uid => {
-      const u = userMap.get(uid);
-      return u && isStoryMaker(u);
-    });
     const storyPlanByUid = new Map<string, { closed: number; planned: number }>();
     if (storyUserIds.length) {
       const emps = await this.employeeRepo.find({ where: { userId: In(storyUserIds) } })
@@ -558,7 +557,7 @@ export class KpiService {
       // Все остальные производственные роли живут ТОЛЬКО доской, сторисмейкер —
       // ТОЛЬКО сторис. «Активные дни» из оценки убраны: вход в систему не
       // является работой.
-      const isDevTeam = user.role === UserRole.DEVELOPER || user.role === UserRole.PM_DEV;
+      const isDevTeam = isDevTeamRole(user.role);
       if (isDevTeam) {
         // Нормы «столько-то задач» нет — сколько выдали, столько и надо
         // сдать. План — выданные задачи со сроком, зачёт — сдано вовремя 1.0,
