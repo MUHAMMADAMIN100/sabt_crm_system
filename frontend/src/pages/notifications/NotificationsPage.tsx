@@ -58,10 +58,19 @@ export default function NotificationsPage() {
   const user = useAuthStore(s => s.user)
   const isFounder = user?.role === 'founder'
 
-  const { data: notifications, isLoading } = useQuery({
+  const { data: notifications, isLoading, isError, refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => notificationsApi.list(),
   })
+  // Счётчик из меню (тот же ключ, 27.11.2026). Непрочитанные бывают и вне
+  // списка на экране: основателю показаны только критические, а сам список —
+  // последние 50. Без кнопки «прочитать все» число в меню было не убрать.
+  const { data: unreadData } = useQuery({
+    queryKey: ['unread-count'],
+    queryFn: notificationsApi.unreadCount,
+    staleTime: 30_000,
+  })
+  const unreadTotal = Math.max(0, Number(typeof unreadData === 'number' ? unreadData : unreadData?.count) || 0)
 
   const markRead = useMutation({
     mutationFn: notificationsApi.markRead,
@@ -119,6 +128,19 @@ export default function NotificationsPage() {
   })
 
   if (isLoading) return <PageLoader />
+  // Ошибка загрузки — не «уведомлений нет» (27.11.2026).
+  if (isError && !notifications) {
+    return (
+      <div className="space-y-5 max-w-2xl">
+        <h1 className="page-title">{t('notifications.title')}</h1>
+        <EmptyState
+          title="Не удалось загрузить уведомления"
+          description="Проверьте связь и попробуйте ещё раз."
+          action={<button type="button" onClick={() => refetch()} className="btn-secondary min-h-[44px]">Повторить</button>}
+        />
+      </div>
+    )
+  }
 
   // Для основателя — только негативные уведомления
   const filtered = isFounder
@@ -137,7 +159,7 @@ export default function NotificationsPage() {
             </p>
           )}
         </div>
-        {filtered.some((n: any) => !n.isRead) && (
+        {(filtered.some((n: any) => !n.isRead) || unreadTotal > 0) && (
           <button type="button" onClick={() => markAll.mutate(undefined)} className="btn-secondary shrink-0 whitespace-nowrap text-xs">
             <CheckCheck size={14} /> {t('notifications.markAllRead')}
           </button>

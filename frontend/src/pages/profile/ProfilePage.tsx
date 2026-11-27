@@ -265,6 +265,7 @@ function MonthNav({ ym, setYm, onPeek }: { ym: string; setYm: (v: string) => voi
 export default function ProfilePage() {
   const user = useAuthStore(s => s.user)
   const fetchMe = useAuthStore(s => s.fetchMe)
+  const logout = useAuthStore(s => s.logout)
   const fileRef = useRef<HTMLInputElement>(null)
   const qc = useQueryClient()
 
@@ -308,11 +309,14 @@ export default function ProfilePage() {
 
   // Смена месяца (08.11.2026): пока грузится новый, держим прошлый бледным,
   // а не «Загружаю…» и нули в сменах. Здесь только просмотр — бледности хватает.
-  const { data: sal, isLoading: salLoading, isPlaceholderData: salStale } = useQuery({
+  const { data: sal, isLoading: salLoading, isPlaceholderData: salStale, isError: salFailed, error: salError, refetch: refetchSal } = useQuery({
     queryKey: ['me', 'salary', ym],
     queryFn: () => meApi.salary(ym),
     placeholderData: keepPreviousData,
   })
+  // Ошибка загрузки — не «зарплата не привязана» (27.11.2026). 403 приходит
+  // в кабинете сотрудника («Войти как»), когда зарплаты смотреть нельзя.
+  const salDenied = (salError as any)?.response?.status === 403
   const { data: shifts, isPlaceholderData: shiftsStale } = useQuery({
     queryKey: ['me', 'shifts', ym],
     queryFn: () => workShiftsApi.myMonth(ym),
@@ -457,6 +461,17 @@ export default function ProfilePage() {
               <div className={`transition-opacity${salStale ? ' opacity-60' : ''}`} aria-busy={salStale}>
               {salLoading ? (
                 <p className="text-sm text-surface-400 dark:text-surface-500 py-6">Загружаю…</p>
+              ) : salFailed && !sal ? (
+                <div role="alert" className="py-6">
+                  <p className="text-sm text-surface-600 dark:text-surface-300">
+                    {salDenied
+                      ? 'Зарплата сотрудника недоступна при входе от его имени.'
+                      : 'Не удалось загрузить зарплату. Проверьте связь и попробуйте ещё раз.'}
+                  </p>
+                  {!salDenied && (
+                    <button type="button" onClick={() => refetchSal()} className="btn-secondary mt-3 min-h-[44px]">Повторить</button>
+                  )}
+                </div>
               ) : !sal?.linked ? (
                 <p className="text-sm text-surface-500 dark:text-surface-400 py-6">
                   Зарплата пока не привязана к твоей учётной записи.<br />
@@ -654,6 +669,14 @@ export default function ProfilePage() {
 
       {/* Цвета интерфейса — только основатель: его тема расходится всем. */}
       {isFounder && !user?.impersonator && <ThemeEditorSection />}
+
+      {/* В отпуске нижней панели нет, а бокового меню на телефоне не видно —
+          без этой кнопки с телефона было не выйти (27.11.2026). */}
+      {onLeave && !user?.impersonator && (
+        <button type="button" onClick={() => { void logout() }} className="btn-secondary w-full min-h-[44px] lg:hidden">
+          Выйти
+        </button>
+      )}
     </div>
   )
 }

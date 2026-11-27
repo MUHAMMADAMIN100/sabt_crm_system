@@ -141,9 +141,15 @@ export default function StoriesCheckPage() {
         </div>
       </div>
 
+      {/* Сводка не пришла (27.11.2026): раньше ошибка загрузки выглядела как
+          «сторис не требовались» — проверяющий делал неверный вывод. */}
       {mode === 'day'
-        ? <DayView data={dayQ.data} loading={dayQ.isLoading} isToday={day === today} narrow={narrow} />
-        : <MonthView data={monthQ.data} loading={monthQ.isLoading} today={today} slice={slice} onSlice={setSlice} />}
+        ? (dayQ.isError && !dayQ.data
+          ? <LoadError busy={dayQ.isFetching} onRetry={() => dayQ.refetch()} />
+          : <DayView data={dayQ.data} loading={dayQ.isLoading} isToday={day === today} narrow={narrow} />)
+        : (monthQ.isError && !monthQ.data
+          ? <LoadError busy={monthQ.isFetching} onRetry={() => monthQ.refetch()} />
+          : <MonthView data={monthQ.data} loading={monthQ.isLoading} today={today} slice={slice} onSlice={setSlice} />)}
     </div>
   )
 }
@@ -436,6 +442,18 @@ function Swatch({ color, children }: { color: string; children: ReactNode }) {
 
 function Spinner() {
   return <div className="flex justify-center py-16"><Loader2 className="animate-spin text-surface-400" /></div>
+}
+
+/** Сводка не загрузилась — говорим об этом прямо и даём повторить. */
+function LoadError({ busy, onRetry }: { busy: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className="rounded-xl border border-dashed border-surface-300 dark:border-surface-700 p-10 text-center">
+      <p className="text-[13px] text-surface-600 dark:text-surface-300">Не удалось загрузить сводку. Проверьте связь и попробуйте ещё раз.</p>
+      <button type="button" onClick={onRetry} disabled={busy} className="btn-secondary mt-3 min-h-[44px]">
+        {busy ? 'Загружаю…' : 'Повторить'}
+      </button>
+    </div>
+  )
 }
 
 function Empty({ text }: { text: string }) {

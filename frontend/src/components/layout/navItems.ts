@@ -145,7 +145,9 @@ export function useNavItems(): NavItem[] {
     if (item.to === '/') return role !== 'stories_checker' || !canStoriesCheck
     if (item.to === '/smm') return canSeeSmmSection(role, secondaryRole)
     if (item.to === '/dev') return canSeeDevSection(role, secondaryRole)
-    if (item.to === '/tasks') return !isTopExec
+    // Без права на задачи пункта нет (27.11.2026): у «Проверяющего сторис»
+    // он вёл на главную и обратно — страница его не пускает.
+    if (item.to === '/tasks') return !isTopExec && userCan(user, 'tasks.view')
     // «Тест новый» — пока только для руководства, это черновой раздел.
     if (item.to === '/test-new') return hasAnyRole(role, secondaryRole, ['founder', 'admin'])
     return userCan(user, item.permission)
