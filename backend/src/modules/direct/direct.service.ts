@@ -1632,14 +1632,17 @@ export class DirectService implements OnApplicationBootstrap {
         ORDER BY replies DESC`,
       [from, to],
     );
+    // «Ждут ответа» и «Свободных» — без архива (27.11.2026), как во вкладках
+    // списка: спам, убранный в архив без ответа, «ждал» в аналитике вечно.
     const [waiting] = await this.conversations.query(
-      `SELECT count(*)::int AS count, min("waitingSince") AS since FROM direct_conversations WHERE "waitingSince" IS NOT NULL`,
+      `SELECT count(*)::int AS count, min("waitingSince") AS since FROM direct_conversations
+        WHERE "waitingSince" IS NOT NULL AND "archivedAt" IS NULL`,
     );
     // Клиенты по менеджерам: закреплено сейчас, новых за период, ждут ответа.
     const clients: any[] = await this.conversations.query(
       `SELECT "assigneeId" AS "userId", count(*)::int AS clients,
               count(*) FILTER (WHERE "assignedAt" >= $1 AND "assignedAt" < $2)::int AS "newClients",
-              count(*) FILTER (WHERE "waitingSince" IS NOT NULL)::int AS waiting
+              count(*) FILTER (WHERE "waitingSince" IS NOT NULL AND "archivedAt" IS NULL)::int AS waiting
          FROM direct_conversations WHERE "assigneeId" IS NOT NULL
         GROUP BY "assigneeId"`,
       [from, to],
@@ -1684,7 +1687,7 @@ export class DirectService implements OnApplicationBootstrap {
       .sort((a, b) => Number(b.isManager) - Number(a.isManager)
         || Number(a.userId === null) - Number(b.userId === null)
         || b.clients - a.clients || b.replies - a.replies || a.name.localeCompare(b.name, 'ru'));
-    const [free] = await this.conversations.query(`SELECT count(*)::int AS count FROM direct_conversations WHERE "assigneeId" IS NULL`);
+    const [free] = await this.conversations.query(`SELECT count(*)::int AS count FROM direct_conversations WHERE "assigneeId" IS NULL AND "archivedAt" IS NULL`);
     return {
       from: from.toISOString(),
       to: to.toISOString(),

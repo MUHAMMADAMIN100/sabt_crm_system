@@ -715,7 +715,12 @@ export default function ChatPane({ id, connected, onBack, focusMessageId, onFocu
         {c.ai === 'active' && (
           <div className="flex items-center gap-2 border-b border-primary-100 bg-primary-50 px-4 py-1.5 text-[12.5px] text-primary-900 dark:border-primary-800 dark:bg-primary-500/15 dark:text-primary-200">
             <Bot size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1">Отвечает ИИ-ассистент: возьмёт номер и передаст клиента менеджеру. Напишете сами — ИИ замолчит.</span>
+            {/* Чат менеджера (27.11.2026): ИИ только подстраховывает — номер не просит и клиента не передаёт. */}
+            <span className="min-w-0 flex-1">
+              {c.assignee
+                ? `ИИ-ассистент отвечает клиенту, пока ${c.assignee.id === user?.id ? 'вы' : shortName(c.assignee.name)} не на связи.${canReplyHere ? ' Напишете сами — ИИ замолчит.' : ''}`
+                : 'Отвечает ИИ-ассистент: возьмёт номер и передаст клиента менеджеру. Напишете сами — ИИ замолчит.'}
+            </span>
             {canReplyHere && (
               <button type="button" onClick={() => stopAi.mutate()} disabled={stopAi.isPending}
                 className="shrink-0 rounded-md px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-60 dark:text-primary-200 dark:hover:bg-primary-500/20">

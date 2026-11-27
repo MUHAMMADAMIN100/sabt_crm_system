@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { QueryClient } from '@tanstack/react-query'
 import { addressOf, fillTemplate } from './TemplatesManager'
-import { compareChats } from './directCache'
+import { applyDirectConversation, compareChats, leadChanged, refreshDirectLead } from './directCache'
 import { reminderPresets, remindLabel } from './chatActions'
 import type { DirectConversation } from '@/services/direct.api'
 
@@ -36,6 +37,60 @@ describe('порядок списка', () => {
     const list = [chat('a', 10), chat('b', 1)]
     const reminders = [{ id: 'r', conversationId: 'a', remindAt: new Date(Date.now() + 3600_000).toISOString(), note: null, fired: false }]
     expect(list.sort(compareChats(reminders)).map(c => c.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('карточка клиента после передачи от ИИ (27.11.2026)', () => {
+  const lead = { id: 'l1', name: 'Кафе', status: 'new' }
+
+  it('лид появился, пропал или сменил этап — это изменение; тот же лид — нет', () => {
+    expect(leadChanged({ lead: null }, { lead })).toBe(true)
+    expect(leadChanged({ lead }, { lead: null })).toBe(true)
+    expect(leadChanged({ lead }, { lead: { ...lead, status: 'meeting' } })).toBe(true)
+    expect(leadChanged({ lead }, { lead: { ...lead } })).toBe(false)
+    expect(leadChanged({ lead: null }, { lead: null })).toBe(false)
+  })
+
+  it('живое событие с новым лидом — карточка чата перечитывается; лид тот же — нет', () => {
+    vi.useFakeTimers()
+    try {
+      const before = { ...chat('c1', 5), lead: null } as DirectConversation
+      const client = () => ({
+        getQueryData: vi.fn((key: readonly unknown[]) => (key[1] === 'conversation' ? before : undefined)),
+        setQueryData: vi.fn(),
+        getQueriesData: vi.fn(() => []),
+        invalidateQueries: vi.fn(),
+      })
+      const details = (qc: ReturnType<typeof client>) =>
+        qc.invalidateQueries.mock.calls.filter(([f]: any[]) => f?.queryKey?.[1] === 'details')
+
+      const changed = client()
+      applyDirectConversation(changed as unknown as QueryClient, { ...before, lead })
+      expect(details(changed)).toEqual([[{ queryKey: ['direct', 'details', 'c1'] }]])
+
+      const same = client()
+      applyDirectConversation(same as unknown as QueryClient, { ...before })
+      expect(details(same)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('лид изменили в Базе клиентов — перечитываются шапка и карточка только его чатов', () => {
+    const cached = [
+      [['direct', 'conversation', 'c1'], { id: 'c1', lead }],
+      [['direct', 'conversation', 'c2'], { id: 'c2', lead: { ...lead, id: 'l2' } }],
+      [['direct', 'conversation', 'c3'], { id: 'c3', lead: null }],
+      [['direct', 'conversation', 'c4'], undefined],
+    ]
+    const qc = { getQueriesData: vi.fn(() => cached), invalidateQueries: vi.fn() }
+    refreshDirectLead(qc as unknown as QueryClient, 'l1')
+    expect(qc.invalidateQueries.mock.calls).toEqual([
+      [{ queryKey: ['direct', 'conversation', 'c1'], exact: true }],
+      [{ queryKey: ['direct', 'details', 'c1'] }],
+    ])
+    refreshDirectLead(qc as unknown as QueryClient, undefined)
+    expect(qc.invalidateQueries).toHaveBeenCalledTimes(2)
   })
 })
 

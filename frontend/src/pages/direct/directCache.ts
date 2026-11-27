@@ -76,9 +76,30 @@ function reconcileLater(qc: QueryClient, key: string, queryKey: readonly unknown
   }, 2500))
 }
 
+/** У чата появился другой лид (или его не стало) либо у лида сменился этап. */
+export const leadChanged = (a: Pick<DirectConversation, 'lead'>, b: Pick<DirectConversation, 'lead'>): boolean =>
+  (a.lead?.id ?? null) !== (b.lead?.id ?? null) || (a.lead?.status ?? null) !== (b.lead?.status ?? null)
+
+/** Лид изменили в Базе клиентов (этап, телефон, ответственный, удалили): чаты
+ *  этого лида перечитывают шапку и карточку клиента — раньше там оставалось
+ *  старое, пока в чат не придёт новое сообщение (27.11.2026). */
+export function refreshDirectLead(qc: QueryClient, leadId: string | null | undefined): void {
+  if (!leadId) return
+  for (const [key, c] of qc.getQueriesData<DirectConversation>({ queryKey: ['direct', 'conversation'] })) {
+    if (c?.lead?.id !== leadId) continue
+    qc.invalidateQueries({ queryKey: key, exact: true })
+    qc.invalidateQueries({ queryKey: ['direct', 'details', c.id] })
+  }
+}
+
 /** Обновляет строку чата в шапке и во всех загруженных списках. */
 export function applyDirectConversation(qc: QueryClient, conversation: DirectConversation): void {
+  const before = qc.getQueryData<DirectConversation>(['direct', 'conversation', conversation.id])
   qc.setQueryData<DirectConversation>(['direct', 'conversation', conversation.id], conversation)
+  // Лид у чата появился или сменил этап (ИИ передал клиента, коллега завёл лид) —
+  // карточка клиента справа перечитывается: раньше в ней оставалось «Лид ещё не
+  // создан» с кнопкой «Создать лид» (27.11.2026).
+  if (before && leadChanged(before, conversation)) qc.invalidateQueries({ queryKey: ['direct', 'details', conversation.id] })
 
   const user = useAuthStore.getState().user
   const me = user?.id

@@ -479,6 +479,18 @@ export class DirectAiService implements OnModuleInit {
     // Менеджера нет — ИИ продолжает отвечать клиенту, пока чат кому-то не передадут.
     const keepTalking = !chosen && CONTINUE_REASONS.has(reason);
 
+    // Клиент уже передан без менеджера, менеджера по-прежнему нет, причина та же
+    // (27.11.2026): нового ничего. Отметку в ленте, запись в журнале и сигнал
+    // основателю не повторяем на каждое сообщение клиента — ИИ просто отвечает дальше.
+    if (keepTalking && ownLead && (await this.handedOverRecently(conversationId, ownLead, reason))) {
+      await this.sessions.query(
+        `UPDATE direct_ai_sessions SET state = 'active', "updatedAt" = now() WHERE "conversationId" = $1 AND state = 'done'`,
+        [conversationId],
+      );
+      await this.direct.pushConversation(conversationId);
+      return;
+    }
+
     // Сначала чат: успел взять человек — лид не заводим, никого не беспокоим.
     const event = chosen
       ? `ИИ передал клиента: ${chosen.name} — ${REASON_TEXT[reason]}`
@@ -545,6 +557,19 @@ export class DirectAiService implements OnModuleInit {
       [conversationId],
     );
     return rowsOf(res).length > 0;
+  }
+
+  /** Этот лид уже передавали без менеджера по той же причине за последний час?
+   *  Через час сигнал повторится — как и сигнал «ИИ не отвечает» (не чаще раза в час). */
+  private async handedOverRecently(conversationId: string, leadId: string, reason: AiHandoverReason): Promise<boolean> {
+    const [row] = await this.sessions.query(
+      `SELECT reason FROM direct_ai_handovers
+        WHERE "conversationId" = $1 AND "leadId" = $2 AND "managerId" IS NULL
+          AND "createdAt" > now() - interval '1 hour'
+        ORDER BY "createdAt" DESC LIMIT 1`,
+      [conversationId, leadId],
+    );
+    return row?.reason === reason;
   }
 
   /** Повторный клиент: «Позвонить» на старом лиде; новый владелец — если прежний больше не ведёт клиентов. */

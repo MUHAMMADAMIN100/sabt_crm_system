@@ -6,7 +6,7 @@ import { useAuthStore } from '@/store/auth.store'
 import { tokenStore } from '@/lib/api'
 import { playDirectChime } from '@/lib/directSound'
 import { setSocketConnected } from '@/lib/socketState'
-import { applyDirectConversation, upsertDirectMessage } from '@/pages/direct/directCache'
+import { applyDirectConversation, refreshDirectLead, upsertDirectMessage } from '@/pages/direct/directCache'
 import { getTaskChangeSync, setTaskChangeUserGetter } from '@/lib/taskChangeSync'
 
 /**
@@ -280,8 +280,13 @@ export function useSocket(authMarker: string | null) {
       if (id) {
         qc.invalidateQueries({ queryKey: ['direct', 'conversation', id] })
         qc.invalidateQueries({ queryKey: ['direct', 'messages', id] })
+        // Карточка клиента: файл клиента досохранился, коллега удалил заметку (27.11.2026).
+        qc.invalidateQueries({ queryKey: ['direct', 'details', id] })
       }
     })
+    // Лид чата изменили в Базе клиентов (этап, телефон, ответственный) — шапка
+    // открытого чата и карточка клиента перечитываются (27.11.2026).
+    socket.on('leads:changed', (payload: any) => refreshDirectLead(qc, payload?.leadId))
 
     // Доска разработки: любое изменение (карточку двинули, задачу создали,
     // комментарий добавили) → сразу обновляем кэши доски и KPI у всех,
