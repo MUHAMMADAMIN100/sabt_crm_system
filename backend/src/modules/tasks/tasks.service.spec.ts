@@ -371,6 +371,56 @@ describe('TasksService', () => {
       expect(await service.bulkAction(['1; drop'], 'status', TaskStatus.DONE, admin)).toEqual({ affected: 0 });
       expect(taskRepo.find).not.toHaveBeenCalled();
     });
+
+    // 27.11.2026: руководитель направления — только задачи своего списка.
+    it('руководитель направления: чужая задача в пачке — 403 целиком, ничего не меняется', async () => {
+      const lead = { id: 'lead-1', role: UserRole.DEV_DIRECTOR, name: 'Lead' };
+      const qb = taskRepo.createQueryBuilder();
+      (qb.getCount as jest.Mock).mockResolvedValueOnce(1);
+      await expect(service.bulkAction([ID], 'delete', 'дубли', lead)).rejects.toThrow(ForbiddenException);
+      // Проверка смотрит и задачи без проекта (вне команды), и чужие личные.
+      const sql = (qb.andWhere as jest.Mock).mock.calls.map((c: any[]) => String(c[0])).join('\n');
+      expect(sql).toContain('t."projectId" IS NULL');
+      expect(sql).toContain(`t.scope = 'personal'`);
+      expect(taskRepo.find).not.toHaveBeenCalled();
+    });
+  });
+
+  // 27.11.2026: PM-полномочия руководителя направления над задачей без
+  // проекта — только если автор или исполнитель из его команды.
+  describe('руководитель направления: задачи без проекта', () => {
+    const lead = { id: 'lead-1', role: UserRole.DEV_DIRECTOR, name: 'Lead' };
+    const loose = (assigneeRole: string) => makeTask({
+      projectId: null, project: null, assigneeId: 'u-2', createdById: 'u-1',
+      createdBy: { id: 'u-1', role: 'founder', secondaryRole: null },
+      assignee: { id: 'u-2', role: assigneeRole, secondaryRole: null },
+    } as any);
+
+    it('чужая (вне команды) по прямому id не открывается и не удаляется', async () => {
+      taskRepo.findOne.mockResolvedValue(loose('smm_specialist'));
+      await expect(service.findOne('task-1', lead)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.removeWithAuth('task-1', lead, 'дубль')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(taskRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
+    it('задача сотрудника своей команды — открывается', async () => {
+      taskRepo.findOne.mockResolvedValue(loose('developer'));
+      await expect(service.findOne('task-1', lead)).resolves.toMatchObject({ id: 'task-1' });
+    });
+
+    it('вернуть на доработку: вне команды — 403, своя команда — можно', async () => {
+      const raw = (assigneeRole: string) => ({
+        t_id: 'task-1', t_title: 'Макет', t_status: TaskStatus.DONE, t_assigneeId: 'u-2',
+        t_projectId: null, t_reworkCount: 0, t_createdById: 'u-1', p_projectType: null,
+        t_scope: 'business', cu_role: 'founder', cu_role2: null, au_role: assigneeRole, au_role2: null,
+      });
+      taskRepo.createQueryBuilder().getRawOne.mockResolvedValue(raw('smm_specialist'));
+      await expect(service.returnTask('task-1', lead, 'Поправь')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(taskRepo.update).not.toHaveBeenCalled();
+      taskRepo.createQueryBuilder().getRawOne.mockResolvedValue(raw('developer'));
+      await service.returnTask('task-1', lead, 'Поправь');
+      expect(taskRepo.update).toHaveBeenCalledWith('task-1', expect.objectContaining({ status: TaskStatus.IN_PROGRESS }));
+    });
   });
 
   // 17.11.2026 (docs/SMM_DELEGATION_SPEC.md §1): SMM-специалист ставит задачи

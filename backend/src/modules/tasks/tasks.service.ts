@@ -56,10 +56,33 @@ const outOfDirection = (
 ): boolean => {
   const dir = directionScopeOf(u as any);
   if (!dir) return false;
-  // Безпроектные задачи направлением не ограничены: это личные поручения,
-  // их видимость решают другие проверки (исполнитель/автор/общая).
+  // Безпроектные задачи типом проекта не ограничены: это личные поручения,
+  // их круг решает looseOutOfTeam ниже (автор/исполнитель из команды/общая).
   if (!projectType) return false;
   return !dir.projectTypes.includes(projectType);
+};
+
+/** Безпроектная задача «вне команды» руководителя направления (27.11.2026):
+ *  ни автор, ни исполнитель не из его команды, задача не общая и не его
+ *  собственная. PM-полномочия над задачами без проекта — в том же круге, что
+ *  и его список задач (applyViewerScope). Задача должна быть загружена с
+ *  createdBy и assignee (так грузит findOne). */
+const looseOutOfTeam = (
+  u: { id?: string; role?: string; secondaryRole?: string | null } | undefined | null,
+  t: {
+    projectId?: string | null; scope?: string | null;
+    createdById?: string | null; assigneeId?: string | null;
+    createdBy?: { role?: string | null; secondaryRole?: string | null } | null;
+    assignee?: { role?: string | null; secondaryRole?: string | null } | null;
+  },
+): boolean => {
+  const dir = directionScopeOf(u as any);
+  if (!dir || t.projectId) return false;
+  if (t.scope === 'general') return false;
+  if (u?.id && (t.createdById === u.id || t.assigneeId === u.id)) return false;
+  const inTeam = (p?: { role?: string | null; secondaryRole?: string | null } | null) =>
+    !!p && (dir.teamRoles.includes(p.role || '') || dir.teamRoles.includes(p.secondaryRole || ''));
+  return !inTeam(t.createdBy) && !inTeam(t.assignee);
 };
 /** Управляющие роли — их задачи попадают в раздел «Задачи от руководителя».
  *  Массив строк: подставляется в SQL-параметр (u.role = ANY(...)). */
@@ -671,7 +694,8 @@ export class TasksService implements OnModuleInit {
     if (viewer) {
       // Руководитель направления — PM только в своей сфере: чужое направление
       // не открывается даже по прямой ссылке.
-      const isPm = (isPmUser(viewer as any) && !outOfDirection(viewer as any, task.project?.projectType))
+      const isPm = (isPmUser(viewer as any) && !outOfDirection(viewer as any, task.project?.projectType)
+          && !looseOutOfTeam(viewer as any, task))
         || (task.project
           ? await this.hasPmPowersOnProject(viewer.id, viewer.role, task.projectId)
           : false);
@@ -1071,8 +1095,11 @@ export class TasksService implements OnModuleInit {
     // PM-полномочий в этом проекте. Раньше здесь был список WORKER_ROLES, и
     // роли вне него (developer, pm_dev) обходили проверку целиком — правили
     // любую чужую задачу.
-    const isPmHere = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType))
-      || await this.hasPmPowersOnProject(user.id, user.role, task.projectId);
+    // Задача без проекта — PM-полномочия решает первая проверка (27.11.2026);
+    // hasPmPowersOnProject — правило проекта, зовём его только для задач с проектом.
+    const isPmHere = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType)
+        && !looseOutOfTeam(user as any, task))
+      || (task.projectId ? await this.hasPmPowersOnProject(user.id, user.role, task.projectId) : false);
     const isCreator = task.createdById === user.id;
     if (
       !isPmHere &&
@@ -1444,8 +1471,9 @@ export class TasksService implements OnModuleInit {
     const task = await this.findOne(id);
     // Workers (any non-PM role) can only delete their own tasks (assigned to them or created by them).
     // Менеджер целевого проекта тоже может удалять задачи в своём проекте.
-    const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType))
-      || await this.hasPmPowersOnProject(user.id, user.role, task.projectId);
+    const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType)
+        && !looseOutOfTeam(user as any, task))
+      || (task.projectId ? await this.hasPmPowersOnProject(user.id, user.role, task.projectId) : false);
     if (!isPM && task.assigneeId !== user.id && task.createdById !== user.id) {
       throw new ForbiddenException('Not allowed');
     }
@@ -1842,9 +1870,21 @@ export class TasksService implements OnModuleInit {
     // роли в фильтрах выше нет — без отсечки он получал бы всю компанию.
     const overdueDir = directionScopeOf(viewer as any);
     if (overdueDir) {
+      // 27.11.2026: безпроектные — тот же круг, что в списке задач
+      // (applyViewerScope): автор или исполнитель из команды направления либо
+      // общая задача. Чужие личные записи не показываем.
       qb.andWhere(
-        '(project."projectType" IN (:...dirTypes) OR t."projectId" IS NULL)',
-        { dirTypes: overdueDir.projectTypes },
+        `(project."projectType" IN (:...dirTypes)
+          OR (t."projectId" IS NULL AND (
+            t."createdById" IN (SELECT id FROM users WHERE role IN (:...dirRoles) OR "secondaryRole" IN (:...dirRoles))
+            OR t."assigneeId" IN (SELECT id FROM users WHERE role IN (:...dirRoles) OR "secondaryRole" IN (:...dirRoles))
+            OR t.scope = 'general'
+          )))`,
+        { dirTypes: overdueDir.projectTypes, dirRoles: overdueDir.teamRoles },
+      );
+      qb.andWhere(
+        `(t.scope <> 'personal' OR t."createdById" = :overdueViewerId)`,
+        { overdueViewerId: viewer?.id ?? null },
       );
     }
 
@@ -1858,8 +1898,9 @@ export class TasksService implements OnModuleInit {
    *  исполнителям — уведомление и Telegram. */
   async approveTask(id: string, user: { id: string; role: string; name?: string; secondaryRole?: string | null }) {
     const task = await this.findOne(id);
-    const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType))
-      || await this.hasPmPowersOnProject(user.id, user.role, task.projectId);
+    const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType)
+        && !looseOutOfTeam(user as any, task))
+      || (task.projectId ? await this.hasPmPowersOnProject(user.id, user.role, task.projectId) : false);
     // Автор принимает работу других — SMM-специалист у монтажёра-дизайнера, видеографа…
     const isReviewingAuthor = task.createdById === user.id && hasOtherAssignee(task as any, user.id);
     if (!isPM && !isReviewingAuthor) {
@@ -1932,14 +1973,31 @@ export class TasksService implements OnModuleInit {
       // Тип проекта нужен, чтобы руководитель направления не мог вернуть на
       // доработку задачу чужой сферы по прямому id.
       .addSelect('p.projectType', 'p_projectType')
+      // Вид задачи и роли автора/исполнителя — для того же правила у
+      // безпроектных задач (looseOutOfTeam, 27.11.2026).
+      .leftJoin('t.createdBy', 'cu')
+      .leftJoin('t.assignee', 'au')
+      .addSelect('t.scope', 't_scope')
+      .addSelect('cu.role', 'cu_role')
+      .addSelect('cu.secondaryRole', 'cu_role2')
+      .addSelect('au.role', 'au_role')
+      .addSelect('au.secondaryRole', 'au_role2')
       .where('t.id = :id', { id })
       .getRawOne();
     if (!taskRaw) throw new NotFoundException('Task not found');
     // Очередь исполнителей — для права автора и для уведомлений.
     const chain = await this.assigneesRepo.find({ where: { taskId: id } }).catch(() => [] as TaskAssignee[]);
     const assigneeIds = this.assigneeIdsOf({ assigneeId: taskRaw.t_assigneeId, assignees: chain });
-    const isPM = (isPmUser(user as any) && !outOfDirection(user as any, taskRaw.p_projectType))
-      || await this.hasPmPowersOnProject(user.id, user.role, taskRaw.t_projectId);
+    const isPM = (isPmUser(user as any) && !outOfDirection(user as any, taskRaw.p_projectType)
+        && !looseOutOfTeam(user as any, {
+          projectId: taskRaw.t_projectId,
+          scope: taskRaw.t_scope,
+          createdById: taskRaw.t_createdById,
+          assigneeId: taskRaw.t_assigneeId,
+          createdBy: taskRaw.cu_role ? { role: taskRaw.cu_role, secondaryRole: taskRaw.cu_role2 } : null,
+          assignee: taskRaw.au_role ? { role: taskRaw.au_role, secondaryRole: taskRaw.au_role2 } : null,
+        }))
+      || (taskRaw.t_projectId ? await this.hasPmPowersOnProject(user.id, user.role, taskRaw.t_projectId) : false);
     const isReviewingAuthor = taskRaw.t_createdById === user.id && assigneeIds.some(x => x !== user.id);
     if (!isPM && !isReviewingAuthor) {
       throw new ForbiddenException('Вернуть задачу может руководитель или автор задачи');
@@ -2056,12 +2114,23 @@ export class TasksService implements OnModuleInit {
     // целиком, а не выполняться частично.
     const dirScope = directionScopeOf(user as any);
     if (dirScope) {
+      // 27.11.2026: «чужое» — не только проекты другого направления, но и
+      // безпроектные задачи вне команды (ни автор, ни исполнитель не из
+      // направления, и задача не общая) и чужие личные записи: ровно то, чего
+      // руководитель не видит в своём списке задач (applyViewerScope).
+      const teamSql = `(SELECT id FROM users WHERE role IN (:...dirRoles) OR "secondaryRole" IN (:...dirRoles))`;
       const foreign = await this.repo
         .createQueryBuilder('t')
         .leftJoin('t.project', 'p')
         .where('t.id IN (:...ids)', { ids })
-        .andWhere('t."projectId" IS NOT NULL')
-        .andWhere('p."projectType" NOT IN (:...dirTypes)', { dirTypes: dirScope.projectTypes })
+        .andWhere(
+          `((t."projectId" IS NOT NULL AND p."projectType" NOT IN (:...dirTypes))
+            OR (t."projectId" IS NULL AND t.scope <> 'general'
+                AND (t."createdById" IS NULL OR t."createdById" NOT IN ${teamSql})
+                AND (t."assigneeId" IS NULL OR t."assigneeId" NOT IN ${teamSql}))
+            OR (t.scope = 'personal' AND (t."createdById" IS NULL OR t."createdById" <> :bulkActorId)))`,
+          { dirTypes: dirScope.projectTypes, dirRoles: dirScope.teamRoles, bulkActorId: user.id },
+        )
         .getCount();
       if (foreign > 0) {
         throw new ForbiddenException('В списке есть задачи чужого направления');
