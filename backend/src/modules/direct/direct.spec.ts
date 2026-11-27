@@ -734,3 +734,25 @@ describe('Директ: чат после передачи без номера �
     expect(s.pushConversation).toHaveBeenCalledWith('c1');
   });
 });
+
+describe('«Аналитика» Директа: архив не идёт в «ждут ответа» и «свободные» (27.11.2026)', () => {
+  it('счётчики считаются как вкладки списка — без чатов из архива', async () => {
+    const s: any = Object.create(DirectService.prototype);
+    const sqls: string[] = [];
+    const query = jest.fn(async (sql: string) => { sqls.push(sql); return []; });
+    s.replies = { query };
+    s.conversations = { query };
+    s.managers = jest.fn(async () => []);
+    s.namesOf = jest.fn(async () => new Map());
+    const stats = await s.stats({ id: 'f1', role: 'founder' });
+    expect(sqls.find(q => /min\("waitingSince"\)/.test(q))).toMatch(/"waitingSince" IS NOT NULL AND "archivedAt" IS NULL/);
+    expect(sqls.find(q => /"newClients"/.test(q))).toMatch(/FILTER \(WHERE "waitingSince" IS NOT NULL AND "archivedAt" IS NULL\)/);
+    expect(sqls.find(q => /"assigneeId" IS NULL/.test(q))).toMatch(/"assigneeId" IS NULL AND "archivedAt" IS NULL/);
+    expect(stats).toMatchObject({ people: [], waiting: { count: 0, since: null }, freeClients: 0 });
+  });
+
+  it('менеджеру продаж «Аналитика» по-прежнему закрыта', async () => {
+    const s: any = Object.create(DirectService.prototype);
+    await expect(s.stats({ id: 'm1', role: 'sales_manager_smm' })).rejects.toThrow('только руководству');
+  });
+});

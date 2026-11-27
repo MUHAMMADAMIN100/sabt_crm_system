@@ -536,6 +536,48 @@ describe('DirectAiService.handover — кому и как передать', () 
     expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/"contactPhone" = COALESCE/), ['ai-lead', '+992 900 11 22 33']);
   });
 
+  // 27.11.2026: клиент без менеджера пишет дальше — отметка, запись в журнале и сигнал основателю не повторяются.
+  const noManagerAgain = (recently: boolean) => {
+    const { s } = make();
+    withSession({ phone: '+992 900 11 22 33' })(s);
+    s.conversations.findOne = jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId: null, leadId: 'ai-lead', contactName: 'Алишер', contactUsername: 'alisher' }));
+    s.ownLead = jest.fn(async () => true);
+    s.distribution.pick = jest.fn(async () => null);
+    s.handedOverRecently = jest.fn(async () => recently);
+    return s;
+  };
+
+  it('клиент уже передан без менеджера, менеджера по-прежнему нет — без повторной отметки и сигнала, ИИ отвечает дальше', async () => {
+    const s = noManagerAgain(true);
+    await s.handover('c1', 'phone_received', {});
+    expect(s.handedOverRecently).toHaveBeenCalledWith('c1', 'ai-lead', 'phone_received');
+    expect(s.direct.assignFromAi).not.toHaveBeenCalled();
+    expect(s.markLeadToCall).not.toHaveBeenCalled();
+    expect(s.handoversRepo.save).not.toHaveBeenCalled();
+    expect(s.signalFounders).not.toHaveBeenCalled();
+    expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/SET state = 'active'[\s\S]*state = 'done'/), ['c1']);
+    expect(s.direct.pushConversation).toHaveBeenCalledWith('c1');
+  });
+
+  it('…а причина новая или прошёл час — основатель снова получает сигнал', async () => {
+    const s = noManagerAgain(false);
+    await s.handover('c1', 'phone_received', {});
+    expect(s.clients.create).not.toHaveBeenCalled();
+    expect(s.direct.assignFromAi).toHaveBeenCalledWith('c1', null, expect.stringMatching(/ИИ продолжает отвечать/));
+    expect(s.handoversRepo.save).toHaveBeenCalledWith(expect.objectContaining({ leadId: 'ai-lead', managerId: null, reason: 'phone_received' }));
+    expect(s.signalFounders).toHaveBeenCalledTimes(1);
+  });
+
+  it('«уже передавали»: последняя передача лида без менеджера за час — по той же причине', async () => {
+    const { s } = make();
+    s.sessions.query = jest.fn(async () => [{ reason: 'phone_received' }]);
+    expect(await s.handedOverRecently('c1', 'ai-lead', 'phone_received')).toBe(true);
+    expect(await s.handedOverRecently('c1', 'ai-lead', 'needs_human')).toBe(false);
+    expect(s.sessions.query).toHaveBeenCalledWith(expect.stringMatching(/"managerId" IS NULL[\s\S]*interval '1 hour'/), ['c1', 'ai-lead']);
+    s.sessions.query = jest.fn(async () => []);
+    expect(await s.handedOverRecently('c1', 'ai-lead', 'phone_received')).toBe(false);
+  });
+
   it('лид завёл человек — передача не перебивает (как раньше)', async () => {
     const { s } = make();
     withSession({})(s);
