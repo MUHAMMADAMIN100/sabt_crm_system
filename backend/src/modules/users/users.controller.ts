@@ -12,7 +12,7 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { BlockUserDto } from './dto/block-user.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
 import { RegisterFcmDto } from './dto/register-fcm.dto';
-import { GRANTABLE } from '../auth/permissions';
+import { GRANTABLE, hasGrant } from '../auth/permissions';
 
 /** Безопасный конфиг для загрузки аватарок: только PNG/JPEG/WEBP,
  *  максимум 2MB. Никаких SVG (XSS) и тем более .html/.exe. */
@@ -114,8 +114,15 @@ export class UsersController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  async findOne(@Param('id') id: string, @Request() req) {
+    const user = await this.usersService.findOne(id);
+    // Чужую учётную запись целиком видят те, у кого открыт раздел
+    // «Сотрудники»; остальным — имя, роль и фото (27.11.2026).
+    if (req.user?.id === user.id || hasGrant(req.user, 'employees.view')) return user;
+    return {
+      id: user.id, name: user.name, role: user.role, secondaryRole: user.secondaryRole ?? null,
+      avatar: user.avatar ?? null, isActive: user.isActive,
+    };
   }
 
   @Patch(':id')

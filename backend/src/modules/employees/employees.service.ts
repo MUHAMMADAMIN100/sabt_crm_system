@@ -92,6 +92,33 @@ export class EmployeesService implements OnModuleInit {
     return Array.isArray(data) ? (data.map(strip) as T) : (strip(data) as T);
   }
 
+  /** Личные данные карточки (27.11.2026): контакты, дата рождения, заметка
+   *  и поля учётной записи. Их видят те, у кого открыт раздел «Сотрудники»
+   *  (employees.view), и сам сотрудник в своей карточке. Остальным список
+   *  нужен только для выбора человека: имя, должность, отдел, статус, роль. */
+  private static readonly PRIVATE_FIELDS = [
+    'email', 'phone', 'telegram', 'telegramChatId', 'instagram',
+    'birthDate', 'hireDate', 'bio', 'vacationPaid',
+  ] as const;
+
+  private stripPrivate<T extends Employee | Employee[]>(data: T, viewer?: any): T {
+    if (!viewer || hasGrant(viewer, 'employees.view')) return data;
+    const strip = (e: any) => {
+      if (!e || (e.userId && e.userId === viewer.id)) return e;
+      for (const f of EmployeesService.PRIVATE_FIELDS) delete e[f];
+      if (e.user) {
+        const u = e.user;
+        e.user = {
+          id: u.id, name: u.name, role: u.role, secondaryRole: u.secondaryRole ?? null,
+          avatar: u.avatar ?? null, isActive: u.isActive, isBlocked: u.isBlocked,
+          teamId: u.teamId ?? null,
+        };
+      }
+      return e;
+    };
+    return Array.isArray(data) ? (data.map(strip) as T) : (strip(data) as T);
+  }
+
   async findAll(search?: string, department?: string, status?: EmployeeStatus, viewer?: any) {
     const where: FindOptionsWhere<Employee> = {};
     if (department) where.department = department;
@@ -111,14 +138,14 @@ export class EmployeesService implements OnModuleInit {
     for (const emp of list) {
       if (!emp.avatar && emp.user?.avatar) emp.avatar = emp.user.avatar;
     }
-    return this.stripSalary(list, viewer);
+    return this.stripPrivate(this.stripSalary(list, viewer), viewer);
   }
 
   async findOne(id: string, viewer?: any) {
     const emp = await this.repo.findOne({ where: { id }, relations: ['user'] });
     if (!emp) throw new NotFoundException('Employee not found');
     if (!emp.avatar && emp.user?.avatar) emp.avatar = emp.user.avatar;
-    return viewer ? this.stripSalary(emp, viewer) : emp;
+    return viewer ? this.stripPrivate(this.stripSalary(emp, viewer), viewer) : emp;
   }
 
   /** Привилегированные роли — их выдача равносильна передаче ключей от всей
@@ -396,7 +423,9 @@ export class EmployeesService implements OnModuleInit {
 
     // Strip role/secondaryRole from dto before updating employee
     // (обе роли принадлежат User, а не Employee)
-    const { role: rawRoleParam, secondaryRole: rawSecondaryParam, ...empDto } = dto as any;
+    // userId тоже не принимаем (27.11.2026): к какой учётке привязана
+    // карточка, решается при создании, а не правкой.
+    const { role: rawRoleParam, secondaryRole: rawSecondaryParam, userId: _linkedUserId, ...empDto } = dto as any;
     // Упразднённую роль (designer, 18.11.2026) не назначаем — переводим.
     const newRoleParam = assignableRole(rawRoleParam as string | undefined);
     const secondaryRoleParam = assignableRole(rawSecondaryParam as string | null | undefined);
