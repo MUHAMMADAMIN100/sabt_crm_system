@@ -334,7 +334,8 @@ export default function FinanceSettingsPage() {
       {activeTab === 'projects' &&
       <Directory title="Проекты / клиенты" items={projects}
         head={['Название', 'Направление', 'Тариф', 'Статус']}
-        cols={(p: any) => [p.name, INCOME_GROUPS.find((g) => g.key === p.direction)?.label ?? p.direction, money(p.tariff), p.archived ? 'В архиве' : p.status === 'paused' ? 'На паузе' : 'Активный']}
+        // Лид и завершённый проект раньше подписывались «Активный» (27.11.2026).
+        cols={(p: any) => [p.name, INCOME_GROUPS.find((g) => g.key === p.direction)?.label ?? p.direction, money(p.tariff), p.archived ? 'В архиве' : p.status === 'paused' ? 'На паузе' : p.status === 'lead' ? 'Лид' : p.status === 'done' ? 'Завершён' : 'Активный']}
         onAdd={() => setModal(<ProjectFormModal onClose={() => setModal(null)} />)}
         onEdit={(p: any) => setModal(<ProjectFormModal project={p} onClose={() => setModal(null)} />)}
         addLabel="Добавить проект"

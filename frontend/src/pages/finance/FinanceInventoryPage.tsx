@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
-import { money, todayISO, formatDate, apiErr, parseAmount } from './finlib';
+import { money, todayISO, formatDate, apiErr, parseAmount, pluralRu } from './finlib';
 import FinIcon from './FinIcon';
 import { FinLoading, FinLoadError, finConfirm, useModalKeys, invalidateFinanceAll } from './FinKit';
 import { financeApi } from '@/services/api.service';
@@ -93,7 +93,7 @@ export default function FinanceInventoryPage() {
           <option value="">Все категории</option>
           {categories.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <span className="muted mini">{rows.length} позиций</span>
+        <span className="muted mini">{pluralRu(rows.length, 'позиция', 'позиции', 'позиций')}</span>
       </div>
 
       {isLoading ? (

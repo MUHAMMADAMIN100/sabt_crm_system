@@ -160,7 +160,8 @@ export default function FinanceOverviewPage() {
           footerRows={[
             // Фонд ЗП, а не остаток к выплате (14.11.2026): после выплаты строка
             // «в месяц» сжималась почти до одних подписок.
-            { label: 'Регулярные обязательства / мес', value: money((stats.salaryFund || 0) + (stats.subsMonthly || 0)) },
+            // Подпись называет слагаемые (27.11.2026): оба числа есть на плитках ниже.
+            { label: 'Фонд ЗП + аренда и подписки / мес', value: money((stats.salaryFund || 0) + (stats.subsMonthly || 0)) },
             { label: 'Расход за всё время', value: money(stats.expenseAllTime || 0), cls: 'neg' },
           ]}
         />
@@ -222,12 +223,14 @@ export default function FinanceOverviewPage() {
         <button type="button" className="card stat clickable" onClick={() => navigate(withYm('/finance/income', ym))}>
           <div className="label"><FinIcon name="income" size={15} /> Ожидается к получению</div>
           <div className="value pos">{money(stats.expectedIncome || 0)}</div>
-          <div className="sub">план оплат по проектам</div>
+          {/* Сумма за ВСЕ месяцы (27.11.2026): на «Доходе» видно только
+              ожидаемое за месяц, и это число нигде больше не встречалось. */}
+          <div className="sub">по планам оплат за все месяцы · в этом — {money(stats.expectedThisMonth || 0)}</div>
         </button>
         <button type="button" className="card stat clickable" onClick={() => navigate(withYm('/finance/expense/salary', ym))}>
           <div className="label"><FinIcon name="salary" size={15} /> К выплате ЗП за месяц</div>
           <div className="value">{money(stats.salaryToPay || 0)}</div>
-          <div className="sub">фонд {money(stats.salaryFund || 0)}{(stats.salaryBonuses || 0) > 0 ? ` + бонусы ${money(stats.salaryBonuses)}` : ''} − авансы − выплачено</div>
+          <div className="sub">фонд {money(stats.salaryFund || 0)}{(stats.salaryBonuses || 0) > 0 ? ` + бонусы ${money(stats.salaryBonuses)}` : ''} − удержания − уже выплачено</div>
         </button>
         <button type="button" className="card stat clickable" onClick={() => navigate(withYm('/finance/expense/debts', ym))}>
           <div className="label"><FinIcon name="receipt" size={15} /> Всего должны</div>

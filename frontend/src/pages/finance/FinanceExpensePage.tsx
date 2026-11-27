@@ -172,7 +172,7 @@ function MonthView({ ym }: { ym: string }) {
         {head(rent)}
         {/* Остаток к оплате за месяц — уменьшается с каждой оплатой, как у ЗП. */}
         <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(subs.toPay ?? subs.monthly ?? 0)}</div>
-        <div className="mini muted" style={{ marginTop: 6 }}>{subs.count ?? 0} позиций</div>
+        <div className="mini muted" style={{ marginTop: 6 }}>{pluralRu(Number(subs.count) || 0, 'позиция', 'позиции', 'позиций')}</div>
         {progress(subs.paidCount ?? 0, subs.count ?? 0, 'оплачено', 'всё оплачено')}
         <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
       </BreakdownHover>
@@ -294,7 +294,7 @@ function PeriodView({ months, onOpen }: { months: number; onOpen: (path: string,
 
   const cards: Array<{ g: { key: string; label: string; icon: string; color: string }; value: number; lines: string[]; path: string; ym: string }> = [
     { g: salary, value: t.salary, lines: [perMonth(t.salary), 'по текущим окладам'], path: '/finance/expense/salary', ym: shiftYm(start, -1) },
-    { g: rent, value: t.rent, lines: [perMonth(t.rent), `${data.subsCount ?? 0} позиций`], path: '/finance/expense/rent_subs', ym: start },
+    { g: rent, value: t.rent, lines: [perMonth(t.rent), pluralRu(Number(data.subsCount) || 0, 'позиция', 'позиции', 'позиций')], path: '/finance/expense/rent_subs', ym: start },
     {
       g: debts, value: t.debts, path: '/finance/expense/debts', ym: start,
       lines: [perMonth(t.debts), maxDebt && maxDebt.debts > 0 ? `больше всего — ${monthLabel(maxDebt.ym, true)}, ${moneyBare(maxDebt.debts)}` : 'отдавать нечего'],
