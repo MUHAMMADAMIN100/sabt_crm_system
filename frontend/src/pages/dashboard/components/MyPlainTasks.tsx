@@ -70,7 +70,7 @@ export default function MyPlainTasks({ hidePersonal = false, emptyHint = false }
             action={<button type="button" onClick={() => refetch()} className="btn-secondary min-h-[44px]">Повторить</button>}
           />
         ) : (
-          <EmptyState title="Задач пока нет" description="Когда вам поставят задачу, она появится здесь." />
+          <EmptyState title="Открытых задач нет" description="Новая задача появится здесь, как только её поставят." />
         )}
       </div>
     )

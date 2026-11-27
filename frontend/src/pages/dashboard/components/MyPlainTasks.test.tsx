@@ -32,10 +32,10 @@ describe('«Мои задачи» — кабинет без задач', () => {
     Object.values(mocks).forEach(m => m.mockReset())
   })
 
-  it('с подсказкой: задач нет — «Задач пока нет»', async () => {
+  it('с подсказкой: задач нет — «Открытых задач нет»', async () => {
     mocks.my.mockResolvedValue([])
     renderBlock({ emptyHint: true })
-    expect(await screen.findByText('Задач пока нет')).toBeInTheDocument()
+    expect(await screen.findByText('Открытых задач нет')).toBeInTheDocument()
   })
 
   it('с подсказкой: список не загрузился — ошибка и «Повторить»', async () => {
@@ -43,14 +43,14 @@ describe('«Мои задачи» — кабинет без задач', () => {
     renderBlock({ emptyHint: true })
     expect(await screen.findByText('Не удалось загрузить задачи')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
-    expect(screen.queryByText('Задач пока нет')).not.toBeInTheDocument()
+    expect(screen.queryByText('Открытых задач нет')).not.toBeInTheDocument()
   })
 
   it('с подсказкой: задача есть — список, без подсказки', async () => {
     mocks.my.mockResolvedValue([{ id: 't1', title: 'Настроить кампанию', status: 'new', deadline: null }])
     renderBlock({ emptyHint: true })
     expect(await screen.findByText('Настроить кампанию')).toBeInTheDocument()
-    expect(screen.queryByText('Задач пока нет')).not.toBeInTheDocument()
+    expect(screen.queryByText('Открытых задач нет')).not.toBeInTheDocument()
   })
 
   it('без подсказки (кабинеты с календарём): задач нет — блока нет', async () => {
@@ -58,6 +58,6 @@ describe('«Мои задачи» — кабинет без задач', () => {
     const { container } = renderBlock()
     await waitFor(() => expect(mocks.my).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
-    expect(screen.queryByText('Задач пока нет')).not.toBeInTheDocument()
+    expect(screen.queryByText('Открытых задач нет')).not.toBeInTheDocument()
   })
 })
