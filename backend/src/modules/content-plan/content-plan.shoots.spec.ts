@@ -240,6 +240,56 @@ describe('publishedAt — момент публикации (15.11.2026)', () =>
   });
 });
 
+describe('«Мои задачи»: след в истории карточки (27.11.2026)', () => {
+  it('перенос и отметка исполнителя пишутся в журнал, пустая правка — нет', async () => {
+    const { svc } = make([
+      { id: 'reel', projectId: P, status: 'planned', publishDate: day(addDays(today, 5)), shootForItemId: null, prepStage: null },
+      { id: 'edit', projectId: P, status: 'planned', publishDate: day(addDays(today, 1)), shootForItemId: 'reel', prepStage: 'edit', assigneeId: 'azam' },
+    ]);
+    const log = (svc as any).logItemAction as jest.Mock;
+    await svc.updateMyWork('azam', 'edit', {});
+    expect(log).not.toHaveBeenCalled();
+    await svc.updateMyWork('azam', 'edit', { date: addDays(today, 2) });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][2]).toEqual(expect.objectContaining({ kind: 'move', to: addDays(today, 2) }));
+    expect(log.mock.calls[0][3]).toEqual({ id: 'azam' });
+    await svc.updateMyWork('azam', 'edit', { done: true });
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[1][2]).toEqual(expect.objectContaining({ kind: 'status', from: 'planned', to: 'published' }));
+    // Повторное «готово» статус не меняет — второй записи нет.
+    await svc.updateMyWork('azam', 'edit', { done: true });
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('основной видеограф: сколько съёмок перенесено (27.11.2026)', () => {
+  /** updateResult — что отдаёт manager.query на UPDATE … RETURNING: у pg это
+   *  пара [строки, число], а не сами строки. */
+  const setup = (updateResult: any) => {
+    const { svc } = make([]);
+    const r: any = (svc as any).repo;
+    r.manager.getRepository = () => ({
+      findOne: async () => ({ id: 'beh', role: 'videographer', secondaryRole: null, isActive: true }),
+      update: jest.fn(async () => undefined),
+    });
+    r.manager.query = async () => updateResult;
+    return svc;
+  };
+  const boss = { id: 'boss', role: 'founder', secondaryRole: null };
+
+  it('считает перенесённые строки, а не длину пары', async () => {
+    await expect(setup([[{ id: 'a' }, { id: 'b' }, { id: 'c' }], 3]).setDefaultVideographer('beh', boss))
+      .resolves.toEqual({ userId: 'beh', moved: 3 });
+    await expect(setup([[], 0]).setDefaultVideographer('beh', boss))
+      .resolves.toEqual({ userId: 'beh', moved: 0 });
+  });
+
+  it('видеограф основного не назначает', async () => {
+    await expect(setup([[], 0]).setDefaultVideographer('beh', { id: 'beh', role: 'videographer', secondaryRole: null }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
 describe('подготовка: готовые карточки не трогаем (15.11.2026)', () => {
   function makePrep(items: any[], project: any) {
     const ctx = make(items);

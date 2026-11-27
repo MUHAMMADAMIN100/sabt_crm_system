@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  assigneeNotes, groupAssigned, groupMine, isAwaitingReview, isSmmSpecialist, peopleLabel, serverMessage, taskAssignees,
+  assigneeNotes, groupAssigned, groupMine, isAwaitingReview, isSmmSpecialist, peopleLabel, queueStep, serverMessage, taskAssignees,
 } from './taskCabinet'
 import type { CabinetTask } from '@/types/taskCabinet'
 
@@ -109,5 +109,32 @@ describe('исполнители и подписи', () => {
     expect(isSmmSpecialist({ role: 'designer', secondaryRole: 'smm_specialist' })).toBe(true)
     expect(isSmmSpecialist({ role: 'smm_director' })).toBe(false)
     expect(isSmmSpecialist(null)).toBe(false)
+  })
+})
+
+describe('очередь исполнителей (27.11.2026)', () => {
+  const queue = (firstDone: boolean, secondDone = false) => task({
+    status: 'in_progress',
+    assignees: [
+      { userId: 'u1', isDone: firstDone, user: { id: 'u1', name: 'Бехруз' } },
+      { userId: 'u2', isDone: secondDone, user: { id: 'u2', name: 'Азам' } },
+    ],
+  })
+
+  it('чей сейчас шаг: мой, уже сдал или ещё не дошло', () => {
+    expect(queueStep(queue(false), 'u1')).toEqual({ state: 'mine', holder: '', more: true })
+    expect(queueStep(queue(false), 'u2')).toEqual({ state: 'waiting', holder: 'Бехруз', more: true })
+    expect(queueStep(queue(true), 'u1')).toEqual({ state: 'passed', holder: 'Азам', more: true })
+    // Последний в очереди: после него никого — задачу закрывает обычное «Готово».
+    expect(queueStep(queue(true), 'u2')).toEqual({ state: 'mine', holder: '', more: false })
+  })
+
+  it('обычная задача: один исполнитель, все отметились, человека в очереди нет', () => {
+    expect(queueStep(task({ assignees: [{ userId: 'u1', isDone: false }] }), 'u1')).toBeNull()
+    expect(queueStep(task({}), 'u1')).toBeNull()
+    // После возврата на доработку отметки очереди остаются — закрывает обычная кнопка.
+    expect(queueStep(queue(true, true), 'u1')).toBeNull()
+    expect(queueStep(queue(false), 'u9')).toBeNull()
+    expect(queueStep(queue(false), null)).toBeNull()
   })
 })

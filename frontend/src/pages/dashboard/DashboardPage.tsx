@@ -235,6 +235,12 @@ function DashboardContent() {
   // Сторисмейкер (флаг на карточке сотрудника) — оперативная сводка по сторис
   // всех SMM-проектов, а не карточки доски. Проверяем ДО isWorkerView.
   if (user?.isStoryMaker) {
+    // Сторисмейкер из производства (27.11.2026): у видеографа или
+    // монтажёра-дизайнера с этим флагом сводка сторис заменяла весь кабинет,
+    // и назначенные лично ему съёмки, монтаж и макеты было негде открыть и
+    // отметить. Сводка остаётся первой, кабинет производства — под ней.
+    const storyProduction = ['videographer', 'video_editor']
+      .some(r => r === role || r === user?.secondaryRole)
     return (
       <div className="space-y-6">
         {canAskTransport && (
@@ -245,6 +251,11 @@ function DashboardContent() {
         <Suspense fallback={<PageLoader />}>
           <StorymakerDashboard />
         </Suspense>
+        {storyProduction && (
+          <Suspense fallback={<PageLoader />}>
+            <ProductionDashboard />
+          </Suspense>
+        )}
       </div>
     )
   }

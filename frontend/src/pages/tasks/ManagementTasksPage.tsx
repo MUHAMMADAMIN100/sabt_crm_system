@@ -13,7 +13,7 @@ import useNarrow from '@/hooks/useNarrow'
 import { usePatchUrl, useUrlState } from '@/lib/urlState'
 import { invalidateAfterTaskChange } from '@/lib/invalidateQueries'
 import { normalizeTaskStatus } from '@/lib/taskStatus'
-import { groupAssigned, groupMine, isSmmSpecialist, peopleLabel, serverMessage, taskAssignees } from '@/lib/taskCabinet'
+import { groupAssigned, groupMine, isSmmSpecialist, peopleLabel, queueStep, serverMessage, taskAssignees } from '@/lib/taskCabinet'
 import { dueLabel, whenLabel } from '@/lib/taskDue'
 import type { CabinetTask, TaskPerson } from '@/types/taskCabinet'
 import TaskReviewPanel from './TaskReviewPanel'
@@ -36,7 +36,8 @@ const TABS = ['auto', 'mine', 'assigned'] as const
 /** Сколько строк «Готово» показывать за раз. */
 const DONE_PAGE = 30
 
-type StatusChange = { id: string; status: 'in_progress' | 'done'; projectId?: string | null }
+/** part — «Готово» сдаёт только свою часть задачи с очередью исполнителей. */
+type StatusChange = { id: string; status: 'in_progress' | 'done'; projectId?: string | null; part?: boolean }
 
 // ─── Строки ──────────────────────────────────────────────────────────
 
@@ -83,17 +84,23 @@ const rowHit = (withAction: boolean, active = false) => clsx(
 )
 
 /** Одна кнопка статуса у исполнителя: новая → «Начать», в работе → «Готово». */
-function StatusButton({ t, pending, disabled, onChange }: {
-  t: CabinetTask; pending: boolean; disabled: boolean; onChange: (v: StatusChange) => void
+function StatusButton({ t, myId, pending, disabled, onChange }: {
+  t: CabinetTask; myId?: string | null; pending: boolean; disabled: boolean; onChange: (v: StatusChange) => void
 }) {
   const s = normalizeTaskStatus(t.status)
   if (s !== 'new' && s !== 'in_progress') return null
   const next = s === 'new' ? 'in_progress' : 'done'
+  // Несколько исполнителей по очереди (27.11.2026): пока после меня есть
+  // несдавшие, «Готово» сдаёт свою часть — закрыть задачу целиком сервер не
+  // даёт, и раньше кнопка отвечала ошибкой. Шаг не мой — кнопки нет.
+  // Последний в очереди закрывает задачу как раньше, обычным «Готово».
+  const step = next === 'done' ? queueStep(t, myId) : null
+  if (step && step.state !== 'mine') return null
   return (
     <button
       type="button"
       disabled={disabled}
-      onClick={() => onChange({ id: t.id, status: next, projectId: t.projectId ?? t.project?.id ?? null })}
+      onClick={() => onChange({ id: t.id, status: next, projectId: t.projectId ?? t.project?.id ?? null, part: !!step && step.more })}
       className={clsx('shrink-0 min-h-[44px] lg:min-h-[36px] px-4 text-sm', next === 'done' ? 'btn-primary' : 'btn-secondary')}
     >{pending ? '…' : next === 'done' ? 'Готово' : 'Начать'}</button>
   )
@@ -178,10 +185,12 @@ export default function ManagementTasksPage() {
   })
 
   const statusMut = useMutation({
-    mutationFn: (v: StatusChange) => tasksApi.update(v.id, { status: v.status }),
-    onSuccess: (_d, v) => {
+    mutationFn: (v: StatusChange): Promise<any> =>
+      v.part ? tasksApi.markMyPartDone(v.id) : tasksApi.update(v.id, { status: v.status }),
+    onSuccess: (d, v) => {
       invalidateAfterTaskChange(qc, v.projectId ?? undefined)
-      toast.success(v.status === 'done' ? 'Готово — отмечено' : 'Взяли в работу')
+      toast.success(v.part && !d?.allDone ? 'Ваша часть сдана — задача ушла дальше'
+        : v.status === 'done' ? 'Готово — отмечено' : 'Взяли в работу')
     },
     onError: (e: unknown) => toast.error(serverMessage(e, 'Не удалось обновить статус')),
   })
@@ -234,6 +243,7 @@ export default function ManagementTasksPage() {
   const statusButton = (t: CabinetTask) => (
     <StatusButton
       t={t}
+      myId={myId}
       pending={pendingId === t.id}
       disabled={statusMut.isPending}
       onChange={v => statusMut.mutate(v)}
@@ -243,6 +253,10 @@ export default function ManagementTasksPage() {
   // ── «Мне» ──
   const mineRow = (t: CabinetTask, meta: ReactNode, withAction: boolean) => {
     const returned = withAction && (t.reworkCount ?? 0) > 0 && !!t.returnReason
+    // Очередь исполнителей: шаг не мой — вместо кнопки строка, у кого задача.
+    const step = withAction && normalizeTaskStatus(t.status) === 'in_progress' ? queueStep(t, myId) : null
+    const waitText = step?.state === 'passed' ? `Свою часть вы сдали — сейчас делает ${step.holder}`
+      : step?.state === 'waiting' ? `Сначала ${step.holder} — потом ваша очередь` : null
     return (
       <div key={t.id} className={rowLine}>
         <Link to={`/tasks/${t.id}`} className={rowHit(withAction)}>
@@ -250,8 +264,11 @@ export default function ManagementTasksPage() {
             person={t.createdBy}
             title={t.title}
             meta={<>{t.createdBy?.name || 'Руководитель'} · {meta}</>}
-            extra={returned ? (
-              <span className="text-[13px] text-surface-600 dark:text-surface-300 truncate">Поправить: {t.returnReason}</span>
+            extra={returned || waitText ? (
+              <>
+                {returned && <span className="text-[13px] text-surface-600 dark:text-surface-300 truncate">Поправить: {t.returnReason}</span>}
+                {waitText && <span className="text-[13px] text-surface-500 dark:text-surface-400 truncate">{waitText}</span>}
+              </>
             ) : undefined}
           />
         </Link>

@@ -1,6 +1,7 @@
-// Кабинет производства — видеограф, монтажёр, дизайнер.
+// Кабинет производства — видеограф и монтажёр-дизайнер (до 18.11.2026 —
+// три роли: видеограф, монтажёр, дизайнер).
 //
-// Один компонент на три роли намеренно: показываем не «задачи роли», а то,
+// Один компонент на все роли намеренно: показываем не «задачи роли», а то,
 // что назначено ЛИЧНО человеку (content_plan_items.assigneeId). Поэтому
 // «Видеограф / Монтажёр» второй ролью видит и съёмки, и монтаж в одном
 // списке — ярлык у каждой карточки свой, и разделять кабинеты не нужно.
@@ -23,6 +24,7 @@ import {
   ChevronLeft, ChevronRight, AlertTriangle, X, Plus,
 } from 'lucide-react'
 import clsx from 'clsx'
+import toast from 'react-hot-toast'
 import { contentPlanApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
 import { TaskPanel, TaskRow } from './SmmSpecialistDashboard'
@@ -217,7 +219,7 @@ export default function ProductionDashboard() {
   // Смена месяца не обнуляет экран (08.11.2026): пока грузится новый месяц,
   // держим прошлый, а календарь бледнеет и не нажимается — чтобы не отметить
   // задачу по ещё не пришедшему месяцу.
-  const { data, isPlaceholderData: stale } = useQuery({
+  const { data, isPlaceholderData: stale, isLoading, isError } = useQuery({
     queryKey: ['my-work', from, to],
     queryFn: () => contentPlanApi.myWork(from, to),
     placeholderData: keepPreviousData,
@@ -230,10 +232,14 @@ export default function ProductionDashboard() {
   }
   // Просрочку ищем шире месяца: задача могла повиснуть в прошлом.
   const overdueFrom = useMemo(() => dk(subDays(new Date(), 90)), [])
-  const { data: pastData } = useQuery({
+  const { data: pastData, isLoading: pastLoading, isError: pastError } = useQuery({
     queryKey: ['my-work-overdue', overdueFrom, todayKey],
     queryFn: () => contentPlanApi.myWork(overdueFrom, todayKey),
   })
+  // Пока задачи не пришли или не загрузились, «всё в срок» и «задач нет» не
+  // пишем (27.11.2026): без связи кабинет выглядел так, будто работы нет.
+  const loadFailed = isError && !data
+  const overdueUnknown = !pastData && (pastLoading || pastError)
 
   const items: Item[] = data?.items ?? []
   const byDay = useMemo(() => {
@@ -265,7 +271,8 @@ export default function ProductionDashboard() {
   // Съёмки одного проекта за день считаем одной задачей — как в списке дня.
   const todayGroups = groupShoots(todayItems)
   const todayLeft = todayGroups.filter(g => g.some(it => !isDone(it) && !isCancelled(it))).length + ownTodayLeft
-  const todayTotal = todayGroups.length + ownToday.length
+  // Отменённые в счёт не идут: это не работа на день (27.11.2026).
+  const todayTotal = todayGroups.filter(g => !isCancelled(g[0])).length + ownToday.length
   const monthDone = items.filter(isDone).length
 
   // Оптимистичные мутации: галочка и перенос меняют кэш СРАЗУ, сервер
@@ -291,6 +298,17 @@ export default function ProductionDashboard() {
     qc.invalidateQueries({ queryKey: ['my-work'] })
     qc.invalidateQueries({ queryKey: ['my-work-overdue'] })
   }
+  // Сервер отказал — говорим почему (27.11.2026): раньше отметка или перенос
+  // молча возвращались назад, и это выглядело как «ничего не нажалось».
+  // Текст сервера берём только у отказа по правилам (400/403/404) — при сбое
+  // он технический. Один id — пачка отказов (выезд на несколько рилсов) даёт
+  // одно сообщение.
+  const failed = (e: any, fallback: string) => {
+    const st = e?.response?.status
+    const m = e?.response?.data?.message
+    const refused = (st === 400 || st === 403 || st === 404) && typeof m === 'string' && !!m.trim()
+    toast.error(refused ? m : fallback, { id: 'my-work-error' })
+  }
   const toggle = useMutation({
     mutationFn: (v: { id: string; done: boolean }) => contentPlanApi.myWorkUpdate(v.id, { done: v.done }),
     onMutate: async (v) => {
@@ -298,12 +316,13 @@ export default function ProductionDashboard() {
       patchItem(v.id, it => ({ ...it, status: v.done ? 'published' : 'planned' }))
       return ctx
     },
-    onError: (_e, _v, ctx) => rollback(ctx),
+    onError: (e, _v, ctx) => { rollback(ctx); failed(e, 'Отметка не сохранилась — попробуйте ещё раз') },
     onSettled: refresh,
   })
   const setDefault = useMutation({
     mutationFn: (uid: string | null) => contentPlanApi.setDefaultVideographer(uid),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['shoot-assignees'] }); refresh() },
+    onError: e => failed(e, 'Не удалось сохранить основного видеографа'),
   })
   // Передача съёмки: карточка уходит из моего кабинета — убираем её из
   // списков сразу, не дожидаясь ответа.
@@ -318,7 +337,9 @@ export default function ProductionDashboard() {
       }
       return ctx
     },
-    onError: (_e, _v, ctx) => rollback(ctx),
+    // Карточка исчезает из кабинета — подтверждаем словами, что она ушла, а не пропала.
+    onSuccess: (_d, v) => { if (v.userId !== user?.id) toast.success('Съёмка передана') },
+    onError: (e, _v, ctx) => { rollback(ctx); failed(e, 'Не удалось передать съёмку') },
     onSettled: refresh,
   })
   const move = useMutation({
@@ -328,7 +349,7 @@ export default function ProductionDashboard() {
       patchItem(v.id, it => ({ ...it, date: v.date, status: 'planned' }))
       return ctx
     },
-    onError: (_e, _v, ctx) => rollback(ctx),
+    onError: (e, _v, ctx) => { rollback(ctx); failed(e, 'Не удалось перенести задачу') },
     onSettled: refresh,
   })
 
@@ -374,7 +395,7 @@ export default function ProductionDashboard() {
   const KIND_LABEL = { shoot: 'съёмка', edit: 'монтаж', design: 'дизайн' } as const
   const selGroups = groupShoots(selItems)
   const selDoneN = selGroups.filter(g => g.every(isDone)).length + ownSel.filter(t => t.done).length
-  const selTotalN = selGroups.length + ownSel.length
+  const selTotalN = selGroups.filter(g => !isCancelled(g[0])).length + ownSel.length
   const openItem = openIdx >= 0 ? navList[openIdx] : null
 
   return (
@@ -385,16 +406,18 @@ export default function ProductionDashboard() {
           <div>
             <h1 className="text-lg font-bold">Сегодня</h1>
             <p className="text-[12.5px] text-surface-500 dark:text-surface-400">
-              {todayLeft > 0
+              {isLoading ? 'Загружаем задачи…'
+                : loadFailed ? 'Задачи не загрузились — проверьте интернет и обновите страницу'
+                : todayLeft > 0
                 ? `Осталось: ${todayLeft} ${plural(todayLeft, 'задача', 'задачи', 'задач')}${ownTodayLeft > 0 ? `, из них своих — ${ownTodayLeft}` : ''}`
                 : todayTotal > 0 ? 'Всё на сегодня сделано' : 'На сегодня задач нет'}
             </p>
           </div>
           {/* На телефоне три плитки в ряд — в два ряда третья стояла одна. */}
           <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
-            <Tile value={String(overdueOpen.length)}
-              label={overdueOpen.length > 0 ? 'просрочено' : 'просрочено · всё в срок'}
-              tone={overdueOpen.length > 0 ? 'bad' : 'ok'} />
+            <Tile value={overdueUnknown ? '—' : String(overdueOpen.length)}
+              label={overdueOpen.length > 0 || overdueUnknown ? 'просрочено' : 'просрочено · всё в срок'}
+              tone={overdueUnknown ? undefined : overdueOpen.length > 0 ? 'bad' : 'ok'} />
             <Tile value={String(monthDone)} label={`сдано за ${format(cursor, 'LLLL', { locale: ru })}`} tone={monthDone > 0 ? 'ok' : undefined} />
             <Tile value={String(todayTotal)} label="задач сегодня" />
           </div>
@@ -580,7 +603,7 @@ export default function ProductionDashboard() {
 
       {/* Просрочки нет — тревожный блок не показываем вовсе (решение владельца,
           вариант «тихо и чисто»): одна спокойная строка под календарём. */}
-      {overdueOpen.length === 0 && (
+      {overdueOpen.length === 0 && !overdueUnknown && (
         <p className="text-[12.5px] text-center text-surface-500 dark:text-surface-400 -mt-1">
           <span className="font-semibold text-emerald-600 dark:text-emerald-400">✓ Просрочки нет</span>
           {closedToday > 0 && <> · сегодня закрыто {closedToday}</>}
@@ -611,7 +634,8 @@ export default function ProductionDashboard() {
       )}
 
       <p className="text-[11px] text-surface-400 text-center pb-2">
-        {isVideo
+        {/* Про передачу пишем, только когда есть кому: один видеограф кнопки «Передать» не видит. */}
+        {isVideo && candidates.some(u => u.id !== user?.id)
           ? 'Показаны задачи, назначенные лично вам — съёмку можно передать напарнику в карточке задачи'
           : 'Показаны задачи, назначенные лично вам'}
       </p>
@@ -636,11 +660,13 @@ export default function ProductionDashboard() {
           onCancel={() => {}}
           canCancel={false}
           showFile={false}
+          emptyDescHint="Описания пока нет — спросите у СММ-специалиста проекта."
           moveWindow={{ min: todayKey, max: openItem.parentDate }}
           // «Передать» — только когда есть кому: пока видеограф один, кнопки нет.
           assign={canGiveItem(openItem) && candidates.some(u => u.id !== openItem.assigneeId) ? {
             name: openItem.assigneeName,
-            candidates,
+            // Текущего исполнителя в списке нет: передать самому себе — пустое действие.
+            candidates: candidates.filter(u => u.id !== openItem.assigneeId),
             onPick: uid => { setOpenId(null); give.mutate({ id: openItem.id, userId: uid }) },
           } : undefined}
         />
