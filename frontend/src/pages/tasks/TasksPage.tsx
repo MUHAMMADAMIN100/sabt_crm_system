@@ -35,7 +35,11 @@ export default function TasksPage() {
   const [priorities, setPriorities] = useState<string[]>([])
   const [projectId, setProjectId] = useState('')
   const [assigneeUserId, setAssigneeUserId] = useState('')
-  const [scopeFilter, setScopeFilter] = useState<TaskScopeFilter>('all')
+  // «Все» из блока «Мои задачи» на «Панели» ведёт сюда с ?mine=true
+  // (27.11.2026: раньше параметр не читался и открывались все задачи команды).
+  const [scopeFilter, setScopeFilter] = useState<TaskScopeFilter>(
+    () => (new URLSearchParams(window.location.search).get('mine') === 'true' ? 'mine' : 'all'),
+  )
   const [view, setView] = useState<'list' | 'grid'>('list')
   const [showCreate, setShowCreate] = useState(false)
   const [editingTask, setEditingTask] = useState<any>(null)
@@ -73,7 +77,9 @@ export default function TasksPage() {
   //  - sales_manager_smm / sales_manager_dev — продажники, не публикуют контент;
   //  - developer — разработчик, тоже не публикует контент.
   // Admin виджет видит (он сам попросил вернуть).
-  const showStoryWidget = !['founder', 'sales_manager_smm', 'sales_manager_dev', 'developer'].includes(user?.role || '')
+  // 27.11.2026: и не у руководителя и проект-менеджера разработки — сторис
+  // ведёт только СММ, а этот список теперь открывают именно они.
+  const showStoryWidget = !['founder', 'sales_manager_smm', 'sales_manager_dev', 'developer', 'dev_director', 'pm_dev'].includes(user?.role || '')
   const isSMM = user?.role === 'smm_specialist' || user?.role === 'producer'
   const qc = useQueryClient()
   const { t } = useTranslation()
@@ -283,10 +289,15 @@ export default function TasksPage() {
     const params: any = {}
     if (statuses.length === 1) params.status = statuses[0]
     if (projectId) params.projectId = projectId
-    const res = await api.get('/tasks/export/csv', { params, responseType: 'blob' })
-    const url = URL.createObjectURL(res.data)
-    const a = document.createElement('a'); a.href = url; a.download = 'tasks.csv'; a.click()
-    URL.revokeObjectURL(url)
+    // Отказ сервера или обрыв связи раньше проходил молча — кнопка «не работала».
+    try {
+      const res = await api.get('/tasks/export/csv', { params, responseType: 'blob' })
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement('a'); a.href = url; a.download = 'tasks.csv'; a.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      toast.error('Не удалось выгрузить задачи')
+    }
   }
 
   if (isLoading) return <PageLoader />
