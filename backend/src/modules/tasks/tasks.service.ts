@@ -711,6 +711,10 @@ export class TasksService implements OnModuleInit {
       }
     }
 
+    // Деньги проекта в карточке задачи — по тем же правилам, что в карточке
+    // проекта (27.11.2026): сюда проект приходит целиком.
+    if (task.project) this.projectsService.stripFinance(task.project, viewer ?? null);
+
     return task;
   }
 

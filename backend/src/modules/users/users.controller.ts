@@ -12,7 +12,7 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { BlockUserDto } from './dto/block-user.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
 import { RegisterFcmDto } from './dto/register-fcm.dto';
-import { GRANTABLE } from '../auth/permissions';
+import { GRANTABLE, hasGrant } from '../auth/permissions';
 
 /** Безопасный конфиг для загрузки аватарок: только PNG/JPEG/WEBP,
  *  максимум 2MB. Никаких SVG (XSS) и тем более .html/.exe. */

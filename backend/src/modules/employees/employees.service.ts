@@ -116,10 +116,37 @@ export class EmployeesService implements OnModuleInit {
     return Array.isArray(data) ? (data.map(strip) as T) : (strip(data) as T);
   }
 
+  /** Личные данные карточки (27.11.2026): контакты, дата рождения, заметка
+   *  и поля учётной записи. Их видят те, у кого открыт раздел «Сотрудники»
+   *  (employees.view), и сам сотрудник в своей карточке. Остальным список
+   *  нужен только для выбора человека: имя, должность, отдел, статус, роль. */
+  private static readonly PRIVATE_FIELDS = [
+    'email', 'phone', 'telegram', 'telegramChatId', 'instagram',
+    'birthDate', 'hireDate', 'bio', 'vacationPaid',
+  ] as const;
+
+  private stripPrivate<T extends Employee | Employee[]>(data: T, viewer?: any): T {
+    if (!viewer || hasGrant(viewer, 'employees.view')) return data;
+    const strip = (e: any) => {
+      if (!e || (e.userId && e.userId === viewer.id)) return e;
+      for (const f of EmployeesService.PRIVATE_FIELDS) delete e[f];
+      if (e.user) {
+        const u = e.user;
+        e.user = {
+          id: u.id, name: u.name, role: u.role, secondaryRole: u.secondaryRole ?? null,
+          avatar: u.avatar ?? null, isActive: u.isActive, isBlocked: u.isBlocked,
+          teamId: u.teamId ?? null,
+        };
+      }
+      return e;
+    };
+    return Array.isArray(data) ? (data.map(strip) as T) : (strip(data) as T);
+  }
+
   /** Карточка (или список) для ответа API — те же правила, что при просмотре:
    *  без оклада и служебных полей учётки для тех, кому они не положены. */
   forViewer<T extends Employee | Employee[]>(data: T, viewer?: any): T {
-    return this.stripAccount(this.stripSalary(data, viewer), viewer);
+    return this.stripPrivate(this.stripAccount(this.stripSalary(data, viewer), viewer), viewer);
   }
 
   async findAll(search?: string, department?: string, status?: EmployeeStatus, viewer?: any) {
@@ -436,7 +463,9 @@ export class EmployeesService implements OnModuleInit {
 
     // Strip role/secondaryRole from dto before updating employee
     // (обе роли принадлежат User, а не Employee)
-    const { role: rawRoleParam, secondaryRole: rawSecondaryParam, ...empDto } = dto as any;
+    // userId тоже не принимаем (27.11.2026): к какой учётке привязана
+    // карточка, решается при создании, а не правкой.
+    const { role: rawRoleParam, secondaryRole: rawSecondaryParam, userId: _linkedUserId, ...empDto } = dto as any;
     // Упразднённую роль (designer, 18.11.2026) не назначаем — переводим.
     const newRoleParam = assignableRole(rawRoleParam as string | undefined);
     const secondaryRoleParam = assignableRole(rawSecondaryParam as string | null | undefined);

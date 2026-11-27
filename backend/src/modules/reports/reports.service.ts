@@ -26,6 +26,37 @@ export class ReportsService {
     this.gateway.broadcast('reports:changed', {});
   }
 
+  /** Поля отчёта, которые задаёт сам сотрудник (27.11.2026). Тело запроса
+   *  приходит без DTO, поэтому берём только их: автор, id и служебные даты
+   *  из запроса не принимаются. */
+  private static readonly EDITABLE_FIELDS = [
+    'date', 'projectId', 'taskId', 'description', 'timeSpent', 'comments', 'files',
+  ] as const;
+
+  private pickEditable(dto: any): Record<string, any> {
+    const out: Record<string, any> = {};
+    if (!dto || typeof dto !== 'object') return out;
+    for (const f of ReportsService.EDITABLE_FIELDS) {
+      if (dto[f] !== undefined) out[f] = dto[f];
+    }
+    return out;
+  }
+
+  /** Проект и задача в ответе — только поля для списков (27.11.2026): в
+   *  отчёте можно указать любой проект и задачу, а полные карточки
+   *  показывают там, где проверяются права на них. */
+  private slim<T extends DailyReport>(report: T): T {
+    if (report?.project) {
+      const p: any = report.project;
+      (report as any).project = Object.fromEntries(PROJECT_LIST_FIELDS.map(f => [f, p[f]]));
+    }
+    if (report?.task) {
+      const t: any = report.task;
+      (report as any).task = { id: t.id, title: t.title, status: t.status, projectId: t.projectId ?? null };
+    }
+    return report;
+  }
+
   findAll(filters: {
     employeeId?: string; projectId?: string; from?: string; to?: string;
     /** Скоуп направления: руководитель разработки видит отчёты только своей
@@ -73,18 +104,14 @@ export class ReportsService {
         throw new ForbiddenException('Нет доступа к отчёту');
       }
     }
-    if (report.project) {
-      const p: any = report.project;
-      (report as any).project = Object.fromEntries(PROJECT_LIST_FIELDS.map(f => [f, p[f]]));
-    }
-    return report;
+    return this.slim(report);
   }
 
   async create(dto: { date: string; projectId?: string; taskId?: string; description: string; timeSpent: number; comments?: string; files?: string[] }, userId: string) {
     if (dto.timeSpent != null && dto.timeSpent <= 0) {
       throw new BadRequestException('timeSpent must be positive');
     }
-    const report = this.repo.create({ ...dto, employeeId: userId });
+    const report = this.repo.create({ ...this.pickEditable(dto), employeeId: userId } as Partial<DailyReport>);
     const savedReport = await this.repo.save(report);
 
     // TypeORM save может вернуть массив или объект, обрабатываем оба случая
@@ -108,24 +135,25 @@ export class ReportsService {
     });
 
     this.notifyChanged();
-    return this.findOne(result.id);
+    return this.slim(await this.findOne(result.id));
   }
 
   async update(id: string, dto: { date?: string; projectId?: string; taskId?: string; description?: string; timeSpent?: number; comments?: string; files?: string[] }, userId: string) {
     const report = await this.findOne(id);
     if (report.employeeId !== userId) throw new ForbiddenException('Not your report');
-    await this.repo.update(id, dto);
+    const patch: any = this.pickEditable(dto);
+    if (Object.keys(patch).length) await this.repo.update(id, patch);
 
     await this.activityLog.log({
       userId,
       action: ActivityAction.REPORT_UPDATE,
       entity: 'report',
       entityId: id,
-      details: dto,
+      details: patch,
     });
 
     this.notifyChanged();
-    return this.findOne(id);
+    return this.slim(await this.findOne(id));
   }
 
   async remove(id: string) {
@@ -139,11 +167,12 @@ export class ReportsService {
     return { message: 'Report deleted' };
   }
 
-  getMyReports(userId: string) {
-    return this.repo.find({
+  async getMyReports(userId: string) {
+    const list = await this.repo.find({
       where: { employeeId: userId },
       relations: ['project', 'task'],
       order: { date: 'DESC' },
     });
+    return list.map(r => this.slim(r));
   }
 }
