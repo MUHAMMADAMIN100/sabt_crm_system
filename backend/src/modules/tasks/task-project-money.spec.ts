@@ -1,8 +1,7 @@
 import { TasksService } from './tasks.service';
-import { ProjectsService } from '../projects/projects.service';
 
-/** Карточка задачи (27.11.2026): проект в ней — без денег для тех, кому они
- *  не положены. Правило то же, что в карточке проекта (stripFinance). */
+/** Карточка задачи (27.11.2026): от проекта в ней — только «списочные» поля
+ *  и менеджер. Деньги, тариф и бриф отдаёт карточка проекта со своими правами. */
 
 const MONEY = [
   'paidAmount', 'totalContractValue', 'outstandingAmount', 'monthlyFee',
@@ -28,8 +27,6 @@ function make() {
   };
   svc.loadAssignees = jest.fn(async () => new Map());
   svc.hasPmPowersOnProject = jest.fn(async () => false);
-  // Настоящее правило из карточки проекта — оно не зависит от состояния сервиса.
-  svc.projectsService = { stripFinance: ProjectsService.prototype.stripFinance };
   return svc as TasksService;
 }
 
@@ -37,18 +34,15 @@ describe('карточка задачи: деньги проекта (27.11.2026
   it('исполнитель видит проект, но не его деньги', async () => {
     const task: any = await make().findOne('t1', { id: 'worker', role: 'videographer' });
     expect(task.project).toMatchObject({ id: 'p1', name: 'Chrono', projectType: 'SMM', managerId: 'pm' });
-    for (const f of [...MONEY, 'budget']) expect(task.project).not.toHaveProperty(f);
-    expect(task.project.customTariff).toEqual({ reels: 10 });
+    for (const f of [...MONEY, 'budget', 'customTariff', 'smmData', 'members']) expect(task.project).not.toHaveProperty(f);
   });
 
-  it('основатель видит всё, руководитель SMM — только бюджет', async () => {
-    const founder: any = await make().findOne('t1', { id: 'f', role: 'founder' });
-    expect(founder.project).toMatchObject({ budget: 50000, paidAmount: 20000, marginEstimate: 54000 });
-    expect(founder.project.customTariff).toEqual({ reels: 10, monthlyPrice: 9000 });
-
-    const director: any = await make().findOne('t1', { id: 'd', role: 'smm_director' });
-    expect(director.project.budget).toBe(50000);
-    for (const f of MONEY) expect(director.project).not.toHaveProperty(f);
+  it('и основателю, и руководителю SMM — те же поля: деньги смотрят в карточке проекта', async () => {
+    for (const role of ['founder', 'smm_director']) {
+      const t: any = await make().findOne('t1', { id: 'x', role });
+      expect(t.project).toMatchObject({ id: 'p1', name: 'Chrono', projectType: 'SMM', managerId: 'pm' });
+      for (const f of [...MONEY, 'budget', 'customTariff']) expect(t.project).not.toHaveProperty(f);
+    }
   });
 
   it('внутренний вызов без смотрящего (ответ на создание и правку) — тоже без денег', async () => {
