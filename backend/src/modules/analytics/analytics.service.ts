@@ -228,19 +228,36 @@ export class AnalyticsService {
       where: scope
         ? { isArchived: false, projectType: In(scope.projectTypes) as any }
         : { isArchived: false },
-      relations: ['members', 'tasks'],
+      relations: ['members'],
       order: { createdAt: 'DESC' },
       take: limit,
       skip: (page - 1) * limit,
     });
+
+    // Задачи считаем в базе (27.11.2026). Раньше ради двух чисел проекты
+    // грузились вместе со всеми своими задачами целиком, и каждая задача
+    // повторялась на каждого участника проекта.
+    const ids = projects.map(p => p.id);
+    const countRows: Array<{ projectId: string; total: string; done: string }> = ids.length
+      ? await this.taskRepo
+        .createQueryBuilder('t')
+        .select('t.projectId', 'projectId')
+        .addSelect('COUNT(*)', 'total')
+        .addSelect('SUM(CASE WHEN t.status = :doneStatus THEN 1 ELSE 0 END)', 'done')
+        .where('t.projectId IN (:...ids)', { ids })
+        .setParameter('doneStatus', TaskStatus.DONE)
+        .groupBy('t.projectId')
+        .getRawMany()
+      : [];
+    const counts = new Map(countRows.map(r => [r.projectId, { total: Number(r.total) || 0, done: Number(r.done) || 0 }]));
 
     const data = projects.map(p => ({
       id: p.id,
       name: p.name,
       status: p.status,
       progress: p.progress,
-      taskCount: p.tasks?.length || 0,
-      doneTasks: p.tasks?.filter(t => t.status === TaskStatus.DONE).length || 0,
+      taskCount: counts.get(p.id)?.total || 0,
+      doneTasks: counts.get(p.id)?.done || 0,
       members: p.members?.map(m => ({ id: m.id, name: m.name, avatar: m.avatar })) || [],
     }));
 

@@ -116,9 +116,16 @@ export class SmmPaymentsService {
     return rows.filter(p => String(p.status) !== 'archived');
   }
 
-  /** Все SMM-проекты, и архивные: их прошлые оплаты остаются за менеджером. */
+  /** Все SMM-проекты, и архивные: их прошлые оплаты остаются за менеджером.
+   *  Только поля для ownerProject, без участников и менеджеров (27.11.2026):
+   *  этот список читается на каждый расчёт «получено» — по менеджеру и по
+   *  месяцу, — а полная карточка проекта тянула за собой всех участников. */
   private async allSmmProjects(): Promise<Project[]> {
-    return this.projectRepo.find({ where: { projectType: 'SMM' } as any });
+    return this.projectRepo.find({
+      where: { projectType: 'SMM' } as any,
+      select: ['id', 'name', 'smmData', 'isArchived', 'status'],
+      loadEagerRelations: false,
+    });
   }
 
   private async clients(): Promise<FinClientRow[]> {

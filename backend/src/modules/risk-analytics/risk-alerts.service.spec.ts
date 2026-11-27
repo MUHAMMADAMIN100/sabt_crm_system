@@ -160,3 +160,67 @@ describe('Лимиты тарифа — помесячно (15.11.2026)', () => 
     expect(triggered(calc(dev, 0), 'no_week_tasks')).toBe(true);
   });
 });
+
+/** 27.11.2026: задачи для расчёта рисков грузятся без описаний и без
+ *  карточек исполнителя/автора. Расчёт читает только эти поля — итог прежний. */
+describe('Риски — узкая загрузка задач (27.11.2026)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it('риски сотрудников: нужные поля задач, без автоподгрузки людей; оценка прежняя', async () => {
+    const old = new Date(Date.now() - 20 * DAY);
+    // 5 задач в работе, 2 из них возвращались (40% > 30%); закрытых за 14 дней нет.
+    const tasks = [0, 1, 2, 3, 4].map(i => ({
+      id: `T${i}`, assigneeId: 'U1', status: 'in_progress', reworkCount: i < 2 ? 1 : 0,
+      updatedAt: old, estimatedHours: 0, actualCompletionHours: null,
+    }));
+    const taskRepo = { find: jest.fn(async (_opts: any) => tasks) };
+    const userRepo = { find: jest.fn(async () => [{ id: 'U1', name: 'Разработчик', role: 'developer', secondaryRole: null }]) };
+    const svc = new RiskAnalyticsService({} as any, taskRepo as any, {} as any, {} as any, userRepo as any);
+
+    const res = await svc.getEmployeeRisks();
+
+    const opts = taskRepo.find.mock.calls[0][0];
+    expect(opts.loadEagerRelations).toBe(false);
+    expect([...opts.select].sort()).toEqual(
+      ['actualCompletionHours', 'assigneeId', 'estimatedHours', 'id', 'reworkCount', 'status', 'updatedAt'],
+    );
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ userId: 'U1', userName: 'Разработчик', level: 'yellow', score: 2 });
+    expect(res[0].factors.filter(f => f.triggered).map(f => f.key)).toEqual(['low_activity', 'high_rework_rate']);
+  });
+
+  it('риски проектов: задачи — только счётчик правок и даты, проекты — без участников', async () => {
+    const fresh = new Date(Date.now() - 1 * DAY);
+    const projectRepo = {
+      find: jest.fn(async (_opts: any) => [{
+        id: 'P1', name: 'Сайт', projectType: 'Лендинг', tariffId: null, customTariff: null,
+        managerId: 'M1', manager: { name: 'Менеджер' }, paymentStatus: 'pending', nextPaymentDate: null,
+      }]),
+      manager: { query: jest.fn(async () => []) },
+    };
+    const taskRepo = {
+      // 2 задачи, у одной 6 возвратов: в среднем 3 > 2 — «Много правок».
+      find: jest.fn(async (_opts: any) => [
+        { id: 'T1', projectId: 'P1', reworkCount: 6, createdAt: fresh, updatedAt: fresh },
+        { id: 'T2', projectId: 'P1', reworkCount: 0, createdAt: fresh, updatedAt: fresh },
+      ]),
+    };
+    const cpiQb: any = {};
+    for (const m of ['select', 'addSelect', 'where', 'setParameters', 'groupBy', 'addGroupBy']) cpiQb[m] = jest.fn(() => cpiQb);
+    cpiQb.getRawMany = jest.fn(async () => []);
+    const cpiRepo = { createQueryBuilder: jest.fn(() => cpiQb) };
+    const tariffRepo = { find: jest.fn(async () => []) };
+    const svc = new RiskAnalyticsService(projectRepo as any, taskRepo as any, cpiRepo as any, tariffRepo as any, {} as any);
+    jest.spyOn(svc, 'getEmployeeWorkload').mockResolvedValue([]);
+
+    const res = await svc.getProjectRisks();
+
+    expect(projectRepo.find.mock.calls[0][0]).toMatchObject({ relations: ['manager'], loadEagerRelations: false });
+    const opts = taskRepo.find.mock.calls[0][0];
+    expect(opts.loadEagerRelations).toBe(false);
+    expect([...opts.select].sort()).toEqual(['createdAt', 'id', 'projectId', 'reworkCount', 'updatedAt']);
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ projectId: 'P1', managerName: 'Менеджер', level: 'green', score: 1 });
+    expect(res[0].factors.filter(f => f.triggered).map(f => f.key)).toEqual(['many_revisions']);
+  });
+});

@@ -1,4 +1,4 @@
-import { KpiService } from './kpi.service';
+import { ACTIVE_DAYS_SQL, CONTENT_ON_TIME_SQL, KpiService } from './kpi.service';
 
 /** «Один KPI» (15.11.2026, SALES_SPEC §6): у менеджера продаж /kpi/user —
  *  те же 5 метрик и тот же общий процент, что /clients/kpi. */
@@ -62,5 +62,37 @@ describe('KpiService — KPI менеджера продаж', () => {
     const svc = make({ id: 'd', role: 'developer', secondaryRole: null });
     await svc.computeUserKpi('d', '2026-11-01', '2026-11-30');
     expect(svc.clientsService.kpi).not.toHaveBeenCalled();
+  });
+});
+
+/** 27.11.2026: агрегации считаются только тем, кто их читает. Результат KPI
+ *  прежний — меняется лишь число запросов (профиль считает KPI за 7 месяцев). */
+describe('KpiService — запросы только по нужным метрикам', () => {
+  // Все репозитории мока делят один manager — здесь видны все сырые запросы.
+  const sqlOf = (svc: any): string[] => svc.taskRepo.manager.query.mock.calls.map((c: any[]) => String(c[0]));
+
+  it('менеджеру продаж общие агрегации не считаются вовсе', async () => {
+    const svc = make({ id: 'u1', role: 'sales_manager_dev', secondaryRole: null });
+    const k = await svc.computeUserKpi('u1', '2026-11-01', '2026-11-30');
+    expect(sqlOf(svc)).toEqual([]);
+    expect(k!.items).toHaveLength(5);
+  });
+
+  it('разработчику — активные дни и задачи в срок, без публикаций', async () => {
+    const svc = make({ id: 'd', role: 'developer', secondaryRole: null });
+    await svc.computeUserKpi('d', '2026-11-01', '2026-11-30');
+    const sql = sqlOf(svc);
+    expect(sql).toContain(ACTIVE_DAYS_SQL);
+    expect(sql.some(s => s.includes('FROM tasks t'))).toBe(true);
+    expect(sql).not.toContain(CONTENT_ON_TIME_SQL);
+  });
+
+  it('SMM-специалисту — публикации и задачи в срок, без активных дней', async () => {
+    const svc = make({ id: 's', role: 'smm_specialist', secondaryRole: null });
+    await svc.computeUserKpi('s', '2026-11-01', '2026-11-30');
+    const sql = sqlOf(svc);
+    expect(sql).toContain(CONTENT_ON_TIME_SQL);
+    expect(sql.some(s => s.includes('FROM tasks t'))).toBe(true);
+    expect(sql).not.toContain(ACTIVE_DAYS_SQL);
   });
 });
