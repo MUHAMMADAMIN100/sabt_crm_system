@@ -58,7 +58,7 @@ export default function NotificationsPage() {
   const user = useAuthStore(s => s.user)
   const isFounder = user?.role === 'founder'
 
-  const { data: notifications, isLoading } = useQuery({
+  const { data: notifications, isLoading, isError, refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => notificationsApi.list(),
   })
@@ -128,6 +128,19 @@ export default function NotificationsPage() {
   })
 
   if (isLoading) return <PageLoader />
+  // Ошибка загрузки — не «уведомлений нет» (27.11.2026).
+  if (isError && !notifications) {
+    return (
+      <div className="space-y-5 max-w-2xl">
+        <h1 className="page-title">{t('notifications.title')}</h1>
+        <EmptyState
+          title="Не удалось загрузить уведомления"
+          description="Проверьте связь и попробуйте ещё раз."
+          action={<button type="button" onClick={() => refetch()} className="btn-secondary min-h-[44px]">Повторить</button>}
+        />
+      </div>
+    )
+  }
 
   // Для основателя — только негативные уведомления
   const filtered = isFounder

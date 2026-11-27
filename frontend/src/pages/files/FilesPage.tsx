@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { filesApi, projectsApi } from '@/services/api.service'
+import { useAuthStore } from '@/store/auth.store'
 import { useTranslation } from '@/i18n'
 import { PageLoader, EmptyState, ConfirmDialog } from '@/components/ui'
 import { Upload, Trash2, Download, FileText, Image, Archive, File } from 'lucide-react'
@@ -26,13 +27,19 @@ export default function FilesPage() {
   const [uploading, setUploading] = useState(false)
   const qc = useQueryClient()
   const { t } = useTranslation()
+  const user = useAuthStore(s => s.user)
+  // Удалить файл сервер разрешает тому, кто его загрузил, админу и основателю
+  // (27.11.2026): остальным корзину не показываем — она всё равно не сработает.
+  const canDelete = (f: any) =>
+    (!!user?.id && (f.uploadedById === user.id || f.uploadedBy?.id === user.id))
+    || user?.role === 'admin' || user?.role === 'founder'
 
   const { data: projects } = useQuery({
     queryKey: ['projects'],
     queryFn: () => projectsApi.list(),
   })
 
-  const { data: files, isLoading } = useQuery({
+  const { data: files, isLoading, isError: filesFailed, error: filesError } = useQuery({
     queryKey: ['files-project', projectId],
     queryFn: () => projectId ? filesApi.byProject(projectId) : Promise.resolve([]),
     enabled: !!projectId,
@@ -65,8 +72,10 @@ export default function FilesPage() {
       await filesApi.upload(file, projectId)
       qc.invalidateQueries({ queryKey: ['files-project', projectId] })
       toast.success(t('files.uploaded'))
-    } catch {
-      toast.error(t('files.uploadError'))
+    } catch (err: any) {
+      // Причину отказа сервер пишет по-русски («вы не участвуете в проекте»).
+      const msg = err?.response?.data?.message
+      toast.error(typeof msg === 'string' && msg ? msg : t('files.uploadError'))
     } finally {
       setUploading(false)
       e.target.value = ''
@@ -103,6 +112,11 @@ export default function FilesPage() {
         <EmptyState title="Выберите проект" description="Файлы хранятся по проектам — выберите проект в списке выше." />
       ) : isLoading ? (
         <PageLoader />
+      ) : filesFailed && !files ? (
+        // Ошибка — не «файлов нет» (27.11.2026): чужой проект сервер не отдаёт.
+        (filesError as any)?.response?.status === 403
+          ? <EmptyState title="Нет доступа к файлам этого проекта" description="Файлы видят участники проекта и руководство." />
+          : <EmptyState title="Не удалось загрузить файлы" description="Проверьте связь и попробуйте ещё раз." />
       ) : !files?.length ? (
         <EmptyState
           title={t('files.noFiles')}
@@ -142,22 +156,31 @@ export default function FilesPage() {
                     <p className="text-xs text-surface-400 dark:text-surface-500 mt-0.5">↑ {f.uploadedBy.name}</p>
                   )}
                 </div>
-                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                {/* На телефоне наведения нет — кнопки видны всегда (27.11.2026):
+                    раньше «Скачать» и «Удалить» были невидимы на сенсорном экране. */}
+                <div className="flex gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity shrink-0">
                   <a
                     href={`${import.meta.env.VITE_API_URL || ''}${f.path}`}
                     target="_blank"
                     rel="noreferrer"
                     download={f.originalName}
+                    aria-label="Скачать"
+                    title="Скачать"
                     className="p-1.5 hover:bg-surface-100 dark:hover:bg-surface-700 rounded-lg text-surface-500 dark:text-surface-400"
                   >
                     <Download size={14} />
                   </a>
-                  <button
-                    onClick={() => setDeleteId(f.id)}
-                    className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {canDelete(f) && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteId(f.id)}
+                      aria-label="Удалить"
+                      title="Удалить"
+                      className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             )

@@ -9,6 +9,7 @@ import { Mail, Lock, User, Eye, EyeOff, Briefcase, Send, AtSign } from 'lucide-r
 import { Spinner } from '@/components/ui'
 import toast from 'react-hot-toast'
 import api from '@/lib/api'
+import { loginTransportFailure, LOGIN_TRANSPORT_TEXT } from '@/lib/loginError'
 
 const ROLES: { value: string; label: string; position: string }[] = [
   { value: 'smm_specialist',   label: 'SMM специалист',       position: 'SMM специалист' },
@@ -103,10 +104,15 @@ export default function AuthPage() {
         setNeeds2FA(true)
         toast('Введите 6-значный код из приложения-аутентификатора', { icon: '🔐' })
       } else if (mode === 'login') {
+        const transport = loginTransportFailure(e)
         if (msg.includes('Слишком много неудачных попыток')) {
           toast.error(msg, { duration: 8000 })
           setError('password', { message: ' ' })
           setError('email', { message: ' ' })
+        } else if (transport) {
+          // Сервер не ответил или ограничил частоту (27.11.2026) — пароль тут
+          // ни при чём, поля красным не подсвечиваем.
+          toast.error(LOGIN_TRANSPORT_TEXT[transport], { duration: 8000 })
         } else if (msg.includes('заблокировал') || msg.toLowerCase().includes('blocked')) {
           setBlockedMessage(msg.replace(/^BLOCKED:\s*/i, ''))
         } else if (msg.toLowerCase().includes('2fa')) {

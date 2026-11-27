@@ -265,6 +265,7 @@ function MonthNav({ ym, setYm, onPeek }: { ym: string; setYm: (v: string) => voi
 export default function ProfilePage() {
   const user = useAuthStore(s => s.user)
   const fetchMe = useAuthStore(s => s.fetchMe)
+  const logout = useAuthStore(s => s.logout)
   const fileRef = useRef<HTMLInputElement>(null)
   const qc = useQueryClient()
 
@@ -668,6 +669,14 @@ export default function ProfilePage() {
 
       {/* Цвета интерфейса — только основатель: его тема расходится всем. */}
       {isFounder && !user?.impersonator && <ThemeEditorSection />}
+
+      {/* В отпуске нижней панели нет, а бокового меню на телефоне не видно —
+          без этой кнопки с телефона было не выйти (27.11.2026). */}
+      {onLeave && !user?.impersonator && (
+        <button type="button" onClick={() => { void logout() }} className="btn-secondary w-full min-h-[44px] lg:hidden">
+          Выйти
+        </button>
+      )}
     </div>
   )
 }

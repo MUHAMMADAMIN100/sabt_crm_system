@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { notesApi } from '@/services/api.service'
-import { ConfirmDialog, PageLoader } from '@/components/ui'
+import { ConfirmDialog, EmptyState, PageLoader } from '@/components/ui'
 import { DatePicker } from '@/components/ui/DatePicker'
 import {
   StickyNote, Plus, ChevronLeft, ChevronRight, Pencil, Trash2, Check, X, CalendarDays,
@@ -47,7 +47,7 @@ export default function MyNotesPage() {
   const queryKey = ['my-notes']
   const today = todayISO()
 
-  const { data: notes, isLoading } = useQuery<Note[]>({
+  const { data: notes, isLoading, isError, refetch } = useQuery<Note[]>({
     queryKey,
     queryFn: () => notesApi.list(),
   })
@@ -131,6 +131,8 @@ export default function MyNotesPage() {
   const submitNew = () => {
     const text = newText.trim()
     if (!text) { toast.error('Напишите текст заметки'); return }
+    // Повторный Enter, пока заметка сохраняется, создавал её дважды (27.11.2026).
+    if (createMut.isPending) return
     createMut.mutate({ text, date: (selectedDate || newDate) || null })
   }
 
@@ -163,6 +165,16 @@ export default function MyNotesPage() {
   }, [notes, selectedDate])
 
   if (isLoading) return <PageLoader />
+  // Ошибка загрузки — не «заметок нет» (27.11.2026): человек решил бы, что они пропали.
+  if (isError && !notes) {
+    return (
+      <EmptyState
+        title="Не удалось загрузить заметки"
+        description="Заметки на месте. Проверьте связь и попробуйте ещё раз."
+        action={<button type="button" onClick={() => refetch()} className="btn-secondary min-h-[44px]">Повторить</button>}
+      />
+    )
+  }
 
   const noteRow = (n: Note) => {
     const dateStr = n.date ? String(n.date).slice(0, 10) : null
@@ -200,7 +212,8 @@ export default function MyNotesPage() {
             </span>
           )}
         </div>
-        <div className="flex gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+        {/* На телефоне наведения нет — кнопки видны всегда (27.11.2026). */}
+        <div className="flex gap-1 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity">
           <button type="button" title="Редактировать" onClick={() => startEdit(n)}
             className="p-1.5 rounded-md text-surface-400 hover:text-surface-700 hover:bg-surface-100 dark:hover:bg-surface-700 dark:hover:text-surface-200 transition-colors">
             <Pencil size={14} />

@@ -44,7 +44,8 @@ export function ChangePasswordSection({ forced = false }: { forced?: boolean } =
       try { sessionStorage.setItem('session-message', 'Пароль изменён. Войдите с новым паролем.') } catch { /* ignore */ }
       toast.success('Пароль изменён')
       clear()
-      await logout()
+      // Только на устройстве (27.11.2026): сервер все входы уже закрыл сам.
+      await logout({ local: true })
     } catch (err: any) {
       const msg = err?.response?.data?.message
       // Неверный текущий пароль сервер отдаёт как 401 «Wrong current password»

@@ -100,7 +100,9 @@ interface AuthState {
     instagram?: string
     birthDate?: string
   }) => Promise<void>
-  logout: () => Promise<void>
+  /** local — только забыть вход на устройстве, сервер не спрашиваем: после
+   *  смены пароля он уже сам закрыл все входы (27.11.2026). */
+  logout: (opts?: { local?: boolean }) => Promise<void>
   fetchMe: () => Promise<void> 
   updateUser: (user: Partial<User>) => void
 }
@@ -165,7 +167,7 @@ export const useAuthStore = create<AuthState>()(
         await get().fetchMe()
       },
 
-      logout: async () => {
+      logout: async (opts) => {
         // Из кабинета сотрудника «Выйти» возвращает в свой аккаунт: выходить
         // из системы целиком основатель не просил, а сессии сотрудника
         // трогать нельзя вовсе.
@@ -180,12 +182,17 @@ export const useAuthStore = create<AuthState>()(
         // Ждём сервер не дольше LOGOUT_WAIT_MS (15.11.2026): и таймаут самого
         // запроса, и общий предел — 401 запускает продление с повторами, оно
         // само может идти дольше.
-        try {
-          await Promise.race([
-            api.post('/auth/logout', undefined, { timeout: LOGOUT_WAIT_MS }).catch(() => {}),
-            new Promise<void>(resolve => setTimeout(resolve, LOGOUT_WAIT_MS)),
-          ])
-        } catch {}
+        // После смены пароля (local) запрос не шлём (27.11.2026): старый токен
+        // уже не действует, и отказ запускал продление входа отозванным
+        // токеном — с лишней тревожной записью в журнале безопасности.
+        if (!opts?.local) {
+          try {
+            await Promise.race([
+              api.post('/auth/logout', undefined, { timeout: LOGOUT_WAIT_MS }).catch(() => {}),
+              new Promise<void>(resolve => setTimeout(resolve, LOGOUT_WAIT_MS)),
+            ])
+          } catch {}
+        }
         // Сносим всё локальное — даже если cookie не очистилась (другой домен,
         // ошибка сети), пользователь должен видеть экран логина.
         try { localStorage.removeItem('auth-storage') } catch {}

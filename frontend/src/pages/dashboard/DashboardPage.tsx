@@ -295,7 +295,7 @@ function DashboardContent() {
         )}
         {/* Свои задачи у кабинетов с календарём живут в дне календаря. */}
         <Suspense fallback={null}>
-          <MyPlainTasks hidePersonal={isSmmSpecialist || isProduction} />
+          <MyPlainTasks hidePersonal={isSmmSpecialist || isProduction} emptyHint={!isSmmSpecialist && !isProduction && !isDevTeam} />
         </Suspense>
       </div>
     )

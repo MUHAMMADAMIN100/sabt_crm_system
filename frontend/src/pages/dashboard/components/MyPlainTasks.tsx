@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { tasksApi } from '@/services/api.service'
 import TaskDrawer from '@/components/tasks/TaskDrawer'
+import { EmptyState } from '@/components/ui'
 import { isTaskOverdue, STATUS_LABELS, normalizeTaskStatus } from '@/lib/taskStatus'
 import { CalendarDays, ClipboardList, Check, MoreHorizontal } from 'lucide-react'
 import { format } from 'date-fns'
@@ -21,12 +22,17 @@ import { serverMessage } from '@/lib/taskCabinet'
  * дизайнер): свои задачи человек ставит и видит в дне календаря, здесь они
  * дублировались бы. В блоке остаются только поручения.
  */
-export default function MyPlainTasks({ hidePersonal = false }: { hidePersonal?: boolean }) {
+export default function MyPlainTasks({ hidePersonal = false, emptyHint = false }: {
+  hidePersonal?: boolean
+  /** Кабинет, где кроме этого блока ничего нет (таргетолог, сотрудник):
+   *  без задач «Панель» была пустым экраном — показываем подсказку (27.11.2026). */
+  emptyHint?: boolean
+}) {
   const [openId, setOpenId] = useState<string | null>(null)
   // «Назад» закрывает шторку задачи на «Панели» (08.11.2026).
   useHistoryOverlay('plain-task', openId, setOpenId)
   const qc = useQueryClient()
-  const { data: tasks } = useQuery({ queryKey: ['my-tasks'], queryFn: tasksApi.my })
+  const { data: tasks, isLoading, isError, refetch } = useQuery({ queryKey: ['my-tasks'], queryFn: tasksApi.my })
   // Отметка «готово» прямо в списке — как на карточках производства.
   // Оптимистично: галочка появляется сразу, сервер догоняет.
   const toggle = useMutation({
@@ -60,7 +66,22 @@ export default function MyPlainTasks({ hidePersonal = false }: { hidePersonal?: 
       })
   }, [tasks, keep, hidePersonal])
 
-  if (rows.length === 0) return null
+  if (rows.length === 0) {
+    if (!emptyHint || isLoading) return null
+    return (
+      <div className="card">
+        {isError && !tasks ? (
+          <EmptyState
+            title="Не удалось загрузить задачи"
+            description="Проверьте связь и попробуйте ещё раз."
+            action={<button type="button" onClick={() => refetch()} className="btn-secondary min-h-[44px]">Повторить</button>}
+          />
+        ) : (
+          <EmptyState title="Открытых задач нет" description="Новая задача появится здесь, как только её поставят." />
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="card">
