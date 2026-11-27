@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  assigneeNotes, groupAssigned, groupMine, isAwaitingReview, isSmmSpecialist, peopleLabel, serverMessage, taskAssignees,
+  assigneeNotes, chainStepOf, groupAssigned, groupMine, isAwaitingReview, isSmmSpecialist, peopleLabel, serverMessage, taskAssignees,
 } from './taskCabinet'
 import type { CabinetTask } from '@/types/taskCabinet'
 
@@ -59,6 +59,48 @@ describe('«Ждёт проверки»', () => {
     expect(isAwaitingReview(task({ ...base, completedAt: '2026-11-16T10:00:00Z', reviewedAt: '2026-11-16T12:00:00Z' }), NOW)).toBe(false)
     expect(isAwaitingReview(task({ ...base, assigneeId: 'u1', completedAt: '2026-11-16T10:00:00Z' }), NOW)).toBe(false)
     expect(isAwaitingReview(task({ ...base, status: 'in_progress', completedAt: '2026-11-16T10:00:00Z' }), NOW)).toBe(false)
+  })
+})
+
+describe('очередь исполнителей — что делает кнопка статуса', () => {
+  // Как отдаёт сервер: строки по порядку очереди, isDone — часть сдана.
+  const chain = (first: boolean, second: boolean) => task({
+    status: 'in_progress',
+    assignees: [
+      { userId: 'u1', isDone: first, user: { id: 'u1', name: 'Нигина' } },
+      { userId: 'u2', isDone: second, user: { id: 'u2', name: 'Фарход' } },
+    ],
+  })
+  const NONE = { state: 'none', holder: null }
+
+  it('без очереди — обычная смена статуса', () => {
+    expect(chainStepOf(task({ assignee: { id: 'u1', name: 'Нигина' } }), 'u1')).toEqual(NONE)
+    expect(chainStepOf(task({ assignees: [{ userId: 'u1', isDone: false }] }), 'u1')).toEqual(NONE)
+    expect(chainStepOf(chain(false, false), null)).toEqual(NONE)
+  })
+
+  it('сейчас моя очередь — «Готово» сдаёт мою часть', () => {
+    expect(chainStepOf(chain(false, false), 'u1')).toEqual({ state: 'part', holder: 'Нигина' })
+    expect(chainStepOf(chain(true, false), 'u2')).toEqual({ state: 'part', holder: 'Фарход' })
+  })
+
+  it('моя часть впереди, но задача пока у другого', () => {
+    expect(chainStepOf(chain(false, false), 'u2')).toEqual({ state: 'queue', holder: 'Нигина' })
+  })
+
+  it('свою часть сдал — ждём остальных', () => {
+    expect(chainStepOf(chain(true, false), 'u1')).toEqual({ state: 'wait', holder: 'Фарход' })
+  })
+
+  it('все части сданы (задачу вернули на доработку) или я не в очереди — обычная смена статуса', () => {
+    expect(chainStepOf(chain(true, true), 'u1')).toEqual(NONE)
+    expect(chainStepOf(chain(false, false), 'author')).toEqual(NONE)
+  })
+
+  it('плоская форма строки очереди (id и name без user)', () => {
+    const t = task({ assignees: [{ id: 'u1', name: 'Нигина', isDone: true }, { id: 'u2', name: 'Фарход', isDone: false }] })
+    expect(chainStepOf(t, 'u2')).toEqual({ state: 'part', holder: 'Фарход' })
+    expect(chainStepOf(t, 'u1')).toEqual({ state: 'wait', holder: 'Фарход' })
   })
 })
 

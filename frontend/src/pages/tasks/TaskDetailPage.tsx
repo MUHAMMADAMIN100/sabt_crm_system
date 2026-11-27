@@ -20,6 +20,7 @@ import clsx from 'clsx'
 import { isTaskOverdue } from '@/lib/taskStatus'
 import { stripLeadingEmoji } from '@/lib/stripEmoji'
 import { useBackTarget } from '@/lib/navMemory'
+import { userCan } from '@/lib/permissions'
 
 // pm_dev — руководитель направления разработки, как dev_director (15.11.2026).
 const PM_ROLES = ['admin', 'founder', 'smm_director', 'dev_director', 'pm_dev']
@@ -77,6 +78,13 @@ function slugifyForBranch(title: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50)
+}
+
+/** Путь файла с сервера (/uploads/…) → адрес; полный http(s) — как есть. */
+const taskFileUrl = (path?: string | null): string => {
+  if (!path) return ''
+  if (/^https?:\/\//i.test(path)) return path
+  return `${import.meta.env.VITE_API_URL || ''}${path.startsWith('/') ? '' : '/'}${path}`
 }
 
 // Модель статусов — 4 значения (см. lib/taskStatus.ts). Промежуточных
@@ -188,10 +196,16 @@ export default function TaskDetailPage() {
     return () => window.removeEventListener('keydown', handler)
   }, [task])
 
+  // Файлы задачи — то, что автор приложил к ней (пример, ТЗ). Грузим сразу
+  // (27.11.2026): запрос ждал вкладку «Файлы», которой больше нет, и не
+  // уходил никогда — исполнитель не видел приложенного. Нет доступа к
+  // файлам — блок просто не показываем; у кого право «Файлы — просмотр»
+  // отнято, тому запрос не шлём (лишняя запись в журнале безопасности).
   const { data: files } = useQuery({
     queryKey: ['task-files', id],
     queryFn: () => filesApi.byTask(id!),
-    enabled: activeTab === 'files',
+    enabled: !!id && userCan(user, 'files.view'),
+    retry: false,
   })
 
   const { data: results } = useQuery({
@@ -490,7 +504,11 @@ export default function TaskDetailPage() {
   }
 
   const isOverdue = isTaskOverdue(task)
+  // Статуса «возвращена» в модели нет: вернули — задача снова «в работе», у
+  // неё есть возвраты и причина. Раньше условие ждало несуществующий статус,
+  // и исполнитель, открыв задачу по ссылке, не видел, что поправить (27.11.2026).
   const isReturned = task.status === 'returned'
+    || (task.status === 'in_progress' && Number(task.reworkCount) > 0 && !!task.returnReason)
   const isOnReview = task.status === 'review'
   const isDone = task.status === 'done'
 
@@ -615,6 +633,27 @@ export default function TaskDetailPage() {
                 text={task.description}
                 className="text-surface-700 dark:text-surface-300"
               />
+            </div>
+          )}
+
+          {Array.isArray(files) && files.length > 0 && (
+            <div className="card">
+              <h3 className="font-semibold mb-1 text-surface-700 dark:text-surface-300 text-sm">Файлы к задаче</h3>
+              <ul className="flex flex-col">
+                {files.map(f => (
+                  <li key={f.id} className="min-w-0">
+                    <a
+                      href={taskFileUrl(f.path)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-2.5 min-h-[44px] lg:min-h-[36px] min-w-0 text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                    >
+                      <Paperclip size={15} className="shrink-0 text-surface-400" aria-hidden="true" />
+                      <span className="truncate min-w-0">{f.originalName}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 

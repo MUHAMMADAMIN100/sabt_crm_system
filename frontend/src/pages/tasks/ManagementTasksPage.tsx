@@ -13,7 +13,7 @@ import useNarrow from '@/hooks/useNarrow'
 import { usePatchUrl, useUrlState } from '@/lib/urlState'
 import { invalidateAfterTaskChange } from '@/lib/invalidateQueries'
 import { normalizeTaskStatus } from '@/lib/taskStatus'
-import { groupAssigned, groupMine, isSmmSpecialist, peopleLabel, serverMessage, taskAssignees } from '@/lib/taskCabinet'
+import { chainStepOf, groupAssigned, groupMine, isSmmSpecialist, peopleLabel, serverMessage, taskAssignees } from '@/lib/taskCabinet'
 import { dueLabel, whenLabel } from '@/lib/taskDue'
 import type { CabinetTask, TaskPerson } from '@/types/taskCabinet'
 import TaskReviewPanel from './TaskReviewPanel'
@@ -36,7 +36,8 @@ const TABS = ['auto', 'mine', 'assigned'] as const
 /** Сколько строк «Готово» показывать за раз. */
 const DONE_PAGE = 30
 
-type StatusChange = { id: string; status: 'in_progress' | 'done'; projectId?: string | null }
+/** part — задача с очередью исполнителей: «Готово» сдаёт только свою часть. */
+type StatusChange = { id: string; status: 'in_progress' | 'done'; projectId?: string | null; part?: boolean }
 
 // ─── Строки ──────────────────────────────────────────────────────────
 
@@ -82,9 +83,10 @@ const rowHit = (withAction: boolean, active = false) => clsx(
   focusRing,
 )
 
-/** Одна кнопка статуса у исполнителя: новая → «Начать», в работе → «Готово». */
-function StatusButton({ t, pending, disabled, onChange }: {
-  t: CabinetTask; pending: boolean; disabled: boolean; onChange: (v: StatusChange) => void
+/** Одна кнопка статуса у исполнителя: новая → «Начать», в работе → «Готово».
+ *  part — у задачи очередь исполнителей и сейчас очередь этого человека. */
+function StatusButton({ t, part, pending, disabled, onChange }: {
+  t: CabinetTask; part: boolean; pending: boolean; disabled: boolean; onChange: (v: StatusChange) => void
 }) {
   const s = normalizeTaskStatus(t.status)
   if (s !== 'new' && s !== 'in_progress') return null
@@ -93,10 +95,17 @@ function StatusButton({ t, pending, disabled, onChange }: {
     <button
       type="button"
       disabled={disabled}
-      onClick={() => onChange({ id: t.id, status: next, projectId: t.projectId ?? t.project?.id ?? null })}
+      onClick={() => onChange({ id: t.id, status: next, projectId: t.projectId ?? t.project?.id ?? null, part: part && next === 'done' })}
       className={clsx('shrink-0 min-h-[44px] lg:min-h-[36px] px-4 text-sm', next === 'done' ? 'btn-primary' : 'btn-secondary')}
     >{pending ? '…' : next === 'done' ? 'Готово' : 'Начать'}</button>
   )
+}
+
+/** Очередь исполнителей: кнопки нет, потому что задача сейчас у другого. */
+function chainNote(step: ReturnType<typeof chainStepOf>): string | null {
+  if (step.state === 'wait') return step.holder ? `Ваша часть готова, дальше — ${step.holder}` : 'Ваша часть готова, ждём остальных'
+  if (step.state === 'queue') return step.holder ? `Сначала свою часть делает ${step.holder}` : 'Пока задача у другого исполнителя'
+  return null
 }
 
 function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
@@ -178,10 +187,15 @@ export default function ManagementTasksPage() {
   })
 
   const statusMut = useMutation({
-    mutationFn: (v: StatusChange) => tasksApi.update(v.id, { status: v.status }),
-    onSuccess: (_d, v) => {
+    // Очередь исполнителей (27.11.2026): «Готово» сдаёт свою часть — задача
+    // закроется сама, когда сдадут все. Раньше шла обычная смена статуса:
+    // исполнителю сервер отказывал, а автор закрывал задачу за всех.
+    mutationFn: (v: StatusChange): Promise<any> =>
+      v.part ? tasksApi.markMyPartDone(v.id) : tasksApi.update(v.id, { status: v.status }),
+    onSuccess: (d, v) => {
       invalidateAfterTaskChange(qc, v.projectId ?? undefined)
-      toast.success(v.status === 'done' ? 'Готово — отмечено' : 'Взяли в работу')
+      const passedOn = !!v.part && !d?.allDone
+      toast.success(passedOn ? 'Ваша часть готова — задача ушла дальше' : v.status === 'done' ? 'Готово — отмечено' : 'Взяли в работу')
     },
     onError: (e: unknown) => toast.error(serverMessage(e, 'Не удалось обновить статус')),
   })
@@ -231,31 +245,40 @@ export default function ManagementTasksPage() {
   const switchTab = (v: 'mine' | 'assigned') => patchUrl({ tab: v, task: null })
   const myId = user?.id
   const pendingId = statusMut.isPending ? statusMut.variables?.id : undefined
-  const statusButton = (t: CabinetTask) => (
+  const statusButton = (t: CabinetTask, part: boolean) => (
     <StatusButton
       t={t}
+      part={part}
       pending={pendingId === t.id}
       disabled={statusMut.isPending}
       onChange={v => statusMut.mutate(v)}
     />
   )
+  const noteLine = 'text-[13px] text-surface-600 dark:text-surface-300 truncate'
 
   // ── «Мне» ──
   const mineRow = (t: CabinetTask, meta: ReactNode, withAction: boolean) => {
     const returned = withAction && (t.reworkCount ?? 0) > 0 && !!t.returnReason
+    // Очередь исполнителей: кнопка — только тому, чья сейчас очередь.
+    const step = chainStepOf(t, myId)
+    const waiting = withAction ? chainNote(step) : null
+    const action = withAction && !waiting
     return (
       <div key={t.id} className={rowLine}>
-        <Link to={`/tasks/${t.id}`} className={rowHit(withAction)}>
+        <Link to={`/tasks/${t.id}`} className={rowHit(action)}>
           <RowBody
             person={t.createdBy}
             title={t.title}
             meta={<>{t.createdBy?.name || 'Руководитель'} · {meta}</>}
-            extra={returned ? (
-              <span className="text-[13px] text-surface-600 dark:text-surface-300 truncate">Поправить: {t.returnReason}</span>
+            extra={returned || waiting ? (
+              <>
+                {returned && <span className={noteLine}>Поправить: {t.returnReason}</span>}
+                {waiting && <span className={noteLine}>{waiting}</span>}
+              </>
             ) : undefined}
           />
         </Link>
-        {withAction && statusButton(t)}
+        {action && statusButton(t, step.state === 'part')}
       </div>
     )
   }
@@ -290,18 +313,27 @@ export default function ManagementTasksPage() {
     // Задача «себе» — закрыть её можно прямо из строки, как в «Мне».
     const s = normalizeTaskStatus(t.status)
     const mineToo = !!myId && people.some(p => p.id === myId) && (s === 'new' || s === 'in_progress')
+    // Автор сам в очереди исполнителей: «Готово» сдаёт только его часть.
+    const step = chainStepOf(t, myId)
+    const waiting = mineToo ? chainNote(step) : null
+    const action = mineToo && !waiting
     return (
       <div key={t.id} className={rowLine}>
         <button
           type="button"
           onClick={() => openTask(t.id)}
           aria-current={active ? 'true' : undefined}
-          className={rowHit(mineToo, active)}
+          className={rowHit(action, active)}
         >
-          <RowBody person={people[0]} title={t.title} meta={<>{peopleLabel(people)} · {meta}</>} />
-          {!mineToo && <ChevronRight size={18} className="shrink-0 text-surface-400" aria-hidden="true" />}
+          <RowBody
+            person={people[0]}
+            title={t.title}
+            meta={<>{peopleLabel(people)} · {meta}</>}
+            extra={waiting ? <span className={noteLine}>{waiting}</span> : undefined}
+          />
+          {!action && <ChevronRight size={18} className="shrink-0 text-surface-400" aria-hidden="true" />}
         </button>
-        {mineToo && statusButton(t)}
+        {action && statusButton(t, step.state === 'part')}
       </div>
     )
   }

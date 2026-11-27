@@ -196,7 +196,15 @@ export default function QuickTaskSheet({ open, onClose, projectId: presetProject
   const single = assignees.length === 1 && assignees[0] !== user?.id
     ? people.find(p => p.id === assignees[0])
     : undefined
-  const hint = single ? `${single.name} получит задачу в Telegram` : ''
+  // Несколько исполнителей — задача идёт по очереди, в порядке выбора
+  // (27.11.2026): следующий получает её, когда предыдущий сдал свою часть.
+  // Раньше форма об этом молчала, и казалось, что задачу получат все сразу.
+  const queue = assignees.length > 1
+    ? assignees.map(id => (id === user?.id ? 'вы' : people.find(p => p.id === id)?.name)).filter(Boolean)
+    : []
+  const hint = single
+    ? `${single.name} получит задачу в Telegram`
+    : queue.length > 1 ? `Пойдёт по очереди: ${queue.join(' → ')}` : ''
 
   // Клавиатура на телефоне не должна выскакивать сразу — фокус в поле
   // только там, где есть мышь.

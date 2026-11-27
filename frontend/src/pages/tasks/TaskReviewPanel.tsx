@@ -63,7 +63,9 @@ export default function TaskReviewPanel({ task, variant, onClose }: Props) {
 
   const [returning, setReturning] = useState(false)
   const [reason, setReason] = useState('')
-  useEffect(() => { setReturning(false); setReason('') }, [task.id])
+  // «Отменить задачу» — сначала вопрос, потом действие.
+  const [cancelling, setCancelling] = useState(false)
+  useEffect(() => { setReturning(false); setReason(''); setCancelling(false) }, [task.id])
 
   // Те же ключи, что у карточки задачи, — кэш общий.
   const resultsQ = useQuery({
@@ -91,7 +93,15 @@ export default function TaskReviewPanel({ task, variant, onClose }: Props) {
     onSuccess: () => { toast.success('Вернули на доработку'); finish() },
     onError: (e: unknown) => toast.error(serverMessage(e, 'Не удалось вернуть задачу')),
   })
-  const busy = approveMut.isPending || returnMut.isPending
+  // Автор отменяет свою задачу, пока она в работе (27.11.2026,
+  // docs/SMM_DELEGATION_SPEC.md §1): сервер это разрешал, а кнопки не было —
+  // задачу, поставленную по ошибке, было не убрать.
+  const cancelMut = useMutation({
+    mutationFn: () => tasksApi.update(task.id, { status: 'cancelled' }),
+    onSuccess: () => { toast.success('Задача отменена'); finish() },
+    onError: (e: unknown) => toast.error(serverMessage(e, 'Не удалось отменить задачу')),
+  })
+  const busy = approveMut.isPending || returnMut.isPending || cancelMut.isPending
 
   // Escape: сначала закрывает поле «Что поправить», потом панель. Если
   // поверх открыто другое окно (форма задачи, фото) — Escape его.
@@ -100,11 +110,12 @@ export default function TaskReviewPanel({ task, variant, onClose }: Props) {
       if (e.key !== 'Escape') return
       if (document.querySelector('[role="dialog"][aria-modal="true"]:not([data-review-screen])')) return
       if (returning) { setReturning(false); return }
+      if (cancelling) { setCancelling(false); return }
       onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [returning, onClose])
+  }, [returning, cancelling, onClose])
 
   const people = taskAssignees(task)
   const reviewedAt = whenLabel(task.reviewedAt, now)
@@ -258,6 +269,26 @@ export default function TaskReviewPanel({ task, variant, onClose }: Props) {
         to={`/tasks/${task.id}`}
         className="self-start inline-flex items-center min-h-[44px] lg:min-h-0 text-sm font-medium text-primary-600 dark:text-primary-300 hover:underline"
       >Открыть задачу целиком</Link>
+
+      {(status === 'new' || status === 'in_progress') && (
+        cancelling ? (
+          <div className="flex flex-col gap-2.5">
+            <p className="text-sm text-surface-700 dark:text-surface-200">Отменить задачу? Вернуть её потом нельзя.</p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button type="button" disabled={busy} onClick={() => setCancelling(false)} className={btnSecondary}>Не отменять</button>
+              <button type="button" disabled={busy} onClick={() => cancelMut.mutate()} className={clsx(btnBase, 'btn-danger')}>
+                {cancelMut.isPending ? 'Отменяем…' : 'Отменить задачу'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCancelling(true)}
+            className="self-start inline-flex items-center min-h-[44px] lg:min-h-0 text-sm font-medium text-surface-500 dark:text-surface-400 hover:text-red-600 dark:hover:text-red-400 hover:underline"
+          >Отменить задачу</button>
+        )
+      )}
     </div>
   )
 

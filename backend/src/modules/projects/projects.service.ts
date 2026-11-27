@@ -42,6 +42,12 @@ const DIRECTOR_MONEY_TYPES: Record<string, readonly string[]> = {
   dev_director: DEV_PROJECT_TYPES,
 };
 
+/** Вторая роль, с которой SMM-специалист создаёт проекты не только SMM
+ *  (27.11.2026): у этих ролей свои правила направления в create(). */
+const SMM_SPECIALIST_WIDER_CREATE_ROLES: string[] = [
+  'admin', 'founder', 'dev_director', 'pm_dev', 'sales_manager_smm', 'sales_manager_dev',
+];
+
 /** Кто связывает новый проект с лидом продаж (15.11.2026): руководство и
  *  руководители направлений — те, кто видит «Заявки от продаж». */
 const LEAD_LINK_ROLES = ['admin', 'founder', 'smm_director', 'dev_director'];
@@ -1441,6 +1447,16 @@ export class ProjectsService implements OnModuleInit {
     // smm_director может создавать только SMM-проекты
     if (userRole === UserRole.SMM_DIRECTOR && dto.projectType !== 'SMM') {
       throw new ForbiddenException('Руководитель SMM может создавать только SMM-проекты');
+    }
+    // SMM-специалист (основной или второй ролью) — тоже только SMM-проекты,
+    // как и его руководитель (27.11.2026: ужесточена проверка направления).
+    // Роль с более широким кругом (руководство, разработка, продажи) решает
+    // по своим правилам ниже.
+    const creatorRoles = [userRole, userSecondaryRole].filter((r): r is string => !!r);
+    if (creatorRoles.includes(UserRole.SMM_SPECIALIST)
+        && !creatorRoles.some(r => SMM_SPECIALIST_WIDER_CREATE_ROLES.includes(r))
+        && dto.projectType !== 'SMM') {
+      throw new ForbiddenException('SMM-специалист может создавать только SMM-проекты');
     }
     // Руководитель разработки — только проекты своего направления. Проверка
     // ДО тарифов и прочей валидации: иначе на попытке создать SMM-проект он

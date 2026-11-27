@@ -3,7 +3,7 @@
  * (docs/SMM_DELEGATION_SPEC.md, 17.11.2026). Чистые функции — их и тестируем.
  */
 import { normalizeTaskStatus } from '@/lib/taskStatus'
-import type { CabinetTask, TaskPerson } from '@/types/taskCabinet'
+import type { CabinetAssignee, CabinetTask, TaskPerson } from '@/types/taskCabinet'
 
 /** Сколько дней сданная задача считается «ждущей проверки» — двойник правила сервера. */
 export const REVIEW_WINDOW_DAYS = 14
@@ -98,6 +98,32 @@ export function taskAssignees(t: CabinetTask): TaskPerson[] {
 export function peopleLabel(people: TaskPerson[]): string {
   if (!people.length) return 'Без исполнителя'
   return people.length > 1 ? `${people[0].name} +${people.length - 1}` : people[0].name
+}
+
+/** Задача с очередью исполнителей (27.11.2026): что кнопка статуса значит для
+ *  этого человека. Очередь идёт по порядку — сервер принимает «моя часть
+ *  готова» только от того, чья сейчас очередь, и не даёт исполнителю закрыть
+ *  задачу, пока свою часть не сдали остальные.
+ *   · 'part'  — сейчас его очередь: «Готово» отмечает его часть, а не
+ *               закрывает задачу за всех;
+ *   · 'queue' — его часть впереди, но сейчас задача у другого;
+ *   · 'wait'  — свою часть он сдал, ждём остальных;
+ *   · 'none'  — очереди нет или все части сданы: обычная смена статуса.
+ *  holder — у кого задача сейчас (первая несданная часть). */
+export function chainStepOf(
+  t: CabinetTask,
+  userId: string | null | undefined,
+): { state: 'none' | 'part' | 'queue' | 'wait'; holder: string | null } {
+  const chain = t.assignees ?? []
+  const none = { state: 'none' as const, holder: null }
+  if (!userId || chain.length < 2) return none
+  const idOf = (a: CabinetAssignee | null | undefined) => a?.userId ?? a?.user?.id ?? a?.id
+  const current = chain.find(a => !a?.isDone)
+  const mine = chain.filter(a => idOf(a) === userId)
+  if (!current || !mine.length) return none
+  const holder = current.user?.name ?? current.name ?? null
+  if (idOf(current) === userId) return { state: 'part', holder }
+  return { state: mine.some(a => !a?.isDone) ? 'queue' : 'wait', holder }
 }
 
 /** Заметки исполнителей к своим частям задачи (непустые). */

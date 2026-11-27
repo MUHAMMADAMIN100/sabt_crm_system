@@ -96,8 +96,12 @@ export default function StoryCalendar({ employeeId, compact, adminAll, greenAnyP
       })
       return { previous, trackKey, storiesCount }
     },
-    onError: (_err: any, _vars: any, context: any) => {
+    onError: (err: any, _vars: any, context: any) => {
       qc.setQueryData(['stories', cacheKey, from, to], context?.previous)
+      // Сервер отказал (чужой проект, нет связи) — говорим почему (27.11.2026):
+      // раньше отметка молча исчезала.
+      const m = err?.response?.data?.message
+      toast.error(typeof m === 'string' && m.trim() ? m : 'Сторис не сохранились — попробуйте ещё раз')
     },
     onSuccess: (serverData: any, _vars: any, context: any) => {
       const { trackKey, storiesCount } = context || {}
