@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Handoff } from '@/types/sales'
 import {
-  dayLabel, dushanbeDay, handedOverAgo, handoffAmount, handoffProjectUrl, instagramHandle, money,
+  commissionPayload, dayLabel, dushanbeDay, handedOverAgo, handoffAmount, handoffProjectUrl, instagramHandle, money,
   percentOf, periodLabel, periodRange, plural,
 } from './salesFormat'
 import { amountDraft, devTypeFromProduct, handoffClientInfo, handoffLinkFields, parseAmount } from './handoffPrefill'
@@ -136,5 +136,20 @@ describe('Продажи: проект по заявке — что подста
     expect(parseAmount('12 000')).toBe(12000)
     expect(parseAmount('')).toBeNull()
     expect(parseAmount('0')).toBeNull()
+  })
+})
+
+describe('Продажи: комиссия для сохранения настроек (27.11.2026)', () => {
+  it('ставим и меняем процент; уволенного с сохранённым процентом не трогаем', () => {
+    expect(commissionPayload({ a: 5, gone: 3 }, { a: 7.5, b: 10 })).toEqual({ a: 7.5, gone: 3, b: 10 })
+  })
+
+  it('снятая комиссия уходит нулём — пропущенного менеджера сервер оставил бы с прежним процентом', () => {
+    expect(commissionPayload({ a: 5, b: 2 }, { a: 0, b: null })).toEqual({ a: 0, b: 0 })
+  })
+
+  it('комиссии не было и нет — в запрос не попадает', () => {
+    expect(commissionPayload({ a: 5 }, { a: 5, b: 0, c: null })).toEqual({ a: 5 })
+    expect(commissionPayload(null, { b: 0 })).toEqual({})
   })
 })

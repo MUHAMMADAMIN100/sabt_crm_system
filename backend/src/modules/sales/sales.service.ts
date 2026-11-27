@@ -210,7 +210,8 @@ export class SalesService implements OnModuleInit {
     }
   }
 
-  /** Применить план действия: поля → события → KPI → этап → сокет. */
+  /** Применить план действия: поля → события → KPI → этап → задача-двойник
+   *  встречи → сокет. */
   private async applyPlan(lead: ClientLead, plan: ActionPlan, user: SalesUser): Promise<LeadView> {
     if (Object.keys(plan.patch).length) {
       await this.leadRepo.update(lead.id, plan.patch as any);
@@ -219,13 +220,25 @@ export class SalesService implements OnModuleInit {
     if (plan.kpi) {
       await this.logKpi(plan.kpi.kind, await this.creditUserId(lead, user), lead.id, plan.kpi.at);
     }
+    let twinSynced = false;
     if (plan.stageTo && plan.stageTo !== lead.status) {
       // Этап — побочный эффект: звонок/встреча уже записаны, поэтому сбой
       // смены этапа не превращаем в ошибку всего действия.
       try {
         await this.clients.updateWithAuth(lead.id, { status: plan.stageTo as ClientLeadStatus }, user as any);
+        twinSynced = true;
       } catch (e: any) {
         this.logger.warn(`stage ${lead.status}→${plan.stageTo} for ${lead.id} failed: ${e?.message || e}`);
+      }
+    }
+    // Встречу и её итог пишем сами, мимо ClientsService, — задачу-двойник
+    // встречи (лид ведёт руководитель) он пересобирает по просьбе
+    // (27.11.2026). Смена этапа выше двойника уже пересобрала.
+    if (!twinSynced && ('nextContactAt' in plan.patch || 'meetingResult' in plan.patch)) {
+      try {
+        await this.clients.resyncMeetingTask(lead.id);
+      } catch (e: any) {
+        this.logger.warn(`meeting task sync for ${lead.id} failed: ${e?.message || e}`);
       }
     }
     this.broadcast(lead.id, lead.ownerId);

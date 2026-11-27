@@ -220,7 +220,7 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
         <LeadNextStep lead={lead} canAct={canAct} />
         <LeadDeal lead={lead} canAct={canAct} />
         <LeadContacts lead={lead} canAct={canAct} />
-        <LeadHistory leadId={lead.id} />
+        <LeadHistory leadId={lead.id} canAct={canAct} />
         {canAct && (
           <div className="border-t border-surface-200 px-4 py-4 dark:border-surface-700 sm:px-5">
             <button type="button" onClick={() => setSheet('form')}

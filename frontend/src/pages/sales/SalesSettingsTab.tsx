@@ -13,6 +13,7 @@ import { canEditSalesCommission, canEditSalesNorms, getRoleLabel } from '@/lib/p
 import { useAuthStore } from '@/store/auth.store'
 import { EmptyState, Skeleton } from '@/components/ui'
 import type { SalesNorms, SalesSettings } from '@/types/sales'
+import { commissionPayload } from './salesFormat'
 import { ErrorCard } from './salesUi'
 
 type Dir = 'smm' | 'development'
@@ -103,14 +104,13 @@ export default function SalesSettingsTab() {
         payload.norms = { smm: n('smm'), development: n('development') }
       }
       if (editCommission) {
-        // Сервер хранит комиссию целиком: проценты тех, кого нет в списке
-        // менеджеров (уволен, сменил роль), не теряем.
-        const commission: Record<string, number> = { ...(q.data.commission ?? {}) }
-        for (const [id, v] of Object.entries(draft.commission)) {
-          const p = parseCommission(v) ?? 0
-          if (p > 0) commission[id] = p; else delete commission[id]
-        }
-        payload.commission = commission
+        // Проценты тех, кого нет в списке менеджеров (уволен, сменил роль),
+        // не теряем. Очищенное поле уходит нулём (27.11.2026): сервер
+        // объединяет присланное с сохранённым, и пропущенный менеджер
+        // оставался с прежним процентом — комиссию нельзя было снять.
+        const parsed: Record<string, number | null> = {}
+        for (const [id, v] of Object.entries(draft.commission)) parsed[id] = parseCommission(v)
+        payload.commission = commissionPayload(q.data.commission, parsed)
       }
       const saved = await salesApi.saveSettings(payload)
       return { saved, payload }

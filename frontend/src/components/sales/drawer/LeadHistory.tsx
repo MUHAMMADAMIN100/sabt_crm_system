@@ -84,7 +84,9 @@ function describe(e: LeadEvent): { title: string; detail?: string; link?: { to: 
       return { title: d.onHold ? 'Поставлен на паузу' : 'Снят с паузы' }
     case 'handoff': {
       const parts = [d.product, d.amount ? formatMoney(d.amount) : null].filter(Boolean).join(' · ')
-      const pay = typeof d.firstPaymentAt === 'string' ? `Первая оплата: ${at(`${d.firstPaymentAt}T12:00:00`) ?? d.firstPaymentAt}` : null
+      // Дата без часа (27.11.2026): раньше к ней дописывалось выдуманное «, 12:00».
+      const payDay = typeof d.firstPaymentAt === 'string' ? new Date(`${d.firstPaymentAt}T12:00:00`) : null
+      const pay = payDay ? `Первая оплата: ${isNaN(payDay.getTime()) ? d.firstPaymentAt : formatAt(payDay, false)}` : null
       return { title: `Передан в работу${parts ? `: ${parts}` : ''}`, detail: [pay, d.note].filter(Boolean).join('\n') || undefined }
     }
     case 'project_linked':
@@ -102,7 +104,12 @@ function describe(e: LeadEvent): { title: string; detail?: string; link?: { to: 
  * (GET /sales/leads/:id/events) и комментарий. Каждое действие — звонок,
  * письмо, этап, передача — видно с автором и временем.
  */
-export default function LeadHistory({ leadId }: { leadId: string }) {
+export default function LeadHistory({ leadId, canAct = true }: {
+  leadId: string
+  /** false — лид коллеги открыт для чтения: комментарий сервер не примет
+   *  (403), поэтому поле не показываем (27.11.2026). */
+  canAct?: boolean
+}) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
   const [all, setAll] = useState(false)
@@ -123,6 +130,7 @@ export default function LeadHistory({ leadId }: { leadId: string }) {
 
   return (
     <Section title="История">
+      {canAct && (
       <form onSubmit={e => { e.preventDefault(); if (text.trim()) add.mutate() }} className="mb-4 flex items-end gap-2">
         <div className="min-w-0 flex-1">
           <label htmlFor={`comment-${leadId}`} className="sr-only">Комментарий</label>
@@ -133,6 +141,7 @@ export default function LeadHistory({ leadId }: { leadId: string }) {
           {add.isPending ? 'Отправка…' : 'Добавить'}
         </button>
       </form>
+      )}
 
       {q.isPending ? (
         <div className="space-y-3" aria-hidden="true">
