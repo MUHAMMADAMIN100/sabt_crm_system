@@ -147,9 +147,24 @@ export default function ChatSidePanel({ c, onClose, onJump, onOpenGallery, onCre
               {d.lead.email && <Field label="Почта"><a href={`mailto:${d.lead.email}`} className="inline-flex items-center gap-1 break-all text-primary-700 hover:underline dark:text-primary-300"><Mail size={12} /> {d.lead.email}</a></Field>}
               {d.lead.sphere && <Field label="Сфера">{d.lead.sphere}</Field>}
               {d.lead.nextStep && <Field label="Следующий шаг">{d.lead.nextStep}</Field>}
-              {d.lead.nextContactAt && <Field label="Связаться">{new Date(d.lead.nextContactAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</Field>}
+              {/* 27.11.2026: nextContactAt в единой воронке — встреча (не «связаться»), у неё есть время. */}
+              {d.lead.nextContactAt && <Field label="Встреча">{dayLabel(d.lead.nextContactAt)}, {clockTime(d.lead.nextContactAt)}</Field>}
               {d.lead.owner && <Field label="Ответственный">{d.lead.owner.name}</Field>}
               <Link to={`/clients?id=${d.lead.id}`} className="btn-secondary mt-1 w-full justify-center !py-1.5 text-xs">
+                <Contact size={13} /> Открыть карточку в Базе клиентов
+              </Link>
+            </div>
+          ) : c.lead ? (
+            // Лид у чата есть, а его карточка ещё не дочиталась или не загрузилась
+            // (27.11.2026): показываем, что знаем, — и не предлагаем завести второй.
+            <div className="space-y-1.5 text-[13px]">
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium text-surface-900 dark:text-white">{c.lead.name}</span>
+                <span className="shrink-0 rounded-full bg-surface-100 px-2 py-0.5 text-[11px] font-medium text-surface-600 dark:bg-surface-700 dark:text-surface-300">
+                  {LEAD_STATUS[c.lead.status] || c.lead.status}
+                </span>
+              </div>
+              <Link to={`/clients?id=${c.lead.id}`} className="btn-secondary mt-1 w-full justify-center !py-1.5 text-xs">
                 <Contact size={13} /> Открыть карточку в Базе клиентов
               </Link>
             </div>
