@@ -114,9 +114,15 @@ export class UsersController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string, @Request() req) {
-    // Целиком — себе и руководству, остальным — краткая карточка (27.11.2026).
-    return this.usersService.findOneFor(id, req.user);
+  async findOne(@Param('id') id: string, @Request() req) {
+    const user = await this.usersService.findOne(id);
+    // Чужую учётную запись целиком видят те, у кого открыт раздел
+    // «Сотрудники»; остальным — имя, роль и фото (27.11.2026).
+    if (req.user?.id === user.id || hasGrant(req.user, 'employees.view')) return user;
+    return {
+      id: user.id, name: user.name, role: user.role, secondaryRole: user.secondaryRole ?? null,
+      avatar: user.avatar ?? null, isActive: user.isActive,
+    };
   }
 
   @Patch(':id')

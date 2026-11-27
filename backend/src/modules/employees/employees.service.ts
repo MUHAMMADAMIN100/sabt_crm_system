@@ -105,7 +105,8 @@ export class EmployeesService implements OnModuleInit {
   private stripAccount<T extends Employee | Employee[]>(data: T, viewer?: any): T {
     const top = [viewer?.role, viewer?.secondaryRole]
       .some(r => EmployeesService.ELEVATED_ROLES.includes(r as UserRole));
-    if (top) return data;
+    // Открытый раздел «Сотрудники» (employees.view) — как в stripPrivate.
+    if (top || (viewer && hasGrant(viewer, 'employees.view'))) return data;
     const strip = (e: any) => {
       const u = e?.user;
       if (u && u.id !== viewer?.id) {
@@ -135,7 +136,7 @@ export class EmployeesService implements OnModuleInit {
         e.user = {
           id: u.id, name: u.name, role: u.role, secondaryRole: u.secondaryRole ?? null,
           avatar: u.avatar ?? null, isActive: u.isActive, isBlocked: u.isBlocked,
-          teamId: u.teamId ?? null,
+          ...(u.teamId !== undefined ? { teamId: u.teamId ?? null } : {}),
         };
       }
       return e;
