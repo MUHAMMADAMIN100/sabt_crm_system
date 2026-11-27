@@ -6,7 +6,7 @@ import { Link, useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { financeApi } from '@/services/api.service';
-import { money, currentYm, todayISO, formatDate, monthLabel, apiErr, downloadCsv, EXPENSE_GROUPS, OTHER_GROUP, useYmParam, salaryComment, withYm, parseAmount } from './finlib';
+import { money, currentYm, todayISO, formatDate, monthLabel, apiErr, downloadCsv, EXPENSE_GROUPS, OTHER_GROUP, useYmParam, salaryComment, withYm, parseAmount, pluralRu } from './finlib';
 import { FinLoading, FinLoadError, FinModal, useModalKeys, finConfirm, invalidateFinance } from './FinKit';
 import { EmployeeFormModal, SubFormModal } from './FinForms';
 import FinIcon, { CatIcon } from './FinIcon';
@@ -313,6 +313,9 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
           <div className="label">Фонд ЗП / мес</div><div className="value">{money(cards.fund)}</div>
           {(cards.bonuses ?? 0) > 0 && <div className="sub">+ бонусы {money(cards.bonuses)}</div>}
           {(cards.fines ?? 0) > 0 && <div className="sub">− штрафы {money(cards.fines)}</div>}
+          {/* Отпускные — такое же удержание (27.11.2026): без этой строки
+              «К выплате» не сходилось с цифрами на карточках. */}
+          {(cards.vacations ?? 0) > 0 && <div className="sub">− отпускные {money(cards.vacations)}</div>}
           {(cards.installments ?? 0) > 0 && <div className="sub">− рассрочки {money(cards.installments)}</div>}
         </div>
         <div className="card stat"><div className="label">Авансы (выдано)</div><div className="value">{money(cards.advances)}</div></div>
@@ -520,6 +523,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
           <span className="mini muted nowrap">Авансы <b style={{ color: 'var(--text)' }}>{money(cards.advances)}</b></span>
           <span className="mini muted nowrap">Бонусы <b style={{ color: 'var(--text)' }}>{money(cards.bonuses ?? 0)}</b></span>
           <span className="mini muted nowrap">Штрафы <b style={{ color: 'var(--text)' }}>{money(cards.fines ?? 0)}</b></span>
+          {(cards.vacations ?? 0) > 0 && <span className="mini muted nowrap">Отпускные <b style={{ color: 'var(--text)' }}>{money(cards.vacations)}</b></span>}
           {(cards.installments ?? 0) > 0 && <span className="mini muted nowrap">Рассрочки <b style={{ color: 'var(--text)' }}>{money(cards.installments)}</b></span>}
           <span className="mini muted nowrap">Выплачено <b className="pos">{money(cards.paid)}</b></span>
           <span className="mini muted nowrap">К выплате <b className="neg">{money(cards.toPay)}</b></span>
@@ -793,6 +797,9 @@ function DeductionField({ row, ym, field, label, total, entries }: {
   };
 
   const remove = async (entry: any) => {
+    // Крестик мелкий, а запись меняет «к выплате» человека (27.11.2026) —
+    // удаляем только с подтверждением, как отмену аванса.
+    if (!(await finConfirm(`Удалить ${isBonus ? 'бонус' : field === 'fine' ? 'штраф' : 'удержание'} ${money(Number(entry.amount) || 0)} — ${row.name}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r[listKey] = (r[listKey] || []).filter((x: any) => x.id !== entry.id);
       r[field] = r2((r[listKey] || []).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0));
@@ -843,6 +850,7 @@ function VacationField({ row, ym, total, entries, hints = [] }: { row: any; ym: 
   const shown = hints.filter((h) => h.state === 'pending' || h.state === 'paid');
 
   const remove = async (entry: any) => {
+    if (!(await finConfirm(`Удалить удержание ${money(Number(entry.amount) || 0)} — ${row.name}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r.vacationEntries = (r.vacationEntries || []).filter((x: any) => x.id !== entry.id);
       r.vacation = r2((r.vacationEntries || []).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0));
@@ -1287,7 +1295,7 @@ function SubsList({ ym }: { ym: string }) {
 
       {hidden > 0 && (
         <p className="mini muted" style={{ marginTop: 8 }}>
-          Ещё {hidden} {hidden === 1 ? 'позиция не действует' : 'позиции не действуют'} в этом месяце —
+          Ещё {pluralRu(hidden, 'позиция не действует', 'позиции не действуют', 'позиций не действуют')} в этом месяце —
           вне срока «с даты начала по дату окончания». Они не попадают ни сюда, ни в Планирование.
         </p>
       )}

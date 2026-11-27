@@ -308,11 +308,16 @@ export default function ProfilePage() {
 
   // Смена месяца (08.11.2026): пока грузится новый, держим прошлый бледным,
   // а не «Загружаю…» и нули в сменах. Здесь только просмотр — бледности хватает.
-  const { data: sal, isLoading: salLoading, isPlaceholderData: salStale } = useQuery({
+  const { data: sal, isLoading: salLoading, isPlaceholderData: salStale, isError: salFailed, error: salError, refetch: refetchSal } = useQuery({
     queryKey: ['me', 'salary', ym],
     queryFn: () => meApi.salary(ym),
     placeholderData: keepPreviousData,
   })
+  // Сбой загрузки (27.11.2026) раньше выглядел как «зарплата не привязана»:
+  // человек с плохой связью шёл к руководству. Отказ сервера (403) показываем
+  // его же словами — повторять такой запрос бессмысленно.
+  const salDenied = (salError as any)?.response?.status === 403
+  const salDeniedText: string = (salError as any)?.response?.data?.message || 'Зарплата сейчас недоступна.'
   const { data: shifts, isPlaceholderData: shiftsStale } = useQuery({
     queryKey: ['me', 'shifts', ym],
     queryFn: () => workShiftsApi.myMonth(ym),
@@ -457,6 +462,15 @@ export default function ProfilePage() {
               <div className={`transition-opacity${salStale ? ' opacity-60' : ''}`} aria-busy={salStale}>
               {salLoading ? (
                 <p className="text-sm text-surface-400 dark:text-surface-500 py-6">Загружаю…</p>
+              ) : salFailed && !sal ? (
+                <div className="py-6">
+                  <p className="text-sm text-surface-500 dark:text-surface-400">
+                    {salDenied ? salDeniedText : 'Не удалось загрузить зарплату. Проверь связь и попробуй ещё раз.'}
+                  </p>
+                  {!salDenied && (
+                    <button type="button" onClick={() => { void refetchSal() }} className="btn-secondary mt-3 min-h-[44px]">Повторить</button>
+                  )}
+                </div>
               ) : !sal?.linked ? (
                 <p className="text-sm text-surface-500 dark:text-surface-400 py-6">
                   Зарплата пока не привязана к твоей учётной записи.<br />

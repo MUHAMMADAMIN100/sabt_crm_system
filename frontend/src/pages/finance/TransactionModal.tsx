@@ -5,11 +5,12 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
-import { TYPE_LABEL, todayISO, apiErr, parseAmount, salaryPeriodOf } from './finlib';
+import { TYPE_LABEL, todayISO, apiErr, parseAmount, salaryPeriodOf, ymOf, money } from './finlib';
 import FinIcon from './FinIcon';
 import { FinModal, finConfirm, invalidateFinance, invalidateFinanceAll } from './FinKit';
 import { financeApi } from '@/services/api.service';
 import { AccountMark } from './AccountIdentity';
+import { isImportedArchive } from './ImportedArchiveBadge';
 
 const TYPES = ['income', 'expense', 'transfer', 'saving'];
 
@@ -45,7 +46,12 @@ export default function TransactionModal({ initial, initialType, initialDate, on
   // сервере (14.11.2026): выплата 5 ноября — за октябрь. Раньше брался
   // календарный месяц, и октябрьская выплата уходила в ноябрьскую ведомость.
   // Пока месяц не меняли руками, он следует за датой.
-  const defaultSalaryYm = initial?.salaryYm || salaryPeriodOf(String(initial?.date ?? initialDate ?? todayISO()));
+  // Старая выплата без месяца начисления (27.11.2026): ведомость и журнал
+  // считают её по календарному месяцу даты — тот же месяц и подставляем, иначе
+  // любая правка такой операции молча переносила её в соседнюю ведомость.
+  const defaultSalaryYm = initial?.salaryYm
+    || (initial?.employeeId ? ymOf(String(initial.date || '')) : '')
+    || salaryPeriodOf(String(initial?.date ?? initialDate ?? todayISO()));
   const [salaryYm, setSalaryYm] = useState<string>(defaultSalaryYm);
   const [salaryYmTouched, setSalaryYmTouched] = useState(!!initial?.salaryYm);
   const [comment, setComment] = useState<string>(initial?.comment ?? '');
@@ -150,11 +156,34 @@ export default function TransactionModal({ initial, initialType, initialDate, on
     }
   }
 
+  // Отмена операции прямо из карточки (27.11.2026): на телефоне операция
+  // открывается сразу в эту форму, а отменить её можно было только из
+  // таблицы «Транзакций» — через меню строки.
+  async function cancelOperation() {
+    if (!initial || busy) return;
+    if (!(await finConfirm(
+      `Отменить операцию на ${money(Number(initial.amount) || 0)}? Она останется в журнале, а балансы счетов пересчитаются.`,
+      { title: 'Отмена операции', danger: true, confirmLabel: 'Отменить операцию' },
+    ))) return;
+    setBusy(true);
+    try {
+      await financeApi.removeTransaction(initial.id);
+      invalidateFinance(qc);
+      onClose();
+    } catch (e: any) {
+      toast.error(apiErr(e));
+      setBusy(false);
+    }
+  }
+
   return (
     <FinModal
       title={initial ? 'Изменить операцию' : 'Новая операция'}
       onClose={() => { void requestClose(); }}
       footer={<>
+        {initial && initial.status !== 'cancelled' && !isImportedArchive(initial) && (
+          <button className="btn danger" style={{ marginRight: 'auto' }} disabled={busy} onClick={() => { void cancelOperation(); }}>Отменить операцию</button>
+        )}
         <button className="btn ghost" onClick={() => { void requestClose(); }}>Отмена</button>
         <button className="btn primary" disabled={!valid || busy} onClick={save}>{initial ? 'Сохранить' : 'Добавить'}</button>
       </>}

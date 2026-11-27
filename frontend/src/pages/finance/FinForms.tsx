@@ -197,6 +197,10 @@ export function EmployeeFormModal({ employee, initial, categories = [], onClose 
         salary: num(salary), status,
       };
       if (salaryChanged) p.salaryEffectiveYm = salaryEffectiveYm;
+      // Оклад не трогали — не шлём его вовсе (27.11.2026). Форма, открытая из
+      // ведомости прошлого месяца, могла показывать оклад ТОГО месяца: его
+      // отправка молча возвращала сотруднику старый оклад с текущего месяца.
+      else delete p.salary;
       // План будущих окладов — отправляем полный набор будущих месяцев
       // (пустой = очистить план). Бэкенд заменяет ими будущие ставки.
       const plannedSalaries: Record<string, number> = {};
