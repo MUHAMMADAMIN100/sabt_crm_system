@@ -379,18 +379,29 @@ export default function SmmProjectPage() {
   const [confirmArchive, setConfirmArchive] = useState(false)
 
   // ── SMM-специалист проекта ──
-  // Назначает руководство (у него есть доступ к списку /users); руководитель SMM
-  // и сам специалист видят назначенных, но не меняют. Выбор — специалисты и
-  // руководитель SMM: свои проекты он ведёт как специалист (30.10.2026).
-  const canAssignSpec = myRoles.some(r => ['admin', 'founder'].includes(r))
-  const { data: specialistUsers } = useQuery<SmmSpec[]>({
+  // Назначает руководство SMM; сам специалист видит назначенных, но не меняет.
+  // Выбор — специалисты и руководитель SMM: свои проекты он ведёт как
+  // специалист (30.10.2026).
+  // 27.11.2026: руководитель SMM тоже назначает специалиста здесь — сервер ему
+  // это разрешал и раньше (так работает перетаскивание на «Схеме SMM»), но на
+  // телефоне схему не перетащить, и назначить было негде. Списка /users у
+  // него нет — людей берём из схемы нагрузки (те же, кого принимает сервер).
+  const canListUsers = myRoles.some(r => ['admin', 'founder'].includes(r))
+  const canAssignSpec = isMgmt
+  const { data: specUsersTop } = useQuery<SmmSpec[]>({
     queryKey: ['users', 'smm_specialist', 'smm_director'],
     queryFn: async () => {
       const [specs, leads] = await Promise.all([usersApi.list('smm_specialist'), usersApi.list('smm_director')])
       return [...(specs || []), ...(leads || []).filter((u: any) => u.isActive !== false)]
     },
-    enabled: canAssignSpec,
+    enabled: canAssignSpec && canListUsers,
   })
+  const { data: specLoad } = useQuery<{ specialists?: SmmSpec[] }>({
+    queryKey: ['smm-specialist-load'],
+    queryFn: () => projectsApi.smmSpecialistLoad(),
+    enabled: canAssignSpec && !canListUsers,
+  })
+  const specialistUsers: SmmSpec[] | undefined = canListUsers ? specUsersTop : specLoad?.specialists
   const [specOpen, setSpecOpen] = useState(false)
   const assignedSpecs = profile?.smmSpecialists ?? []
   const assignedIds = new Set(profile?.smmSpecialistIds ?? [])

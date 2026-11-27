@@ -46,6 +46,17 @@ describe('«Контроль»: кто ставит отметки', () => {
     await expect(make(PROJECT).update('p', MARK, { id: 'dir', role: 'smm_director' })).resolves.toBeTruthy();
   });
 
+  it('проекту не из SMM отметки не ставит никто (27.11.2026)', async () => {
+    const dev = { ...PROJECT, projectType: 'Web сайт' };
+    await expect(make(dev).update('p', MARK, { id: 'dir', role: 'smm_director' }))
+      .rejects.toThrow('Отметки «Контроля» ставят только SMM-проектам');
+    const svc: any = make(dev);
+    await expect(svc.update('p', { ym: '2026-11', ads: true }, { id: 'f', role: 'founder' }))
+      .rejects.toThrow('Отметки «Контроля» ставят только SMM-проектам');
+    expect(svc.repo.save).not.toHaveBeenCalled();
+    expect(svc.projectRepo.manager.query).not.toHaveBeenCalled();
+  });
+
   it('основатель и админ — по любому проекту, и рекламу тоже', async () => {
     await expect(make(PROJECT).update('p', MARK, { id: 'f', role: 'founder' })).resolves.toBeTruthy();
     const svc = make(PROJECT);

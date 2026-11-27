@@ -289,6 +289,9 @@ export class SmmControlService {
     if (!YM_RE.test(ym)) throw new BadRequestException('Некорректный месяц');
     const project = await this.projectRepo.findOne({ where: { id: projectId }, relations: ['members'] });
     if (!project) throw new NotFoundException('Проект не найден');
+    // «Контроль» ведёт только SMM-проекты (27.11.2026): в списке раздела других
+    // нет, и отметки с рекламой им не ставим.
+    if (project.projectType !== 'SMM') throw new BadRequestException('Отметки «Контроля» ставят только SMM-проектам');
     if (!this.canMark(actor, project)) {
       throw new ForbiddenException(this.rolesOf(actor).includes(MARK_SALES_ROLE)
         ? 'Отмечать можно только по своим проектам'
