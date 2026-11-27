@@ -1446,6 +1446,16 @@ export class ClientsService implements OnModuleInit {
     }
   }
 
+  /** Пересобрать задачу-двойник встречи по текущему состоянию лида
+   *  (27.11.2026). Нужен SalesService: итог встречи и новую встречу из шторки
+   *  звонка он пишет прямо в client_leads, мимо applyUpdate, — у лида
+   *  руководителя встреча с отмеченным итогом оставалась открытой задачей и
+   *  уходила в просроченные, а новая встреча в «Задачи» не попадала. */
+  async resyncMeetingTask(id: string): Promise<void> {
+    const lead = await this.repo.findOne({ where: { id } });
+    if (lead) await this.syncMeetingTask(lead);
+  }
+
   private buildMeetingTaskDescription(lead: ClientLead): string {
     const lines: string[] = [];
     if (lead.sphere) lines.push(`Сфера: ${lead.sphere}`);

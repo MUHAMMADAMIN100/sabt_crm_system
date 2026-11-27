@@ -50,7 +50,7 @@ function makeSales(opts: { lead?: Record<string, any>; respond?: Responder; peop
     findOne: jest.fn(async () => null),
     update: jest.fn(async () => undefined),
   };
-  const clients: any = { updateWithAuth: jest.fn(async () => ({})) };
+  const clients: any = { updateWithAuth: jest.fn(async () => ({})), resyncMeetingTask: jest.fn(async () => undefined) };
   const notifications: any = { create: jest.fn(async () => ({})) };
   const telegram: any = { sendToUser: jest.fn(async () => undefined) };
   const gateway: any = { broadcast: jest.fn() };
@@ -140,6 +140,19 @@ describe('POST /sales/leads/:id/calls', () => {
     expect(patch.repeatCallAt).toBeNull();
     expect(t.events().map(e => e.kind)).toEqual(['call', 'meeting_set']);
     expect(t.events()[1].data).toEqual({ at: '2026-11-17T06:00:00.000Z' });
+    // Этап сменился через ClientsService — задачу-двойник встречи он пересобрал сам.
+    expect(t.clients.resyncMeetingTask).not.toHaveBeenCalled();
+  });
+
+  it('встреча из шторки звонка без смены этапа — просим пересобрать задачу-двойник встречи (27.11.2026)', async () => {
+    const t = makeSales({ lead: { status: 'proposal' } });
+    await t.svc.logCall(LEAD_ID, { result: 'reached', next: { kind: 'meeting', at: '2026-11-17T06:00:00.000Z' } }, MP as any);
+    expect(t.clients.updateWithAuth).not.toHaveBeenCalled();
+    expect(t.clients.resyncMeetingTask).toHaveBeenCalledWith(LEAD_ID);
+    // Звонок без встречи двойника не касается.
+    const plain = makeSales({ lead: { status: 'proposal' } });
+    await plain.svc.logCall(LEAD_ID, { result: 'no_answer' }, MP as any);
+    expect(plain.clients.resyncMeetingTask).not.toHaveBeenCalled();
   });
 
   it('следующий шаг «шаг» без текста или в прошлом — 400, ничего не записано', async () => {
@@ -205,6 +218,7 @@ describe('POST /sales/leads/:id/meeting', () => {
     expect(kpi[0].sql).toContain(`'meeting'`);
     expect(kpi[0].params).toEqual([MP.id, LEAD_ID, NOW]);
     expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'meeting' }, MP);
+    expect(t.clients.resyncMeetingTask).not.toHaveBeenCalled();
   });
 
   it('не состоялась: итог missed, событие, без KPI и без этапа', async () => {
@@ -214,6 +228,8 @@ describe('POST /sales/leads/:id/meeting', () => {
     expect(t.events()[0].kind).toBe('meeting_missed');
     expect(t.kpi()).toHaveLength(0);
     expect(t.clients.updateWithAuth).not.toHaveBeenCalled();
+    // Итог записан мимо ClientsService — задача-двойник встречи пересобирается отдельно.
+    expect(t.clients.resyncMeetingTask).toHaveBeenCalledWith(LEAD_ID);
   });
 
   it('встреча завтра или не назначена — 400 (итог «заранее» — накрутка KPI)', async () => {
@@ -228,6 +244,14 @@ describe('POST /sales/leads/:id/meeting', () => {
     const t = makeSales({ lead: { status: 'proposal', nextContactAt: new Date('2026-11-15T06:00:00Z') } });
     await t.svc.meetingResult(LEAD_ID, { held: true }, MP as any);
     expect(t.clients.updateWithAuth).not.toHaveBeenCalled();
+    expect(t.clients.resyncMeetingTask).toHaveBeenCalledWith(LEAD_ID);
+  });
+
+  it('сбой задачи-двойника итог встречи не отменяет', async () => {
+    const t = makeSales({ lead: { status: 'proposal', nextContactAt: new Date('2026-11-15T06:00:00Z') } });
+    t.clients.resyncMeetingTask.mockRejectedValueOnce(new Error('boom'));
+    await expect(t.svc.meetingResult(LEAD_ID, { held: true }, MP as any)).resolves.toBeTruthy();
+    expect(t.kpi()).toHaveLength(1);
   });
 });
 
