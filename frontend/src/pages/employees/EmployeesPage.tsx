@@ -68,10 +68,10 @@ export default function EmployeesPage() {
     const empRole = emp.user?.role || ''
     if (['founder'].includes(empRole) || pos === 'основатель' || pos === 'сооснователь') return false
     // Другого администратора и помощника администратора правит только
-    // основатель — сервер всё равно откажет (27.11.2026). Свою карточку
-    // администратор правит сам.
+    // основатель (в том числе по второй роли) — сервер всё равно откажет
+    // (27.11.2026). Свою карточку администратор правит сам.
     const isAdminCard = [emp.user?.role, emp.user?.secondaryRole].includes('admin') || !!emp.isSubAdmin
-    if (isAdminCard && emp.userId !== user?.id) return false
+    if (isAdminCard && emp.userId !== user?.id && user?.secondaryRole !== 'founder') return false
     return canManage
   }
   // «Войти как» (13.11.2026): основатель — к любому, админ — к любому, кроме
