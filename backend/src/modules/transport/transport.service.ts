@@ -68,6 +68,9 @@ export class TransportService {
   /** Проекты для выбора: все активные; свои (менеджер, участник, SMM-специалист
    *  или видеограф проекта) — первыми. */
   async projectsFor(actor: Actor) {
+    // 27.11.2026: список нужен только форме заявки — отдаём его тем, кто
+    // заявки подаёт.
+    if (!this.canRequest(actor)) return [];
     const projects = await this.projectRepo.createQueryBuilder('p')
       .leftJoin('p.members', 'members')
       .addSelect('members.id')

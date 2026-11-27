@@ -149,6 +149,24 @@ describe('TasksService', () => {
 
       await expect(service.findOne('nonexistent')).rejects.toThrow(NotFoundException);
     });
+
+    // 27.11.2026: остальное о проекте отдаёт карточка проекта.
+    it('от проекта в карточке задачи — только «списочные» поля и менеджер', async () => {
+      taskRepo.findOne.mockResolvedValue(makeTask({
+        project: {
+          id: 'project-1', name: 'Проект', projectType: 'SMM', status: 'in_progress', isArchived: false, color: null,
+          managerId: 'pm', budget: 5000, paidAmount: 1000, monthlyFee: 3000, clientInfo: { contactPerson: 'Клиент' },
+          brief: { answers: {} }, briefShareToken: 'token', members: [{ id: 'user-2' }],
+        } as any,
+      }));
+
+      const result = await service.findOne('task-1', { id: 'user-1', role: 'video_editor' });
+
+      expect(result.project).toEqual({
+        id: 'project-1', name: 'Проект', projectType: 'SMM', status: 'in_progress', isArchived: false, color: null,
+        managerId: 'pm',
+      });
+    });
   });
 
   describe('update', () => {
@@ -340,6 +358,51 @@ describe('TasksService', () => {
       expect(res).toMatchObject({ created: 0, skipped: 1 });
       expect(taskRepo.save).not.toHaveBeenCalled();
     });
+
+    // 27.11.2026: копируется только то, что пользователь сам видит в сетке.
+    it('с пользователем — копирует только видимые ему задачи', async () => {
+      taskRepo.find.mockResolvedValue([
+        makeTask({ id: 'task-1', deadline: new Date('2026-11-10T05:00:00Z') }),
+        makeTask({ id: 'task-2', deadline: new Date('2026-11-11T05:00:00Z'), scope: TaskScope.PERSONAL, createdById: 'user-2' } as any),
+      ]);
+      taskRepo.createQueryBuilder().getRawMany.mockResolvedValueOnce([{ id: 'task-1' }]);
+      taskRepo.findOne.mockResolvedValue(null);
+      taskRepo.create.mockImplementation((v: any) => v);
+      taskRepo.save.mockImplementation(async (v: any) => ({ ...v, id: 'copy-1' }));
+
+      const res = await service.repeatWeek('2026-11-16', 'dd-1', { id: 'dd-1', role: 'dev_director' });
+
+      expect(res).toEqual({ week: '2026-11-16', created: 1, skipped: 0 });
+      expect(taskRepo.create).toHaveBeenCalledTimes(1);
+      expect(taskRepo.create).toHaveBeenCalledWith(expect.objectContaining({ repeatedFromId: 'task-1', createdById: 'dd-1' }));
+      const qb = taskRepo.createQueryBuilder();
+      expect(qb.where).toHaveBeenCalledWith('t.id IN (:...visibleIds)', { visibleIds: ['task-1', 'task-2'] });
+      // Правило списка задач: чужие личные скрыты, руководитель направления — в своей сфере.
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining(`t.scope <> 'personal'`), { viewerId: 'dd-1' });
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('project.projectType IN (:...dirTypes)'),
+        expect.objectContaining({ dirRoles: ['developer', 'pm_dev', 'sales_manager_dev', 'dev_director'] }),
+      );
+    });
+  });
+
+  // 27.11.2026: «Просроченные» у руководителя направления — как в списке задач.
+  describe('getOverdueTasks', () => {
+    it('руководителю разработки — без безпроектных задач чужой команды и без чужих личных', async () => {
+      await service.getOverdueTasks({ id: 'dd-1', role: UserRole.DEV_DIRECTOR });
+      const qb = taskRepo.createQueryBuilder();
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('t."projectId" IS NULL AND ('),
+        expect.objectContaining({ dirRoles: ['developer', 'pm_dev', 'sales_manager_dev', 'dev_director'] }),
+      );
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining(`t.scope <> 'personal'`), { overdueViewerId: 'dd-1' });
+    });
+
+    it('основателю — как раньше: отбора по направлению нет', async () => {
+      await service.getOverdueTasks({ id: 'f-1', role: UserRole.FOUNDER });
+      const params = taskRepo.createQueryBuilder().andWhere.mock.calls.map((c: any[]) => c[1] || {});
+      expect(params.some((p: any) => 'dirRoles' in p || 'overdueViewerId' in p)).toBe(false);
+    });
   });
 
   describe('bulkAction', () => {
@@ -424,30 +487,63 @@ describe('TasksService', () => {
         .rejects.toBeInstanceOf(ForbiddenException);
       expect(userRepo.find).not.toHaveBeenCalled();
 
-      projectRepo.manager.query.mockResolvedValueOnce([accessRow({ smmSpecialistIds: ['smm-1'] })]);
+      // Строку доступа читают дважды: правило делегирования и видимость проекта (27.11.2026).
+      projectRepo.manager.query.mockResolvedValue([accessRow({ smmSpecialistIds: ['smm-1'] })]);
       await service.create(dto({ assigneeIds: ['des-1'], projectId: P }), 'smm-1', UserRole.SMM_SPECIALIST);
       expect(taskRepo.create).toHaveBeenCalledWith(expect.objectContaining({ assigneeId: 'des-1', projectId: P }));
     });
 
     it('участник проекта — тоже свой проект', async () => {
       userRepo.find.mockResolvedValue([editor]);
-      projectRepo.manager.query.mockResolvedValueOnce([accessRow({}, ['smm-1'])]);
+      projectRepo.manager.query.mockResolvedValue([accessRow({}, ['smm-1'])]);
       await service.create(dto({ assigneeIds: ['des-1'], projectId: P }), 'smm-1', UserRole.SMM_SPECIALIST);
       expect(taskRepo.save).toHaveBeenCalled();
     });
 
-    it('себе — как раньше, без проверок; без исполнителей — тоже себе', async () => {
+    it('себе — как раньше, без проверок делегирования; без исполнителей — тоже себе', async () => {
+      // Проект не «свой» (специалист в нём не назначен), но SMM — своё
+      // направление: себе задачу поставить можно. С 27.11.2026 проект читают
+      // один раз — убедиться, что пользователь его видит.
+      projectRepo.manager.query.mockResolvedValue([accessRow({ smmSpecialistIds: ['other'] })]);
       await service.create(dto({ assigneeIds: ['smm-1'], projectId: P }), 'smm-1', UserRole.SMM_SPECIALIST);
-      expect(taskRepo.create).toHaveBeenLastCalledWith(expect.objectContaining({ assigneeId: 'smm-1' }));
+      expect(taskRepo.create).toHaveBeenLastCalledWith(expect.objectContaining({ assigneeId: 'smm-1', projectId: P }));
       await service.create(dto(), 'smm-1', UserRole.SMM_SPECIALIST);
       expect(taskRepo.create).toHaveBeenLastCalledWith(expect.objectContaining({ assigneeId: 'smm-1' }));
       expect(userRepo.find).not.toHaveBeenCalled();
-      expect(projectRepo.manager.query).not.toHaveBeenCalled();
+      expect(projectRepo.manager.query).toHaveBeenCalledTimes(1);
     });
 
     it('монтажёр-дизайнер по-прежнему ставит только себе', async () => {
       await service.create(dto({ assigneeIds: ['other'] }), 'des-1', 'video_editor');
       expect(taskRepo.create).toHaveBeenCalledWith(expect.objectContaining({ assigneeId: 'des-1' }));
+    });
+
+    // 27.11.2026: без PM-полномочий задачу заводят только в проекте, который видишь.
+    it('проект, которого не видишь, — 403 даже для задачи себе; в съёмочной группе — можно', async () => {
+      projectRepo.manager.query.mockResolvedValueOnce([accessRow({})]);
+      await expect(service.create(dto({ projectId: P }), 'des-1', 'video_editor'))
+        .rejects.toThrow('Нет доступа к этому проекту');
+      expect(taskRepo.save).not.toHaveBeenCalled();
+
+      projectRepo.manager.query.mockResolvedValueOnce([accessRow({ videoEditorIds: ['des-1'] })]);
+      await service.create(dto({ projectId: P }), 'des-1', 'video_editor');
+      expect(taskRepo.create).toHaveBeenLastCalledWith(expect.objectContaining({ assigneeId: 'des-1', projectId: P }));
+    });
+
+    it('руководитель разработки не заводит задачу в SMM-проекте', async () => {
+      projectRepo.findOne.mockResolvedValue({ id: P, managerId: 'pm', projectType: 'SMM' });
+      projectRepo.manager.query.mockResolvedValueOnce([accessRow({})]);
+      await expect(service.create(dto({ projectId: P }), 'dd-1', UserRole.DEV_DIRECTOR))
+        .rejects.toThrow('Нет доступа к этому проекту');
+      expect(taskRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('автор не переносит свою задачу в проект, которого не видит', async () => {
+      taskRepo.findOne.mockResolvedValue(makeTask({ assigneeId: 'des-1', createdById: 'des-1' }));
+      projectRepo.manager.query.mockResolvedValueOnce([accessRow({})]);
+      await expect(service.update('task-1', { projectId: P } as any, { id: 'des-1', role: 'video_editor' }))
+        .rejects.toThrow('Нет доступа к этому проекту');
+      expect(taskRepo.update).not.toHaveBeenCalled();
     });
 
     it('автор-SMM меняет исполнителя: видеографу можно, менеджеру продаж — 403', async () => {

@@ -23,7 +23,7 @@ import { TaskResultsService } from '../task-results/task-results.service';
 import { DailyReport } from '../reports/daily-report.entity';
 import { getSalesSegmentOfUser, isSalesManager, salesRoleOf, DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import { directionScopeOf } from '../../common/direction-scope';
-import { projectListFields } from '../../common/project-list-fields';
+import { PROJECT_LIST_FIELDS, projectListFields } from '../../common/project-list-fields';
 import { escapeHtml } from '../../common/html-escape';
 import { dushanbeDay, dushanbeDayEnd, dushanbeDayStart } from '../clients/sales-kpi.logic';
 import { assertTaskReadable } from './task-access';
@@ -31,7 +31,7 @@ import {
   DELEGATE_DENIED, DELEGATE_PROJECT_DENIED, DELEGATE_ROLES, REVIEW_WINDOW_DAYS,
   delegateRoleOf, hasOtherAssignee, isAwaitingReview, isSmmSpecialistUser,
 } from './task-delegation';
-import { crewIdsOf, isOwnProject, loadAccessRow } from '../projects/project-access';
+import { AccessUser, assertCanViewProject, crewIdsOf, isOwnProject, loadAccessRow } from '../projects/project-access';
 
 // PM_DEV здесь же: проект-менеджер по разработке ставит задачи команде, а не
 // только себе. Раньше он мог назначать других лишь внутри dev-проекта — задача
@@ -687,6 +687,17 @@ export class TasksService implements OnModuleInit {
       }
     }
 
+    // 27.11.2026: от проекта в карточке задачи — «списочные» поля и менеджер
+    // (common/project-list-fields). Остальное о проекте отдаёт карточка
+    // проекта, где права проверяются отдельно. Участники выше уже учтены в
+    // проверке доступа.
+    if (task.project) {
+      const full: any = task.project;
+      const lean: Record<string, any> = { managerId: full.managerId ?? null };
+      for (const f of PROJECT_LIST_FIELDS) lean[f] = full[f];
+      (task as any).project = lean;
+    }
+
     return task;
   }
 
@@ -697,7 +708,11 @@ export class TasksService implements OnModuleInit {
     await assertTaskReadable(this.repo.manager, taskId, viewer);
   }
 
-  async create(dto: CreateTaskDto, userId: string, userRole?: string, userSecondaryRole?: string | null) {
+  async create(
+    dto: CreateTaskDto, userId: string, userRole?: string, userSecondaryRole?: string | null,
+    /** Пользователь целиком (гранты) — для проверки, что он видит проект задачи. */
+    actor?: AccessUser | null,
+  ) {
     if (!dto.deadline) {
       throw new BadRequestException('Укажите дедлайн задачи');
     }
@@ -786,6 +801,17 @@ export class TasksService implements OnModuleInit {
     if (incomingAssigneeIds && incomingAssigneeIds.length > 0) {
       // assigneeId (legacy) ставим первым из списка для совместимости
       dto.assigneeId = incomingAssigneeIds[0];
+    }
+
+    // 27.11.2026: без PM-полномочий в проекте задачу заводят только там, где
+    // сам видишь проект (project-access) — тот же круг, что список проектов
+    // в форме. Проверяем итоговый проект: у личной и общей задачи его нет.
+    if (dto.projectId && !isPmHere) {
+      await assertCanViewProject(
+        this.projectRepo.manager,
+        actor ?? { id: userId, role: userRole, secondaryRole: userSecondaryRole },
+        dto.projectId,
+      );
     }
 
     const task = this.repo.create({ ...dto, createdById: userId });
@@ -1184,6 +1210,13 @@ export class TasksService implements OnModuleInit {
     ) {
       await this.projectsService.findOne((dto as any).projectId, user.role);
     }
+    // 27.11.2026: перенос в другой проект — туда, где у пользователя
+    // PM-полномочия или где он сам видит проект (как при создании).
+    const moveToProjectId = (dto as any).projectId;
+    if (moveToProjectId && moveToProjectId !== task.projectId
+      && !(await this.hasPmPowersOnProject(user.id, user.role, moveToProjectId))) {
+      await assertCanViewProject(this.projectRepo.manager, user as AccessUser, moveToProjectId);
+    }
 
     // SMM specialists have full status control over their own tasks
     const isSmmSpecialist = user.role === UserRole.SMM_SPECIALIST;
@@ -1561,14 +1594,22 @@ export class TasksService implements OnModuleInit {
    * Копирует задачи предыдущей недели на указанную (weekStart — понедельник
    * целевой недели). Отменённые не копируем: их закрыли намеренно.
    */
-  async repeatWeek(weekStart: string, actorId: string) {
+  async repeatWeek(
+    weekStart: string, actorId: string,
+    /** Кто нажал кнопку: копируются только задачи, которые он сам видит. */
+    viewer?: { id: string; role?: string | null; secondaryRole?: string | null } | null,
+  ) {
     const target = this.mondayOf(weekStart);
     const from = this.shiftDate(target, -7);
     const to = this.shiftDate(target, -1);
 
-    const source = await this.repo.find({
+    const found = await this.repo.find({
       where: { deadline: this.weekRange(from, to) as any, status: Not(TaskStatus.CANCELLED) },
     });
+    // 27.11.2026: повторяем то, что пользователь видит в сетке, — то же
+    // правило, что у списка задач (applyViewerScope).
+    const visible = viewer ? await this.visibleTaskIds(found.map(t => t.id), viewer) : null;
+    const source = visible ? found.filter(t => visible.has(t.id)) : found;
     let created = 0, skipped = 0;
     for (const t of source) {
       if (!t.assigneeId) { skipped += 1; continue; }
@@ -1579,6 +1620,22 @@ export class TasksService implements OnModuleInit {
     // Раньше копии появлялись у остальных только по опросу страницы задач.
     if (created > 0) this.notifyTasksChanged({ actorId, kind: 'bulk' });
     return { week: target, created, skipped };
+  }
+
+  /** Какие из задач пользователь видит в общих списках — правило списка
+   *  /tasks (applyViewerScope), одним запросом по id. */
+  private async visibleTaskIds(
+    ids: string[],
+    viewer: { id: string; role?: string | null; secondaryRole?: string | null },
+  ): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const qb = this.repo.createQueryBuilder('t')
+      .leftJoin('t.project', 'project')
+      .select('t.id', 'id')
+      .where('t.id IN (:...visibleIds)', { visibleIds: ids });
+    this.applyViewerScope(qb, viewer);
+    const rows: Array<{ id: string }> = await qb.getRawMany();
+    return new Set(rows.map(r => r.id));
   }
 
   /**
@@ -1842,9 +1899,20 @@ export class TasksService implements OnModuleInit {
     // роли в фильтрах выше нет — без отсечки он получал бы всю компанию.
     const overdueDir = directionScopeOf(viewer as any);
     if (overdueDir) {
+      // 27.11.2026: безпроектные задачи — своей команды и общие, личные —
+      // только свои: как в списке задач (applyViewerScope).
       qb.andWhere(
-        '(project."projectType" IN (:...dirTypes) OR t."projectId" IS NULL)',
-        { dirTypes: overdueDir.projectTypes },
+        `(project."projectType" IN (:...dirTypes)
+          OR (t."projectId" IS NULL AND (
+            t."createdById" IN (SELECT id FROM users WHERE role IN (:...dirRoles) OR "secondaryRole" IN (:...dirRoles))
+            OR t."assigneeId" IN (SELECT id FROM users WHERE role IN (:...dirRoles) OR "secondaryRole" IN (:...dirRoles))
+            OR t.scope = 'general'
+          )))`,
+        { dirTypes: overdueDir.projectTypes, dirRoles: overdueDir.teamRoles },
+      );
+      qb.andWhere(
+        `(t.scope <> 'personal' OR t."createdById" = :overdueViewerId)`,
+        { overdueViewerId: viewer?.id ?? null },
       );
     }
 

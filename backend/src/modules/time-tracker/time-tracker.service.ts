@@ -7,6 +7,11 @@ import { Task } from '../tasks/task.entity';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ActivityAction } from '../activity-log/activity-log.entity';
 import { TaskViewer, assertTaskReadable, isPmForTask, loadTaskAccess } from '../tasks/task-access';
+import { directionScopeOf, isInDirection } from '../../common/direction-scope';
+
+/** Руководство без привязки к направлению — чужое время смотрит у всех. */
+const ALL_STAFF_ROLES = ['admin', 'founder', 'smm_director'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class TimeTrackerService {
@@ -47,6 +52,23 @@ export class TimeTrackerService {
       relations: ['employee'],
       order: { date: 'DESC' },
     });
+  }
+
+  /** Чужое время и сводку руководитель направления смотрит только у своей
+   *  команды (27.11.2026) — как списки сотрудников и задач направления
+   *  (common/direction-scope). Своё — всегда; руководству компании и
+   *  руководителю SMM — без изменений. */
+  async assertCanViewEmployee(viewer: TaskViewer, employeeId: string): Promise<void> {
+    if (employeeId === viewer.id) return;
+    if (ALL_STAFF_ROLES.includes(viewer.role || '') || ALL_STAFF_ROLES.includes(viewer.secondaryRole || '')) return;
+    const scope = directionScopeOf(viewer);
+    if (!scope) return;
+    const rows: Array<{ role: string | null; secondaryRole: string | null }> = UUID_RE.test(String(employeeId || ''))
+      ? await this.taskRepo.manager.query(`SELECT role, "secondaryRole" FROM users WHERE id = $1`, [employeeId])
+      : [];
+    if (!isInDirection(scope, rows?.[0])) {
+      throw new ForbiddenException('Нет доступа к учёту времени сотрудника другого направления');
+    }
   }
 
   findByEmployee(employeeId: string, from?: string, to?: string) {

@@ -91,6 +91,10 @@ export class FilesService {
           if (task.assigneeId !== userId && task.createdById !== userId) {
             throw new ForbiddenException('Нельзя прикреплять файлы к чужой задаче');
           }
+          // 27.11.2026: вместе с задачей можно указать только её же проект.
+          if (projectId && task.projectId !== projectId) {
+            throw new BadRequestException('Задача не относится к этому проекту');
+          }
         } else if (projectId) {
           const project = await this.projectRepo.findOne({ where: { id: projectId }, relations: ['members'] });
           if (!project) throw new NotFoundException('Project not found');
