@@ -45,7 +45,7 @@ const DIRECTOR_MONEY_TYPES: Record<string, readonly string[]> = {
 /** Вторая роль, с которой SMM-специалист создаёт проекты не только SMM
  *  (27.11.2026): у этих ролей свои правила направления в create(). */
 const SMM_SPECIALIST_WIDER_CREATE_ROLES: string[] = [
-  'admin', 'founder', 'dev_director', 'sales_manager_smm', 'sales_manager_dev',
+  'admin', 'founder', 'dev_director', 'pm_dev', 'sales_manager_smm', 'sales_manager_dev',
 ];
 
 /** Кто связывает новый проект с лидом продаж (15.11.2026): руководство и
