@@ -272,7 +272,7 @@ export default function ProductionDashboard() {
   const todayGroups = groupShoots(todayItems)
   const todayLeft = todayGroups.filter(g => g.some(it => !isDone(it) && !isCancelled(it))).length + ownTodayLeft
   // Отменённые в счёт не идут: это не работа на день (27.11.2026).
-  const todayTotal = todayGroups.filter(g => !isCancelled(g[0])).length + ownToday.length
+  const todayTotal = todayGroups.filter(g => g.some(it => !isCancelled(it))).length + ownToday.length
   const monthDone = items.filter(isDone).length
 
   // Оптимистичные мутации: галочка и перенос меняют кэш СРАЗУ, сервер
@@ -395,7 +395,7 @@ export default function ProductionDashboard() {
   const KIND_LABEL = { shoot: 'съёмка', edit: 'монтаж', design: 'дизайн' } as const
   const selGroups = groupShoots(selItems)
   const selDoneN = selGroups.filter(g => g.every(isDone)).length + ownSel.filter(t => t.done).length
-  const selTotalN = selGroups.filter(g => !isCancelled(g[0])).length + ownSel.length
+  const selTotalN = selGroups.filter(g => g.some(it => !isCancelled(it))).length + ownSel.length
   const openItem = openIdx >= 0 ? navList[openIdx] : null
 
   return (
