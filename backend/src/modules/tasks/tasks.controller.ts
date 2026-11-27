@@ -136,7 +136,8 @@ export class TasksController {
   @RequirePerm('tasks.create')
   create(@Body() dto: CreateTaskDto, @Request() req) {
     // Вторая роль нужна правилам делегирования SMM-специалиста (17.11.2026).
-    return this.service.create(dto, req.user.id, req.user.role, req.user.secondaryRole);
+    // Пользователь целиком — для проверки доступа к проекту задачи (27.11.2026).
+    return this.service.create(dto, req.user.id, req.user.role, req.user.secondaryRole, req.user);
   }
 
   @Patch(':id')
@@ -174,7 +175,8 @@ export class TasksController {
   @Post('repeat-week')
   @RequirePerm('tasks.bulk')
   repeatWeek(@Body('weekStart') weekStart: string, @Request() req) {
-    return this.service.repeatWeek(weekStart, req.user.id);
+    // Копируются только задачи, которые пользователь сам видит (27.11.2026).
+    return this.service.repeatWeek(weekStart, req.user.id, req.user);
   }
 
   @Post('bulk')

@@ -48,7 +48,7 @@ export class TimeTrackerController {
   }
 
   @Get('employee/:id')
-  getByEmployee(
+  async getByEmployee(
     @Param('id') id: string,
     @Request() req,
     @Query('from') from?: string,
@@ -58,6 +58,8 @@ export class TimeTrackerController {
     if (id !== req.user.id && !isPm(req.user)) {
       throw new ForbiddenException('Нет доступа к тайм-логам другого сотрудника');
     }
+    // Руководитель направления — только свою команду (27.11.2026).
+    await this.service.assertCanViewEmployee(req.user, id);
     return this.service.findByEmployee(id, from, to);
   }
 
@@ -73,7 +75,7 @@ export class TimeTrackerController {
   }
 
   @Get('summary/:employeeId')
-  getSummary(
+  async getSummary(
     @Param('employeeId') employeeId: string,
     @Request() req,
     @Query('from') from: string,
@@ -82,6 +84,8 @@ export class TimeTrackerController {
     if (employeeId !== req.user.id && !isPm(req.user)) {
       throw new ForbiddenException('Нет доступа к сводке другого сотрудника');
     }
+    // Руководитель направления — только свою команду (27.11.2026).
+    await this.service.assertCanViewEmployee(req.user, employeeId);
     return this.service.getSummaryByEmployee(employeeId, from, to);
   }
 
