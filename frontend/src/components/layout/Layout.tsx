@@ -175,8 +175,10 @@ export default function Layout() {
       {/* Старый общий или выданный администратором пароль: сначала свой. */}
       {mustChangePassword && (
         <div role="dialog" aria-modal="true" aria-labelledby="force-password-title"
-          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-          <div className="w-full max-w-md">
+          className="fixed inset-0 z-[100] flex overflow-y-auto bg-black/50 p-4">
+          {/* m-auto вместо items-center (27.11.2026): на низком экране (телефон
+              с клавиатурой) верх формы уходил за край и не прокручивался. */}
+          <div className="m-auto w-full max-w-md">
             <ChangePasswordSection forced />
           </div>
         </div>

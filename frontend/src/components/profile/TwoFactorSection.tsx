@@ -4,6 +4,13 @@ import { Shield, ShieldCheck, ShieldAlert, KeyRound } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '@/lib/api'
 
+/** Текст ошибки для человека (27.11.2026): неверный код сервер называет
+ *  по-английски («Invalid 2FA code») — раньше это уходило в подсказку как есть. */
+function codeErrorText(e: any): string {
+  const msg = e?.response?.data?.message
+  return typeof msg === 'string' && /[а-яё]/i.test(msg) ? msg : 'Неверный код. Проверьте его в приложении и попробуйте ещё раз.'
+}
+
 /** Раздел «Двухфакторная аутентификация» в профиле.
  *  Поток включения:
  *   1. POST /auth/2fa/setup → { qrDataUrl, secret }
@@ -51,7 +58,7 @@ export default function TwoFactorSection() {
       setSecret(null)
       await fetchMe()
     } catch (e: any) {
-      toast.error(e?.response?.data?.message || 'Неверный код')
+      toast.error(codeErrorText(e))
     } finally {
       setLoading(false)
     }
@@ -75,7 +82,7 @@ export default function TwoFactorSection() {
       setCode('')
       await fetchMe()
     } catch (e: any) {
-      toast.error(e?.response?.data?.message || 'Неверный код')
+      toast.error(codeErrorText(e))
     } finally {
       setLoading(false)
     }
