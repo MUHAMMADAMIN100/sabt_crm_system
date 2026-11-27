@@ -1954,17 +1954,25 @@ export class DevTasksService {
   async listAssignees(): Promise<
     { id: string; name: string; role: string; avatar: string | null; avatarUrl: string | null }[]
   > {
+    // 27.11.2026: роль разработки бывает и ВТОРОЙ (руководитель разработки
+    // поверх менеджера продаж). Раньше список шёл только по основной роли, и
+    // такого человека нельзя было выбрать ни исполнителем на доске, ни
+    // проект-менеджером, ни в команду проекта.
+    const devRoles = ['developer', 'pm_dev', 'dev_director'];
+    const primaryRoles = [...devRoles, 'founder', 'admin'];
     const users = await this.userRepo.find({
-      where: {
-        isActive: true,
-        role: In(['developer', 'pm_dev', 'dev_director', 'founder', 'admin'] as any),
-      },
+      where: [
+        { isActive: true, role: In(primaryRoles as any) },
+        { isActive: true, secondaryRole: In(devRoles as any) },
+      ],
       order: { name: 'ASC' },
     });
     return users.map((u: any) => ({
       id: u.id,
       name: u.name,
-      role: u.role,
+      // Роль в направлении: основная, а если она не из списка — вторая
+      // (экраны разработки отбирают и подписывают людей по этому полю).
+      role: primaryRoles.includes(u.role) ? u.role : u.secondaryRole,
       avatar: u.avatar ?? null,
       avatarUrl: u.avatar ?? u.avatarUrl ?? null,
     }));
