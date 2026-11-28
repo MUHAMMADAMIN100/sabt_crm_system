@@ -234,8 +234,11 @@ export class CeoService implements OnModuleInit {
     return out;
   }
 
-  private priorityView(r: PrioRow): CeoPriorityView {
-    const byTask = r.taskStatus === 'done';
+  /** frozen — неделя отправлена: при отправке закрытые задачей приоритеты
+   *  уже записаны в done, а то, что случилось с задачей потом, индексы
+   *  отправленной недели менять не должно. */
+  private priorityView(r: PrioRow, frozen = false): CeoPriorityView {
+    const byTask = !frozen && r.taskStatus === 'done';
     return {
       id: r.id,
       position: Number(r.position),
@@ -400,7 +403,7 @@ export class CeoService implements OnModuleInit {
         workHours: auto.workHours.value, oneOnOneHeld: auto.oneOnOneHeld.value,
         oneOnOnePlanned: auto.oneOnOnePlanned.value, delegated: auto.delegated.value, fires: auto.fires.value,
       };
-    const priorities = prios.map(p => this.priorityView(p));
+    const priorities = prios.map(p => this.priorityView(p, submitted));
     const done = priorities.filter(p => p.done).length;
     const norms = submitted && row?.normsSnapshot ? normalizeNorms(row.normsSnapshot) : currentNorms;
     const input = { ...values, prioritiesDone: priorities.length ? done : null };
@@ -702,7 +705,7 @@ export class CeoService implements OnModuleInit {
                 w."leaderIndex", w."growthIndex", w.win, w."normsSnapshot",
                 (SELECT count(*) FROM ceo_week_priorities p WHERE p."weekId" = w.id)::int AS "pTotal",
                 (SELECT count(*) FROM ceo_week_priorities p LEFT JOIN tasks t ON t.id = p."taskId"
-                  WHERE p."weekId" = w.id AND (p.done OR t.status::text = 'done'))::int AS "pDone"
+                  WHERE p."weekId" = w.id AND (p.done OR (w.status <> 'submitted' AND t.status::text = 'done')))::int AS "pDone"
            FROM ceo_weeks w
           WHERE w."userId" = $1 AND w."weekStart" BETWEEN $2::date AND $3::date
           ORDER BY w."weekStart"`,
@@ -813,7 +816,7 @@ export class CeoService implements OnModuleInit {
     const lastRow = byWeek.get(last) || null;
     const beforeRow = byWeek.get(before) || null;
     const prios = cur ? (await this.loadPriorities([cur.id])).get(cur.id) || [] : [];
-    const views = prios.map(p => this.priorityView(p));
+    const views = prios.map(p => this.priorityView(p, cur?.status === 'submitted'));
     const sub = (r: CeoWeek | null) => r?.status === 'submitted';
     const idx = (r: CeoWeek | null, k: 'leaderIndex' | 'growthIndex') => (sub(r) ? numOrNull(r![k]) : null);
     const delta = (k: 'leaderIndex' | 'growthIndex') => {
