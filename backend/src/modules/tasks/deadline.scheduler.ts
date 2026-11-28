@@ -297,8 +297,11 @@ export class DeadlineScheduler implements OnModuleInit {
     this.logger.log(`Sent ${sent} overdue notifications, ${escalated} escalated to SMM-lead/organizer`)
   }
 
-  // ── 3. Inactivity check (every 2 hours) ───────────────────────────────────
-  @Cron('0 */2 * * *')
+  // ── 3. Inactivity check ───────────────────────────────────────────────────
+  // ОТКЛЮЧЕНО 28.11.2026: дата активности сотрудника нигде не обновляется, а
+  // повтор не отсекался — уведомление уходило каждые 2 часа. Неактивность
+  // ловит ежедневное «неактивен 2 дня» (risk-alerts) с защитой от повторов.
+  // @Cron снят.
   async checkInactivity() {
     this.logger.log('Checking employee inactivity...')
 
