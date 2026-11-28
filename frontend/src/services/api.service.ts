@@ -1088,6 +1088,9 @@ export const devTrackerApi = {
     isBlocked: boolean
     blockedReason: string | null
   }>) => api.patch(`/dev-tracker/${id}`, data).then(r => r.data),
+  /** Блокер: исполнитель — в своей задаче, руководитель и ПМ — в любой. */
+  setBlocked: (id: string, data: { isBlocked?: boolean; blockedReason?: string | null }) =>
+    api.patch(`/dev-tracker/${id}/blocked`, data).then(r => r.data),
   move: (id: string, data: { status: string; position: number }) =>
     api.patch(`/dev-tracker/${id}/move`, data).then(r => r.data),
   // Массовые операции табличного вида (статус/приоритет/исполнитель/дедлайн/блокер/удаление).

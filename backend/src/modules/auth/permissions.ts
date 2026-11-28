@@ -48,7 +48,9 @@ export const GRANTABLE: Record<string, GrantDef> = {
   // эндпоинта; грантом можно выдать другим (напр. проект-менеджеру по
   // разработке — он архивирует только dev-проекты, см. projects.service).
   'projects.archive': { label: 'Проекты — архивирование',  category: 'Проекты', roles: [...TOP, 'smm_director', 'dev_director', 'sales_manager_smm', 'sales_manager_dev'] },
-  'projects.delete':  { label: 'Проекты — удаление',       category: 'Проекты', roles: [...TOP, 'smm_director', 'dev_director'], danger: true },
+  // Без dev_director (28.11.2026): удаление сервер разрешает только руководству
+  // и руководителю SMM для SMM-проектов (projects.service.remove).
+  'projects.delete':  { label: 'Проекты — удаление',       category: 'Проекты', roles: [...TOP, 'smm_director'], danger: true },
   'projects.payments.view':    { label: 'Оплаты проекта — просмотр',  category: 'Проекты', roles: [...TOP, 'sales_manager_smm', 'sales_manager_dev', 'smm_director', 'dev_director'] },
   'projects.payments.request': { label: 'Оплаты проекта — запрос',    category: 'Проекты', roles: [...TOP, 'sales_manager_smm', 'sales_manager_dev'] },
   'projects.brief.manage':     { label: 'Бриф проекта — заполнение',  category: 'Проекты', roles: [...TOP, 'smm_director', 'smm_specialist', 'sales_manager_smm', 'sales_manager_dev'] },

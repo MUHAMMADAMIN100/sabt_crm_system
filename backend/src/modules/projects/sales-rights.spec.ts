@@ -132,3 +132,19 @@ describe('Бриф SMM-проекта — по направлению менед
     expect((svc as any).repo.update).toHaveBeenCalledWith('p', { brief: null, briefShareToken: null });
   });
 });
+
+/** 28.11.2026: каталог прав совпадает с проверкой сервера — руководитель
+ *  разработки проекты не удаляет, поэтому и право ему не выдаётся. */
+describe('Удаление проектов: каталог совпадает с сервером', () => {
+  it('у руководителя разработки нет права удаления, у руководства и SMM — есть', () => {
+    expect(GRANTABLE['projects.delete'].roles).not.toContain('dev_director');
+    expect(GRANTABLE['projects.delete'].roles).toEqual(expect.arrayContaining(['admin', 'founder', 'smm_director']));
+  });
+
+  it('руководитель разработки не удаляет и dev-проект', async () => {
+    const { svc } = make({});
+    (svc as any).findOne = jest.fn(async () => ({ id: 'p', projectType: 'Web сайт' }));
+    await expect(svc.remove('p', { id: 'd', role: 'dev_director' }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
+});

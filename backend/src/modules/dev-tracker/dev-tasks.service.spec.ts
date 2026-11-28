@@ -447,6 +447,40 @@ describe('DevTasksService', () => {
     });
   });
 
+  describe('setBlocked (28.11.2026)', () => {
+    it('исполнитель ставит блокер с причиной в своей задаче — запись и история', async () => {
+      taskRepo.findOne.mockResolvedValue(makeTask({ assigneeId: 'user-1', isBlocked: false } as any));
+      taskRepo.update.mockResolvedValue(undefined);
+
+      await service.setBlocked('dev-task-1', { isBlocked: true, blockedReason: '  ждём доступы  ' }, 'user-1');
+
+      expect(taskRepo.update).toHaveBeenCalledWith(
+        'dev-task-1',
+        expect.objectContaining({ isBlocked: true, blockedReason: 'ждём доступы' }),
+      );
+      // Через сервис ушли только поля блокера.
+      const patch = taskRepo.update.mock.calls[0][1];
+      expect(Object.keys(patch).sort()).toEqual(['blockedReason', 'isBlocked']);
+      expect(historyRepo.save).toHaveBeenCalled();
+    });
+
+    it('чужую задачу без manage — 403 без записи; с manage — можно', async () => {
+      taskRepo.findOne.mockResolvedValue(makeTask({ assigneeId: 'user-1' }));
+      taskRepo.update.mockResolvedValue(undefined);
+
+      await expect(service.setBlocked('dev-task-1', { isBlocked: true }, 'user-2'))
+        .rejects.toThrow(ForbiddenException);
+      expect(taskRepo.update).not.toHaveBeenCalled();
+
+      await expect(service.setBlocked('dev-task-1', { isBlocked: true }, 'pm-1', true)).resolves.toBeDefined();
+      expect(taskRepo.update).toHaveBeenCalled();
+    });
+
+    it('пустое тело — 400', async () => {
+      await expect(service.setBlocked('dev-task-1', {}, 'user-1')).rejects.toThrow(BadRequestException);
+    });
+  });
+
   describe('move', () => {
     it('ставит completedAt при переходе в колонку done', async () => {
       const task = makeTask({ status: DevTaskStatus.TESTING });
