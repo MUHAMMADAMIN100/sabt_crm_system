@@ -5,6 +5,7 @@ import Layout from '@/components/layout/Layout'
 import { PageLoader } from '@/components/ui'
 import PageErrorBoundary from '@/components/layout/PageErrorBoundary'
 import { canAccessRoute, userCan } from '@/lib/permissions'
+import toast from 'react-hot-toast'
 
 const AuthPage          = lazy(() => import('@/pages/auth/AuthPage'))
 const DashboardPage     = lazy(() => import('@/pages/dashboard/DashboardPage'))
@@ -141,6 +142,14 @@ function HomeRoute() {
   return <DashboardPage />
 }
 
+/** Переход на главную с короткой подсказкой (28.11.2026): раньше старая
+ *  ссылка или закрытый раздел молча переносили на главную. Один id — чтобы
+ *  подсказка не дублировалась при повторном рендере. */
+function HomeWithNotice({ message }: { message: string }) {
+  useEffect(() => { toast(message, { id: 'route-notice' }) }, [message])
+  return <Navigate to="/" replace />
+}
+
 function RoleGuard({ children }: { children: React.ReactNode }) {
   const role = useAuthStore(s => s.user?.role)
   const secondaryRole = useAuthStore(s => s.user?.secondaryRole)
@@ -152,7 +161,7 @@ function RoleGuard({ children }: { children: React.ReactNode }) {
   const path = location.pathname
   // Build canonical path: /projects/:id → /projects/abc treated as /projects/abc
   if (role && !canAccessRoute(role, path, secondaryRole, extraPermissions, deniedPermissions, isStoryMaker)) {
-    return <Navigate to="/" replace />
+    return <HomeWithNotice message="У вас нет доступа к этому разделу" />
   }
   return <>{children}</>
 }
@@ -252,7 +261,7 @@ export default function App() {
           <Route path="finance/transport" element={<RoleGuard><FinanceTransportPage /></RoleGuard>} />
           <Route path="finance/settings" element={<RoleGuard><FinanceSettingsPage /></RoleGuard>} />
         </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={authenticated ? <HomeWithNotice message="Страница не найдена" /> : <Navigate to="/" replace />} />
       </Routes>
     </Suspense>
     </PageErrorBoundary>

@@ -284,7 +284,8 @@ const PERMISSIONS: Record<UserRole, Permission[]> = {
     'dashboard', 'projects.view',
     'tasks.view', 'tasks.create', 'tasks.edit', 'tasks.delete',
     'reports.view', 'reports.create',
-    'files.view',
+    // Загрузку сервер сотруднику разрешает — как у всех ролей (28.11.2026).
+    'files.view', 'files.upload',
     'notifications.view', 'profile.view', 'time-tracker.use', 'notes.use',
     'ai.chat',
   ],

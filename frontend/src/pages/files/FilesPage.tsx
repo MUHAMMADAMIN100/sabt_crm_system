@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { filesApi, projectsApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
+import { userCan } from '@/lib/permissions'
 import { useTranslation } from '@/i18n'
 import { PageLoader, EmptyState, ConfirmDialog } from '@/components/ui'
 import { Upload, Trash2, Download, FileText, Image, Archive, File } from 'lucide-react'
@@ -33,6 +34,9 @@ export default function FilesPage() {
   const canDelete = (f: any) =>
     (!!user?.id && (f.uploadedById === user.id || f.uploadedBy?.id === user.id))
     || user?.role === 'admin' || user?.role === 'founder'
+  // Личный запрет «Файлы — загрузка» прячет кнопку (28.11.2026): сервер
+  // такому человеку всё равно откажет.
+  const canUpload = userCan(user, 'files.upload')
 
   const { data: projects } = useQuery({
     queryKey: ['projects'],
@@ -86,7 +90,7 @@ export default function FilesPage() {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <h1 className="page-title">{t('files.title')}</h1>
-        {projectId && (
+        {projectId && canUpload && (
           <label className={`btn-primary cursor-pointer ${uploading ? 'opacity-50' : ''}`}>
             <Upload size={16} /> {uploading ? t('common.loading') : t('files.upload')}
             <input type="file" className="hidden" onChange={handleUpload} disabled={uploading} />
@@ -120,12 +124,12 @@ export default function FilesPage() {
       ) : !files?.length ? (
         <EmptyState
           title={t('files.noFiles')}
-          action={
+          action={canUpload ? (
             <label className="btn-primary cursor-pointer">
               <Upload size={16} /> {t('files.upload')}
               <input type="file" className="hidden" onChange={handleUpload} />
             </label>
-          }
+          ) : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
