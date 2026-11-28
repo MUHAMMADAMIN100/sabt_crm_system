@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { FinanceService } from './finance.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { hasGrant } from '../auth/permissions';
+import { loadPayHiddenReason } from '../auth/pay-visibility';
 import { User } from '../users/user.entity';
 
 /** «Моя зарплата» в личном профиле.
@@ -27,15 +27,10 @@ export class MySalaryController {
   /** Зарплата за месяц (по умолчанию текущий) + история закрытых месяцев. */
   @Get('salary')
   async mySalary(@Request() req: any, @Query('ym') ym?: string) {
-    // «Войти как» (15.11.2026): чужую зарплату видит только тот, у кого
-    // есть право на зарплаты сотрудников, — права входящего берём из базы.
-    const actorId = req.user?.impersonatorId;
-    if (actorId) {
-      const actor = await this.userRepo.findOne({ where: { id: actorId } });
-      if (!hasGrant(actor, 'employees.salary.view')) {
-        throw new ForbiddenException('Зарплата сотрудника недоступна при входе от его имени');
-      }
-    }
+    // «Войти как» (15.11.2026) и временный пароль от администратора
+    // (28.11.2026) — общее правило auth/pay-visibility.
+    const hidden = await loadPayHiddenReason(req.user, this.userRepo.manager);
+    if (hidden) throw new ForbiddenException(hidden);
     return this.service.mySalary(req.user.id, ym);
   }
 }

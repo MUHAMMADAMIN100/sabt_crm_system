@@ -4,6 +4,8 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles, RolesGuard } from '../auth/guards/roles.guard';
 import { UserRole } from '../users/user.entity';
 import { SalesPlanService } from './sales-plan.service';
+import { DataSource } from 'typeorm';
+import { loadPayHiddenReason } from '../auth/pay-visibility';
 
 /** План продаж менеджеров: сумму на месяц ставит основатель («Сотрудники»),
  *  менеджер видит своё окошко в профиле. */
@@ -12,7 +14,7 @@ import { SalesPlanService } from './sales-plan.service';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller()
 export class SalesPlanController {
-  constructor(private service: SalesPlanService) {}
+  constructor(private service: SalesPlanService, private ds: DataSource) {}
 
   @Get('sales-plans')
   @Roles(UserRole.FOUNDER)
@@ -36,7 +38,13 @@ export class SalesPlanController {
 
   @Get('me/sales-plan')
   @Roles(UserRole.SALES_MANAGER_SMM, UserRole.SALES_MANAGER_DEV)
-  mine(@Request() req) {
-    return this.service.mine(req.user);
+  async mine(@Request() req) {
+    const res: any = await this.service.mine(req.user);
+    // Комиссия — личные деньги: то же правило, что у «Моей зарплаты»
+    // (28.11.2026). План и полученное остаются.
+    if (await loadPayHiddenReason(req.user, this.ds.manager)) {
+      return { ...res, commissionPercent: null, commissionAmount: null };
+    }
+    return res;
   }
 }
