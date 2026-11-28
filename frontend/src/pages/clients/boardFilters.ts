@@ -18,13 +18,18 @@ export interface BoardFilters {
   callRequested: boolean
 }
 
+/** «Instagram» и «instagram » — один источник, как на сервере (28.11.2026). */
+export function sourceKey(v: string | null | undefined): string {
+  return String(v ?? '').trim().toLocaleLowerCase('ru')
+}
+
 export function hasFilters(f: BoardFilters): boolean {
   return !!(f.q || f.due || f.source || f.hold || f.callRequested)
 }
 
 export function matchBoard(l: SalesLead, f: BoardFilters): boolean {
   if (f.q && !leadMatches(l, f.q)) return false
-  if (f.source && (l.leadSource || '') !== f.source) return false
+  if (f.source && sourceKey(l.leadSource) !== sourceKey(f.source)) return false
   if (f.callRequested && !l.callRequested) return false
   if (f.hold && !(l.onHold && isActive(l.status))) return false
   if (f.due && dueOf(l) !== f.due) return false

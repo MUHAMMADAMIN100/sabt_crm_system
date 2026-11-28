@@ -22,7 +22,7 @@ import { SOURCE_OPTIONS, canWorkLead, formatMoney, isTopRole, salesDirectionOf }
 import ClientsFilters from './ClientsFilters'
 import ClientsBoard, { BoardSkeleton } from './ClientsBoard'
 import ClientsList, { ListSkeleton } from './ClientsList'
-import { chipCounts, hasFilters, matchBoard, summaryOf, type DueFilter, type Summary } from './boardFilters'
+import { chipCounts, hasFilters, matchBoard, sourceKey, summaryOf, type DueFilter, type Summary } from './boardFilters'
 import { useClientsActions } from './useClientsActions'
 
 // Полная форма лида живёт в components/sales; экспорт отсюда оставлен для
@@ -152,10 +152,13 @@ export default function ClientsPage() {
     [boardItems, qUrl, due, source, hold, callFlag])
   const counts = boardQ.data ? chipCounts(boardQ.data) : null
   const sources = useMemo(() => {
-    const set = new Set(SOURCE_OPTIONS)
-    for (const l of boardItems) if (l.leadSource) set.add(l.leadSource)
-    if (source) set.add(source)
-    return Array.from(set)
+    // Один вариант на источник без учёта регистра — подпись из справочника.
+    const map = new Map<string, string>()
+    for (const v of [...SOURCE_OPTIONS, ...boardItems.map(l => l.leadSource || ''), source]) {
+      const key = sourceKey(v)
+      if (key && !map.has(key)) map.set(key, v.trim())
+    }
+    return Array.from(map.values())
   }, [boardItems, source])
 
   const summary: Summary | null = boardQ.data

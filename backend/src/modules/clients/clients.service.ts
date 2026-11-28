@@ -494,7 +494,8 @@ export class ClientsService implements OnModuleInit {
     }
     if (f.interest) qb.andWhere('c.interest::text = :it', { it: f.interest });
     if (f.sphere) qb.andWhere('c.sphere = :sp', { sp: f.sphere });
-    if (f.source) qb.andWhere('c.leadSource = :src', { src: f.source });
+    // «Instagram» и «instagram» — один источник, как в аналитике продаж (28.11.2026).
+    if (f.source) qb.andWhere('LOWER(TRIM(c.leadSource)) = LOWER(TRIM(:src))', { src: f.source });
     // Направление: лиды своего направления + старые лиды без направления.
     if (f.direction) {
       qb.andWhere('(c.direction::text = :dir OR c.direction IS NULL)', { dir: f.direction });
