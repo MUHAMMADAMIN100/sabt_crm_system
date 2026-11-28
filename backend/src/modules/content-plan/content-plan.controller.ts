@@ -133,15 +133,16 @@ export class ContentPlanController {
    *  в «Не запланировано». Только SMM-роли и только SMM-проекты. */
   @Post('smart-generate')
   @Roles(UserRole.ADMIN, UserRole.FOUNDER, UserRole.SMM_DIRECTOR, UserRole.SMM_SPECIALIST)
-  smartGenerate(@Body() body: { projectId: string; reels?: number; posts?: number }, @Request() req) {
-    return this.service.smartGenerateStubs(body?.projectId, body?.reels ?? 0, body?.posts ?? 0, req.user);
+  smartGenerate(@Body() body: { projectId: string; reels?: number; posts?: number; addOnly?: boolean }, @Request() req) {
+    return this.service.smartGenerateStubs(body?.projectId, body?.reels ?? 0, body?.posts ?? 0, req.user, body?.addOnly === true);
   }
 
   /** Умный календарь: полностью очистить контент проекта (сброс теста). */
   @Post('smart-clear')
-  @Roles(UserRole.ADMIN, UserRole.FOUNDER, UserRole.SMM_DIRECTOR, UserRole.SMM_SPECIALIST)
+  @Roles(UserRole.ADMIN, UserRole.FOUNDER)
   smartClear(@Body() body: { projectId: string }, @Request() req) {
-    // Удаляет ВЕСЬ контент проекта — только свой проект или руководство.
+    // Удаляет ВЕСЬ контент проекта, включая вышедшие публикации, без
+    // возможности вернуть — с 28.11.2026 только админ и основатель.
     return this.service.smartClearProject(body?.projectId, req.user);
   }
 

@@ -280,12 +280,12 @@ export default function SmmProjectPage() {
   })
   const cycleMut = useMutation({
     mutationFn: async (patch: { day?: number | null; normReels?: number | null; normPosts?: number | null; storiesPerMonth?: number | null }) => {
-      await projectsApi.setSmmCycle(id!, patch)
-      // Как в умном календаре (28.11.2026): довести заготовки до нормы, иначе
-      // строка «Запланировано в календаре» считала неверно.
-      if (patch.normReels !== undefined || patch.normPosts !== undefined) {
-        await contentPlanApi.smartGenerate({ projectId: id!, reels: patch.normReels ?? 0, posts: patch.normPosts ?? 0 })
-      }
+      const res = await projectsApi.setSmmCycle(id!, patch)
+      // Подняли норму — недостающие заготовки сразу в «Не запланировано»
+      // (28.11.2026). Лишние здесь не удаляем; норма уже сохранена, поэтому
+      // сбой этого шага не показываем ошибкой.
+      await contentPlanApi.smartGenerate({ projectId: id!, reels: patch.normReels ?? 0, posts: patch.normPosts ?? 0, addOnly: true }).catch(() => undefined)
+      return res
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['smm-calendar'] }); toast.success('Сохранено') },
     // Цикл мог сохраниться и без заготовок — перечитываем карточку и при ошибке.

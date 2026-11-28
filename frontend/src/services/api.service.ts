@@ -632,7 +632,7 @@ export const contentPlanApi = {
   autoPlan: (projectId: string, data: { rules: object; reels: { itemId: string | null; date: string }[]; posts: { itemId: string | null; date: string }[] }) =>
     api.post(`/content-plan/auto-plan/${projectId}`, data).then(r => r.data),
   // Умный календарь: догенерировать заготовки под норму цикла (рилсы/посты).
-  smartGenerate: (data: { projectId: string; reels: number; posts: number }) =>
+  smartGenerate: (data: { projectId: string; reels: number; posts: number; addOnly?: boolean }) =>
     api.post('/content-plan/smart-generate', data).then(r => r.data),
   // Умный календарь: полностью очистить контент проекта (сброс).
   smartClear: (projectId: string) =>

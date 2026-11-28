@@ -298,6 +298,9 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
   const readOnly = !myRoles.some(r => SMM_EDIT_ROLES.includes(r))
   // Руководство СММ правит любой проект; специалист — только свои (ниже).
   const smmMgmt = myRoles.some(r => SMM_MGMT_ROLES.includes(r))
+  // Полная очистка контента стирает и вышедшие публикации — только админ и
+  // основатель (28.11.2026), сервер держит то же правило.
+  const canClearContent = myRoles.some(r => r === 'admin' || r === 'founder')
   const isProducer = myRoles.includes('producer')
   // Продюсер (09.11.2026): производство — съёмки и дизайн — двигает и правит
   // как СММ-специалист, публикации (рилсы, посты) только смотрит. Сервер
@@ -949,7 +952,7 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
         <ProjectCycleModal p={projSettings} saving={cycleMut.isPending} clearing={clearMut.isPending}
           onClose={() => setProjSettings(null)}
           onSave={(day, normReels, normPosts, anchor) => cycleMut.mutate({ id: projSettings.id, day, normReels, normPosts, anchor })}
-          onClear={() => clearMut.mutate(projSettings.id)}
+          onClear={canClearContent ? () => clearMut.mutate(projSettings.id) : undefined}
           onOpen={() => navigate(`/smm/projects/${projSettings.id}`)} />
       )}
     </>
@@ -1063,7 +1066,7 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
         <ProjectCycleModal p={projSettings} saving={cycleMut.isPending} clearing={clearMut.isPending}
           onClose={() => setProjSettings(null)}
           onSave={(day, normReels, normPosts, anchor) => cycleMut.mutate({ id: projSettings.id, day, normReels, normPosts, anchor })}
-          onClear={() => clearMut.mutate(projSettings.id)}
+          onClear={canClearContent ? () => clearMut.mutate(projSettings.id) : undefined}
           onOpen={() => navigate(`/smm/projects/${projSettings.id}`)} />
       )}
 
@@ -1076,7 +1079,7 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
 function ProjectCycleModal({ p, saving, clearing, onClose, onSave, onClear, onOpen }: {
   p: Proj; saving: boolean; clearing: boolean; onClose: () => void
   onSave: (day: number | null, normReels: number | null, normPosts: number | null, anchor: string | null) => void
-  onClear: () => void; onOpen: () => void
+  onClear?: () => void; onOpen: () => void
 }) {
   const [day, setDay] = useState<number | null>(p.cycleStartDay ?? null)
   const [reels, setReels] = useState<number>(p.normReels ?? 0)
@@ -1168,10 +1171,12 @@ function ProjectCycleModal({ p, saving, clearing, onClose, onSave, onClear, onOp
         </div>
         {/* Текст предупреждения — про то, что удаляется на самом деле (27.11.2026):
             раньше он обещал «Доску это не затронет», а про вышедшие публикации молчал. */}
+        {onClear && (
         <button disabled={clearing} onClick={() => { if (window.confirm(`Удалить ВЕСЬ контент проекта «${p.name}»?\n\nПропадут все рилсы, посты, съёмки, монтаж и макеты — и запланированные, и уже вышедшие, вместе с их задачами. Вернуть будет нельзя.`)) onClear() }}
           className="mt-4 text-xs font-medium text-red-500/80 hover:text-red-500 disabled:opacity-60">
           Очистить контент проекта
         </button>
+        )}
         <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
           <button onClick={() => { setDay(null); setReels(0); setPosts(0) }} className="text-xs font-medium text-gray-400 hover:text-gray-600">Сбросить</button>
           <div className="flex items-center gap-2">

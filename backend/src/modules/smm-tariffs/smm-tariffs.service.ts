@@ -79,6 +79,15 @@ const CANON_TARIFFS: Array<Partial<SmmTariff>> = [
   },
 ];
 
+/** Стандартный тариф (Start / Business / Premium / Индивидуальный): его поля
+ *  при каждом запуске сервера приводятся к CANON_TARIFFS, поэтому правка из
+ *  интерфейса молча пропадала после деплоя (28.11.2026). Такие тарифы правим
+ *  только в константах; для своих условий — «Дублировать». */
+export const isCanonTariffName = (name?: string | null): boolean =>
+  CANON_TARIFFS.some(c => String(c.name || '').toLowerCase() === String(name || '').toLowerCase());
+
+const CANON_LOCKED = 'Стандартный тариф меняется только по таблице услуг. Для своих условий нажмите «Дублировать» и правьте копию.';
+
 @Injectable()
 export class SmmTariffsService implements OnModuleInit {
   private readonly logger = new Logger(SmmTariffsService.name);
@@ -213,7 +222,8 @@ export class SmmTariffsService implements OnModuleInit {
   }
 
   async update(id: string, dto: Partial<SmmTariff>, role?: string) {
-    await this.findOneInternal(id);
+    const current = await this.findOneInternal(id);
+    if (isCanonTariffName(current.name)) throw new BadRequestException(CANON_LOCKED);
     // Не позволяем перезаписать поле createdById через update
     const { createdById, id: _ignore, createdAt, updatedAt, ...patch } = dto as any;
     // Цену могут менять ТОЛЬКО founder. Остальным просто
@@ -229,6 +239,7 @@ export class SmmTariffsService implements OnModuleInit {
   /** Soft-toggle: тариф нельзя удалить (на него могут ссылаться проекты), но можно деактивировать. */
   async toggleActive(id: string, role?: string) {
     const t = await this.findOneInternal(id);
+    if (isCanonTariffName(t.name)) throw new BadRequestException(CANON_LOCKED);
     await this.repo.update(id, { isActive: !t.isActive });
     return this.findOne(id, role);
   }

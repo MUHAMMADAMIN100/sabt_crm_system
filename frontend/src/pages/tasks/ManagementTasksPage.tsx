@@ -152,7 +152,9 @@ export default function ManagementTasksPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const user = useAuthStore(s => s.user)
-  const canCreate = isSmmSpecialist(user)
+  // Руководитель SMM (основной ролью, 28.11.2026) ставит задачи всей
+  // SMM-команде — список людей и проектов отдаёт сервер.
+  const canCreate = isSmmSpecialist(user) || user?.role === 'smm_director'
   // Панель проверки справа — с ширины компьютера (lg), ниже — экран поверх.
   const narrow = useNarrow(992)
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -348,7 +350,9 @@ export default function ManagementTasksPage() {
     <EmptyState
       title="Вы пока не ставили задач"
       description={canCreate
-        ? 'Поставьте задачу монтажёру-дизайнеру, видеографу, продюсеру или себе — она появится здесь.'
+        ? (user?.role === 'smm_director'
+          ? 'Поставьте задачу кому-то из SMM-команды или себе — она появится здесь.'
+          : 'Поставьте задачу монтажёру-дизайнеру, видеографу, продюсеру или себе — она появится здесь.')
         : 'Поставленные вами задачи появятся здесь.'}
       action={createButton}
     />

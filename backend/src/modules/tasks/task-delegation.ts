@@ -10,6 +10,23 @@
  *  designer упразднена 18.11.2026: её люди теперь video_editor «Монтажёр-дизайнер». */
 export const DELEGATE_ROLES: string[] = ['producer', 'video_editor', 'videographer'];
 
+/** Руководитель SMM (основной ролью, 28.11.2026) ставит задачи всей SMM-команде:
+ *  создание задачи у неё и так без ограничений (PM-роль), форме нужен только
+ *  список людей. Вторая роль не в счёт — сервер при создании смотрит основную. */
+export const HEAD_DELEGATE_ROLES: string[] = ['smm_specialist', 'targetologist', 'stories_checker', ...DELEGATE_ROLES];
+
+export function isSmmHeadUser(u: RoleHolder): boolean {
+  return !!u && u.role === 'smm_director';
+}
+
+/** Роль человека в SMM-команде для формы руководителя SMM (основная в приоритете). */
+export function headDelegateRoleOf(u: RoleHolder): string | null {
+  if (!u) return null;
+  if (u.role && HEAD_DELEGATE_ROLES.includes(u.role)) return u.role;
+  if (u.secondaryRole && HEAD_DELEGATE_ROLES.includes(u.secondaryRole)) return u.secondaryRole;
+  return null;
+}
+
 export const DELEGATE_DENIED = 'SMM-специалист ставит задачи монтажёрам-дизайнерам, продюсеру и видеографам';
 export const DELEGATE_PROJECT_DENIED = 'SMM-специалист ставит задачи без проекта или по своему SMM-проекту';
 
