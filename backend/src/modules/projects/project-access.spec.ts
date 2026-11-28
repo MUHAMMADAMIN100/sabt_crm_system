@@ -1,6 +1,6 @@
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import {
-  canEditSmmProject, canViewProject, crewProjectSql, directionTypesOf, inDirection, isOwnProject,
+  canEditSmmProject, canSeeProjectFiles, canViewProject, crewProjectSql, directionTypesOf, inDirection, isOwnProject,
 } from './project-access';
 
 /** Доступ к проекту (15.11.2026): одно правило для чтения и правки. */
@@ -84,5 +84,31 @@ describe('Съёмочная группа в списках', () => {
       expect(sql).toContain(`project."smmData"->'${k}'`);
     }
     expect(sql).toContain(':uid');
+  });
+});
+
+// 28.11.2026: файлы проекта — одно правило для раздела «Файлы» и карточки.
+describe('Файлы проекта', () => {
+  it('свой проект: менеджер, участник, назначенный SMM-специалист', () => {
+    const p = smm({ smmData: { smmSpecialistIds: ['s'] } });
+    expect(canSeeProjectFiles({ id: 'm', role: 'employee' }, p)).toBe(true);
+    expect(canSeeProjectFiles({ id: 'u', role: 'videographer' }, p, ['u'])).toBe(true);
+    expect(canSeeProjectFiles({ id: 's', role: 'smm_specialist' }, p)).toBe(true);
+  });
+
+  it('видеть проект мало: исполнитель вне состава файлов не получает', () => {
+    expect(canSeeProjectFiles({ id: 'x', role: 'smm_specialist' }, smm())).toBe(false);
+    expect(canSeeProjectFiles({ id: 'x', role: 'developer' }, dev())).toBe(false);
+    expect(canSeeProjectFiles(null, smm())).toBe(false);
+  });
+
+  it('руководство: компания — всё, направление — только своё', () => {
+    expect(canSeeProjectFiles({ id: 'f', role: 'founder' }, dev())).toBe(true);
+    expect(canSeeProjectFiles({ id: 'a', role: 'employee', secondaryRole: 'admin' }, smm())).toBe(true);
+    expect(canSeeProjectFiles({ id: 'd', role: 'smm_director' }, smm())).toBe(true);
+    expect(canSeeProjectFiles({ id: 'd', role: 'smm_director' }, dev())).toBe(false);
+    expect(canSeeProjectFiles({ id: 'l', role: 'dev_director' }, dev())).toBe(true);
+    expect(canSeeProjectFiles({ id: 'l', role: 'sales_manager_dev', secondaryRole: 'pm_dev' }, dev())).toBe(true);
+    expect(canSeeProjectFiles({ id: 'l', role: 'pm_dev' }, smm())).toBe(false);
   });
 });

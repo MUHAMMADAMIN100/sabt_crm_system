@@ -249,6 +249,16 @@ describe('TasksService', () => {
       expect(taskRepo.manager.transaction).not.toHaveBeenCalled();
     });
 
+    it('исполнитель не удаляет поручение, которое ему поставили (28.11.2026)', async () => {
+      const task = makeTask({ assigneeId: 'user-1', createdById: 'admin-1' });
+      taskRepo.findOne.mockResolvedValue(task);
+
+      await expect(
+        service.removeWithAuth('task-1', { id: 'user-1', role: UserRole.EMPLOYEE }, 'не нужна'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(taskRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
     it('should allow employee to delete their own created task', async () => {
       const task = makeTask({ assigneeId: 'other', createdById: 'user-1' });
       taskRepo.findOne.mockResolvedValue(task);

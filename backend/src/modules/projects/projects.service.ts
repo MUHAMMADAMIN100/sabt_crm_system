@@ -31,7 +31,7 @@ import { escapeHtml } from '../../common/html-escape';
 import { dushanbeToday } from '../employees/vacation';
 import { tiktokLogOf, tiktokNeeded, tiktokOnAt, toggleTiktokLog } from '../../common/tiktok';
 import {
-  AccessUser, assertCanViewProject, canEditSmmProject, directionTypesOf, hasAnyRole, inDirection,
+  AccessUser, assertCanViewProject, canEditSmmProject, canSeeProjectFiles, directionTypesOf, hasAnyRole, inDirection,
   isAssignedSalesManager, isOwnProject, isSmmManagement, isTop, patchSmmData, rolesOf,
 } from './project-access';
 
@@ -1299,9 +1299,11 @@ export class ProjectsService implements OnModuleInit {
    *  бриф. Внутренние вызовы findOne(id, role) не меняются. */
   async findOneForUser(id: string, user: AccessUser & { role?: string }) {
     this.assertUuidOr400(id, 'id');
-    await assertCanViewProject(this.repo.manager, user, id);
+    const access = await assertCanViewProject(this.repo.manager, user, id);
     const project: any = this.stripFinance(await this.findOne(id) as any, user);
     if (!this.canManageBrief(user, project)) delete project.briefShareToken;
+    // Список файлов — по правилу раздела «Файлы проекта» (28.11.2026).
+    if (!canSeeProjectFiles(user, access, access.memberIds)) project.files = [];
     return project;
   }
 

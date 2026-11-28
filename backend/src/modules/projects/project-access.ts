@@ -169,6 +169,23 @@ export function canViewProject(
   return hasGrant(u as any, 'projects.view');
 }
 
+/** Файлы проекта (28.11.2026) — одно правило для раздела «Файлы проекта» и
+ *  карточки проекта: свой проект (менеджер, участник, назначенный
+ *  SMM-специалист), руководство компании и руководство направления проекта
+ *  (руководитель SMM — SMM-проекты, руководитель и проект-менеджер
+ *  разработки — проекты разработки). */
+export function canSeeProjectFiles(
+  u: AccessUser | null | undefined,
+  p: AccessProject,
+  memberIds: readonly string[] = [],
+): boolean {
+  if (!u?.id) return false;
+  if (isTop(u) || isOwnProject(u, p, memberIds)) return true;
+  const type = p.projectType || '';
+  if (type === 'SMM') return hasAnyRole(u, ['smm_director']);
+  return DEV_PROJECT_TYPES.includes(type) && hasAnyRole(u, ['dev_director', 'pm_dev']);
+}
+
 /** Строка проекта для проверок доступа: без связей, один запрос. */
 export async function loadAccessRow(m: EntityManager, projectId: string): Promise<ProjectAccessRow | null> {
   if (typeof projectId !== 'string' || !UUID_RE.test(projectId)) return null;
