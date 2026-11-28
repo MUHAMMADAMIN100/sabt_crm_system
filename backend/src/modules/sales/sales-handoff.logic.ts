@@ -1,4 +1,3 @@
-import { leadLink } from '../clients/lead-agenda';
 import type { HandoffDto } from './dto/sales.dto';
 
 /**
@@ -6,6 +5,9 @@ import type { HandoffDto } from './dto/sales.dto';
  * client_leads.handoffData, текст задачи руководителю и строка списка
  * «Заявки от продаж». Чистые функции.
  */
+
+/** Вкладка «Заявки» раздела «Продажи» (SalesPage читает ?tab=). */
+export const HANDOFFS_LINK = '/sales?tab=handoffs';
 
 export interface HandoffData {
   direction: 'smm' | 'development';
@@ -87,7 +89,9 @@ export function handoffTaskDescription(lead: LeadForText, data: HandoffData, man
   if (lead.contactPhone) lines.push(`Телефон: ${lead.contactPhone}`);
   if (lead.contactInstagram) lines.push(`Instagram: ${lead.contactInstagram}`);
   if (lead.contactEmail) lines.push(`Email: ${lead.contactEmail}`);
-  lines.push(`Карточка клиента: ${leadLink(lead.id)}`);
+  // 28.11.2026: руководитель направления карточку клиента не открывает —
+  // ведём в «Заявки», где проект заводится по заявке и сам связывается с лидом.
+  lines.push(`Создать проект по заявке: Продажи → Заявки (${HANDOFFS_LINK})`);
   return lines.join('\n');
 }
 

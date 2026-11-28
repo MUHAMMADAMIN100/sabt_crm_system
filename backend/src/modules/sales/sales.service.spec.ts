@@ -346,7 +346,13 @@ describe('POST /sales/leads/:id/handoff', () => {
     expect(to).toEqual([DIRECTOR.id, FOUNDER.id].sort());
     expect(t.telegram.sendToUser).toHaveBeenCalledTimes(2);
     const directorNote = t.notifications.create.mock.calls.find((c: any[]) => c[0].userId === DIRECTOR.id)[0];
-    expect(directorNote.link).toBe('/tasks/tttttttt-tttt-tttt-tttt-tttttttttttt');
+    // 28.11.2026: руководитель направления — в «Продажи → Заявки» (карточку
+    // клиента он не открывает), основатель — в карточку лида.
+    expect(directorNote.link).toBe('/sales?tab=handoffs');
+    const founderNote = t.notifications.create.mock.calls.find((c: any[]) => c[0].userId === FOUNDER.id)[0];
+    expect(founderNote.link).toBe(`/clients?id=${LEAD_ID}`);
+    expect(task.description).toContain('/sales?tab=handoffs');
+    expect(task.description).not.toContain('/clients?id=');
   });
 
   it('лид уже выигран — этап повторно не ставим', async () => {
