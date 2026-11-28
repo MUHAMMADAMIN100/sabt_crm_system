@@ -3,6 +3,8 @@ import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { StoriesService, storiesHiddenFor } from './stories.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard, RequirePerm } from '../auth/guards/permissions.guard';
+import { Roles, RolesGuard } from '../auth/guards/roles.guard';
+import { UserRole } from '../users/user.entity';
 import { cachedResponse } from '../../common/response-cache';
 
 /** Короткий кэш сторис (08.11.2026): панели и проверка просят одно и то же
@@ -13,9 +15,18 @@ const STORIES_TTL = 60_000;
  *  считаются), поэтому оно в ключе: в полночь кэш не переживёт смену дня. */
 const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dushanbe' }).format(new Date());
 
+/** Сводка проверки (названия SMM-проектов и кто сколько выложил) — только
+ *  SMM-стороне (28.11.2026): проверяющий, руководство, SMM-команда, продюсер,
+ *  менеджеры продаж СММ. Право stories.view есть у всех ролей, поэтому
+ *  одного его мало. Специалистам сводка нужна ИИ-помощнику («отметь до нормы»). */
+export const STORIES_CHECK_ROLES = [
+  UserRole.STORIES_CHECKER, UserRole.ADMIN, UserRole.FOUNDER, UserRole.SMM_DIRECTOR,
+  UserRole.SMM_SPECIALIST, UserRole.PRODUCER, UserRole.SALES_MANAGER_SMM,
+];
+
 @ApiTags('Stories')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 @Controller('stories')
 export class StoriesController {
   constructor(private service: StoriesService) {}
@@ -38,6 +49,7 @@ export class StoriesController {
 
   /** Сводка «кто отмечал сторис, а кто нет» — страница «Проверка сторис». */
   @Get('check')
+  @Roles(...STORIES_CHECK_ROLES)
   @RequirePerm('stories.view')
   check(@Request() req, @Query('from') from: string, @Query('to') to: string) {
     if (storiesHiddenFor(req.user)) throw new ForbiddenException('Недостаточно прав');
@@ -46,6 +58,7 @@ export class StoriesController {
 
   /** Один день проверки — карточки SMM-специалистов с их проектами. */
   @Get('check/day')
+  @Roles(...STORIES_CHECK_ROLES)
   @RequirePerm('stories.view')
   checkDay(@Request() req, @Query('date') date: string) {
     if (storiesHiddenFor(req.user)) throw new ForbiddenException('Недостаточно прав');

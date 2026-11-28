@@ -24,6 +24,8 @@ const CALENDAR_ROLES = ['admin', 'founder', 'smm_director', 'smm_specialist', 's
 // Продюсер правит только съёмки/монтаж/дизайн — публикации сервер ему не даст.
 const CONTENT_EDIT_ROLES = ['admin', 'founder', 'smm_director', 'smm_specialist', 'producer'];
 const STORY_ROLES = ['admin', 'founder', 'smm_director', 'smm_specialist'];
+// Как @Roles у GET /stories/check/day (28.11.2026): сводка — только SMM-стороне.
+const STORIES_CHECK_ROLES = ['stories_checker', 'admin', 'founder', 'smm_director', 'smm_specialist', 'producer', 'sales_manager_smm'];
 
 const CONTENT_STATUS_RU: Record<string, string> = {
   planned: 'Запланировано', preparing: 'Подготовка', in_production: 'В производстве', on_review: 'На проверке',
@@ -258,7 +260,7 @@ export const storiesStatus: ToolDef<{ date?: string }> = {
     properties: { date: { type: 'string', description: 'ГГГГ-ММ-ДД, по умолчанию сегодня.' } },
     additionalProperties: false,
   },
-  available: (u) => hasGrant(u as any, 'stories.view'),
+  available: (u) => hasGrant(u as any, 'stories.view') && hasRole(u, STORIES_CHECK_ROLES),
   async run(args, ctx) {
     const date = args.date ? checkDate(args.date) : ctx.today;
     let res: any;
