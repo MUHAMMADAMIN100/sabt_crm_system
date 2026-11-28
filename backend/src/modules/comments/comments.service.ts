@@ -12,17 +12,10 @@ import { ActivityAction } from '../activity-log/activity-log.entity';
 import { TelegramService } from '../telegram/telegram.service';
 import { AppGateway } from '../gateway/app.gateway';
 import { escapeHtml, truncateTelegramHtml } from '../../common/html-escape';
+import { assertTaskReadable } from '../tasks/task-access';
 
-const PM_ROLES = new Set(['admin', 'founder', 'smm_director']);
-
-/** Кто смотрит/пишет комментарии. secondaryRole — вторая роль: руководитель
- *  SMM второй ролью тоже видит все задачи (15.11.2026). */
+/** Кто смотрит/пишет комментарии. secondaryRole — вторая роль. */
 type Viewer = { id: string; role?: string; secondaryRole?: string | null };
-
-/** PM-доступ по основной ИЛИ второй роли. */
-const isPm = (viewer: { role?: string; secondaryRole?: string | null }) =>
-  (!!viewer.role && PM_ROLES.has(viewer.role))
-  || (!!viewer.secondaryRole && PM_ROLES.has(viewer.secondaryRole));
 
 @Injectable()
 export class CommentsService {
@@ -42,29 +35,13 @@ export class CommentsService {
     this.gateway.broadcast('comments:changed', { taskId });
   }
 
-  /** Доступ к комментариям задачи имеют только: PM-роли, исполнитель,
-   *  создатель, участник проекта, менеджер проекта. */
+  /** Комментарии читает и пишет тот, кто видит карточку задачи (28.11.2026):
+   *  одно правило с чек-листом, результатами и учётом времени (task-access).
+   *  Раньше свой список ролей отставал — руководитель направления и все, кому
+   *  видна общая задача от основателя, видели комментарии в карточке, но
+   *  получали отказ. */
   private async assertCanAccessTask(taskId: string, viewer: Viewer): Promise<void> {
-    if (isPm(viewer)) return;
-    // На Task НЕТ relation 'assignees' — таблица task_assignees отдельная.
-    // Если включить её в relations[], TypeORM сразу выкинет 500
-    // (EntityMetadataNotFound), что и было причиной internal server error
-    // при попытке самокомментария. Мульти-исполнителей проверяем raw SQL.
-    const task = await this.taskRepo.findOne({
-      where: { id: taskId },
-      relations: ['project', 'project.members'],
-    });
-    if (!task) throw new NotFoundException('Task not found');
-    if (task.assigneeId === viewer.id) return;
-    if (task.createdById === viewer.id) return;
-    if (task.project?.managerId === viewer.id) return;
-    if ((task.project?.members || []).some((m: any) => m.id === viewer.id)) return;
-    const rows: any[] = await this.taskRepo.manager.query(
-      `SELECT 1 FROM task_assignees WHERE "taskId" = $1 AND "userId" = $2 LIMIT 1`,
-      [taskId, viewer.id],
-    ).catch(() => []);
-    if (rows && rows.length > 0) return;
-    throw new ForbiddenException('Нет доступа к этой задаче');
+    await assertTaskReadable(this.taskRepo.manager, taskId, viewer);
   }
 
   async findByTask(taskId: string, viewer?: Viewer) {

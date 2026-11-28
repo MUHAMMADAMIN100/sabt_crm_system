@@ -9,6 +9,7 @@ import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ActivityAction } from '../activity-log/activity-log.entity';
 import { AppGateway } from '../gateway/app.gateway';
 import { assertTaskReadable, canWorkOnTask, loadTaskAccess } from '../tasks/task-access';
+import { canSeeProjectFiles, loadAccessRow } from '../projects/project-access';
 
 const PM_ROLES = ['admin', 'founder', 'smm_director'];
 const PM_ROLES_SET = new Set(PM_ROLES);
@@ -38,11 +39,11 @@ export class FilesService {
   }
 
   async findByProject(projectId: string, viewer?: Viewer | null) {
-    if (viewer && !isPm(viewer)) {
-      const project = await this.projectRepo.findOne({ where: { id: projectId }, relations: ['members'] });
-      if (!project) throw new NotFoundException('Project not found');
-      const isMember = (project.members || []).some((m: any) => m.id === viewer.id);
-      if (!isMember && project.managerId !== viewer.id) {
+    // 28.11.2026: то же правило, что у списка файлов в карточке проекта.
+    if (viewer) {
+      const row = await loadAccessRow(this.projectRepo.manager, projectId);
+      if (!row) throw new NotFoundException('Project not found');
+      if (!canSeeProjectFiles(viewer, row, row.memberIds)) {
         throw new ForbiddenException('Нет доступа к файлам этого проекта');
       }
     }

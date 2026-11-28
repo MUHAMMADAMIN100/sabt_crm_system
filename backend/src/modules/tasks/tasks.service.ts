@@ -1502,12 +1502,13 @@ export class TasksService implements OnModuleInit {
     }
 
     const task = await this.findOne(id);
-    // Workers (any non-PM role) can only delete their own tasks (assigned to them or created by them).
-    // Менеджер целевого проекта тоже может удалять задачи в своём проекте.
+    // Без PM-полномочий удаляют только задачи, которые создали сами
+    // (28.11.2026): исполнитель поручения руководителя его больше не удаляет —
+    // только автор и руководство. Менеджер проекта — как раньше, PM в нём.
     const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType)
         && !looseOutOfTeam(user as any, task))
       || (task.projectId ? await this.hasPmPowersOnProject(user.id, user.role, task.projectId) : false);
-    if (!isPM && task.assigneeId !== user.id && task.createdById !== user.id) {
+    if (!isPM && task.createdById !== user.id) {
       throw new ForbiddenException('Not allowed');
     }
     const projectId = task.projectId;

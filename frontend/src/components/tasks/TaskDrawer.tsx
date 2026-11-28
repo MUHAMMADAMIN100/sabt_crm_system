@@ -95,6 +95,8 @@ export default function TaskDrawer({
     || MANAGER_PLUS_ROLES.includes(user?.secondaryRole || '')
   const canEdit = isManagerPlus || isOwn || isCreator
   const canChangeStatus = isManagerPlus || isOwn
+  // Удалить поручение может автор или руководство, не исполнитель (28.11.2026).
+  const canDelete = isManagerPlus || isCreator
 
   // Не рендерим drawer вообще, пока он закрыт. Иначе содержимое (включая
   // placeholder «Загрузка…») остаётся в DOM и в некоторых браузерах
@@ -141,7 +143,7 @@ export default function TaskDrawer({
                 <Edit2 size={16} />
               </button>
             )}
-            {task && canEdit && onDelete && (
+            {task && canDelete && onDelete && (
               <button
                 onClick={() => onDelete(task.id)}
                 className="p-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 transition-colors"

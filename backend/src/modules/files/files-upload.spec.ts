@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { FilesService } from './files.service';
 
 /** 27.11.2026: вместе с задачей при загрузке файла принимается только её
@@ -85,5 +85,42 @@ describe('Файлы: просмотр файлов задачи (28.11.2026)', 
     const smm = make(task);
     await expect(smm.svc.findByTask(TASK, { id: 'lead', role: 'dev_director' }))
       .rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+// 28.11.2026: список файлов проекта — правило canSeeProjectFiles.
+describe('Файлы: список файлов проекта', () => {
+  const row = (extra: any = {}) => ({
+    id: '11111111-1111-4111-8111-111111111111', projectType: 'Лендинг', managerId: 'm',
+    salesManagerId: null, smmData: null, isOneOffSystem: false, memberIds: ['u'], ...extra,
+  });
+  function list(found: any) {
+    const svc: any = Object.create(FilesService.prototype);
+    const find = jest.fn(async () => [{ id: 'f1' }]);
+    svc.projectRepo = { manager: { query: jest.fn(async () => (found ? [found] : [])) } };
+    svc.repo = { find };
+    return { svc: svc as FilesService, find };
+  }
+  const PID = '11111111-1111-4111-8111-111111111111';
+
+  it('участник и руководитель разработки в своём проекте — список отдаётся', async () => {
+    for (const viewer of [{ id: 'u', role: 'developer' }, { id: 'l', role: 'dev_director' }]) {
+      const { svc, find } = list(row());
+      await expect(svc.findByProject(PID, viewer)).resolves.toEqual([{ id: 'f1' }]);
+      expect(find).toHaveBeenCalled();
+    }
+  });
+
+  it('руководитель SMM в проекте разработки и посторонний — 403', async () => {
+    for (const viewer of [{ id: 'd', role: 'smm_director' }, { id: 'x', role: 'developer' }]) {
+      const { svc, find } = list(row());
+      await expect(svc.findByProject(PID, viewer)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(find).not.toHaveBeenCalled();
+    }
+  });
+
+  it('нет проекта — 404', async () => {
+    const { svc } = list(null);
+    await expect(svc.findByProject(PID, { id: 'f', role: 'founder' })).rejects.toBeInstanceOf(NotFoundException);
   });
 });

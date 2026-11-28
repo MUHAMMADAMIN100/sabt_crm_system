@@ -5,8 +5,9 @@ import { Repository } from 'typeorm';
 import { Task } from '../tasks/task.entity';
 import { Project } from '../projects/project.entity';
 import { ClientLead } from '../clients/client-lead.entity';
-import { getSalesSegment } from '../../common/sales-segment';
+import { getSalesSegment, getSalesSegmentOfUser } from '../../common/sales-segment';
 import { directionScopeOf } from '../../common/direction-scope';
+import { isTaskPm, ownTasksSql } from '../tasks/task-access';
 import { SmmPaymentsService } from '../smm-control/smm-payments.service';
 
 /** Прогресс задачи в % для отображения на карточке календаря.
@@ -140,6 +141,16 @@ export class CalendarService {
           )))`,
         { salesProjTypes: taskSegment.projectTypes, salesViewerId: viewerId ?? null },
       );
+    }
+
+    // Остальные (календарь выдан лично, без руководящей роли и сегмента
+    // продаж) — только «свои» задачи, как в списке задач (28.11.2026):
+    // раньше личный доступ к календарю открывал задачи всей компании.
+    const viewerRoles = { role: viewerRole, secondaryRole: viewerSecondaryRole };
+    if (!dirScope && !taskSegment && !getSalesSegmentOfUser(viewerRoles) && !isTaskPm(viewerRoles)) {
+      taskQb.andWhere(ownTasksSql('t', 'project', 'calOwnId'), {
+        calOwnId: viewerId || '00000000-0000-0000-0000-000000000000',
+      });
     }
 
     const projectQb = this.projectRepo
