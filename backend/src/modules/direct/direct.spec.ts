@@ -519,7 +519,17 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
     const staff = jest.fn();
     s.onStaffOutgoing(staff);
     await s.deliver({ id: 'u1', name: 'Анна' }, { id: 'c1' }, { text: 'Здравствуйте' }, '');
-    expect(staff).toHaveBeenCalledWith('c1', 'crm');
+    expect(staff).toHaveBeenCalledWith('c1', 'crm', false);
+  });
+
+  it('ИИ узнаёт, закрепит ли ответ чат: менеджер продаж в свободном — да, основатель — нет (28.11.2026)', async () => {
+    const { s } = make();
+    const staff = jest.fn();
+    s.onStaffOutgoing(staff);
+    await s.deliver({ id: 'u1', name: 'Анна', role: 'sales_manager_smm' }, { id: 'c1', assigneeId: null }, { text: 'Здравствуйте' }, '');
+    await s.deliver({ id: 'f1', name: 'Основатель', role: 'founder' }, { id: 'c1', assigneeId: null }, { text: 'Здравствуйте' }, '');
+    expect(staff).toHaveBeenNthCalledWith(1, 'c1', 'crm', true);
+    expect(staff).toHaveBeenNthCalledWith(2, 'c1', 'crm', false);
   });
 
   it('sendAiText пишет «от ИИ» без автора и не считается ответом сотрудника', async () => {
@@ -754,5 +764,65 @@ describe('«Аналитика» Директа: архив не идёт в «�
   it('менеджеру продаж «Аналитика» по-прежнему закрыта', async () => {
     const s: any = Object.create(DirectService.prototype);
     await expect(s.stats({ id: 'm1', role: 'sales_manager_smm' })).rejects.toThrow('только руководству');
+  });
+});
+
+describe('Директ: ответ ИИ в чате менеджера не снимает «Ждут ответа» (28.11.2026)', () => {
+  it('ответ ИИ снимает ожидание только в свободном чате; ответ человека — как раньше', async () => {
+    const s: any = Object.create(DirectService.prototype);
+    const sqls: string[] = [];
+    const em = { query: jest.fn(async (sql: string) => { sqls.push(sql); return []; }), getRepository: jest.fn() };
+    await s.answered('c1', null, new Date(), em, false);
+    expect(sqls[0]).toMatch(/SET "waitingSince" = NULL.*WHERE id = \$1 AND "assigneeId" IS NULL/);
+    await s.answered('c1', 'u1', new Date(), em, true);
+    expect(sqls[1]).not.toMatch(/"assigneeId" IS NULL/);
+  });
+});
+
+describe('Директ: лид от ИИ без ответственного — к менеджеру чата (28.11.2026)', () => {
+  const make = (lead: any) => {
+    const s: any = Object.create(DirectService.prototype);
+    s.logger = { warn: jest.fn() };
+    s.conversations = { query: jest.fn(async () => (lead ? [lead] : [])) };
+    s.clients = { update: jest.fn(async () => ({})) };
+    return s;
+  };
+  const anna = { id: 'm1', name: 'Анна', role: 'sales_manager_smm' } as any;
+
+  it('ничей лид от ИИ своего направления или без направления — владельцем становится менеджер, правкой с историей', async () => {
+    for (const direction of ['smm', null]) {
+      const s = make({ id: 'l1', ownerId: null, direction, fromAi: true });
+      await s.adoptAiLead('c1', anna, 'f1');
+      expect(s.clients.update).toHaveBeenCalledWith('l1', { ownerId: 'm1' }, 'f1');
+    }
+  });
+
+  it('лид с владельцем, не от ИИ, чужого направления или чат без лида — не трогаем', async () => {
+    for (const lead of [
+      { id: 'l1', ownerId: 'm2', direction: 'smm', fromAi: true },
+      { id: 'l1', ownerId: null, direction: 'smm', fromAi: false },
+      { id: 'l1', ownerId: null, direction: 'development', fromAi: true },
+      null,
+    ]) {
+      const s = make(lead);
+      await s.adoptAiLead('c1', anna, 'm1');
+      expect(s.clients.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('сбой правки лида не роняет закрепление чата', async () => {
+    const s = make({ id: 'l1', ownerId: null, direction: 'smm', fromAi: true });
+    s.clients.update = jest.fn(async () => { throw new Error('db'); });
+    await expect(s.adoptAiLead('c1', anna, 'm1')).resolves.toBeUndefined();
+    expect(s.logger.warn).toHaveBeenCalled();
+  });
+
+  it('первый ответ менеджера закрепил свободный чат — лид чата переходит к нему', async () => {
+    const s: any = Object.create(DirectService.prototype);
+    s.conversations = { query: jest.fn(async () => [[], 1]) };
+    s.addEvent = jest.fn(async () => undefined);
+    s.adoptAiLead = jest.fn(async () => undefined);
+    await s.bindOnReply('c1', anna);
+    expect(s.adoptAiLead).toHaveBeenCalledWith('c1', anna, 'm1');
   });
 });

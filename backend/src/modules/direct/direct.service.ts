@@ -19,6 +19,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/notification.entity';
 import { AppGateway } from '../gateway/app.gateway';
 import { ClientsService } from '../clients/clients.service';
+import { salesDirectionsOf } from '../clients/lead-access';
 import { ClientLeadDirection } from '../clients/client-lead.entity';
 import { getSalesSegment } from '../../common/sales-segment';
 import { bindsOnReply, canLead, canReply, canTransfer, clearsUnreadOnOpen, isTop } from './direct-access';
@@ -84,6 +85,8 @@ export type ListFilters = { search?: string; assigneeId?: string; labelId?: stri
 
 /** Кто пишет клиенту, кроме ИИ: сотрудник из CRM или из приложения Instagram. */
 export type StaffSource = 'crm' | 'app';
+/** binds — закрепит ли этот ответ чат за автором (менеджер продаж в свободном чате). */
+export type StaffListener = (conversationId: string, source: StaffSource, binds?: boolean) => void;
 /** ИИ-ассистент решает, берёт ли он новое сообщение клиента (true — берёт). */
 export type ClientMessageHandler = (conversationId: string, messageId: string) => Promise<boolean>;
 
@@ -112,7 +115,7 @@ export class DirectService implements OnApplicationBootstrap {
   private lastWebhookSavedAt = 0;
   /** ИИ-ассистент (23.11.2026): подписывается сам при старте — без циклической зависимости. */
   private clientHandlers: ClientMessageHandler[] = [];
-  private staffListeners: Array<(conversationId: string, source: StaffSource) => void> = [];
+  private staffListeners: StaffListener[] = [];
 
   constructor(
     @InjectRepository(DirectConversation) private readonly conversations: Repository<DirectConversation>,
@@ -137,7 +140,7 @@ export class DirectService implements OnApplicationBootstrap {
   }
 
   /** Сотрудник написал клиенту (из CRM или из приложения Instagram). */
-  onStaffOutgoing(fn: (conversationId: string, source: StaffSource) => void): void {
+  onStaffOutgoing(fn: StaffListener): void {
     this.staffListeners.push(fn);
   }
 
@@ -153,10 +156,10 @@ export class DirectService implements OnApplicationBootstrap {
     return took;
   }
 
-  private staffWrote(conversationId: string, source: StaffSource): void {
+  private staffWrote(conversationId: string, source: StaffSource, binds?: boolean): void {
     for (const fn of this.staffListeners) {
       try {
-        fn(conversationId, source);
+        fn(conversationId, source, binds);
       } catch (e: any) {
         this.logger.warn(`ИИ-ассистент не узнал об ответе сотрудника: ${e?.message || e}`);
       }
@@ -681,9 +684,11 @@ export class DirectService implements OnApplicationBootstrap {
    *  сколько ждал — в «Скорость ответа». userId null — ответ из приложения. */
   private async answered(conversationId: string, userId: string | null, at: Date, em: EntityManager = this.conversations.manager, record = true): Promise<void> {
     // Ответил ИИ: клиент больше не ждёт, но «кто ответил» и «Скорость
-    // ответа» — про людей, их не трогаем.
+    // ответа» — про людей, их не трогаем. В закреплённом чате ИИ лишь
+    // подменяет менеджера («скоро ответит») — чат остаётся в «Ждут ответа»,
+    // пока не ответит человек (28.11.2026).
     if (!record) {
-      await em.query(`UPDATE direct_conversations SET "waitingSince" = NULL, "updatedAt" = now() WHERE id = $1`, [conversationId]);
+      await em.query(`UPDATE direct_conversations SET "waitingSince" = NULL, "updatedAt" = now() WHERE id = $1 AND "assigneeId" IS NULL`, [conversationId]);
       return;
     }
     const rows: { waited: Date | null }[] = await em.query(
@@ -831,6 +836,7 @@ export class DirectService implements OnApplicationBootstrap {
       ? (before ? `Чат передан: ${before} → ${target.name}` : `Чат закреплён за: ${target.name}`)
       : `Чат освобождён${before ? `: ${before} больше не ведёт клиента` : ''}`;
     await this.addEvent(id, user.id, text);
+    if (target) await this.adoptAiLead(id, target, user.id);
     // Новый менеджер узнаёт сразу — пушем и колокольчиком.
     if (target && target.id !== user.id) {
       await this.notifications.create({
@@ -1360,7 +1366,7 @@ export class DirectService implements OnApplicationBootstrap {
   /** Сначала пишем сообщение в переписку, потом отдаём Instagram: эхо найдёт его ждущим. */
   private async deliver(user: User | null, conversation: DirectConversation, content: Content, publicBase: string, clientId?: string, replyTo: string | null = null, ai = false) {
     // Сотрудник пишет клиенту — ИИ в этом чате сразу замолкает.
-    if (!ai && user) this.staffWrote(conversation.id, 'crm');
+    if (!ai && user) this.staffWrote(conversation.id, 'crm', bindsOnReply(user, conversation.assigneeId));
     const sentAt = new Date();
     const message = await this.messagesRepo.save(this.messagesRepo.create({
       conversationId: conversation.id,
@@ -1469,6 +1475,28 @@ export class DirectService implements OnApplicationBootstrap {
     );
     if (Number(Array.isArray(res) ? res[1] : 0) !== 1) return;
     await this.addEvent(conversationId, author.id, `Чат закреплён за: ${author.name} — первый ответ клиенту`);
+    await this.adoptAiLead(conversationId, author, author.id);
+  }
+
+  /** Лид, заведённый ИИ без ответственного, переходит к менеджеру, за которым
+   *  закрепили чат (28.11.2026): иначе «Позвонить» висит ничьим — его нет в
+   *  «Моих» и «Сегодня». Только своего направления (или без направления);
+   *  через правку лида — с записью в истории. Сбой не мешает закреплению. */
+  private async adoptAiLead(conversationId: string, manager: User, actorId: string): Promise<void> {
+    try {
+      const rows: { id: string; ownerId: string | null; direction: string | null; fromAi: boolean }[] = await this.conversations.query(
+        `SELECT l.id, l."ownerId", l.direction::text AS direction, l."fromAi"
+           FROM direct_conversations c JOIN client_leads l ON l.id = c."leadId"
+          WHERE c.id = $1`,
+        [conversationId],
+      );
+      const lead = firstRow(rows);
+      if (!lead || !lead.fromAi || lead.ownerId) return;
+      if (lead.direction && !salesDirectionsOf(manager).includes(lead.direction as any)) return;
+      await this.clients.update(lead.id, { ownerId: manager.id } as any, actorId);
+    } catch (e: any) {
+      this.logger.warn(`Лид чата ${conversationId} не передан ${manager.id}: ${e?.message || e}`);
+    }
   }
 
   /**
