@@ -975,10 +975,11 @@ export default function CalendarPage() {
               // и МП по продажам. ПМ и рядовому сотруднику тип менять
               // нельзя — блокируем в форме, чтобы не ловить отказ сервера.
               lockScope={isPmDev || isSelfOnlyCreator}
-              onDelete={() => {
+              // Удаляют автор и руководство, не исполнитель (28.11.2026).
+              onDelete={(isManagerPlus || isPmDev || editingTaskFull.createdById === user?.id) ? () => {
                 const what = editingTaskFull.kind === 'meeting' ? 'встречу' : 'задачу'
                 if (confirm(`Удалить ${what}?`)) deleteTaskMut.mutate(editingTaskFull.id)
-              }}
+              } : undefined}
               initial={{
                 id: editingTaskFull.id,
                 title: editingTaskFull.title,

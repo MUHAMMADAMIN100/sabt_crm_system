@@ -601,7 +601,10 @@ export default function TasksPage() {
                         {(isManagerPlus || task.assigneeId === user?.id || task.createdById === user?.id) && (
                           <>
                             <button onClick={() => { setEditingTask(task); setShowCreate(true) }} className="p-1.5 hover:bg-surface-100 dark:hover:bg-surface-700 rounded-lg text-surface-500 dark:text-surface-300"><Edit size={14} /></button>
-                            <button onClick={() => setDeleteTaskId(task.id)} className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-500 dark:text-red-400"><Trash2 size={14} /></button>
+                            {/* Удаляют автор и руководство, не исполнитель (28.11.2026). */}
+                            {(isManagerPlus || task.createdById === user?.id) && (
+                              <button onClick={() => setDeleteTaskId(task.id)} className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-500 dark:text-red-400"><Trash2 size={14} /></button>
+                            )}
                           </>
                         )}
                       </div>
@@ -628,7 +631,9 @@ export default function TasksPage() {
                   {(isManagerPlus || task.assigneeId === user?.id || task.createdById === user?.id) && (
                     <>
                       <button onClick={() => { setEditingTask(task); setShowCreate(true) }} className="p-1 hover:bg-surface-100 dark:hover:bg-surface-700 rounded-lg text-surface-400"><Edit size={13} /></button>
-                      <button onClick={() => setDeleteTaskId(task.id)} className="p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"><Trash2 size={13} /></button>
+                      {(isManagerPlus || task.createdById === user?.id) && (
+                        <button onClick={() => setDeleteTaskId(task.id)} className="p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"><Trash2 size={13} /></button>
+                      )}
                     </>
                   )}
                   <PriorityBadge priority={task.priority} />
