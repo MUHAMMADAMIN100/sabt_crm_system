@@ -142,7 +142,7 @@ function MonthView({ ym }: { ym: string }) {
   return (
     <div className={stale ? 'fin-stale-box' : undefined}>
     <div className="cards grid-5">
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="salary" title={salary.label} color={salary.color} icon={salary.icon}
+      <BreakdownHover className="card clickable" ym={ym} kind="group" id="salary" sumNote="Уже оплачено за месяц" title={salary.label} color={salary.color} icon={salary.icon}
         onClick={() => navigate(withYm('/finance/expense/salary', salaryYm))}>
         {head(salary)}
         {chartQ.isLoading ? (
@@ -167,7 +167,7 @@ function MonthView({ ym }: { ym: string }) {
         <div className="mini muted" style={{ marginTop: 12 }}>Ведомость за {monthName(salaryYm)} →</div>
       </BreakdownHover>
 
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="rent_subs" title={rent.label} color={rent.color} icon={rent.icon}
+      <BreakdownHover className="card clickable" ym={ym} kind="group" id="rent_subs" sumNote="Уже оплачено за месяц" title={rent.label} color={rent.color} icon={rent.icon}
         onClick={() => navigate(withYm('/finance/expense/rent_subs', ym))}>
         {head(rent)}
         {/* Остаток к оплате за месяц — уменьшается с каждой оплатой, как у ЗП. */}
@@ -177,7 +177,7 @@ function MonthView({ ym }: { ym: string }) {
         <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
       </BreakdownHover>
 
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="debts" title={debts.label} color={debts.color} icon={debts.icon}
+      <BreakdownHover className="card clickable" ym={ym} kind="group" id="debts" sumNote="Уже оплачено за месяц" title={debts.label} color={debts.color} icon={debts.icon}
         onClick={() => navigate(withYm('/finance/expense/debts', ym))}>
         {head(debts)}
         <DebtsMonth ym={ym} d={data?.debts} />

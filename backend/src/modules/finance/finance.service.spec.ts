@@ -225,6 +225,28 @@ describe('FinanceService correctness', () => {
     });
   });
 
+  it('counts on the overview only subscriptions live in the month, like the expense page', async () => {
+    jest.spyOn(service as any, 'maps').mockResolvedValue(emptyMaps);
+    jest.spyOn(service as any, 'salaryTxForMonth').mockResolvedValue([]);
+    jest.spyOn(service as any, 'installmentsByEmployee').mockResolvedValue(new Map());
+    txRepo.find.mockResolvedValue([]);
+    plannedPaymentRepo.find.mockResolvedValue([]);
+    assetRepo.find.mockResolvedValue([]);
+    subscriptionRepo.find.mockResolvedValue([
+      { id: 'rent', name: 'Аренда', amount: 6_000, active: true, dueDate: null, endDate: null, paidMarks: null },
+      { id: 'ended', name: 'Подписка', amount: 500, active: true, dueDate: null, endDate: '2026-10-31', paidMarks: null },
+      { id: 'future', name: 'Сервис', amount: 300, active: true, dueDate: '2026-12-05', endDate: null, paidMarks: null },
+    ]);
+
+    const overview = await service.overview('2026-11');
+    const expense = await service.expenseSummary('2026-11');
+
+    // Ноябрь: действует только аренда — 6 000, и на «Обзоре», и на «Расходе».
+    expect(overview.stats.subsMonthly).toBe(6_000);
+    expect(overview.expensePlan.find(x => x.group === 'rent_subs')?.plan).toBe(6_000);
+    expect(expense.subscriptions.monthly).toBe(6_000);
+  });
+
   it('uses the requested month for debt dueMonth', async () => {
     const debt = {
       id: 'debt-1',

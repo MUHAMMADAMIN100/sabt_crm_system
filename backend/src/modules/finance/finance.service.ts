@@ -1944,8 +1944,10 @@ export class FinanceService implements OnModuleInit {
     const salaryAdvances = r2(salaryAdvAcc);
     const salaryBonuses = r2(salaryBonAcc);
 
-    // Аренда/подписки.
-    const subsMonthly = r2(subs.filter(s => s.active).reduce((s, x) => s + Number(x.amount), 0));
+    // Аренда/подписки — только действующие в этом месяце (28.11.2026): то же
+    // правило, что на «Расходе» и в таблице «Аренда и подписки», иначе
+    // закончившаяся подписка завышала «Регулярные / мес» на «Обзоре».
+    const subsMonthly = r2(subs.filter(s => s.active && subLiveIn(s, ym)).reduce((s, x) => s + Number(x.amount), 0));
     const rentSubFact = this.sum(monthExpense.filter(t => this.groupOf(t, m) === 'rent_subs'));
 
     // Долги — только настоящие; кредиты и рассрочки банков — отдельной строкой.
