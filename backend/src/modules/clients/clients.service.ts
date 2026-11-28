@@ -624,7 +624,36 @@ export class ClientsService implements OnModuleInit {
       const err = ownerCandidateError(user, await this.ownerCandidate(ownerId), dto.direction ?? null);
       if (err) throw new BadRequestException(err);
     }
-    return this.create({ ...dto, ownerId }, ownerId, { id: user.id, name: user.name }, opts);
+    const created = await this.create({ ...dto, ownerId }, ownerId, { id: user.id, name: user.name }, opts);
+    if (created?.ownerId && created.ownerId !== user.id) await this.notifyNewOwner(created, user);
+    return created;
+  }
+
+  /** 28.11.2026: лид назначили или передали другому — новому владельцу
+   *  сообщение в CRM и Telegram (раньше лид молча появлялся в списке).
+   *  Только для действий из формы, не для «Директа»; сбой не ломает правку. */
+  private async notifyNewOwner(lead: { id: string; name?: string | null; ownerId?: string | null }, actor: { id: string; name?: string | null }) {
+    const to = lead.ownerId;
+    if (!to || to === actor.id) return;
+    try {
+      const who = (actor.name || '').trim() || 'Руководитель';
+      const name = String(lead.name || '').trim() || 'Клиент';
+      const link = `/clients?id=${lead.id}`;
+      const message = `${who} передал${who.endsWith('а') ? 'а' : ''} вам клиента «${name}».`;
+      await this.notificationsService.create({
+        userId: to,
+        type: NotificationType.STATUS_CHANGE,
+        title: '👤 Новый клиент',
+        message,
+        link,
+      }).catch(() => undefined);
+      if (this.telegram) {
+        const open = this.telegram.appUrl ? `\n\n<a href="${this.telegram.appUrl}${link}">Открыть карточку</a>` : '';
+        await this.telegram.sendToUser(to, `👤 <b>Новый клиент</b>\n${escapeHtml(message)}${open}`).catch(() => undefined);
+      }
+    } catch (e: any) {
+      this.logger.warn(`new owner notify for ${lead.id} failed: ${e?.message || e}`);
+    }
   }
 
   /** Создать лид (без проверки прав — их проверяет вызывающий: контроллер
@@ -955,6 +984,7 @@ export class ClientsService implements OnModuleInit {
       user,
       id,
     );
+    if ((updated.ownerId ?? null) !== (before.ownerId ?? null)) await this.notifyNewOwner(updated, user);
     // Real-time: KPI «Холодные звонки» и др. пересчитаются у всех онлайн-юзеров.
     try { this.gateway.broadcast('leads:changed', { leadId: id, ownerId: updated.ownerId }); } catch {}
     return updated;

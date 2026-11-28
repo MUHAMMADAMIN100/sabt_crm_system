@@ -29,6 +29,7 @@ import MeetingResultSheet from '@/components/sales/MeetingResultSheet'
 import LeadCreateModal from '@/components/sales/LeadCreateModal'
 import LeadPickerModal from '@/components/sales/LeadPickerModal'
 import StageBadge from '@/components/sales/StageBadge'
+import { useLeadUpdate } from '@/components/sales/salesHooks'
 import SalesPlanCard from '@/pages/profile/SalesPlanCard'
 import { useOwnTasks, OwnDayTasks, OwnPopover, type OwnTask, type OwnTasksApi } from './OwnTasks'
 import SalesKpi from './SalesKpi'
@@ -196,8 +197,20 @@ export default function SalesManagerDashboard() {
     return { late, today, wait }
   }, [pays, todayKey, monthTo])
 
+  // «Готово» у шага (28.11.2026): шаг закрываем сразу и открываем карточку —
+  // там уже ждёт форма «Нет следующего шага — добавьте».
+  const stepUpdate = useLeadUpdate()
+  const stepDone = (it: AgendaItem) => {
+    if (stepUpdate.isPending) return
+    stepUpdate.mutate(
+      { id: it.leadId, data: { nextStep: null, nextStepAt: null } },
+      { onSuccess: () => { toast.success('Шаг выполнен — поставьте следующий'); setDrawerLeadId(it.leadId) } },
+    )
+  }
+
   const handlers: RowHandlers = {
     openLead: id => setDrawerLeadId(id),
+    stepDone,
     call: it => setCallLead(callLeadOf(it)),
     meeting: it => setMeetingLead({ id: it.leadId, name: it.leadName, nextContactAt: it.at }),
     remind: p => setRemindPay(p),
@@ -425,6 +438,7 @@ export default function SalesManagerDashboard() {
 
 type RowHandlers = {
   openLead: (leadId: string) => void
+  stepDone: (it: AgendaItem) => void
   call: (it: AgendaItem) => void
   meeting: (it: AgendaItem) => void
   remind: (p: SalesCalPay) => void
@@ -512,7 +526,7 @@ function TodoRow({ row, todayKey, own, h }: { row: Row; todayKey: string; own: O
     onRow = () => h.openLead(it.leadId)
     const primary =
       row.kind === 'callback' ? { label: 'Записать', run: () => h.call(it) }
-      : row.kind === 'next_step' ? { label: 'Готово', run: () => h.openLead(it.leadId) }
+      : row.kind === 'next_step' ? { label: 'Готово', run: () => h.stepDone(it) }
       // «Состоялась» — только для встречи, время которой уже наступает:
       // итог завтрашней сервер не примет (SALES_SPEC §5).
       : row.group !== 'tomorrow' ? { label: 'Состоялась', run: () => h.meeting(it) }

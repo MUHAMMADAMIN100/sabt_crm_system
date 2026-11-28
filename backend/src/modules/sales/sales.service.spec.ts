@@ -346,7 +346,13 @@ describe('POST /sales/leads/:id/handoff', () => {
     expect(to).toEqual([DIRECTOR.id, FOUNDER.id].sort());
     expect(t.telegram.sendToUser).toHaveBeenCalledTimes(2);
     const directorNote = t.notifications.create.mock.calls.find((c: any[]) => c[0].userId === DIRECTOR.id)[0];
-    expect(directorNote.link).toBe('/tasks/tttttttt-tttt-tttt-tttt-tttttttttttt');
+    // 28.11.2026: руководитель направления — в «Продажи → Заявки» (карточку
+    // клиента он не открывает), основатель — в карточку лида.
+    expect(directorNote.link).toBe('/sales?tab=handoffs');
+    const founderNote = t.notifications.create.mock.calls.find((c: any[]) => c[0].userId === FOUNDER.id)[0];
+    expect(founderNote.link).toBe(`/clients?id=${LEAD_ID}`);
+    expect(task.description).toContain('/sales?tab=handoffs');
+    expect(task.description).not.toContain('/clients?id=');
   });
 
   it('лид уже выигран — этап повторно не ставим', async () => {
@@ -398,6 +404,25 @@ describe('POST /sales/handoffs/:leadId/link', () => {
     expect(t.events()).toEqual([{ kind: 'project_linked', data: { projectId: PROJECT, projectName: 'Сафо SMM' } }]);
     expect(t.taskRepo.update).toHaveBeenCalledWith('tttttttt-tttt-tttt-tttt-tttttttttttt', expect.objectContaining({ status: 'done' }));
     expect(t.notifications.create.mock.calls[0][0]).toMatchObject({ userId: MP.id, title: '✅ Проект создан', link: `/projects/${PROJECT}` });
+  });
+
+  it('«Проект создан» — и владельцу лида, и передавшему; автору действия — нет (28.11.2026)', async () => {
+    const t = makeSales({
+      lead: { ownerId: MP.id, handoffById: MP2.id },
+      respond: sql => (sql.includes('FROM projects WHERE id') ? [projectRow()] : []),
+    });
+    await t.svc.linkProject(LEAD_ID, { projectId: PROJECT }, FOUNDER as any);
+    const to = t.notifications.create.mock.calls.map((c: any[]) => c[0].userId).sort();
+    expect(to).toEqual([MP.id, MP2.id].sort());
+    expect(t.telegram.sendToUser).toHaveBeenCalledTimes(2);
+
+    // Основатель сам владелец лида — уведомление только передавшему.
+    const own = makeSales({
+      lead: { ownerId: FOUNDER.id, handoffById: MP2.id },
+      respond: sql => (sql.includes('FROM projects WHERE id') ? [projectRow()] : []),
+    });
+    await own.svc.linkProject(LEAD_ID, { projectId: PROJECT }, FOUNDER as any);
+    expect(own.notifications.create.mock.calls.map((c: any[]) => c[0].userId)).toEqual([MP2.id]);
   });
 
   it('ответственный уже назначен — не трогаем', async () => {
