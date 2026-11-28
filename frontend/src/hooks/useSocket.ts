@@ -294,6 +294,11 @@ export function useSocket(authMarker: string | null) {
     socket.on('dev-tracker:changed', () => {
       qc.invalidateQueries({ queryKey: ['dev-tracker'] })
     })
+    // «Кабинет CEO» (28.11.2026): правка с другого устройства основателя —
+    // неделя, динамика и виджет перечитываются. Событие идёт только в его комнату.
+    socket.on('ceo:changed', () => {
+      qc.invalidateQueries({ queryKey: ['ceo'] })
+    })
 
     // Сервер принудительно рвёт сокет при протухшем JWT ('io server
     // disconnect') — в этом случае socket.io НЕ переподключается сам, и

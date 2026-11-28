@@ -8,6 +8,9 @@ import {
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { ru } from 'date-fns/locale'
+import { useAuthStore } from '@/store/auth.store'
+import { canSeeCeo } from '@/lib/permissions'
+import CeoWidget from './CeoWidget'
 
 /** «1 задача закрыта», «3 задачи закрыто», «5 задач закрыто». */
 function closedTasksLabel(n: number): string {
@@ -23,6 +26,8 @@ function closedTasksLabel(n: number): string {
  * Сотрудники, Аналитика, Риски. Здесь — пульс компании одним взглядом.
  */
 export default function FounderDashboard() {
+  // Панель видят и админы, а «Я как CEO» — только основатель (кабинет личный).
+  const showCeo = useAuthStore(s => canSeeCeo(s.user))
   const { data: overview, isLoading } = useQuery({
     queryKey: ['analytics-overview'],
     queryFn: analyticsApi.overview,
@@ -43,6 +48,7 @@ export default function FounderDashboard() {
 
   return (
     <div className="space-y-6">
+      {showCeo && <CeoWidget />}
       {/* Пульс компании — 3 ключевых числа */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard

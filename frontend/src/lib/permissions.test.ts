@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   canAccessRoute, hasPermission, userCan, canSeeSmmSection, canSeeDevSection, isSmmViewOnly, isProductionOnly, hasAnyRole,
   canSeeSalesAnalytics, canEditSalesNorms, canEditSalesCommission, canLinkHandoff, canCreateHandoffProject,
-  canSeeCasting, canEditCasting, canImportCasting, canBookCasting,
+  canSeeCasting, canEditCasting, canImportCasting, canBookCasting, canSeeCeo,
 } from './permissions'
 import type { UserRole } from '@/store/auth.store'
 
@@ -297,5 +297,31 @@ describe('раздел «Кастинг» (/casting)', () => {
     expect(canBookCasting('smm_specialist', null)).toBe(true)
     expect(canBookCasting('producer', null)).toBe(true)
     expect(canBookCasting('videographer', null)).toBe(false)
+  })
+})
+
+// «Кабинет CEO» (28.11.2026, CEO_SPEC §2): только основная роль founder —
+// как isCeo на сервере; вторая роль и «Войти как» не открывают.
+describe('раздел «Кабинет CEO» (/ceo)', () => {
+  it('основатель открывает /ceo и видит пункт', () => {
+    expect(canAccessRoute('founder', '/ceo')).toBe(true)
+    expect(canSeeCeo({ role: 'founder', isActive: true })).toBe(true)
+  })
+
+  it.each(['admin', 'smm_director', 'dev_director', 'sales_manager_smm', 'designer', 'employee'] as UserRole[])('роль «%s» — /ceo закрыт', (role) => {
+    expect(canAccessRoute(role, '/ceo')).toBe(false)
+    expect(canSeeCeo({ role })).toBe(false)
+  })
+
+  it('вторая роль founder не считается', () => {
+    expect(canAccessRoute('admin', '/ceo', 'founder')).toBe(false)
+    expect(canSeeCeo({ role: 'admin', secondaryRole: 'founder' } as any)).toBe(false)
+  })
+
+  it('под «Войти как», с отключённой или заблокированной учёткой — закрыт', () => {
+    expect(canSeeCeo({ role: 'founder', impersonator: { id: 'a', name: 'Админ' } })).toBe(false)
+    expect(canSeeCeo({ role: 'founder', isActive: false })).toBe(false)
+    expect(canSeeCeo({ role: 'founder', isBlocked: true })).toBe(false)
+    expect(canSeeCeo(null)).toBe(false)
   })
 })

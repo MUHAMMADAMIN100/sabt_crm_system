@@ -494,6 +494,19 @@ export function canBookCasting(role?: string | null, secondaryRole?: string | nu
   return hasAnyRole(role, secondaryRole, [...CASTING_EDIT_ROLES, 'smm_specialist'])
 }
 
+// ─── «Кабинет CEO» (/ceo) — 28.11.2026 ────────────────────────────────
+/** Двойник isCeo (backend/src/modules/ceo/ceo-access.ts): только ОСНОВНАЯ
+ *  роль founder и живая учётка — вторая роль основателем не делает, гранта
+ *  нет. Под «Войти как» сервер отвечает 403, поэтому пункт тоже прячем. */
+export function canSeeCeo(user?: {
+  role?: string | null
+  isActive?: boolean | null
+  isBlocked?: boolean | null
+  impersonator?: unknown
+} | null): boolean {
+  return !!user && user.role === 'founder' && user.isActive !== false && !user.isBlocked && !user.impersonator
+}
+
 /** Комбинированный лейбл ролей: «Видеограф / Монтажёр-дизайнер». */
 export function getCombinedRoleLabel(
   role: string | undefined | null,
@@ -623,6 +636,9 @@ export function canAccessRoute(
   if (route === '/sales' || route.startsWith('/sales/')) return canSeeSalesHub(role, secondaryRole)
   // «Кастинг» (17.11.2026) и карточка человека /casting/:id.
   if (route === '/casting' || route.startsWith('/casting/')) return canSeeCasting(role, secondaryRole)
+  // «Кабинет CEO» (28.11.2026) — только основная роль founder; «Войти как»
+  // страница отсекает сама (здесь известна только роль).
+  if (route === '/ceo' || route.startsWith('/ceo/')) return canSeeCeo({ role })
   // «Активность команды» — мониторинг для основателя/админа.
   if (route === '/team-activity') return hasAnyRole(role, secondaryRole, ['founder', 'admin'])
   // «Тест новый» — черновой раздел: основатель и админ.
