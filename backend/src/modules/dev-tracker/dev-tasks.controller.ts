@@ -3,7 +3,7 @@ import {
   UseGuards, Request, ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiProperty } from '@nestjs/swagger';
-import { IsOptional, IsBoolean } from 'class-validator';
+import { IsOptional, IsBoolean, IsString, MaxLength } from 'class-validator';
 import { DevTasksService } from './dev-tasks.service';
 import { CreateDevTaskDto } from './dto/create-dev-task.dto';
 import { UpdateDevTaskDto } from './dto/update-dev-task.dto';
@@ -28,6 +28,18 @@ export class CloneDevTaskDto {
   @NoCoerce()
   @IsBoolean()
   withSubtasks?: boolean;
+}
+
+/** Body для PATCH /dev-tracker/:id/blocked: только флаг и причина блокера. */
+export class SetBlockedDevTaskDto {
+  @ApiProperty({ required: false }) @IsOptional() @NoCoerce() @IsBoolean() isBlocked?: boolean;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @NoCoerce()
+  @IsString()
+  @MaxLength(500)
+  blockedReason?: string | null;
 }
 
 @ApiTags('Dev Tracker')
@@ -253,6 +265,18 @@ export class DevTasksController {
       id, dto.status, dto.position, req.user.id,
       hasGrant(req.user, 'dev-tracker.manage'),
     );
+  }
+
+  /** Блокер задачи (28.11.2026): исполнитель сам ставит и снимает его в своей
+   *  карточке, руководитель и проект-менеджер (manage) — в любой. */
+  @Patch(':id/blocked')
+  @RequirePerm('dev-tracker.view')
+  setBlocked(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetBlockedDevTaskDto,
+    @Request() req,
+  ) {
+    return this.service.setBlocked(id, dto, req.user.id, hasGrant(req.user, 'dev-tracker.manage'));
   }
 
   @Post(':id/comments')

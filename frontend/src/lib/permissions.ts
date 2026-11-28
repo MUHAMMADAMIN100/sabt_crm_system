@@ -199,7 +199,7 @@ const PERMISSIONS: Record<UserRole, Permission[]> = {
   // все dev-проекты, задачи команде (approve/return/bulk), доска
   // «Разработка». Без SMM-доски, сторис и тарифов.
   dev_director: [
-    'dashboard', 'projects.view', 'projects.create', 'projects.edit', 'projects.delete',
+    'dashboard', 'projects.view', 'projects.create', 'projects.edit',
     'projects.archive', 'projects.members.manage', 'projects.manager.change',
     'tasks.view', 'tasks.create', 'tasks.edit', 'tasks.delete', 'tasks.assign',
     'tasks.approve', 'tasks.return', 'tasks.bulk', 'tasks.export',

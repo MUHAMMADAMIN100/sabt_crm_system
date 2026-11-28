@@ -473,7 +473,13 @@ export default function DevTaskDetailPage() {
   // ── Мутации ───────────────────────────────────────────────────────
   const updateMut = useMutation({
     mutationKey: ['dev-tracker-update', id],
-    mutationFn: (data: any) => devTrackerApi.update(id, data),
+    // Только блокер — отдельным запросом: его может менять и исполнитель (28.11.2026).
+    mutationFn: (data: any) => {
+      const keys = Object.keys(data || {})
+      return keys.length > 0 && keys.every(k => k === 'isBlocked' || k === 'blockedReason')
+        ? devTrackerApi.setBlocked(id, data)
+        : devTrackerApi.update(id, data)
+    },
     onMutate: async (data: any) => {
       await qc.cancelQueries({ queryKey: detailKey })
       const previous = qc.getQueryData<Detail>(detailKey)
@@ -1079,15 +1085,14 @@ export default function DevTaskDetailPage() {
         </PropRow>
 
         <PropRow icon={Ban} label="Блокер">
-          {canManage ? (
+          {canMove(task) ? (
             <div className="flex flex-col gap-1.5">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-surface-700 dark:text-surface-300">
+              <label className="inline-flex cursor-pointer items-center gap-2 min-h-[44px] sm:min-h-0 text-sm text-surface-700 dark:text-surface-300">
                 <input
                   type="checkbox"
                   className="w-4 h-4 accent-red-600"
                   checked={!!task.isBlocked}
                   onChange={e => {
-                    if (!requireManage()) return
                     const checked = e.target.checked
                     updateMut.mutate({
                       isBlocked: checked,
@@ -1108,7 +1113,6 @@ export default function DevTaskDetailPage() {
                   value={blockReason}
                   onChange={e => setBlockReason(e.target.value)}
                   onBlur={() => {
-                    if (!requireManage()) { setBlockReason(task.blockedReason || ''); return }
                     const v = blockReason.trim()
                     if (v.length > 500) { toast.error('Причина слишком длинная (максимум 500 символов)'); return }
                     if ((v || '') !== (task.blockedReason || '')) {

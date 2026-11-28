@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { StoriesService } from './stories.service';
+import { StoriesService, storiesHiddenFor } from './stories.service';
 
 /** Отметка сторис (27.11.2026): только у SMM-проектов — и у руководства
  *  тоже; SMM-специалист, как и раньше, отмечает только свой проект. */
@@ -64,5 +64,23 @@ describe('отметка сторис: какой проект и кто отм�
       .resolves.toMatchObject({ storiesCount: 30 });
     await expect(make(SMM).upsert('a', PID, DAY, -5, { id: 'a', role: 'admin' }))
       .resolves.toMatchObject({ storiesCount: 0 });
+  });
+});
+
+describe('кому не отдаются сторис (28.11.2026)', () => {
+  it('только роли разработки — скрыто', () => {
+    expect(storiesHiddenFor({ role: 'developer' })).toBe(true);
+    expect(storiesHiddenFor({ role: 'pm_dev', secondaryRole: null })).toBe(true);
+    expect(storiesHiddenFor({ role: 'dev_director', secondaryRole: 'developer' })).toBe(true);
+  });
+
+  it('есть SMM- или продажная роль, руководство и прочие — видят', () => {
+    expect(storiesHiddenFor({ role: 'dev_director', secondaryRole: 'sales_manager_smm' })).toBe(false);
+    expect(storiesHiddenFor({ role: 'sales_manager_dev', secondaryRole: 'dev_director' })).toBe(false);
+    expect(storiesHiddenFor({ role: 'developer', secondaryRole: 'smm_specialist' })).toBe(false);
+    expect(storiesHiddenFor({ role: 'founder' })).toBe(false);
+    expect(storiesHiddenFor({ role: 'stories_checker' })).toBe(false);
+    expect(storiesHiddenFor({ role: 'videographer' })).toBe(false);
+    expect(storiesHiddenFor(null)).toBe(false);
   });
 });
