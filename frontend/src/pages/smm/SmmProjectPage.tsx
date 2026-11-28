@@ -279,7 +279,14 @@ export default function SmmProjectPage() {
     },
   })
   const cycleMut = useMutation({
-    mutationFn: (patch: { day?: number | null; normReels?: number | null; normPosts?: number | null; storiesPerMonth?: number | null }) => projectsApi.setSmmCycle(id!, patch),
+    mutationFn: async (patch: { day?: number | null; normReels?: number | null; normPosts?: number | null; storiesPerMonth?: number | null }) => {
+      const res = await projectsApi.setSmmCycle(id!, patch)
+      // Подняли норму — недостающие заготовки сразу в «Не запланировано»
+      // (28.11.2026). Лишние здесь не удаляем; норма уже сохранена, поэтому
+      // сбой этого шага не показываем ошибкой.
+      await contentPlanApi.smartGenerate({ projectId: id!, reels: patch.normReels ?? 0, posts: patch.normPosts ?? 0, addOnly: true }).catch(() => undefined)
+      return res
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['smm-calendar'] }); toast.success('Сохранено') },
     onError: (e) => toast.error(serverMessage(e, 'Не удалось сохранить')),
   })

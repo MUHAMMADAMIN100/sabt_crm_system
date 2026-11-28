@@ -20,19 +20,20 @@ vi.mock('@/store/auth.store', () => ({
   useAuthStore: (sel: any) => sel({ user: state.user }),
 }))
 
+// Свой тариф: у стандартных (Start и др.) с 28.11.2026 нет «Редактировать».
 const TARIFF = {
-  id: 't1', name: 'Start', description: null, monthlyPrice: 3499,
+  id: 't1', name: 'Start (копия)', description: null, monthlyPrice: 3499,
   storiesPerMonth: 30, reelsPerMonth: 4, postsPerMonth: 3, designsPerMonth: 0,
   adsIncluded: false, shootingDaysPerMonth: 0, reportsPerMonth: 1, revisionLimit: 2,
   durationDays: 30, isActive: true, createdAt: '2026-01-01T00:00:00.000Z',
 }
 
-async function renderAs(user: Record<string, unknown>) {
+async function renderAs(user: Record<string, unknown>, name = 'Start (копия)') {
   state.user = { id: 'u1', ...user }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><TariffsPage /></QueryClientProvider>)
   // Карточка тарифа на экране — значит, список загрузился.
-  await screen.findByText('Start')
+  await screen.findByText(name)
 }
 
 describe('«SMM-тарифы»: кнопки по правам', () => {
@@ -70,6 +71,15 @@ describe('«SMM-тарифы»: кнопки по правам', () => {
     await renderAs({ role: 'admin', deniedPermissions: ['tariffs.delete'] })
     expect(screen.getByTitle('Редактировать')).toBeInTheDocument()
     expect(screen.queryByTitle('Удалить')).toBeNull()
+  })
+
+  it('стандартный тариф: нет «Редактировать» и «Выключить», «Дублировать» есть', async () => {
+    state.list.mockResolvedValue([{ ...TARIFF, name: 'Start' }])
+    await renderAs({ role: 'smm_director' }, 'Start')
+    expect(screen.queryByTitle('Редактировать')).toBeNull()
+    expect(screen.queryByTitle('Выключить')).toBeNull()
+    expect(screen.getByTitle('Дублировать')).toBeInTheDocument()
+    expect(screen.getByText('Стандартный — правьте копию')).toBeInTheDocument()
   })
 
   it('без права на тарифы кнопок нет вовсе', async () => {

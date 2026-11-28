@@ -28,6 +28,11 @@ interface Tariff {
   createdAt: string
 }
 
+// Стандартные тарифы сервер при каждом запуске приводит к таблице услуг —
+// правку и выключение из интерфейса он не принимает (28.11.2026).
+const CANON_NAMES = ['start', 'business', 'premium', 'индивидуальный']
+const isCanon = (t: Tariff) => CANON_NAMES.includes(String(t.name || '').toLowerCase())
+
 const fmtMoney = (v: number | string | null | undefined) =>
   v == null ? '—' : new Intl.NumberFormat('ru-RU').format(Number(v)) + ' сомони'
 
@@ -227,6 +232,7 @@ function TariffCard({ tariff, canEdit, canDelete, canSeeFinance, onEdit, onClone
   onToggle: () => void
   onDelete: () => void
 }) {
+  const canon = isCanon(tariff)
   return (
     <div className={clsx(
       'rounded-xl border p-5 bg-surface-50 dark:bg-gray-900 shadow-sm',
@@ -275,15 +281,21 @@ function TariffCard({ tariff, canEdit, canDelete, canSeeFinance, onEdit, onClone
 
       {canEdit && (
         <div className="flex items-center gap-1 pt-3 border-t border-gray-100 dark:border-gray-800">
+          {!canon && (
           <button onClick={onEdit} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800" title="Редактировать">
             <Edit size={14} />
           </button>
+          )}
           <button onClick={onClone} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800" title="Дублировать">
             <Copy size={14} />
           </button>
+          {canon ? (
+            <span className="text-xs text-gray-500 dark:text-gray-400 ml-1">Стандартный — правьте копию</span>
+          ) : (
           <button onClick={onToggle} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800" title={tariff.isActive ? 'Выключить' : 'Включить'}>
             <Power size={14} />
           </button>
+          )}
           {canDelete && (
             <button onClick={onDelete} className="p-2 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500 ml-auto" title="Удалить">
               <Trash2 size={14} />

@@ -1030,7 +1030,9 @@ export class ContentPlanService implements OnModuleInit {
    *  цикл (незапланированные + поставленные на даты В ОКНЕ цикла) держим ровно
    *  норму: лишние удаляем, недостающие создаём как незапланированные. Так
    *  «в корзине + в календаре» всегда не больше нормы. */
-  async smartGenerateStubs(projectId: string, reels: number, posts: number, actor?: AccessUser | null) {
+  /** addOnly (28.11.2026): только добавить недостающие, ничего не удалять —
+   *  так сохраняет норму страница проекта. */
+  async smartGenerateStubs(projectId: string, reels: number, posts: number, actor?: AccessUser | null, addOnly = false) {
     if (!projectId) return { ok: true };
     const norm = (v: any) => Math.max(0, Math.min(999, Math.trunc(Number(v) || 0)));
     const project = await this.repo.manager.getRepository(Project).findOne({ where: { id: projectId } }).catch(() => null);
@@ -1043,8 +1045,8 @@ export class ContentPlanService implements OnModuleInit {
     await this.assertOwnContent(projectId, actor);
     const anchor = Number(project?.smmData?.cycleStartDay);
     const win = (Number.isFinite(anchor) && anchor >= 1) ? this.currentCycleBounds(anchor) : null;
-    const changed = await this.reconcileStub(projectId, ContentItemType.REEL, 'Рилс', norm(reels), win)
-      + await this.reconcileStub(projectId, ContentItemType.POST, 'Пост', norm(posts), win);
+    const changed = await this.reconcileStub(projectId, ContentItemType.REEL, 'Рилс', norm(reels), win, addOnly)
+      + await this.reconcileStub(projectId, ContentItemType.POST, 'Пост', norm(posts), win, addOnly);
     // Заготовки добавились/убрались — у остальных обновится корзина
     // «Не запланировано» (08.11.2026). Норма и так совпадала — молчим.
     if (changed > 0) this.emitTasksChanged(projectId);
@@ -1061,7 +1063,7 @@ export class ContentPlanService implements OnModuleInit {
    *  у которой уже сделана подготовка (снято/нарисовано), не трогаем. Вместе
    *  с заготовкой уходят её карточки подготовки и авто-задачи. */
   /** Возвращает, сколько заготовок удалено или создано. */
-  private async reconcileStub(projectId: string, type: ContentItemType, label: string, norm: number, win: { start: string; end: string } | null): Promise<number> {
+  private async reconcileStub(projectId: string, type: ContentItemType, label: string, norm: number, win: { start: string; end: string } | null, addOnly = false): Promise<number> {
     const params: any[] = [projectId, String(type), label];
     let dateCond = `ci."publishDate" IS NULL`;
     if (win) {
@@ -1082,6 +1084,7 @@ export class ContentPlanService implements OnModuleInit {
         params,
       ).catch(() => []);
     if (auto.length > norm) {
+      if (addOnly) return 0;
       const surplus = auto.length - norm;
       const deletable = auto.filter(r => r.status !== ContentPlanStatus.PUBLISHED && !r.prepDone
         && (r.undated || r.status === ContentPlanStatus.PLANNED));
