@@ -35,7 +35,9 @@ export class ViewsUnavailable extends Error {}
 // client_?access — доступы к аккаунтам клиентов в projects (15.11.2026).
 const SENSITIVE_COLUMN = /password|token|secret|fcm|two_?factor|reset_?password|hash|api_?key|credential|cookie|encrypted|cipher|refresh|client_?access/i;
 // direct_settings — маркеры Instagram (15.11.2026).
-const BLOCKED_TABLES = /\b(refresh_tokens|security_events|typeorm_metadata|migrations|query-result-cache|direct_settings)\b/i;
+// ceo_* — личные поля основателя и анонимный опрос команды (28.11.2026):
+// по ним можно было бы сопоставить ответы и людей.
+const BLOCKED_TABLES = /\b(refresh_tokens|security_events|typeorm_metadata|migrations|query-result-cache|direct_settings|ceo_\w+)\b/i;
 // \w+_to_xml, ts_stat, ts_rewrite, crosstab, connectby — выполняют SQL из
 // строки (её содержимое проверка не видит), поэтому запрещены (15.11.2026).
 const BLOCKED_FUNCS = /\b(pg_read\w*|pg_ls\w*|pg_stat_file|lo_\w+|dblink\w*|pg_sleep\w*|set_config|current_setting|pg_terminate\w*|pg_cancel\w*|pg_reload_conf|pg_rotate\w*|copy|txid_\w+|pg_advisory\w*|\w+_to_xml\w*|ts_stat|ts_rewrite|crosstab\w*|connectby)\s*\(/i;

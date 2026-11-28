@@ -53,6 +53,7 @@ import { TransportModule } from './modules/transport/transport.module';
 import { ProfileStatsModule } from './modules/profile-stats/profile-stats.module';
 import { GoalsModule } from './modules/goals/goals.module';
 import { CastingModule } from './modules/casting/casting.module';
+import { CeoModule } from './modules/ceo/ceo.module';
 import { DbIndexesService } from './common/db-indexes.service';
 
 @Module({
@@ -148,6 +149,7 @@ import { DbIndexesService } from './common/db-indexes.service';
     ProfileStatsModule,
     GoalsModule,
     CastingModule,
+    CeoModule,
   ],
 })
 export class AppModule {}

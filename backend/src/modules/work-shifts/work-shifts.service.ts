@@ -13,6 +13,7 @@ import { User, UserRole } from '../users/user.entity';
 import { TelegramService } from '../telegram/telegram.service';
 import { clearResponseCache } from '../../common/response-cache';
 import { escapeHtml } from '../../common/html-escape';
+import { LUNCH_PAID_MAX, shiftDayStats, shiftDurationMs } from './shift-day-stats';
 
 /** Рабочий день начинается в 09:00, опоздание — приход позже 09:30
  *  (решение владельца, 21.09.2026). Порог больше не круглый час, поэтому
@@ -22,9 +23,6 @@ const WORK_END = '18:00';
 /** Норма рабочего дня. Без неё нельзя сказать «осталось два часа», посчитать
  *  недоработку и вовремя напомнить, что пора заканчивать. */
 const NORM_MINUTES = 8 * 60;
-/** Сколько обеда оплачивается. Перерыв «по работе» (съёмка, встреча, банк)
- *  идёт в часы целиком, «личное» — не идёт вовсе. */
-const LUNCH_PAID_MAX = 60;
 const minutesOfTime = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 /** График по умолчанию — им живёт тот, кому личный не задавали и у кого
@@ -209,26 +207,8 @@ export class WorkShiftsService implements OnApplicationBootstrap {
    *  работе — целиком, личное — никак. Раньше любой перерыв просто выпадал
    *  из часов, и «отошёл на съёмку» стоило человеку рабочего времени. */
   private dayStats(list: WorkShift[]) {
-    const sorted = [...list].sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
-    let work = 0, paidBreak = 0, unpaidBreak = 0;
-    for (let i = 0; i < sorted.length; i++) {
-      work += this.durationMs(sorted[i]) / 60000;
-      const cur = sorted[i];
-      const next = sorted[i + 1];
-      if (!next || !cur.endedAt) continue;
-      const gap = Math.max(0, (new Date(next.startedAt).getTime() - new Date(cur.endedAt).getTime()) / 60000);
-      if (cur.pauseKind === 'work') paidBreak += gap;
-      else if (cur.pauseKind === 'lunch') {
-        paidBreak += Math.min(gap, LUNCH_PAID_MAX);
-        unpaidBreak += Math.max(0, gap - LUNCH_PAID_MAX);
-      } else unpaidBreak += gap;
-    }
-    return {
-      workMinutes: Math.round(work),
-      paidBreakMinutes: Math.round(paidBreak),
-      breakMinutes: Math.round(unpaidBreak),
-      totalMinutes: Math.round(work + paidBreak),
-    };
+    // Правило общее с «Кабинетом CEO» — shift-day-stats.ts.
+    return shiftDayStats(list);
   }
 
   /** Отрезки дня для карточки смены: работа и перерывы вперемешку, по порядку. */
@@ -265,8 +245,7 @@ export class WorkShiftsService implements OnApplicationBootstrap {
   }
 
   private durationMs(s: WorkShift): number {
-    const end = s.endedAt ? new Date(s.endedAt).getTime() : Date.now();
-    return Math.max(0, end - new Date(s.startedAt).getTime());
+    return shiftDurationMs(s);
   }
 
   /** Сводка для основателя: кто на работе, когда начал, сколько сегодня и за

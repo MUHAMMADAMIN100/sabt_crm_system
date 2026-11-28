@@ -46,6 +46,16 @@ export enum NotificationType {
   GOAL_CHECKIN            = 'goal_checkin',
   /** «Компас»: основателю — дайджест целей и «поставьте цели на месяц». */
   GOAL_DIGEST             = 'goal_digest',
+  /** «Кабинет CEO»: основателю — спланировать неделю (миграция 1840000000000). */
+  CEO_PLAN                = 'ceo_plan',
+  /** «Кабинет CEO»: основателю — заполнить чек-ин недели. */
+  CEO_CHECKIN             = 'ceo_checkin',
+  /** «Кабинет CEO»: оценить компетенции и закрыть обзор (этап 2). */
+  CEO_REVIEW              = 'ceo_review',
+  /** «Кабинет CEO»: сотруднику — анонимный опрос о руководителе (этап 3). */
+  CEO_SURVEY              = 'ceo_survey',
+  /** «Кабинет CEO»: основателю — опрос закрыт, итоги (этап 3). */
+  CEO_SURVEY_RESULTS      = 'ceo_survey_results',
 }
 
 @Entity('notifications')
