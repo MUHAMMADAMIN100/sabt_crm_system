@@ -37,9 +37,11 @@ const SHIFT_MONTHS = 6;
 /** История эффективности для достижений — полгода прошедших месяцев. */
 const EFF_MONTHS = 6;
 /** Закрытые месяцы профиля (KPI и смены) почти не меняются, а считались при
- *  каждом открытии: 6 KPI и 5 табелей. Держим их час на человека (08.11.2026);
- *  любое событие изменения и запись смен/контент-плана кэш сбрасывают. */
-const PAST_TTL = 60 * 60_000;
+ *  каждом открытии: 6 KPI и 5 табелей. С 28.11.2026 держим их 10 минут на
+ *  человека независимо от событий изменения: общий сброс в рабочие часы шёл
+ *  постоянно и кэш не работал. Правка прошлого месяца задним числом появится
+ *  в профиле с задержкой до 10 минут; текущий месяц считается как раньше. */
+const PAST_TTL = 10 * 60_000;
 
 const todayDushanbe = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dushanbe' }).format(new Date());
 const shiftYm = (ym: string, delta: number) => {
@@ -220,7 +222,7 @@ export class ProfileStatsService {
         Promise.all(shiftYms.map(m => this.shiftMonthLite(userId, m))),
       ]);
       return { kpis, shifts: shifts as Array<ShiftMonthLite | null> };
-    }).catch(async () => ({
+    }, { keepOnChange: true }).catch(async () => ({
       kpis: await Promise.all(effYms.map(m => this.kpiOf(userId, m))),
       shifts: await Promise.all(shiftYms.map(m => this.shiftMonthLite(userId, m).catch(() => null))),
     }));
