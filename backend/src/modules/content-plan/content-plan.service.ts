@@ -622,6 +622,10 @@ export class ContentPlanService implements OnModuleInit {
        ) sh ON true
        WHERE ci."assigneeId" = $1
          AND p."projectType" = 'SMM'
+         -- Архивный проект — не работа исполнителя (28.11.2026): панель
+         -- продюсера, календарь СММ и KPI его уже не учитывают.
+         AND COALESCE(p."isArchived", false) = false
+         AND COALESCE(p.status::text, '') <> 'archived'
          AND ci."publishDate" IS NOT NULL
          AND ci."publishDate"::date >= ($2)::date AND ci."publishDate"::date <= ($3)::date
        ORDER BY ci."publishDate" ASC, ci."publishTime" ASC NULLS LAST, ci."createdAt" ASC, ci.id ASC`,
@@ -681,6 +685,10 @@ export class ContentPlanService implements OnModuleInit {
     const nowDate = patch.date !== undefined ? patch.date : wasDate;
     if (patch.date !== undefined && wasDate !== nowDate) {
       await this.logItemAction(item, ActivityAction.TASK_UPDATE, { kind: 'move', from: wasDate, to: nowDate }, { id: userId });
+      // Продюсер узнаёт о переносе так же, как при правке из умного календаря
+      // (28.11.2026); самому видеографу сообщение не уходит (actorId).
+      // Не-съёмки отсеивает сам получатель события.
+      this.shootChanged(item, userId);
     }
     if (upd.status && upd.status !== item.status) {
       await this.logItemAction(item, ActivityAction.TASK_STATUS,
