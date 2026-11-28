@@ -1694,20 +1694,19 @@ export class ProjectsService implements OnModuleInit {
    *  направлений; лид есть и ещё не связан с живым проектом. */
   private async leadForNewProject(
     leadId: string, actor: AccessUser,
-  ): Promise<{ id: string; name: string; ownerId: string | null; handoffById: string | null; ownerIsSales: boolean }> {
+  ): Promise<{ id: string; name: string; ownerId: string | null; ownerIsSales: boolean }> {
     if (!hasAnyRole(actor, LEAD_LINK_ROLES)) {
       throw new ForbiddenException('Связать проект с лидом может руководство или руководитель направления');
     }
     const rows: Array<{
       id: string; name: string; ownerId: string | null; projectId: string | null; projectName: string | null;
       ownerRole: string | null; ownerSecondaryRole: string | null; ownerActive: boolean | null;
-      direction?: string | null; handoffById?: string | null;
+      direction?: string | null;
     }> =
       await this.repo.manager.query(
         `SELECT cl.id, cl.name, cl."ownerId" AS "ownerId", cl."projectId" AS "projectId", p.name AS "projectName",
                 u.role::text AS "ownerRole", u."secondaryRole"::text AS "ownerSecondaryRole", u."isActive" AS "ownerActive",
-                COALESCE(cl."handoffData"->>'direction', cl.direction::text) AS "direction",
-                cl."handoffById"::text AS "handoffById"
+                COALESCE(cl."handoffData"->>'direction', cl.direction::text) AS "direction"
            FROM client_leads cl
            LEFT JOIN projects p ON p.id = cl."projectId"
            LEFT JOIN users u ON u.id = cl."ownerId"
@@ -1735,15 +1734,13 @@ export class ProjectsService implements OnModuleInit {
     // только такого можно сделать ответственным за проект по умолчанию.
     const ownerIsSales = !!lead.ownerId && lead.ownerActive !== false
       && !!salesRoleOf({ role: lead.ownerRole, secondaryRole: lead.ownerSecondaryRole });
-    return { id: lead.id, name: lead.name, ownerId: lead.ownerId ?? null, handoffById: lead.handoffById ?? null, ownerIsSales };
+    return { id: lead.id, name: lead.name, ownerId: lead.ownerId ?? null, ownerIsSales };
   }
 
   /** Записать связь лида и созданного проекта (как POST /sales/handoffs/:leadId/link):
    *  client_leads.projectId (projects.leadId уже сохранён с проектом),
    *  событие project_linked, уведомление владельцу лида в CRM и Telegram. */
-  private async linkLeadToProject(
-    lead: { id: string; name: string; ownerId: string | null; handoffById?: string | null }, saved: Project, actorId: string,
-  ) {
+  private async linkLeadToProject(lead: { id: string; name: string; ownerId: string | null }, saved: Project, actorId: string) {
     // Условие — от гонки двух созданий по одной заявке: связь получает первый.
     const res: any = await this.repo.manager.query(
       `UPDATE client_leads SET "projectId" = $1
@@ -1770,25 +1767,21 @@ export class ProjectsService implements OnModuleInit {
       [lead.id],
     ).catch((e: any) => this.logger.warn(`Задача заявки не закрыта: ${e?.message || e}`));
     try { this.gateway.broadcast('leads:changed', { leadId: lead.id, ownerId: lead.ownerId }); } catch { /* сокет — не главное */ }
-    // 28.11.2026: «Проект создан» — и владельцу лида, и тому, кто передал в
-    // работу (как в SalesService.linkProject), кроме автора действия.
-    const recipients = [...new Set([lead.ownerId, lead.handoffById].filter((id): id is string => !!id && id !== actorId))];
+    if (!lead.ownerId || lead.ownerId === actorId) return;
     const link = `/projects/${saved.id}`;
-    for (const userId of recipients) {
-      await this.notificationsService.create({
-        userId,
-        type: NotificationType.PROJECT_ASSIGNED,
-        title: 'Проект создан',
-        message: `Проект создан: ${saved.name}`,
-        link,
-      }).catch(() => undefined);
-      await this.telegramService.sendToUser(
-        userId,
-        `✅ <b>Проект создан: ${escapeHtml(saved.name)}</b>\n`
-        + `По вашему клиенту «${escapeHtml(lead.name)}» руководитель завёл проект.`
-        + `\n\n👉 ${this.telegramService.appUrl}${link}`,
-      ).catch(() => undefined);
-    }
+    await this.notificationsService.create({
+      userId: lead.ownerId,
+      type: NotificationType.PROJECT_ASSIGNED,
+      title: 'Проект создан',
+      message: `Проект создан: ${saved.name}`,
+      link,
+    }).catch(() => undefined);
+    await this.telegramService.sendToUser(
+      lead.ownerId,
+      `✅ <b>Проект создан: ${escapeHtml(saved.name)}</b>\n`
+      + `По вашему клиенту «${escapeHtml(lead.name)}» руководитель завёл проект.`
+      + `\n\n👉 ${this.telegramService.appUrl}${link}`,
+    ).catch(() => undefined);
   }
 
   async update(id: string, dto: UpdateProjectDto, user: AccessUser & { id: string; role: string; name?: string }) {

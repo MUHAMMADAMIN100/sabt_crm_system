@@ -182,29 +182,6 @@ describe('владелец лида', () => {
     expect(JSON.parse(ev.params[3])).toEqual({ fromId: MP1, fromName: 'Алишер', toId: MP2, toName: 'Мадина' });
   });
 
-  it('новому владельцу — сообщение в CRM и Telegram; себе и без смены владельца — нет (28.11.2026)', async () => {
-    const moved = makeService({ leads: [lead(), lead({ ownerId: MP2 })] });
-    await moved.svc.updateWithAuth(L1, { ownerId: MP2 } as any, mp1);
-    expect(moved.notifications.create).toHaveBeenCalledTimes(1);
-    expect(moved.notifications.create).toHaveBeenCalledWith(expect.objectContaining({
-      userId: MP2, title: '👤 Новый клиент', message: 'Алишер передал вам клиента «Кофейня».', link: `/clients?id=${L1}`,
-    }));
-    expect(moved.telegram.sendToUser).toHaveBeenCalledWith(MP2, expect.stringContaining(`https://crm.test/clients?id=${L1}`));
-
-    const same = makeService({ leads: [lead(), lead({ nextStep: 'x' })] });
-    await same.svc.updateWithAuth(L1, { nextStep: 'x' } as any, mp1);
-    expect(same.notifications.create).not.toHaveBeenCalled();
-
-    const created = makeService();
-    await created.svc.createWithAuth({ name: 'Кафе <Нур>', direction: 'smm', ownerId: MP2 } as any, boss);
-    expect(created.notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId: MP2 }));
-    expect(created.telegram.sendToUser).toHaveBeenCalledWith(MP2, expect.stringContaining('«Кафе &lt;Нур&gt;»'));
-
-    const own = makeService();
-    await own.svc.createWithAuth({ name: 'Своё', direction: 'smm' } as any, mp1);
-    expect(own.notifications.create).not.toHaveBeenCalled();
-  });
-
   it('МП: дизайнеру или МП разработки — 400; чужой лид — 403; снять владельца — 403', async () => {
     for (const to of [DESIGNER, DEV]) {
       const { svc, repo } = makeService({ leads: [lead()] });

@@ -552,10 +552,8 @@ export class SalesService implements OnModuleInit {
     ]);
     await this.closeHandoffTask(lead).catch(() => undefined);
 
-    // 28.11.2026: и тому, кто передал в работу, и владельцу лида (если это
-    // разные люди), кроме автора действия — как при создании проекта из заявки.
-    const recipients = [...new Set([lead.handoffById, lead.ownerId].filter((id): id is string => !!id && id !== user.id))];
-    for (const managerId of recipients) {
+    const managerId = lead.handoffById || lead.ownerId;
+    if (managerId && managerId !== user.id) {
       const message = `По клиенту «${lead.name}» создан проект «${project.name}».`;
       await this.notifications.create({
         userId: managerId,

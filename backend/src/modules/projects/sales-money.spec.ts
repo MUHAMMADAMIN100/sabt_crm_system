@@ -188,19 +188,6 @@ describe('Проект по заявке продаж — связь с лидо
     expect(svc.telegramService.sendToUser).toHaveBeenCalledWith('owner1', expect.stringContaining('Проект создан: Сафо — сайт'));
   });
 
-  it('«Проект создан» — и владельцу лида, и тому, кто передал в работу (28.11.2026)', async () => {
-    const { svc } = make({ ...LEAD, handoffById: 'mp2' });
-    await svc.create(dto(), 'boss', 'founder', null);
-    const to = svc.notificationsService.create.mock.calls.map((c: any[]) => c[0].userId).sort();
-    expect(to).toEqual(['mp2', 'owner1']);
-    expect(svc.telegramService.sendToUser).toHaveBeenCalledTimes(2);
-
-    // Передал и создаёт проект один человек — ему не шлём.
-    const self = make({ ...LEAD, ownerId: null, handoffById: 'boss' });
-    await self.svc.create(dto(), 'boss', 'founder', null);
-    expect(self.svc.notificationsService.create).not.toHaveBeenCalled();
-  });
-
   it('руководитель направления тоже связывает; лид удалённого проекта снова свободен', async () => {
     const { svc } = make({ ...LEAD, projectId: 'gone', projectName: null });
     await expect(svc.create(dto(), 'dd', 'dev_director', null)).resolves.toBeTruthy();
