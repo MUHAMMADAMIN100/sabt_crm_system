@@ -1,7 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { employeesApi, tasksApi, storiesApi, usersApi } from '@/services/api.service'
+import { employeesApi, tasksApi, storiesApi, usersApi, contentPlanApi } from '@/services/api.service'
 import { useRef } from 'react'
 
 const StoryCalendar = lazy(() => import('@/components/stories/StoryCalendar'))
@@ -101,6 +101,35 @@ export default function EmployeeDetailPage() {
     },
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Ошибка обновления'),
   })
+
+  // Основной видеограф (28.11.2026): выбор был только в кабинете производства,
+  // который основатель и админ не видят. Право то же, что на сервере.
+  const canSetDefaultVideo = ['admin', 'founder'].some(r => r === user?.role || r === user?.secondaryRole)
+  const empIsVideo = [emp?.user?.role, emp?.user?.secondaryRole].includes('videographer')
+  const { data: shootAssignees } = useQuery({
+    queryKey: ['shoot-assignees'],
+    queryFn: () => contentPlanApi.shootAssignees(),
+    enabled: canSetDefaultVideo && empIsVideo,
+    staleTime: 5 * 60_000,
+  })
+  const isDefaultVideo = !!emp?.userId && shootAssignees?.defaultId === emp.userId
+  const canBeDefaultVideo = ((shootAssignees?.candidates ?? []) as { id: string }[]).some(c => c.id === emp?.userId)
+  const defaultVideoMut = useMutation({
+    mutationFn: (uid: string | null) => contentPlanApi.setDefaultVideographer(uid),
+    onSuccess: (r: any, uid) => {
+      qc.invalidateQueries({ queryKey: ['shoot-assignees'] })
+      qc.invalidateQueries({ queryKey: ['my-work'] })
+      toast.success(uid ? (r?.moved ? `Основной видеограф. Перенесено съёмок: ${r.moved}` : 'Основной видеограф') : 'Больше не основной видеограф')
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Не удалось сохранить'),
+  })
+  const toggleDefaultVideo = () => {
+    if (!emp?.userId) return
+    if (isDefaultVideo) { defaultVideoMut.mutate(null); return }
+    if (confirm('Новые съёмки будут закрепляться за ним, будущие незакрытые съёмки перейдут к нему (кроме проектов со своим видеографом). Продолжить?')) {
+      defaultVideoMut.mutate(emp.userId)
+    }
+  }
 
   const saveSalary = (value: number) => {
     if (isNaN(value) || value < 0) { toast.error('Введите корректную сумму'); return }
@@ -401,6 +430,25 @@ export default function EmployeeDetailPage() {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+            {canSetDefaultVideo && empIsVideo && canBeDefaultVideo && (
+              <div className="flex items-center gap-3 p-2.5 bg-surface-50 dark:bg-surface-700/50 rounded-xl">
+                <Camera size={14} className="text-surface-400 dark:text-surface-500 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-surface-400 dark:text-surface-500">Основной видеограф</p>
+                  <p className="text-sm font-medium text-surface-900 dark:text-surface-100">
+                    {isDefaultVideo ? 'Да — новые съёмки закрепляются за ним' : 'Нет'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleDefaultVideo}
+                  disabled={defaultVideoMut.isPending}
+                  className="min-h-[44px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold text-primary-600 dark:text-primary-400 hover:bg-surface-100 dark:hover:bg-surface-600 disabled:opacity-50 shrink-0"
+                >
+                  {defaultVideoMut.isPending ? 'Сохраняем…' : isDefaultVideo ? 'Снять' : 'Сделать основным'}
+                </button>
               </div>
             )}
           </div>

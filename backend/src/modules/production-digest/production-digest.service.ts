@@ -39,6 +39,9 @@ export class ProductionDigestService {
        LEFT JOIN content_plan_items parent ON parent.id = ci."shootForItemId"
        WHERE ci."assigneeId" IS NOT NULL
          AND p."projectType" = 'SMM'
+         -- Архивные проекты в сводку не попадают (28.11.2026), как и в кабинет.
+         AND COALESCE(p."isArchived", false) = false
+         AND COALESCE(p.status::text, '') <> 'archived'
          AND ci."publishDate"::date = ($1)::date
          AND ci.status NOT IN ('published', 'cancelled')
          AND NOT (COALESCE(ci."prepStage"::text, '') = 'shoot'
