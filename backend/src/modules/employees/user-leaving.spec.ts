@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { EmployeesService } from './employees.service';
 import { EmployeeStatus } from './employee.entity';
 import { UsersService } from '../users/users.service';
@@ -106,5 +107,24 @@ describe('учётки: выключить и удалить (21.11.2026)', () =
     const { svc, order } = users(true);
     await svc.remove(UID, founder);
     expect(order).toEqual(['leaving', 'remove']);
+  });
+});
+
+describe('удаление сотрудника — только основатель (28.11.2026)', () => {
+  const admin = { id: 'a', name: 'Администратор', role: 'admin' };
+  it('администратору карточку сотрудника удалить нельзя, ничего не трогаем', async () => {
+    const { svc, raw, order } = employees();
+    await expect(svc.remove('e1', admin)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(order).toEqual([]);
+    expect(raw.activityLog.log).not.toHaveBeenCalled();
+  });
+
+  it('администратору учётку удалить нельзя; основатель по второй роли — может', async () => {
+    const a = users(true);
+    await expect(a.svc.remove(UID, admin)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(a.raw.repo.remove).not.toHaveBeenCalled();
+    const b = users(true);
+    await b.svc.remove(UID, { id: 'a', role: 'admin', secondaryRole: 'founder' } as any);
+    expect(b.order).toEqual(['leaving', 'remove']);
   });
 });

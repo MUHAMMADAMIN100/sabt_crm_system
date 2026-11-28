@@ -132,8 +132,9 @@ export class UsersService implements OnModuleInit {
     const user = await this.findOne(id);
     await this.assertCanManage(user, actor);
     // Себе доступы не правят: иначе админ выдавал бы себе то, что по замыслу
-    // доступно только основателю (финансы, ФОТ, зарплаты).
-    if (actor?.id && actor.id === id) {
+    // доступно только основателю (финансы, ФОТ, зарплаты). Основателю — можно
+    // (28.11.2026): у него и так всё, кроме выдаваемого лично («Календарь»).
+    if (actor?.id && actor.id === id && !isFounderActor(actor)) {
       throw new ForbiddenException('Свои собственные доступы менять нельзя — попросите основателя');
     }
     const cleanDenied = sanitizeGrants(denied);
@@ -147,7 +148,11 @@ export class UsersService implements OnModuleInit {
     const actorGrants = actorUser ? { ...actorUser, role: actor?.role || actorUser.role } : null;
     // Основателю каталог открыт целиком: то, чего у него нет по роли
     // («Календарь»), он по решению 11.10.2026 выдаёт лично.
-    const notMine = isFounderActor(actor) ? [] : clean.filter(k => !hasGrant(actorGrants, k));
+    // Сверяем только ДОБАВЛЯЕМОЕ (28.11.2026): уже выданное основателем
+    // сохраняется как есть, иначе админ не мог бы поправить у такого
+    // сотрудника вообще ничего.
+    const already = Array.isArray(user.extraPermissions) ? user.extraPermissions : [];
+    const notMine = isFounderActor(actor) ? [] : clean.filter(k => !already.includes(k) && !hasGrant(actorGrants, k));
     if (notMine.length > 0) {
       const labels = notMine.map(k => GRANTABLE[k]?.label || k).join(', ');
       throw new ForbiddenException(`Нельзя выдать доступ, которого нет у вас самих: ${labels}`);
@@ -262,6 +267,11 @@ export class UsersService implements OnModuleInit {
     const actorId = actorOf(actor).id;
     if (actorId && user.id === actorId) {
       throw new ForbiddenException('Нельзя удалить самого себя');
+    }
+    // Удаление без возврата — только основатель (28.11.2026), как в карточке
+    // сотрудника.
+    if (!isFounderActor(actor)) {
+      throw new ForbiddenException('Удалять сотрудников может только основатель. Чтобы закрыть вход — заблокируйте сотрудника или сделайте его неактивным');
     }
     await this.assertCanManage(user, actor);
     // Карточки подготовки — до удаления: потом ключ обнулит исполнителя, и

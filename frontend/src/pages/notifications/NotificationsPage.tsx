@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { notificationsApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
@@ -56,7 +57,11 @@ export default function NotificationsPage() {
   const qc = useQueryClient()
   const { t } = useTranslation()
   const user = useAuthStore(s => s.user)
+  // Основатель по умолчанию видит только критические; «Показать все» —
+  // разовое переключение на этот заход, без сохранения (28.11.2026).
+  const [showAll, setShowAll] = useState(false)
   const isFounder = user?.role === 'founder'
+  const criticalOnly = isFounder && !showAll
 
   const { data: notifications, isLoading, isError, refetch } = useQuery({
     queryKey: ['notifications'],
@@ -143,7 +148,7 @@ export default function NotificationsPage() {
   }
 
   // Для основателя — только негативные уведомления
-  const filtered = isFounder
+  const filtered = criticalOnly
     ? (notifications || []).filter((n: any) => NEGATIVE_TYPES.includes(n.type))
     : (notifications || [])
   // Непрочитанные, которых в списке не видно: у основателя — обычные (не
@@ -158,10 +163,18 @@ export default function NotificationsPage() {
         <div className="min-w-0">
           <h1 className="page-title">{t('notifications.title')}</h1>
           {isFounder && (
-            <p className="text-xs text-surface-500 dark:text-surface-400 mt-0.5 flex items-center gap-1">
-              <AlertTriangle size={11} className="shrink-0 text-surface-400" />
-              Показаны только критические уведомления{hiddenUnread > 0 ? ` · не прочитано обычных: ${hiddenUnread}` : ''}
-            </p>
+            <div className="text-xs text-surface-500 dark:text-surface-400 mt-0.5 flex flex-wrap items-center gap-x-1">
+              {criticalOnly && <AlertTriangle size={11} className="shrink-0 text-surface-400" />}
+              <span>
+                {criticalOnly
+                  ? `Показаны только критические уведомления${hiddenUnread > 0 ? ` · не прочитано обычных: ${hiddenUnread}` : ''}`
+                  : 'Показаны все уведомления'}
+              </span>
+              <button type="button" onClick={() => setShowAll(v => !v)}
+                className="min-h-[44px] px-1 text-primary-600 dark:text-primary-400 hover:underline">
+                {criticalOnly ? 'Показать все' : 'Только критические'}
+              </button>
+            </div>
           )}
         </div>
         {(shownUnread > 0 || unreadTotal > 0) && (
@@ -173,8 +186,8 @@ export default function NotificationsPage() {
 
       {!filtered.length ? (
         <EmptyState
-          title={isFounder ? 'Нет критических уведомлений' : t('notifications.noNotifications')}
-          description={isFounder ? 'Все проекты и задачи в порядке' : t('notifications.noNotificationsDesc')}
+          title={criticalOnly ? 'Нет критических уведомлений' : t('notifications.noNotifications')}
+          description={criticalOnly ? 'Все проекты и задачи в порядке' : t('notifications.noNotificationsDesc')}
         />
       ) : (
         <div className="space-y-2">
