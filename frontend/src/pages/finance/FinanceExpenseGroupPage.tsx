@@ -441,6 +441,10 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                     // «Отменить выплату» их не трогает. Закрыто одним авансом —
                     // вместо отмены открываем месяц для правок.
                     const hasSalaryPayout = Number(e.paid) - (Number(e.advance) || 0) > 0.005;
+                    // Выдали больше положенного (01.12.2026): раньше остаток просто
+                    // становился нулём, и перебор нигде не было видно.
+                    const overpaid = Number(e.overpaid) || 0;
+                    const overpaidHint = overpaid > 0 ? overpaidText(e) : '';
                     const historyOpen = expandedEmployeeId === e.id;
                     // Отпуск в месяце: «за свой счёт» ждёт решения — «проверить».
                     const vacHints: any[] = isPaid ? [] : (e.vacationHints || []);
@@ -471,7 +475,11 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                           {Number(e.vacation) ? <span style={{ color: 'var(--red)' }}>{money(e.vacation)}</span> : !vacPending && <span className="muted">—</span>}
                           {vacPending && <span className="fin-vac-check" title="Отпуск за свой счёт — решите, удерживать ли"><i />проверить</span>}
                         </td>
-                        <td data-label="К выплате" className="num">{isPaid ? <span className="muted">—</span> : <b style={{ color: 'var(--accent)' }}>{money(e.toPay)}</b>}</td>
+                        <td data-label="К выплате" className="num">
+                          {overpaid > 0
+                            ? <span className="fin-overpaid" title={overpaidHint}><span>лишнее</span><b>{money(overpaid)}</b></span>
+                            : isPaid ? <span className="muted">—</span> : <b style={{ color: 'var(--accent)' }}>{money(e.toPay)}</b>}
+                        </td>
                         <td data-label="" className="fin-pay-cell">
                           {isPaid
                             ? <span className="flex"><span className="badge ok" title={e.paidAt ? `Выплачено ${formatDate(e.paidAt)} — месяц зафиксирован` : locked ? 'Месяц закрыт' : 'Вся сумма выдана — месяц ещё можно править'}><FinIcon name="check" size={13} /> выплачено</span>{hasSalaryPayout || periodClosed
@@ -495,6 +503,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                                   Детальная информация <FinIcon name="arrowRight" size={15} />
                                 </button>
                               </div>
+                              {overpaid > 0 && <p className="fin-overpaid-note">{overpaidHint}</p>}
                               {locked ? (
                                 <>
                                   {periodClosed
@@ -625,6 +634,15 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** «Выдано на 100 с. больше, чем положено» — и что из этого ушло в рассрочку. */
+function overpaidText(e: any): string {
+  const over = Number(e.overpaid) || 0;
+  const inst = Number(e.overpaidInstallment) || 0;
+  const base = `Выдано на ${money(over)} больше, чем положено за месяц.`;
+  if (!(inst > 0)) return base;
+  return `${base} Поэтому рассрочки ${e.frozen ? 'удержано' : 'удержится'} на ${money(inst)} меньше — эта сумма останется в долге.`;
+}
+
 /** Короткая дата записи: «2 сен». */
 function shortDay(iso?: string | null): string {
   if (!iso) return '';
@@ -672,6 +690,8 @@ function patchSalaryRow(qc: any, ym: string, rowId: string, mutate: (r: any) => 
         const owed = Math.max(0, (Number(nr.salary) || 0) + (Number(nr.bonus) || 0) - (Number(nr.fine) || 0) - (Number(nr.vacation) || 0));
         const inst = Math.min(Number(nr.installment) || 0, owed);
         nr.toPay = r2(Math.max(0, owed - inst - (Number(nr.paid) || 0)));
+        nr.overpaid = r2(Math.max(0, (Number(nr.paid) || 0) - (owed - inst)));
+        nr.overpaidInstallment = r2(Math.min(inst, nr.overpaid));
       }
       return nr;
     });
@@ -1073,6 +1093,8 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
   const title = kind === 'advance' ? 'Выдать аванс' : 'Выплатить бонус';
   const comment = kind === 'advance' ? 'Аванс' : 'Бонус';
   const amt = parseAmount(amount);
+  // Аванс больше остатка — видно до выдачи, на сколько выходит лишнее.
+  const over = kind === 'advance' && salaryYm === ym ? r2(amt - Math.max(0, Number(row.toPay) || 0)) : 0;
   async function save() {
     if (!(amt > 0) || !accountId || busy) return;
     if (date > todayISO()) { toast.error(FUTURE_PAY_MSG); return; }
@@ -1114,6 +1136,7 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
             «Дата выплаты» — когда деньги ушли со счёта; «Месяц начисления» — за какой месяц.{' '}
             {kind === 'advance' ? 'Аванс уменьшит остаток финальной выплаты того же месяца.' : 'Бонус — сверх оклада.'}
           </p>
+          {over > 0 && <p className="mini neg" style={{ margin: 0 }}>Аванс больше остатка к выплате ({money(Math.max(0, Number(row.toPay) || 0))}) — лишнее {money(over)}.</p>}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>

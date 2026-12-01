@@ -1875,6 +1875,56 @@ describe('FinanceService correctness', () => {
       expect(emp.salarySnapshots['2026-10']).toMatchObject({ paid: 4500, installment: 500, installments: { i1: 500 } });
     });
 
+    describe('выдано лишнее (01.12.2026)', () => {
+      const empOf = (over: Record<string, any> = {}): any => ({
+        id: 'e1', name: 'Бехруз', salary: 5000, salaryHistory: { '2026-01': 5000 }, hireDate: '2026-01-10',
+        terminationDate: null, status: 'active', employmentHistory: null, salarySnapshots: null,
+        bonuses: { '2026-10': 1000 }, fines: null, vacations: null, ...over,
+      });
+      const rowOf = (svc: any, emp: any, amount: number, insts: any[] = []) => svc.salaryRowOf(emp, '2026-10', {
+        salaryTx: [transaction({ employeeId: 'e1', amount, salaryYm: '2026-10', comment: 'Аванс', date: '2026-10-20' })],
+        instMap: new Map([['e1', insts]]),
+        vacCtx: { vacations: [], schedules: [] },
+      });
+      const phone = {
+        id: 'i1', name: 'Телефон', employeeId: 'e1', totalAmount: 6000, monthlyAmount: 1000, startYm: '2026-10',
+        paidBefore: 0, method: 'salary', overrides: null, payments: null, marks: null, dueDates: null,
+      };
+
+      it('оклад 5000 + бонус 1000, выдали 6100 — лишнее 100', () => {
+        expect(rowOf(service, empOf(), 6100)).toMatchObject({ toPay: 0, overpaid: 100, overpaidInstallment: 0 });
+        expect(rowOf(service, empOf(), 6000)).toMatchObject({ toPay: 0, overpaid: 0 });
+        expect(rowOf(service, empOf(), 5900)).toMatchObject({ toPay: 100, overpaid: 0 });
+      });
+
+      it('после фиксации месяца лишнее за счёт рассрочки не пропадает', async () => {
+        const svc: any = withInstallments();
+        const emp = empOf();
+        employeeRepo.findOne.mockResolvedValue(emp);
+        employeeRepo.save.mockImplementation(async (v: any) => v);
+        installmentRepo.find.mockResolvedValue([phone]);
+        // Положено 6000 − 1000 рассрочки = 5000, выдали 5200.
+        const before = rowOf(svc, emp, 5200, [phone]);
+        expect(before).toMatchObject({ frozen: false, overpaid: 200, overpaidInstallment: 200 });
+
+        jest.spyOn(svc, 'salaryTxForMonth').mockResolvedValue([
+          transaction({ employeeId: 'e1', amount: 5200, salaryYm: '2026-10', comment: 'Аванс', date: '2026-10-20' }),
+        ]);
+        await svc.refreshSalarySnapshot('e1', '2026-10');
+        expect(emp.salarySnapshots['2026-10']).toMatchObject({ installment: 800, installmentPlanned: 1000 });
+        expect(rowOf(svc, emp, 5200, [phone])).toMatchObject({ frozen: true, installment: 800, overpaid: 200, overpaidInstallment: 200 });
+
+        // Повторный пересчёт плановую сумму не теряет.
+        await svc.refreshSalarySnapshot('e1', '2026-10');
+        expect(emp.salarySnapshots['2026-10']).toMatchObject({ installment: 800, installmentPlanned: 1000 });
+      });
+
+      it('старые снимки без отметки о составе выплат лишнего не показывают', () => {
+        const emp = empOf({ salarySnapshots: { '2026-10': { salary: 5000, paid: 9000, advance: 1000 } } });
+        expect(rowOf(service, emp, 9000)).toMatchObject({ frozen: true, overpaid: 0, overpaidInstallment: 0 });
+      });
+    });
+
     it('месяц, закрытый авансом, открывается для правок без движения денег', async () => {
       const emp: any = {
         id: 'e1', name: 'Бехруз',

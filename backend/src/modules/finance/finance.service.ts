@@ -356,6 +356,32 @@ function snapInstallment(snap: any): number {
   return r2(Number(snap?.installment) || 0);
 }
 
+/** Выдано сверх положенного за месяц (01.12.2026): выплаты минус
+ *  (оклад + бонус − штраф − отпускные − рассрочка по плану). Только показ —
+ *  на «к выплате» и удержания не влияет. overpaidInstallment — какая часть
+ *  лишнего покрыта тем, что рассрочки удержат меньше плана. */
+function salaryOverpay(owed: number, plannedInstallment: number, paid: number) {
+  const overpaid = r2(Math.max(0, paid - Math.max(0, owed - plannedInstallment)));
+  return { overpaid, overpaidInstallment: r2(Math.min(plannedInstallment, overpaid)) };
+}
+
+/** Рассрочка по плану — в снимок, только если удержали меньше: иначе после
+ *  фиксации месяца не видно, что выдали лишнее. */
+function plannedInstallmentSnap(planned: number, withheld: number): { installmentPlanned?: number } {
+  return planned > withheld + 0.005 ? { installmentPlanned: r2(planned) } : {};
+}
+
+/** То же для выплаченного месяца — по снимку. Старые снимки (аванс отдельно
+ *  от paid) не считаем: там сумма выплат записана по-другому. */
+function snapshotOverpay(snap: any, salary: number) {
+  if (snap?.paidIncludesAdvance !== true) return { overpaid: 0, overpaidInstallment: 0 };
+  const withheld = snapInstallment(snap);
+  const planned = Math.max(withheld, r2(Number(snap.installmentPlanned) || 0));
+  const owed = Math.max(0, salary + (Number(snap.bonus) || 0) - (Number(snap.fine) || 0) - (Number(snap.vacation) || 0));
+  const { overpaid } = salaryOverpay(owed, planned, r2(Number(snap.paid) || 0));
+  return { overpaid, overpaidInstallment: r2(Math.min(planned - withheld, overpaid)) };
+}
+
 /** Сколько сотрудник получил за закрытый месяц.
  *
  * В старой схеме paid мог быть только финальной выплатой, а аванс хранился
@@ -3030,6 +3056,7 @@ export class FinanceService implements OnModuleInit {
         installment: snapInstallment(snap),
         installmentParts: this.installmentRowView(instMap.get(e.id), e, ym, snapParts, true),
         status: e.status, paid, toPay: 0,
+        ...snapshotOverpay(snap, salaryForMonth(e, ym)),
         frozen: true, paidAt: snap.paidAt ?? null,
         advanceEntries, bonusEntries, fineEntries, vacationEntries,
       };
@@ -3060,6 +3087,7 @@ export class FinanceService implements OnModuleInit {
       // аванс и бонус уже внутри «выплачено», поэтому остаток =
       // оклад − штраф − отпускные − (финальные выплаты + авансы).
       toPay: r2(Math.max(0, owed - installment - paid)),
+      ...salaryOverpay(owed, installment, paid),
       frozen: false, paidAt: null,
     };
   }
@@ -3785,6 +3813,9 @@ export class FinanceService implements OnModuleInit {
         map[ym] = {
           salary, bonus, advance, fine, vacation, paid,
           ...(instSnap.installment ? instSnap : {}),
+          ...plannedInstallmentSnap(
+            snap ? Number(snap.installmentPlanned) || 0 : plannedInstallment, instSnap.installment,
+          ),
           paidAt: snap?.paidAt || todayISO(),
           paidIncludesAdvance: true,
         };
@@ -5553,6 +5584,7 @@ export class FinanceService implements OnModuleInit {
           salary, bonus,
           advance: paidAdvance || advanceOf(e, ym), fine, vacation,
           ...(instSnap.installment ? instSnap : {}),
+          ...plannedInstallmentSnap(sumParts(plannedParts), instSnap.installment),
           paid, paidAt: todayISO(), paidIncludesAdvance: true,
         };
         e.salarySnapshots = map;

@@ -2971,6 +2971,11 @@
 .fin-root .fin-name-cell .fin-vac-chip { display: flex; width: fit-content; }
 .fin-root .fin-vac-check { display: flex; justify-content: flex-end; align-items: center; gap: 5px; color: var(--amber); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .fin-root .fin-vac-check i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+/* Выдано больше положенного: в «К выплате» — «лишнее 100 с.», в раскрытой
+   строке — пояснение. В узкой колонке сумма переносится под слово. */
+.fin-root .fin-overpaid { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 5px; color: var(--amber); font-size: 12px; font-weight: 600; }
+.fin-root .fin-overpaid b { font-size: 13px; white-space: nowrap; }
+.fin-root .fin-overpaid-note { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--amber); }
 .fin-root .fin-vac-hint { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--amber); border-radius: 10px; background: var(--amber-soft); padding: 11px 12px; }
 .fin-root .fin-vac-hint .lead { font-size: 13px; line-height: 1.45; color: var(--text); }
 .fin-root .fin-vac-hint .sum { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--muted); }

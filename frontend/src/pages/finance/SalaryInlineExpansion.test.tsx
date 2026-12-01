@@ -200,6 +200,27 @@ describe('salary employee inline expansion', () => {
     expect(mocks.unlockEmployeeMonth).not.toHaveBeenCalled();
   });
 
+  it('shows how much was issued above the amount due', async () => {
+    const user = userEvent.setup();
+    const data = coveredByAdvance(false);
+    mocks.expenseDetail.mockResolvedValue({
+      ...data, rows: [{ ...data.rows[0], overpaid: 165, overpaidInstallment: 165 }],
+    });
+    renderNovember();
+
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    expect(within(row).getByText('лишнее')).toBeInTheDocument();
+    await act(async () => { await user.click(row); });
+    expect(screen.getByText(/больше, чем положено за месяц\. Поэтому рассрочки удержится на .* меньше/)).toBeInTheDocument();
+  });
+
+  it('does not show an excess when the amounts match', async () => {
+    mocks.expenseDetail.mockResolvedValue(coveredByAdvance(false));
+    renderNovember();
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    expect(within(row).queryByText('лишнее')).not.toBeInTheDocument();
+  });
+
   it('unlocks a frozen month covered by an advance after confirmation', async () => {
     const user = userEvent.setup();
     mocks.expenseDetail.mockResolvedValue(coveredByAdvance(true));
