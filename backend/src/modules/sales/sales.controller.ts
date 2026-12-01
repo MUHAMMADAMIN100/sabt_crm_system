@@ -7,6 +7,8 @@ import { PermissionsGuard, RequirePerm } from '../auth/guards/permissions.guard'
 import { SalesService } from './sales.service';
 import { SalesAnalyticsService } from './sales-analytics.service';
 import { isSalesOwner } from './sales-access';
+import { DataSource } from 'typeorm';
+import { loadPayHiddenReason } from '../auth/pay-visibility';
 import {
   CallDto, CommentDto, EmailDto, HandoffDto, LinkProjectDto, MeetingResultDto, SalesSettingsDto,
 } from './dto/sales.dto';
@@ -32,6 +34,7 @@ export class SalesController {
   constructor(
     private readonly sales: SalesService,
     private readonly analyticsService: SalesAnalyticsService,
+    private readonly ds: DataSource,
   ) {}
 
   @Get('agenda')
@@ -102,8 +105,14 @@ export class SalesController {
 
   @Get('settings')
   @RequirePerm('clients.view')
-  settings(@Request() req) {
-    return this.analyticsService.getSettings(req.user);
+  async settings(@Request() req) {
+    const res = await this.analyticsService.getSettings(req.user);
+    // Свой процент комиссии — личные деньги: при «Войти как» без права на
+    // зарплаты и при не сменённом временном пароле не отдаём (28.11.2026).
+    if (!isSalesOwner(req?.user) && await loadPayHiddenReason(req.user, this.ds.manager)) {
+      return { ...res, commission: {} };
+    }
+    return res;
   }
 
   @Put('settings')

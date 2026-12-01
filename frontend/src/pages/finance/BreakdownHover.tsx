@@ -16,7 +16,7 @@ const HOVER_DELAY = 450; // мс — «через несколько секун�
 const DATA_WAIT_LIMIT = 900;
 
 export default function BreakdownHover({
-  ym, kind, id, txType, title, color, icon, className, onClick, children,
+  ym, kind, id, txType, title, color, icon, sumNote, className, onClick, children,
 }: {
   ym: string;
   kind: 'category' | 'group' | 'direction';
@@ -25,6 +25,9 @@ export default function BreakdownHover({
   title: string;
   color?: string | null;
   icon?: string | null;
+  /** Что значит сумма в окне, когда на карточке другое число
+   *  (например, «осталось оплатить»), — чтобы два числа не путали. */
+  sumNote?: string;
   className?: string;
   onClick?: () => void;
   children: ReactNode;
@@ -150,6 +153,7 @@ export default function BreakdownHover({
             <span className="ttl">{title}</span>
             {data && <span className="sum">{money(data.total)}</span>}
           </div>
+          {sumNote && data && <div className="fin-brk-empty" style={{ fontSize: 12, paddingTop: 0 }}>{sumNote}</div>}
           <div className="fin-brk-pop-body">
             {isLoading && <div className="fin-brk-empty">Загрузка…</div>}
             {!isLoading && items.length === 0 && <div className="fin-brk-empty">Нет операций за месяц</div>}

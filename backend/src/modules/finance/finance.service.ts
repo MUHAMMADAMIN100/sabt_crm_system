@@ -37,6 +37,7 @@ import {
   ReportBank, ReportInstallment, ReportSubscription, ReportAsset, ReportActivity,
 } from './finance-report';
 import { TelegramService } from '../telegram/telegram.service';
+import { impersonationStore } from '../auth/impersonation';
 import { calendarPays, FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
 import {
   isEarningFinanceProject as isEarning,
@@ -1944,8 +1945,10 @@ export class FinanceService implements OnModuleInit {
     const salaryAdvances = r2(salaryAdvAcc);
     const salaryBonuses = r2(salaryBonAcc);
 
-    // Аренда/подписки.
-    const subsMonthly = r2(subs.filter(s => s.active).reduce((s, x) => s + Number(x.amount), 0));
+    // Аренда/подписки — только действующие в этом месяце (28.11.2026): то же
+    // правило, что на «Расходе» и в таблице «Аренда и подписки», иначе
+    // закончившаяся подписка завышала «Регулярные / мес» на «Обзоре».
+    const subsMonthly = r2(subs.filter(s => s.active && subLiveIn(s, ym)).reduce((s, x) => s + Number(x.amount), 0));
     const rentSubFact = this.sum(monthExpense.filter(t => this.groupOf(t, m) === 'rent_subs'));
 
     // Долги — только настоящие; кредиты и рассрочки банков — отдельной строкой.
@@ -5206,7 +5209,25 @@ export class FinanceService implements OnModuleInit {
     // Уникальный индекс: если этот аккаунт кто-то занял параллельно —
     // просто считаем, что привязки нет, и ничего не ломаем.
     try { await this.empRepo.save(found); } catch { return null; }
+    await this.logAutoLink(userId, found.id);
     return found;
+  }
+
+  /** Привязка строки ведомости к аккаунту по имени — запись в журнал
+   *  финансов (28.11.2026): имя аккаунта может поменять не только сам
+   *  человек, поэтому каждая такая привязка должна быть видна основателю.
+   *  «Войти как» следов не оставляет — как и весь журнал. */
+  private async logAutoLink(userId: string, employeeId: string) {
+    if (impersonationStore.getStore()) return;
+    try {
+      const repo = this.ds.getRepository(FinanceActivity);
+      await repo.save(repo.create({
+        userId, action: 'Зарплатная строка привязана к аккаунту по имени', route: 'AUTO employee-link',
+        details: { employeeId } as any,
+      }));
+    } catch (e: any) {
+      this.logger.warn(`employee auto-link activity log failed: ${e?.message || e}`);
+    }
   }
 
   /** Разовая достройка привязок при старте. Без неё человек увидит свою
@@ -5225,7 +5246,8 @@ export class FinanceService implements OnModuleInit {
       if (!hit) continue;
       hit.userId = u.id;
       try { await this.empRepo.save(hit); linked++; }
-      catch { hit.userId = null; }
+      catch { hit.userId = null; continue; }
+      await this.logAutoLink(u.id, hit.id);
     }
     if (linked) this.logger.log(`Зарплатные строки привязаны к аккаунтам: ${linked}`);
   }

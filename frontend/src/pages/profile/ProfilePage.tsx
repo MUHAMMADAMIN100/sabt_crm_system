@@ -608,6 +608,11 @@ export default function ProfilePage() {
                 </span>
               </div>
               </div>
+              {/* Денежная карточка на компьютере скрыта — подсказываем, где
+                  её искать, иначе кажется, что зарплата пропала (28.11.2026). */}
+              {showSalary && (
+                <p className="hidden lg:block text-xs text-surface-400 dark:text-surface-500 mt-1">Зарплату видно в профиле с телефона.</p>
+              )}
             </div>
           )}
 

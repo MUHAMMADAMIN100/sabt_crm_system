@@ -325,3 +325,17 @@ describe('раздел «Кабинет CEO» (/ceo)', () => {
     expect(canSeeCeo(null)).toBe(false)
   })
 })
+
+// 28.11.2026: загрузка файлов у «Сотрудника» — как на сервере (files.upload у всех ролей).
+describe('«Сотрудник» и загрузка файлов', () => {
+  const employee = { role: 'employee' as UserRole, secondaryRole: null }
+
+  it('сотрудник может загружать файлы', () => {
+    expect(userCan(employee, 'files.upload')).toBe(true)
+  })
+
+  it('личный запрет «Файлы — загрузка» снимает право, просмотр остаётся', () => {
+    expect(userCan({ ...employee, deniedPermissions: ['files.upload'] }, 'files.upload')).toBe(false)
+    expect(userCan({ ...employee, deniedPermissions: ['files.upload'] }, 'files.view')).toBe(true)
+  })
+})

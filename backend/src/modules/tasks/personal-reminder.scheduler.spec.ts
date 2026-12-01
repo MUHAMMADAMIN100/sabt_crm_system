@@ -200,13 +200,34 @@ describe('PersonalReminderScheduler — дела по лидам менедже�
         userId: 'SM', message: 'Просрочено по клиентам: 3 · Без касания 7+ дн.: 4', link: '/clients',
       }));
       // Встречи и перезвоны — до начала сегодняшнего дня (сегодняшние уже в плане),
-      // шаги — до этой минуты; только активные этапы.
+      // шаги — до конца дня (28.11.2026: позже этой минуты — в план дня);
+      // только активные этапы.
       const [, params] = leadSql.mock.calls.find(c => String(c[0]).includes('UNION ALL')) as any[];
       expect(params[0]).toEqual(['sales_manager_smm', 'sales_manager_dev']);
       expect(params[2]).toEqual(new Date('2026-11-13T19:00:00Z'));
-      expect(params[4]).toEqual(new Date('2026-11-14T04:00:00Z'));
+      expect(params[4]).toEqual(new Date('2026-11-14T18:59:59.999Z'));
       expect(params[5]).toBe(false);
       expect(params[6]).toEqual(['new', 'waiting', 'meeting', 'proposal', 'contract']);
+    });
+
+    it('шаг со сроком сегодня позже 09:00 — в плане дня, не в просроченном (28.11.2026)', async () => {
+      const { s, telegram, notifications } = setup({
+        due: [
+          due(7, 'next_step', '2026-11-14T07:00:00Z', { note: 'Отправить КП' }),
+          due(8, 'next_step', '2026-11-14T03:00:00Z'),
+        ],
+      });
+      await s.morningAgenda();
+      expect(telegram.sendToUser).toHaveBeenCalledTimes(1);
+      const text = (telegram.sendToUser.mock.calls[0] as any[])[1] as string;
+      expect(text).toContain('➡️ <b>12:00</b> — Шаг: Клиент 7 — Отправить КП');
+      expect(text).toContain('➡️ <b>14.11 08:00</b> — Шаг: Клиент 8');
+      expect(text).toContain('Шагов по клиентам: 1 · Просрочено по клиентам: 1');
+      expect(text).not.toContain('Задач: 0');
+      // План дня — только шаги по клиентам: ссылка в CRM — на клиентов.
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'SM', link: '/clients' }));
+      // Сегодняшний шаг — строкой плана, выше блока просрочек.
+      expect(text.indexOf('Клиент 7')).toBeLessThan(text.indexOf('Просрочено по клиентам: 1</b>'));
     });
 
     it('больше 10 просрочек — первые 10 и «…и ещё N»', async () => {

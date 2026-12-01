@@ -651,7 +651,10 @@ export default function ProjectDetailPage() {
                         {(hasPmPowersHere || isOwnTask) && (
                           <div className="flex gap-0.5 ml-1 shrink-0">
                             <button onClick={(e) => { e.stopPropagation(); setEditingTask(task); setShowTaskForm(true) }} className="p-1 hover:bg-surface-100 dark:hover:bg-surface-700 rounded-lg text-surface-400"><Edit size={12} /></button>
-                            <button onClick={(e) => { e.stopPropagation(); setDeleteTaskId(task.id) }} className="p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"><Trash2 size={12} /></button>
+                            {/* Удаляют руководство и автор задачи; исполнитель — только свою (28.11.2026). */}
+                            {(hasPmPowersHere || task.createdById === user?.id) && (
+                              <button onClick={(e) => { e.stopPropagation(); setDeleteTaskId(task.id) }} className="p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"><Trash2 size={12} /></button>
+                            )}
                           </div>
                         )}
                       </div>

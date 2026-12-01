@@ -459,7 +459,7 @@ describe('DirectAiService.handover — кому и как передать', () 
     expect(s.clients.create).toHaveBeenCalledWith(
       expect.objectContaining({
         contactPhone: '+992 988 64 55 43', contactInstagram: '@alisher', fromAi: true, callRequested: true,
-        callRequestedByName: 'ИИ-ассистент', leadSource: 'instagram', status: 'new', direction: 'smm', ownerId: 'm1',
+        callRequestedByName: 'ИИ-ассистент', leadSource: 'Instagram', status: 'new', direction: 'smm', ownerId: 'm1',
       }),
       'm1', expect.anything(), expect.objectContaining({ force: true }),
     );
@@ -795,6 +795,32 @@ describe('DirectAiService — исправления по ревью (23.11.2026
     for (const reason of ['staff_crm', 'manual', 'taken']) {
       const { s } = make();
       await s.stop('c1', reason, 'Анна');
+      expect(s.direct.announceFree).not.toHaveBeenCalled();
+    }
+  });
+
+  it('I1: руководитель ответил из CRM в свободном чате ИИ — менеджеры узнают о клиенте (28.11.2026)', async () => {
+    let listener: any;
+    const { s } = make();
+    s.direct.setClientMessageHandler = jest.fn();
+    s.direct.onStaffOutgoing = jest.fn((fn: any) => { listener = fn; });
+    s.onModuleInit();
+    listener('c1', 'crm', false);
+    await new Promise(r => setTimeout(r, 0));
+    expect(s.direct.announceFree).toHaveBeenCalledWith('c1');
+  });
+
+  it('I1: ответ менеджера продаж закрепляет чат, ИИ не вёл чат или чат закреплён — не объявляем', async () => {
+    for (const [binds, stopped, assigneeId] of [[true, true, null], [false, false, null], [false, true, 'm1']] as const) {
+      let listener: any;
+      const { s } = make();
+      s.conversations.findOne = jest.fn(async () => ({ id: 'c1', accountId: 'acc', assigneeId, leadId: null }));
+      if (!stopped) s.sessions.query = jest.fn(async () => [[], 0]);
+      s.direct.setClientMessageHandler = jest.fn();
+      s.direct.onStaffOutgoing = jest.fn((fn: any) => { listener = fn; });
+      s.onModuleInit();
+      listener('c1', 'crm', binds);
+      await new Promise(r => setTimeout(r, 0));
       expect(s.direct.announceFree).not.toHaveBeenCalled();
     }
   });

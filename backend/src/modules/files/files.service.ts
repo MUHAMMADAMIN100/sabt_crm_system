@@ -8,6 +8,8 @@ import * as fs from 'fs/promises';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ActivityAction } from '../activity-log/activity-log.entity';
 import { AppGateway } from '../gateway/app.gateway';
+import { assertTaskReadable, canWorkOnTask, loadTaskAccess } from '../tasks/task-access';
+import { canSeeProjectFiles, loadAccessRow } from '../projects/project-access';
 
 const PM_ROLES = ['admin', 'founder', 'smm_director'];
 const PM_ROLES_SET = new Set(PM_ROLES);
@@ -37,11 +39,11 @@ export class FilesService {
   }
 
   async findByProject(projectId: string, viewer?: Viewer | null) {
-    if (viewer && !isPm(viewer)) {
-      const project = await this.projectRepo.findOne({ where: { id: projectId }, relations: ['members'] });
-      if (!project) throw new NotFoundException('Project not found');
-      const isMember = (project.members || []).some((m: any) => m.id === viewer.id);
-      if (!isMember && project.managerId !== viewer.id) {
+    // 28.11.2026: то же правило, что у списка файлов в карточке проекта.
+    if (viewer) {
+      const row = await loadAccessRow(this.projectRepo.manager, projectId);
+      if (!row) throw new NotFoundException('Project not found');
+      if (!canSeeProjectFiles(viewer, row, row.memberIds)) {
         throw new ForbiddenException('Нет доступа к файлам этого проекта');
       }
     }
@@ -49,18 +51,11 @@ export class FilesService {
   }
 
   async findByTask(taskId: string, viewer?: Viewer | null) {
+    // Файлы задачи — по тому же правилу, что сама задача, чек-лист и
+    // результаты (28.11.2026): раньше соисполнитель из очереди и
+    // руководители разработки получали отказ, хотя задачу видели.
     if (viewer && !isPm(viewer)) {
-      const task = await this.taskRepo.findOne({
-        where: { id: taskId },
-        relations: ['project', 'project.members'],
-      });
-      if (!task) throw new NotFoundException('Task not found');
-      const isAccessor =
-        task.assigneeId === viewer.id ||
-        task.createdById === viewer.id ||
-        task.project?.managerId === viewer.id ||
-        (task.project?.members || []).some((m: any) => m.id === viewer.id);
-      if (!isAccessor) throw new ForbiddenException('Нет доступа к файлам этой задачи');
+      await assertTaskReadable(this.taskRepo.manager, taskId, viewer);
     }
     return this.repo.find({ where: { taskId }, relations: ['uploadedBy'], order: { createdAt: 'DESC' } });
   }
@@ -88,7 +83,10 @@ export class FilesService {
         if (taskId) {
           const task = await this.taskRepo.findOne({ where: { id: taskId } });
           if (!task) throw new NotFoundException('Task not found');
-          if (task.assigneeId !== userId && task.createdById !== userId) {
+          // Прикладывать — тем, кто работает с задачей (как с чек-листом и
+          // результатом), включая соисполнителя из очереди (28.11.2026).
+          const access = await loadTaskAccess(this.taskRepo.manager, taskId, userId);
+          if (!access || !canWorkOnTask(access, { id: userId, role, secondaryRole })) {
             throw new ForbiddenException('Нельзя прикреплять файлы к чужой задаче');
           }
           // 27.11.2026: вместе с задачей можно указать только её же проект.

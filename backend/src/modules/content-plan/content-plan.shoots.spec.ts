@@ -334,3 +334,41 @@ describe('подготовка: готовые карточки не трога�
     expect(r.save).not.toHaveBeenCalled();
   });
 });
+
+describe('«Мои задачи»: перенос съёмки виден продюсеру (28.11.2026)', () => {
+  const items = () => [
+    { id: 'reel', projectId: P, status: 'planned', publishDate: day(addDays(today, 5)), shootForItemId: null, prepStage: null },
+    { id: 'shoot', projectId: P, status: 'planned', publishDate: day(addDays(today, 1)) as any, shootForItemId: 'reel', prepStage: 'shoot', assigneeId: 'beh' },
+  ];
+
+  it('перенос — событие «съёмка изменилась» с прежним днём и автором переноса', async () => {
+    const { svc } = make(items());
+    const changed = (svc as any).shootChanged as jest.Mock;
+    await svc.updateMyWork('beh', 'shoot', { date: addDays(today, 3) });
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed.mock.calls[0][0]).toEqual(expect.objectContaining({ id: 'shoot', publishDate: day(addDays(today, 1)) }));
+    expect(changed.mock.calls[0][1]).toBe('beh');
+  });
+
+  it('отметка «готово» и перенос на тот же день события не дают', async () => {
+    const list = items();
+    // Дата строкой — чтобы сравнение «тот же день» не зависело от пояса машины.
+    list[1].publishDate = addDays(today, 1);
+    const { svc } = make(list);
+    const changed = (svc as any).shootChanged as jest.Mock;
+    await svc.updateMyWork('beh', 'shoot', { date: addDays(today, 1) });
+    await svc.updateMyWork('beh', 'shoot', { done: true });
+    expect(changed).not.toHaveBeenCalled();
+  });
+});
+
+describe('«Мои задачи»: архивные проекты не показываем (28.11.2026)', () => {
+  it('запрос отсекает архив по флагу и по статусу', async () => {
+    const { svc } = make([]);
+    const sqls: string[] = [];
+    (svc as any).repo.manager.query = async (sql: string) => { sqls.push(sql); return []; };
+    await svc.myWork('beh', today, today);
+    expect(sqls[0]).toContain(`COALESCE(p."isArchived", false) = false`);
+    expect(sqls[0]).toContain(`COALESCE(p.status::text, '') <> 'archived'`);
+  });
+});

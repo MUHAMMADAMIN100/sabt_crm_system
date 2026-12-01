@@ -34,6 +34,14 @@ const isStoryCrew = (u?: { role?: string | null; secondaryRole?: string | null; 
  *  специалиста. Просто участие в проекте как руководителя сторис не вешает. */
 const isAssignedStoryCrew = (u?: { role?: string | null; secondaryRole?: string | null; isActive?: boolean } | null) =>
   isStoryCrew(u) || (!!u && u.isActive !== false && [u.role, u.secondaryRole].includes('smm_director'));
+/** Только роли разработки (28.11.2026): сторис SMM-проектов им не нужны —
+ *  ни экрана, ни задач по ним нет. Есть SMM- или продажная роль (основная
+ *  или вторая), руководство — видят как раньше. */
+const DEV_ONLY_ROLES = ['dev_director', 'pm_dev', 'developer'];
+export function storiesHiddenFor(u?: { role?: string | null; secondaryRole?: string | null } | null): boolean {
+  const roles = [u?.role, u?.secondaryRole].filter(Boolean) as string[];
+  return roles.length > 0 && roles.every(r => DEV_ONLY_ROLES.includes(r));
+}
 /** Статус дня в сводке проверки: выполнено / частично / не отмечено. */
 type CheckDay = 'done' | 'partial' | 'none';
 /** Число дней в месяце даты 'YYYY-MM-DD' — дневная норма = месячная / дни месяца. */

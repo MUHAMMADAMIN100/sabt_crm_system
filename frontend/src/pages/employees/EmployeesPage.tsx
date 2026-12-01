@@ -61,6 +61,8 @@ export default function EmployeesPage() {
   const canManage = user?.role === 'admin' || user?.role === 'founder'
   const isAdmin = canManage  // alias for backward compat
   const isFounderUser = user?.role === 'founder'
+  // Удаляет только основатель, в том числе по второй роли (28.11.2026).
+  const canDelete = isFounderUser || user?.secondaryRole === 'founder'
   const canEditEmployee = (emp: any) => {
     if (isFounderUser) return true
     // Admin cannot edit founder/co-founder employees
@@ -425,13 +427,13 @@ export default function EmployeesPage() {
                             <Edit size={14} className="text-surface-400" />
                             <span className="text-surface-700 dark:text-surface-200">Редактировать</span>
                           </button>
-                          <button
+                          {canDelete && <button
                             onClick={() => { setDeleteId(emp.id); setActionsFor(null) }}
                             className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
                           >
                             <Trash2 size={14} className="text-red-500" />
                             <span className="text-red-600 dark:text-red-400">Удалить</span>
-                          </button>
+                          </button>}
                         </div>
                       </>
                     )}
@@ -566,7 +568,7 @@ export default function EmployeesPage() {
                               </button>
                             )}
                             <button onClick={() => setEditEmp(emp)} className="p-1.5 hover:bg-surface-100 dark:hover:bg-surface-700 rounded-lg"><Edit size={14} className="text-surface-500" /></button>
-                            <button onClick={() => setDeleteId(emp.id)} className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"><Trash2 size={14} /></button>
+                            {canDelete && <button onClick={() => setDeleteId(emp.id)} className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-red-400"><Trash2 size={14} /></button>}
                           </>
                         )}
                       </div>

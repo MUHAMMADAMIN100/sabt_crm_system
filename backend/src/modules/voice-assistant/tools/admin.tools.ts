@@ -503,7 +503,10 @@ async function prepareAccess(args: AccessArgs, ctx: ToolContext) {
   if (args.action !== 'give' && args.action !== 'take') throw new ToolError('Выдать или забрать доступ?');
   const [list, catalog] = await Promise.all([loadAccess(ctx), loadCatalog(ctx)]);
   const user = pickAccessUser(ctx, list, args.employee);
-  if (user.id === ctx.user.id) throw new ToolError('Свои собственные доступы менять нельзя — попросите основателя.');
+  // Основателю свои доступы править можно — как на сайте (28.11.2026).
+  if (user.id === ctx.user.id && !roles(ctx.user).includes('founder')) {
+    throw new ToolError('Свои собственные доступы менять нельзя — попросите основателя.');
+  }
   const g = pickGrant(catalog, args.grant);
   const extra = user.extraPermissions;
   const denied = user.deniedPermissions;

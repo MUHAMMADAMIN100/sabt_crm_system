@@ -26,7 +26,7 @@ import {
 import { AGENDA_ACTIVE_STATUSES, Agenda, buildAgenda } from './sales-agenda.logic';
 import { ActionPlan, PlannedEvent, callPlan, emailPlan, meetingPlan } from './sales-actions.logic';
 import {
-  HandoffData, HandoffView, LinkProjectRow, directionLabel, fmtDayRu, fmtSomoni, handoffDataOf,
+  HANDOFFS_LINK, HandoffData, HandoffView, LinkProjectRow, directionLabel, fmtDayRu, fmtSomoni, handoffDataOf,
   handoffTaskDescription, handoffViewOf, salesManagerPatch,
 } from './sales-handoff.logic';
 import { patchSmmData } from '../projects/project-access';
@@ -457,11 +457,12 @@ export class SalesService implements OnModuleInit {
     for (const p of people) {
       if (seen.has(p.id)) continue;
       seen.add(p.id);
-      // Руководство открывает карточку лида; директор (без доступа к
-      // «Клиентам») — задачу «Создать проект».
-      const link = task && task.assigneeId === p.id
-        ? `/tasks/${task.id}`
-        : isSalesTop(p) ? leadLink(lead.id) : (task ? `/tasks/${task.id}` : '/projects');
+      // Руководство открывает карточку лида; руководитель направления (без
+      // доступа к «Клиентам») — «Продажи → Заявки» (28.11.2026): там проект
+      // создаётся по заявке и сам связывается с лидом.
+      const link = isSalesTop(p)
+        ? (task && task.assigneeId === p.id ? `/tasks/${task.id}` : leadLink(lead.id))
+        : HANDOFFS_LINK;
       await this.notifications.create({
         userId: p.id,
         type: NotificationType.STATUS_CHANGE,

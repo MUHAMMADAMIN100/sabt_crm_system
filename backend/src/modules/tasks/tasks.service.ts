@@ -28,8 +28,8 @@ import { escapeHtml } from '../../common/html-escape';
 import { dushanbeDay, dushanbeDayEnd, dushanbeDayStart } from '../clients/sales-kpi.logic';
 import { assertTaskReadable } from './task-access';
 import {
-  DELEGATE_DENIED, DELEGATE_PROJECT_DENIED, DELEGATE_ROLES, REVIEW_WINDOW_DAYS,
-  delegateRoleOf, hasOtherAssignee, isAwaitingReview, isSmmSpecialistUser,
+  DELEGATE_DENIED, DELEGATE_PROJECT_DENIED, DELEGATE_ROLES, HEAD_DELEGATE_ROLES, REVIEW_WINDOW_DAYS,
+  delegateRoleOf, hasOtherAssignee, headDelegateRoleOf, isAwaitingReview, isSmmHeadUser, isSmmSpecialistUser,
 } from './task-delegation';
 import { AccessUser, assertCanViewProject, crewIdsOf, isOwnProject, loadAccessRow } from '../projects/project-access';
 
@@ -1502,12 +1502,13 @@ export class TasksService implements OnModuleInit {
     }
 
     const task = await this.findOne(id);
-    // Workers (any non-PM role) can only delete their own tasks (assigned to them or created by them).
-    // Менеджер целевого проекта тоже может удалять задачи в своём проекте.
+    // Без PM-полномочий удаляют только задачи, которые создали сами
+    // (28.11.2026): исполнитель поручения руководителя его больше не удаляет —
+    // только автор и руководство. Менеджер проекта — как раньше, PM в нём.
     const isPM = (isPmUser(user as any) && !outOfDirection(user as any, task.project?.projectType)
         && !looseOutOfTeam(user as any, task))
       || (task.projectId ? await this.hasPmPowersOnProject(user.id, user.role, task.projectId) : false);
-    if (!isPM && task.assigneeId !== user.id && task.createdById !== user.id) {
+    if (!isPM && task.createdById !== user.id) {
       throw new ForbiddenException('Not allowed');
     }
     const projectId = task.projectId;
@@ -1838,9 +1839,13 @@ export class TasksService implements OnModuleInit {
     people: Array<{ id: string; name: string; avatar: string | null; role: string; inTeam: boolean }>;
     projects: Array<{ id: string; name: string }>;
   }> {
-    if (!isSmmSpecialistUser(user)) {
+    // Руководитель SMM (28.11.2026): вся SMM-команда и все SMM-проекты.
+    const head = isSmmHeadUser(user);
+    if (!head && !isSmmSpecialistUser(user)) {
       throw new ForbiddenException('Ставить задачи команде производства может SMM-специалист');
     }
+    const roles = head ? HEAD_DELEGATE_ROLES : DELEGATE_ROLES;
+    const roleOf = head ? headDelegateRoleOf : delegateRoleOf;
     const byName = (a: { name?: string | null }, b: { name?: string | null }) =>
       String(a.name || '').localeCompare(String(b.name || ''), 'ru');
     const [projectRows, users] = await Promise.all([
@@ -1851,15 +1856,16 @@ export class TasksService implements OnModuleInit {
             AND COALESCE(p."isArchived", false) = false
             AND COALESCE(p.status::text, '') <> 'archived'
             AND COALESCE(p."isOneOffSystem", false) = false
-            AND (jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $1::text)
+            AND ($2::boolean
+                 OR jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $1::text)
                  OR EXISTS (SELECT 1 FROM project_members pm
                              WHERE pm."projectsId" = p.id AND pm."usersId"::text = $1::text))`,
-        [user.id],
+        [user.id, head],
       ).catch(() => [] as any[]),
       this.userRepo.find({
         where: [
-          { role: In(DELEGATE_ROLES) as any, isActive: true, isBlocked: false },
-          { secondaryRole: In(DELEGATE_ROLES) as any, isActive: true, isBlocked: false },
+          { role: In(roles) as any, isActive: true, isBlocked: false },
+          { secondaryRole: In(roles) as any, isActive: true, isBlocked: false },
         ],
         select: ['id', 'name', 'avatar', 'role', 'secondaryRole'] as any,
       }),
@@ -1883,7 +1889,7 @@ export class TasksService implements OnModuleInit {
         id: u.id,
         name: u.name,
         avatar: u.avatar || null,
-        role: delegateRoleOf(u) as string,
+        role: roleOf(u) as string,
         inTeam: team.has(u.id),
       }))
       .sort((a, b) => (a.inTeam === b.inTeam ? byName(a, b) : a.inTeam ? -1 : 1));

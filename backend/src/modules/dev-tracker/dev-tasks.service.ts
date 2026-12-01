@@ -1149,6 +1149,30 @@ export class DevTasksService {
     return updated;
   }
 
+  /** Блокер задачи (28.11.2026): отдельный метод, как move, — исполнитель
+   *  без dev-tracker.manage меняет только флаг и причину в своей задаче.
+   *  Дальше — тот же путь, что у PATCH: проверки, история 'blocked'. */
+  async setBlocked(
+    id: string,
+    dto: { isBlocked?: boolean; blockedReason?: string | null },
+    actorId?: string,
+    canManage = false,
+  ): Promise<DevTask> {
+    if (!dto || typeof dto !== 'object' || Array.isArray(dto)) {
+      throw new BadRequestException('Некорректные данные задачи');
+    }
+    const patch: { isBlocked?: boolean; blockedReason?: string | null } = {};
+    if (dto.isBlocked !== undefined) patch.isBlocked = dto.isBlocked;
+    if (dto.blockedReason !== undefined) patch.blockedReason = dto.blockedReason;
+    if (!Object.keys(patch).length) throw new BadRequestException('Нечего менять');
+    const task = await this.taskRepo.findOne({ where: { id } });
+    if (!task) throw new NotFoundException('Задача не найдена');
+    if (actorId && !canManage && task.assigneeId !== actorId) {
+      throw new ForbiddenException('Блокер ставит исполнитель задачи или руководитель');
+    }
+    return this.update(id, patch as UpdateDevTaskDto, actorId);
+  }
+
   /** Перемещение карточки канбана (drag-and-drop): новая колонка + позиция.
    *  Отдельный метод, а не PATCH, потому что это единственная операция,
    *  доступная исполнителю без права dev-tracker.manage.

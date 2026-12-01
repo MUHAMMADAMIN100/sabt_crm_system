@@ -234,7 +234,9 @@ export class PersonalReminderScheduler {
    *  лидам (встречи без итога, перезвоны и шаги со временем в прошлом) и
    *  число лидов без касания 7+ дней. Сегодняшние встречи и перезвоны уже
    *  в плане выше (fetchLeadAgenda), поэтому в «просрочено» — только
-   *  вчерашние и раньше; шаги — всё, что раньше этой минуты. */
+   *  вчерашние и раньше; шаги — всё, что раньше этой минуты. С 28.11.2026
+   *  шаги со сроком позже, но сегодня, — в плане дня (раньше менеджер видел
+   *  их только в 18:00 как «не закрыто»). */
   @Cron('0 9 * * *', { timeZone: TZ })
   async morningAgenda() {
     const now = new Date()
@@ -242,9 +244,19 @@ export class PersonalReminderScheduler {
     const entries = await this.entriesBetween(start, end)
     const leads = await this.leadsBetween(start, end)
     const epoch = new Date(0)
-    const overdue = await this.leadDue({ from: epoch, to: start }, { from: epoch, to: now }, false)
+    // Одним запросом: шаги до конца дня, дальше делим по «сейчас».
+    const due = await this.leadDue({ from: epoch, to: start }, { from: epoch, to: end }, false)
+    const overdue = new Map<string, LeadDueItem[]>()
+    const todaySteps = new Map<string, LeadDueItem[]>()
+    for (const [owner, list] of due) {
+      const isToday = (it: LeadDueItem) => it.kind === 'next_step' && it.at.getTime() >= now.getTime()
+      const late = list.filter(it => !isToday(it))
+      const later = list.filter(isToday)
+      if (late.length) overdue.set(owner, late)
+      if (later.length) todaySteps.set(owner, later)
+    }
     const stale = await this.staleLeads(now)
-    if (entries.length === 0 && leads.length === 0 && overdue.size === 0 && stale.size === 0) {
+    if (entries.length === 0 && leads.length === 0 && due.size === 0 && stale.size === 0) {
       this.logger.log('Утренняя сводка: на сегодня записей нет'); return
     }
 
@@ -256,7 +268,7 @@ export class PersonalReminderScheduler {
     }
     for (const t of entries) slot(t.assigneeId!).items.push(t)
     for (const l of leads) slot(l.ownerId).own.push(l)
-    for (const id of [...overdue.keys(), ...stale.keys()]) slot(id)
+    for (const id of [...overdue.keys(), ...todaySteps.keys(), ...stale.keys()]) slot(id)
 
     let sent = 0
     for (const [userId, { items, own }] of byUser) {
@@ -275,7 +287,11 @@ export class PersonalReminderScheduler {
           line: `${LEAD_AGENDA_ICON[l.kind]} <b>${leadTime(l.at)}</b> — ${LEAD_AGENDA_LABEL[l.kind]}: ${esc(l.name)}`,
         })
       }
+      const steps = todaySteps.get(userId) || []
+      // Шагов бывает много — как у просрочек, первые LEAD_LINES_MAX (лимит Telegram).
+      for (const it of steps.slice(0, LEAD_LINES_MAX)) rows.push({ at: it.at.getTime(), line: leadDueLines([it], false)[0] })
       rows.sort((a, b) => a.at - b.at)
+      if (steps.length > LEAD_LINES_MAX) rows.push({ at: Infinity, line: `…и ещё шагов: ${steps.length - LEAD_LINES_MAX}` })
       const lines = rows.map(r => r.line).join('\n')
 
       const taskMeetings = items.filter(t => t.kind === TaskKind.MEETING).length
@@ -285,9 +301,10 @@ export class PersonalReminderScheduler {
       const staleCount = stale.get(userId) || 0
       const parts: string[] = []
       if (rows.length) {
-        if (items.length - taskMeetings > 0 || (meetings === 0 && calls === 0)) parts.push(`Задач: ${items.length - taskMeetings}`)
+        if (items.length - taskMeetings > 0 || (meetings === 0 && calls === 0 && steps.length === 0)) parts.push(`Задач: ${items.length - taskMeetings}`)
         if (meetings > 0) parts.push(`Встреч: ${meetings}`)
         if (calls > 0) parts.push(`Звонков: ${calls}`)
+        if (steps.length > 0) parts.push(`Шагов по клиентам: ${steps.length}`)
       }
       if (late.length) parts.push(`Просрочено по клиентам: ${late.length}`)
       if (staleCount) parts.push(`Без касания ${STALE_DAYS}+ дн.: ${staleCount}`)
@@ -305,7 +322,7 @@ export class PersonalReminderScheduler {
         summary,
         `📅 <b>План на сегодня</b>\n${summary}\n\n${body}\n\n👉 ${this.telegram.appUrl}/calendar`,
         undefined,
-        rows.length ? undefined : '/clients',
+        items.length || own.length ? undefined : '/clients',
       )
       sent++
     }

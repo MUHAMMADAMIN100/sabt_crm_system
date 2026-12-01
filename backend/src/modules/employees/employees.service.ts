@@ -662,6 +662,11 @@ export class EmployeesService implements OnModuleInit {
     // Удаление сотрудника сносит и его учётную запись. Основателя и
     // администраторов удаляет только основатель, себя удалить нельзя —
     // иначе один выданный грант позволял обезглавить компанию.
+    // Удаление стирает следы человека без возврата, а резервные копии сейчас
+    // не работают — поэтому только основатель (28.11.2026).
+    if (!this.isFounderActor(actor)) {
+      throw new ForbiddenException('Удалять сотрудников может только основатель. Чтобы закрыть вход — заблокируйте сотрудника или сделайте его неактивным');
+    }
     const targetUser = userId ? await this.userRepo.findOne({ where: { id: userId } }) : null;
     this.assertCanTouch(targetUser, emp, actor);
     if (userId && actor?.id && userId === actor.id) {

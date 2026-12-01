@@ -249,6 +249,16 @@ describe('TasksService', () => {
       expect(taskRepo.manager.transaction).not.toHaveBeenCalled();
     });
 
+    it('исполнитель не удаляет поручение, которое ему поставили (28.11.2026)', async () => {
+      const task = makeTask({ assigneeId: 'user-1', createdById: 'admin-1' });
+      taskRepo.findOne.mockResolvedValue(task);
+
+      await expect(
+        service.removeWithAuth('task-1', { id: 'user-1', role: UserRole.EMPLOYEE }, 'не нужна'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(taskRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
     it('should allow employee to delete their own created task', async () => {
       const task = makeTask({ assigneeId: 'other', createdById: 'user-1' });
       taskRepo.findOne.mockResolvedValue(task);
@@ -742,6 +752,33 @@ describe('TasksService', () => {
         { id: 'des-1', name: 'Борис', avatar: 'a.png', role: 'video_editor', inTeam: false },
         { id: 'pr-1', name: 'Глеб', avatar: null, role: 'producer', inTeam: false },
       ]);
+    });
+
+    it('форма «Новая задача» руководителя SMM: вся SMM-команда и все SMM-проекты (28.11.2026)', async () => {
+      const P = '11111111-1111-4111-8111-111111111111';
+      projectRepo.manager.query.mockResolvedValueOnce([{ id: P, name: 'Яблоко' }]);
+      userRepo.find.mockResolvedValue([
+        { id: 'head-1', name: 'Я', role: 'smm_director', secondaryRole: null },
+        { id: 'smm-1', name: 'Дина', avatar: null, role: 'smm_specialist', secondaryRole: null },
+        { id: 'tg-1', name: 'Олег', avatar: null, role: 'targetologist', secondaryRole: null },
+        { id: 'vg-1', name: 'Анна', avatar: null, role: 'employee', secondaryRole: 'videographer' },
+      ]);
+      const res = await service.getDelegationOptions({ id: 'head-1', role: 'smm_director' });
+      // Проекты — без условия «свой»: второй параметр запроса включает все SMM-проекты.
+      expect(projectRepo.manager.query.mock.calls[0][1]).toEqual(['head-1', true]);
+      expect(res.projects).toEqual([{ id: P, name: 'Яблоко' }]);
+      expect(res.people).toEqual([
+        { id: 'vg-1', name: 'Анна', avatar: null, role: 'videographer', inTeam: false },
+        { id: 'smm-1', name: 'Дина', avatar: null, role: 'smm_specialist', inTeam: false },
+        { id: 'tg-1', name: 'Олег', avatar: null, role: 'targetologist', inTeam: false },
+      ]);
+      const where = userRepo.find.mock.calls[0][0].where;
+      expect(where[0].role.value).toEqual(['smm_specialist', 'targetologist', 'stories_checker', 'producer', 'video_editor', 'videographer']);
+    });
+
+    it('форма «Новая задача»: руководитель SMM только второй ролью — 403', async () => {
+      await expect(service.getDelegationOptions({ id: 'x-1', role: 'videographer', secondaryRole: 'smm_director' }))
+        .rejects.toBeInstanceOf(ForbiddenException);
     });
   });
 

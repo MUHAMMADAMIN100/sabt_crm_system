@@ -135,8 +135,11 @@ export class DirectAiService implements OnModuleInit {
 
   onModuleInit(): void {
     this.direct.setClientMessageHandler((conversationId, messageId) => this.handleClient(conversationId, messageId));
-    this.direct.onStaffOutgoing((conversationId, source) => {
+    this.direct.onStaffOutgoing((conversationId, source, binds) => {
       this.stop(conversationId, source === 'crm' ? 'staff_crm' : 'staff_app')
+        // Ответ из CRM, который чат не закрепляет (руководство): ИИ замолчал,
+        // а чат по-прежнему ничей — менеджеры узнают о клиенте (28.11.2026).
+        .then(stopped => (stopped && source === 'crm' && binds === false ? this.announceIfFree(conversationId) : undefined))
         .catch(e => this.logger.warn(`ИИ не остановлен в чате ${conversationId}: ${e?.message || e}`));
     });
   }
@@ -509,8 +512,8 @@ export class DirectAiService implements OnModuleInit {
         contactPerson: session?.name ?? null,
         contactPhone: session?.phone ?? null,
         contactInstagram: conversation.contactUsername ? `@${conversation.contactUsername}` : null,
-        leadSource: 'instagram',
-        channel: 'instagram',
+        leadSource: 'Instagram',
+        channel: 'Instagram',
         status: 'new',
         problem: summary,
         direction: leadDirection,
@@ -603,11 +606,13 @@ export class DirectAiService implements OnModuleInit {
     }
     // ИИ отпустил чат, а человек сам за него не взялся — менеджеры узнают о
     // клиенте, как узнали бы без ИИ (пока ИИ вёл чат, пуши молчали).
-    if (ANNOUNCE_ON_STOP.has(reason)) {
-      const conversation = await this.conversations.findOne({ where: { id: conversationId } });
-      if (conversation && !conversation.assigneeId) await this.direct.announceFree(conversationId);
-    }
+    if (ANNOUNCE_ON_STOP.has(reason)) await this.announceIfFree(conversationId);
     return true;
+  }
+
+  private async announceIfFree(conversationId: string): Promise<void> {
+    const conversation = await this.conversations.findOne({ where: { id: conversationId } });
+    if (conversation && !conversation.assigneeId) await this.direct.announceFree(conversationId);
   }
 
   /** Кнопка «Остановить ИИ»: тот, кто вправе писать в этот чат. */
@@ -673,6 +678,11 @@ export class DirectAiService implements OnModuleInit {
          JOIN direct_conversations c ON c.id = s."conversationId"
         WHERE s.state = 'active' AND (s."busyUntil" IS NULL OR s."busyUntil" < now())
           AND c."waitingSince" IS NOT NULL AND c."waitingSince" < now() - interval '3 minutes'
+          -- Закреплённый чат ждёт менеджера и после ответа ИИ (28.11.2026):
+          -- сбой ИИ там — только неотвеченное им сообщение клиента.
+          AND (c."assigneeId" IS NULL OR EXISTS (
+                SELECT 1 FROM direct_messages m WHERE m."conversationId" = s."conversationId" AND m.direction = 'in'
+                   AND m."sentAt" > COALESCE(s."answeredUntil", 'epoch'::timestamptz)))
         LIMIT 20`,
     );
     return rows.map(r => r.conversationId);
@@ -781,7 +791,7 @@ export class DirectAiService implements OnModuleInit {
       const lead = await this.clients.create({
         name: who, contactPerson: name, contactPhone: phone,
         contactInstagram: conversation.contactUsername ? `@${conversation.contactUsername}` : null,
-        leadSource: 'instagram', channel: 'instagram', status: 'new', ownerId: conversation.assigneeId, fromAi: true,
+        leadSource: 'Instagram', channel: 'Instagram', status: 'new', ownerId: conversation.assigneeId, fromAi: true,
         callRequested: true, callRequestedAt: new Date(), callRequestedByName: AI_LABEL,
       } as any, conversation.assigneeId, { name: AI_LABEL } as any, { via: 'direct', force: true });
       await this.direct.linkLead(conversationId, lead.id);

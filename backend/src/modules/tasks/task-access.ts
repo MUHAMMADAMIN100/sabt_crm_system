@@ -65,6 +65,25 @@ export function isPmForTask(
   return inTeam(row.creatorRoles) || inTeam(row.assigneeRoles);
 }
 
+/** SQL-условие «свои задачи» для сотрудника без руководящей роли: исполнитель,
+ *  со-исполнитель, автор, задачи проектов, где он менеджер / участник /
+ *  назначенный SMM-специалист, и общие задачи от основателя. То же условие,
+ *  что в списке задач (TasksService.applyViewerScope), — для календаря
+ *  (28.11.2026). t — алиас задач, p — присоединённого проекта, param — имя
+ *  параметра с id пользователя. */
+export function ownTasksSql(t: string, p: string, param: string): string {
+  return `(${t}."assigneeId" = :${param}
+    OR ${t}."createdById" = :${param}
+    OR EXISTS (SELECT 1 FROM task_assignees ta_own WHERE ta_own."taskId" = ${t}.id AND ta_own."userId" = :${param})
+    OR (${t}."projectId" IS NOT NULL AND (
+      ${p}."managerId" = :${param}
+      OR EXISTS (SELECT 1 FROM project_members pm_own
+                 WHERE pm_own."projectsId" = ${t}."projectId" AND pm_own."usersId" = :${param})
+      OR jsonb_exists(COALESCE(${p}."smmData"->'smmSpecialistIds', '[]'::jsonb), CAST(:${param} AS text))
+    ))
+    OR (${t}.scope = 'general' AND ${t}."fromFounder" = true))`;
+}
+
 /** Строка доступа к задаче; null — задачи нет (или id не uuid). */
 export async function loadTaskAccess(
   manager: EntityManager,
