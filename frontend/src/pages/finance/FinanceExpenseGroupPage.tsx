@@ -300,6 +300,21 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
     } catch (err) { toast.error(apiErr(err)); }
   }
 
+  // Открыть месяц сотрудника для правок (01.12.2026). Когда выдачи закрывают
+  // всю сумму (даже одним авансом), сервер сам фиксирует месяц, и исправить
+  // его было нечем. Деньги и операции здесь не меняются.
+  async function unlockEmployeeMonth(e: any) {
+    if (e.frozen) {
+      if (!(await finConfirm(`Открыть ${monthLabel(ym, true)} для правок — ${e.name}? Операции и деньги на счетах не изменятся. После этого можно отменить аванс, изменить бонус, штраф или рассрочку.`, { confirmLabel: 'Открыть' }))) return;
+      try {
+        await financeApi.unlockEmployeeMonth(e.id, ym);
+        invalidateFinance(qc);
+        toast.success('Месяц открыт для правок');
+      } catch (err) { toast.error(apiErr(err)); return; }
+    }
+    setExpandedEmployeeId(e.id);
+  }
+
   function exportCsv() {
     const header = ['Сотрудник', 'Группа', 'Должность', 'Оклад', 'Бонус', 'Аванс', 'Штраф', 'Рассрочка', 'Отпускные', 'Выплачено', 'К выплате'];
     const body = rows.map((e) => [e.name, e.category, e.role, e.salary, e.bonus, e.advance, e.fine ?? 0, e.installment ?? 0, e.vacation ?? 0, e.paid, e.toPay]);
@@ -419,6 +434,13 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                     // «выплачено» писать неправда — раньше строка выглядела
                     // выплаченной, а кнопка отмены молча ничего не делала.
                     const nothingToPay = !isPaid && gross > 0 && Number(e.toPay) <= 0.005;
+                    // «Выплачено» — это статус, а не запрет (01.12.2026): правки
+                    // закрыты, только когда месяц зафиксирован или закрыт период.
+                    const locked = e.frozen || periodClosed;
+                    // Есть ли что отменять: «выплачено» включает авансы, а
+                    // «Отменить выплату» их не трогает. Закрыто одним авансом —
+                    // вместо отмены открываем месяц для правок.
+                    const hasSalaryPayout = Number(e.paid) - (Number(e.advance) || 0) > 0.005;
                     const historyOpen = expandedEmployeeId === e.id;
                     // Отпуск в месяце: «за свой счёт» ждёт решения — «проверить».
                     const vacHints: any[] = isPaid ? [] : (e.vacationHints || []);
@@ -452,7 +474,9 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                         <td data-label="К выплате" className="num">{isPaid ? <span className="muted">—</span> : <b style={{ color: 'var(--accent)' }}>{money(e.toPay)}</b>}</td>
                         <td data-label="" className="fin-pay-cell">
                           {isPaid
-                            ? <span className="flex"><span className="badge ok" title={e.paidAt ? `Выплачено ${formatDate(e.paidAt)} — месяц зафиксирован` : 'Месяц закрыт'}><FinIcon name="check" size={13} /> выплачено</span><button className="btn ghost sm" title="Отменить выплату" onClick={() => cancelSalaryMonth(e)}><FinIcon name="undo" size={15} /></button></span>
+                            ? <span className="flex"><span className="badge ok" title={e.paidAt ? `Выплачено ${formatDate(e.paidAt)} — месяц зафиксирован` : locked ? 'Месяц закрыт' : 'Вся сумма выдана — месяц ещё можно править'}><FinIcon name="check" size={13} /> выплачено</span>{hasSalaryPayout || periodClosed
+                              ? <button className="btn ghost sm" title="Отменить выплату" onClick={() => cancelSalaryMonth(e)}><FinIcon name="undo" size={15} /></button>
+                              : <button className="btn ghost sm" title="Открыть для правок" aria-label={`Открыть для правок — ${e.name}`} onClick={() => unlockEmployeeMonth(e)}><FinIcon name="undo" size={15} /></button>}</span>
                             : nothingToPay
                               ? <span className="badge" title={`Оклад ${money(e.salary)} полностью закрыт удержаниями — выплачивать нечего`}>к выплате 0</span>
                               : <button className="btn primary sm" onClick={() => setPayFor(e)}>Выплатить</button>}
@@ -465,15 +489,22 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                             <div className="fin-emp-month">
                               <div className="fin-emp-month-head">
                                 <span style={{ textTransform: 'capitalize' }}>{monthLabel(ym, true)}</span>
-                                {!isPaid && <span>К выплате <b>{money(e.toPay)}</b></span>}
+                                {!locked && <span>К выплате <b>{money(e.toPay)}</b></span>}
                                 <div className="grow" />
                                 <button className="btn sm" onClick={(ev) => { ev.stopPropagation(); navigate(`/finance/salary/${e.id}`, { state: { name: e.name } }); }}>
                                   Детальная информация <FinIcon name="arrowRight" size={15} />
                                 </button>
                               </div>
-                              {isPaid ? (
+                              {locked ? (
                                 <>
-                                  <p className="mini muted" style={{ margin: '0 0 12px' }}>Месяц выплачен и зафиксирован — правки недоступны, история только для просмотра.</p>
+                                  {periodClosed
+                                    ? <p className="mini muted" style={{ margin: '0 0 12px' }}>Период закрыт. Чтобы внести правки, нажмите «Переоткрыть месяц» вверху.</p>
+                                    : (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, margin: '0 0 12px' }}>
+                                        <span className="mini muted">Месяц выплачен и зафиксирован.</span>
+                                        <button type="button" className="btn sm" onClick={() => unlockEmployeeMonth(e)}><FinIcon name="edit" size={14} /> Открыть для правок</button>
+                                      </div>
+                                    )}
                                   <div className="fin-emp-month-form">
                                     <ReadonlyField label="Аванс" kind="advance" total={Number(e.advance) || 0} entries={e.advanceEntries || []} accounts={accounts} />
                                     <ReadonlyField label="Бонус" total={Number(e.bonus) || 0} entries={e.bonusEntries || []} />
@@ -487,7 +518,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                                   <IssueField label="Аванс" kind="advance" row={e} ym={ym} total={Number(e.advance) || 0} entries={e.advanceEntries || []} accounts={accounts} onIssue={(amt) => setPayoutFor({ row: e, kind: 'advance', amount: amt })} />
                                   <DeductionField row={e} ym={ym} field="bonus" label="Бонус" total={Number(e.bonus) || 0} entries={e.bonusEntries || []} />
                                   <DeductionField row={e} ym={ym} field="fine" label="Штраф" total={Number(e.fine) || 0} entries={e.fineEntries || []} />
-                                  <VacationField row={e} ym={ym} total={Number(e.vacation) || 0} entries={e.vacationEntries || []} hints={vacHints} />
+                                  <VacationField row={e} ym={ym} total={Number(e.vacation) || 0} entries={e.vacationEntries || []} hints={e.vacationHints || []} />
                                   <InstallmentSalaryField row={e} ym={ym} frozen={false} />
                                 </div>
                               )}

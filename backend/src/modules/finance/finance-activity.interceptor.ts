@@ -29,6 +29,7 @@ const LABELS: Array<{ re: RegExp; method?: string; label: string }> = [
   { re: /\/employees\/[^/]+\/vacation$/, label: 'Изменил отпускные/удержание сотрудника' },
   { re: /\/employees\/[^/]+\/vacation-hint$/, label: 'Отпуск за свой счёт: решение по удержанию' },
   { re: /\/employees\/[^/]+\/deduction(?:\/[^/]+)?$/, label: 'Изменил бонус/удержания сотрудника (бонус/штраф/отпускные)' },
+  { re: /\/employees\/[^/]+\/unlock-month$/, label: 'Открыл месяц сотрудника для правок (ЗП)' },
   { re: /\/employees\/[^/]+$/, method: 'PATCH', label: 'Изменил сотрудника (ЗП)' },
   { re: /\/employees\/[^/]+$/, method: 'DELETE', label: 'Уволил сотрудника (ЗП)' },
   { re: /\/employees$/, method: 'POST', label: 'Добавил сотрудника (ЗП)' },

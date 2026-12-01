@@ -288,6 +288,8 @@ export class FinanceController {
   /** Переоткрыть месяц: снять заморозку (не удаляя выплаты, без движения
    *  денег) — чтобы поправить авансы/бонусы/штрафы за закрытый месяц. */
   @Post('salary/reopen-month') reopenSalaryMonth(@Body() dto: SetEmployeeBonusDto) { return this.service.reopenSalaryMonth(dto.ym || currentYm()); }
+  /** Открыть месяц одного сотрудника для правок — без движения денег. */
+  @Post('employees/:id/unlock-month') unlockEmployeeMonth(@Param('id') id: string, @Body() dto: SetEmployeeBonusDto) { return this.service.unlockEmployeeMonth(id, dto.ym); }
 
   // ─── Справочники: Аренда/подписки ────────────────────────────────
   @Get('subscriptions') listSubscriptions() { return this.service.listSubscriptions(); }

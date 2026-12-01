@@ -3710,7 +3710,7 @@ export class FinanceService implements OnModuleInit {
           const employee = await this.empRepo.findOne({ where: { id: base.employeeId } });
           if (employee && snapOf(employee, base.salaryYm)) {
             throw new BadRequestException(
-              `Зарплата сотрудника за ${base.salaryYm} уже выплачена и зафиксирована`,
+              `Зарплата сотрудника за ${base.salaryYm} уже выплачена и зафиксирована. Сначала откройте его месяц для правок в зарплатной ведомости`,
             );
           }
         }
@@ -3872,7 +3872,7 @@ export class FinanceService implements OnModuleInit {
     if (next.employeeId) frozenChecks.push([next.employeeId, salaryYmOf(next)]);
     for (const [empId, ym] of frozenChecks) {
       const emp = await this.empRepo.findOne({ where: { id: empId } });
-      if (emp && snapOf(emp, ym)) throw new BadRequestException('Месяц у сотрудника уже выплачен и зафиксирован — операцию нельзя изменить (сначала переоткройте период)');
+      if (emp && snapOf(emp, ym)) throw new BadRequestException('Месяц у сотрудника уже выплачен и зафиксирован — операцию нельзя изменить. Сначала откройте его месяц для правок в зарплатной ведомости');
     }
     // Перенос операции на другой счёт — только на рабочий; старую операцию
     // на архивном счёте править можно, пока счёт не меняют.
@@ -5616,6 +5616,35 @@ export class FinanceService implements OnModuleInit {
     });
   }
 
+  /** Открыть месяц ОДНОГО сотрудника для правок (01.12.2026): снять снимок
+   *  без отмены операций и движения денег. Снимок ставится сам, как только
+   *  выдачи закрыли сумму, — в том числе одним авансом, — а «Переоткрыть
+   *  месяц» доступно лишь для закрытого периода: в открытом исправить
+   *  было нечем. Закрытый период по-прежнему переоткрывают целиком. */
+  async unlockEmployeeMonth(id: string, ym?: string) {
+    if (!ym || !YM_RE.test(ym)) throw new BadRequestException('Укажите месяц');
+    return this.ds.transaction(async (em) => {
+      const repo = em.getRepository(FinanceEmployee);
+      const e = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!e) throw new NotFoundException('Сотрудник не найден');
+      await this.assertPayrollPeriodOpen(ym, em);
+      const snap = snapOf(e, ym);
+      if (!snap) return { ok: true, unlocked: false, ym };
+      // Старые месяцы (перенос из Notion): выплата записана только в снимке,
+      // операций нет. Снять его — значит потерять историю выплат.
+      const ops = await this.salaryTxForMonth(ym, id, em);
+      const paid = r2(ops.filter(t => !isBonusTx(t)).reduce((s, t) => s + Number(t.amount), 0));
+      if (paid < recordedSalarySnapshotPaid(snap) - 0.005) {
+        throw new BadRequestException('Выплаты за этот месяц записаны без операций — открыть его нельзя, иначе история пропадёт');
+      }
+      const map = { ...(e.salarySnapshots || {}) };
+      delete map[ym];
+      e.salarySnapshots = Object.keys(map).length ? map : null;
+      await repo.save(e);
+      return { ok: true, unlocked: true, ym };
+    });
+  }
+
   /** Журнал активности финансов: кто/что/когда (пишет интерцептор). */
   async listActivity(limit = 50, offset = 0) {
     const l = Math.min(200, Math.max(1, Number(limit) || 50));
@@ -5953,7 +5982,7 @@ export class FinanceService implements OnModuleInit {
       const ym = dto.ym || currentYm();
       await this.assertPayrollPeriodOpen(ym, em);
       // Выплаченный месяц заморожен — менять его суммы нельзя (месяцы независимы).
-      if (snapOf(e, ym)) throw new BadRequestException('Месяц уже выплачен и зафиксирован — правки недоступны');
+      if (snapOf(e, ym)) throw new BadRequestException('Месяц уже выплачен и зафиксирован. Сначала откройте его для правок в зарплатной ведомости');
       const amount = r2(Number(dto.amount) || 0);
       if (amount < 0) throw new BadRequestException(`${label} не может быть отрицательным`);
       const map = { ...((e as any)[field] || {}) };
@@ -5980,7 +6009,7 @@ export class FinanceService implements OnModuleInit {
       if (!e) throw new NotFoundException('Сотрудник не найден');
       const ym = ymRaw || currentYm();
       await this.assertPayrollPeriodOpen(ym, em);
-      if (snapOf(e, ym)) throw new BadRequestException('Месяц уже выплачен и зафиксирован — правки недоступны');
+      if (snapOf(e, ym)) throw new BadRequestException('Месяц уже выплачен и зафиксирован. Сначала откройте его для правок в зарплатной ведомости');
       const entriesField = kind === 'fine' ? 'fineEntries' : kind === 'vacation' ? 'vacationEntries' : 'bonusEntries';
       const scalarField = kind === 'fine' ? 'fines' : kind === 'vacation' ? 'vacations' : 'bonuses';
       // materialize: legacy-число превращаем в реальную запись, затем применяем.

@@ -783,6 +783,8 @@ export const financeApi = {
   // Закрытие разрешено только после реальных выплат по всем сотрудникам.
   closeSalaryMonth: (ym: string) => api.post('/finance/salary/close-month', { ym }).then(r => r.data),
   reopenSalaryMonth: (ym: string) => api.post('/finance/salary/reopen-month', { ym }).then(r => r.data),
+  /** Открыть месяц одного сотрудника для правок (деньги не двигаются). */
+  unlockEmployeeMonth: (id: string, ym: string) => api.post(`/finance/employees/${id}/unlock-month`, { ym }).then(r => r.data),
   // Журнал активности финансов (кто/что/когда).
   activity: (limit = 50, offset = 0) => api.get('/finance/activity', { params: { limit, offset } }).then(r => r.data),
 

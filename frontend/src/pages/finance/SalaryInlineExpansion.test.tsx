@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   employeePayouts: vi.fn(),
   accounts: vi.fn(),
   categories: vi.fn(),
+  unlockEmployeeMonth: vi.fn(),
 }));
 
 vi.mock('@/services/api.service', () => ({
@@ -20,6 +21,7 @@ vi.mock('@/services/api.service', () => ({
     employeePayouts: mocks.employeePayouts,
     accounts: mocks.accounts,
     categories: mocks.categories,
+    unlockEmployeeMonth: mocks.unlockEmployeeMonth,
   },
 }));
 
@@ -30,6 +32,7 @@ describe('salary employee inline expansion', () => {
     mocks.employeePayouts.mockReset();
     mocks.accounts.mockReset();
     mocks.categories.mockReset();
+    mocks.unlockEmployeeMonth.mockReset();
     mocks.accounts.mockResolvedValue([{ id: 'cash', name: 'Cash', archived: false }]);
     mocks.categories.mockResolvedValue([{ id: 'salary', key: 'salary', name: 'Зарплата' }]);
     const employee = {
@@ -157,6 +160,60 @@ describe('salary employee inline expansion', () => {
 
     fireEvent.keyDown(row, { key: ' ' });
     expect(row).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  // Аванс закрыл всю сумму (01.12.2026): строка «выплачено», но исправить
+  // её должно быть можно — раньше был только просмотр.
+  const coveredByAdvance = (frozen: boolean) => ({
+    cards: { fund: 4_000, advances: 4_000, bonuses: 950, fines: 400, paid: 4_000, toPay: 0 },
+    rows: [{
+      id: 'emp-1', name: 'Бехруз Миров', role: 'Менеджер', hireDate: '2026-03-26', status: 'active',
+      salary: 4_000, advance: 4_000, bonus: 950, fine: 400, installment: 715, paid: 4_000, toPay: 0,
+      frozen, paidAt: frozen ? '2026-11-20' : null,
+      advanceEntries: [{ id: 'adv-1', date: '2026-11-20', amount: 4_000, accountId: 'cash', comment: 'Аванс' }],
+    }],
+    fired: [], allPaid: true,
+    period: { ym: '2026-11', status: 'open', latestOpenYm: '2026-11' },
+  });
+  const renderNovember = () => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/finance/expense/salary?ym=2026-11']}>
+        <Routes>
+          <Route path="/finance/expense/:kind" element={<FinanceExpenseGroupPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  it('keeps a month fully covered by an advance editable while it is not frozen', async () => {
+    const user = userEvent.setup();
+    mocks.expenseDetail.mockResolvedValue(coveredByAdvance(false));
+    renderNovember();
+
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    expect(within(row).queryByTitle('Отменить выплату')).not.toBeInTheDocument();
+    await act(async () => { await user.click(within(row).getByTitle('Открыть для правок')); });
+
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTitle('Отменить операцию — вернуть деньги на счёт')).toBeInTheDocument();
+    expect(screen.getByTitle('Добавить бонус')).toBeInTheDocument();
+    expect(mocks.unlockEmployeeMonth).not.toHaveBeenCalled();
+  });
+
+  it('unlocks a frozen month covered by an advance after confirmation', async () => {
+    const user = userEvent.setup();
+    mocks.expenseDetail.mockResolvedValue(coveredByAdvance(true));
+    mocks.unlockEmployeeMonth.mockResolvedValue({ ok: true, unlocked: true });
+    renderNovember();
+
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    await act(async () => { await user.click(within(row).getByTitle('Открыть для правок')); });
+    expect(mocks.unlockEmployeeMonth).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole('button', { name: 'Открыть' });
+    await act(async () => { await user.click(confirm); });
+
+    await waitFor(() => expect(mocks.unlockEmployeeMonth).toHaveBeenCalledWith('emp-1', '2026-11'));
+    await waitFor(() => expect(row).toHaveAttribute('aria-expanded', 'true'));
   });
 
   it('shows a fired employee history inline and returns focus to the row after «Свернуть»', async () => {

@@ -1875,6 +1875,54 @@ describe('FinanceService correctness', () => {
       expect(emp.salarySnapshots['2026-10']).toMatchObject({ paid: 4500, installment: 500, installments: { i1: 500 } });
     });
 
+    it('месяц, закрытый авансом, открывается для правок без движения денег', async () => {
+      const emp: any = {
+        id: 'e1', name: 'Бехруз',
+        salarySnapshots: { '2026-10': { paid: 5000 }, '2026-11': { paid: 4000, advance: 4000, paidIncludesAdvance: true } },
+      };
+      employeeRepo.findOne.mockResolvedValue(emp);
+      employeeRepo.save.mockImplementation(async (v: any) => v);
+      const open = jest.spyOn(service as any, 'assertPayrollPeriodOpen').mockResolvedValue({ status: 'open' });
+      jest.spyOn(service as any, 'salaryTxForMonth').mockResolvedValue([
+        transaction({ employeeId: 'e1', amount: 4000, salaryYm: '2026-11', comment: 'Аванс' }),
+      ]);
+      txRepo.save.mockClear();
+      txRepo.createQueryBuilder.mockClear();
+
+      await expect(service.unlockEmployeeMonth('e1', '2026-11')).resolves.toMatchObject({ unlocked: true });
+      expect(emp.salarySnapshots).toEqual({ '2026-10': { paid: 5000 } });
+      expect(open).toHaveBeenCalledWith('2026-11', expect.anything());
+      expect(txRepo.save).not.toHaveBeenCalled();
+      expect(txRepo.createQueryBuilder).not.toHaveBeenCalled();
+
+      // Повторный вызов ничего не меняет.
+      employeeRepo.save.mockClear();
+      await expect(service.unlockEmployeeMonth('e1', '2026-11')).resolves.toMatchObject({ unlocked: false });
+      expect(employeeRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('месяц, где выплата записана только в снимке, не открывается', async () => {
+      const emp: any = { id: 'e1', name: 'Бехруз', salarySnapshots: { '2026-03': { paid: 4000, advance: 1000 } } };
+      employeeRepo.findOne.mockResolvedValue(emp);
+      employeeRepo.save.mockClear();
+      jest.spyOn(service as any, 'assertPayrollPeriodOpen').mockResolvedValue({ status: 'open' });
+      jest.spyOn(service as any, 'salaryTxForMonth').mockResolvedValue([]);
+      await expect(service.unlockEmployeeMonth('e1', '2026-03')).rejects.toThrow('без операций');
+      expect(emp.salarySnapshots['2026-03']).toMatchObject({ paid: 4000 });
+      expect(employeeRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('в закрытом периоде месяц одного сотрудника не открыть', async () => {
+      const emp: any = { id: 'e1', name: 'Бехруз', salarySnapshots: { '2026-11': { paid: 4000 } } };
+      employeeRepo.findOne.mockResolvedValue(emp);
+      employeeRepo.save.mockClear();
+      jest.spyOn(service as any, 'assertPayrollPeriodOpen').mockRejectedValue(new Error('Зарплатный период 2026-11 закрыт'));
+      await expect(service.unlockEmployeeMonth('e1', '2026-11')).rejects.toThrow('закрыт');
+      await expect(service.unlockEmployeeMonth('e1')).rejects.toThrow('Укажите месяц');
+      expect(emp.salarySnapshots).toEqual({ '2026-11': { paid: 4000 } });
+      expect(employeeRepo.save).not.toHaveBeenCalled();
+    });
+
     it('F9: к концу срока остаток ровно 0, неполный месяц не считается', () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-11-15T07:00:00Z'));
       try {
