@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   accounts: vi.fn(),
   categories: vi.fn(),
   unlockEmployeeMonth: vi.fn(),
+  setInstallmentMonth: vi.fn(),
 }));
 
 vi.mock('@/services/api.service', () => ({
@@ -22,6 +23,7 @@ vi.mock('@/services/api.service', () => ({
     accounts: mocks.accounts,
     categories: mocks.categories,
     unlockEmployeeMonth: mocks.unlockEmployeeMonth,
+    setInstallmentMonth: mocks.setInstallmentMonth,
   },
 }));
 
@@ -33,6 +35,7 @@ describe('salary employee inline expansion', () => {
     mocks.accounts.mockReset();
     mocks.categories.mockReset();
     mocks.unlockEmployeeMonth.mockReset();
+    mocks.setInstallmentMonth.mockReset();
     mocks.accounts.mockResolvedValue([{ id: 'cash', name: 'Cash', archived: false }]);
     mocks.categories.mockResolvedValue([{ id: 'salary', key: 'salary', name: 'Зарплата' }]);
     const employee = {
@@ -219,6 +222,48 @@ describe('salary employee inline expansion', () => {
     renderNovember();
     const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
     expect(within(row).queryByText('лишнее')).not.toBeInTheDocument();
+  });
+
+  // Рассрочка (02.12.2026): «удержано» — только после отметки «получил»
+  // на странице рассрочек, до неё — «на рассрочку».
+  const phonePart = (over: Record<string, any> = {}) => ({
+    id: 'i1', name: 'Телефон', amount: 715, monthly: 715, planned: 715, total: 5_000, paid: 1_000, remaining: 4_000,
+    endDate: null, done: false, skipped: false, custom: false, received: false, receivedAt: null,
+    missed: null, caughtUp: null, ...over,
+  });
+  const withPart = (part: Record<string, any>) => {
+    const data = coveredByAdvance(false);
+    return { ...data, rows: [{ ...data.rows[0], installmentParts: [part] }] };
+  };
+
+  it('shows «на рассрочку» until the owner marks the installment received', async () => {
+    mocks.expenseDetail.mockResolvedValue(withPart(phonePart()));
+    renderNovember();
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    expect(within(row).getByText('на рассрочку')).toBeInTheDocument();
+    expect(within(row).queryByText('✓ удержано')).not.toBeInTheDocument();
+  });
+
+  it('shows «✓ удержано» once the owner marked it received', async () => {
+    mocks.expenseDetail.mockResolvedValue(withPart(phonePart({ received: true, receivedAt: '2026-12-10' })));
+    renderNovember();
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    expect(within(row).getByText('✓ удержано')).toBeInTheDocument();
+    expect(within(row).queryByText('на рассрочку')).not.toBeInTheDocument();
+  });
+
+  it('shows what was not deducted last month and adds it to this month on request', async () => {
+    const user = userEvent.setup();
+    mocks.setInstallmentMonth.mockResolvedValue({});
+    mocks.expenseDetail.mockResolvedValue(withPart(phonePart({ missed: { ym: '2026-10', amount: 165, got: 550 } })));
+    renderNovember();
+    const row = (await screen.findByText('Бехруз Миров')).closest('tr')!;
+    expect(within(row).getByText(/не списано/)).toBeInTheDocument();
+
+    await act(async () => { await user.click(row); });
+    expect(screen.getByText(/Не списано за октябрь/)).toBeInTheDocument();
+    await act(async () => { await user.click(screen.getByRole('button', { name: /Удержать и эти/ })); });
+    await waitFor(() => expect(mocks.setInstallmentMonth).toHaveBeenCalledWith('i1', { ym: '2026-11', amount: 880 }));
   });
 
   it('unlocks a frozen month covered by an advance after confirmation', async () => {

@@ -372,6 +372,65 @@ export function summarize(
   };
 }
 
+// ─── «Удержано» и «не списано» в ведомости (02.12.2026) ─────────
+
+/** С этого дня владелец отмечает «получил» сам. Выплаченные раньше месяцы
+ *  считаем полученными — иначе вся старая история стала бы «на рассрочку». */
+export const RECEIVED_MARKS_FROM = '2026-12-01';
+
+/** Удержание месяца владелец подтвердил: отметил «получил» на странице
+ *  рассрочек. До подтверждения в ведомости и у сотрудника — «на рассрочку».
+ *  На суммы отметка не влияет. */
+export function receivedIn(inst: InstallmentLike, snaps: SalarySnapshots, ym: string): boolean {
+  if (inst.marks?.[ym]) return true;
+  const s = snaps?.[ym];
+  if (!s) return false;
+  const at = String(s.paidAt || '').slice(0, 10);
+  return !at || at < RECEIVED_MARKS_FROM;
+}
+
+/** Сколько рассрочки не удержали в выплаченном месяце ym: план месяца минус
+ *  удержанное и внесённое деньгами (got). Только по снимкам с
+ *  installmentPlanned (пишется с 01.12.2026, когда удержали меньше плана) —
+ *  по старым снимкам план месяца уже не восстановить. Не больше недобора
+ *  всего снимка. */
+export function missedIn(
+  inst: InstallmentLike, snaps: SalarySnapshots, ym: string, worked?: (ym: string) => boolean,
+): { amount: number; got: number } {
+  const none = { amount: 0, got: 0 };
+  if (isSeparate(inst) || !YM_RE.test(inst.startYm || '') || ym < inst.startYm) return none;
+  const s = snaps?.[ym];
+  if (!s) return none;
+  const gap = r2((Number(s.installmentPlanned) || 0) - (Number(s.installment) || 0));
+  if (gap <= 0.005 || isSkipped(inst, ym)) return none;
+  const plan = schedule(inst, snaps, FAR_FUTURE, worked);
+  const before = plan.filter(e => e.ym < ym).reduce((sum, e) => sum + e.amount, 0);
+  const left = r2((Number(inst.totalAmount) || 0) - (Number(inst.paidBefore) || 0) - before);
+  const target = r2(Math.min(plannedFor(inst, ym), Math.max(0, left)));
+  const got = r2((frozenFor(inst, snaps, ym) ?? 0) + (plan.find(e => e.ym === ym)?.cash ?? 0));
+  return { amount: r2(Math.min(gap, Math.max(0, target - got))), got };
+}
+
+/** «Не списано» по всем рассрочкам сотрудника за выплаченный месяц. Удержание
+ *  урезается по порядку (capParts), поэтому недобор — с последних рассрочек;
+ *  вместе не больше недобора снимка. */
+export function missedParts(
+  insts: InstallmentLike[], snaps: SalarySnapshots, ym: string, worked?: (ym: string) => boolean,
+): Array<DeductionPart & { got: number }> {
+  const s = snaps?.[ym];
+  let room = r2((Number(s?.installmentPlanned) || 0) - (Number(s?.installment) || 0));
+  if (!s || room <= 0.005) return [];
+  const out: Array<DeductionPart & { got: number }> = [];
+  for (const i of [...insts].reverse()) {
+    const m = missedIn(i, snaps, ym, worked);
+    const amount = r2(Math.min(room, m.amount));
+    if (amount <= 0) continue;
+    out.unshift({ id: i.id, name: i.name, amount, got: m.got });
+    room = r2(room - amount);
+  }
+  return out;
+}
+
 /** Сотрудник ушёл насовсем: ни в этом, ни в следующие 12 месяцев его нет. */
 function hasEnded(worked: (ym: string) => boolean, ym: string): boolean {
   for (let k = 0; k < 12; k++) if (worked(shiftYm(ym, k))) return false;

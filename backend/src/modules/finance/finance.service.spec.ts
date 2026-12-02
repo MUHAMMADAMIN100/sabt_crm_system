@@ -1925,6 +1925,61 @@ describe('FinanceService correctness', () => {
       });
     });
 
+    // 02.12.2026: «удержано» — только после отметки «получил», недобор
+    // прошлого месяца — «не списано» и «Удержать и эти N с.».
+    describe('рассрочка в ведомости: получил / не списано', () => {
+      const phone = (over: Record<string, any> = {}): any => ({
+        id: 'i1', name: 'Телефон', employeeId: 'e1', totalAmount: 6000, monthlyAmount: 715, startYm: '2026-10',
+        paidBefore: 0, method: 'salary', overrides: null, payments: null, marks: null, dueDates: null, ...over,
+      });
+      const empOf = (snaps: any): any => ({
+        id: 'e1', name: 'Алиева', salary: 4000, salaryHistory: { '2026-01': 4000 }, hireDate: '2026-01-10',
+        terminationDate: null, status: 'active', employmentHistory: null, salarySnapshots: snaps,
+        bonuses: null, fines: null, vacations: null,
+      });
+      const novPaid = {
+        '2026-11': { salary: 4000, paid: 3450, installment: 550, installments: { i1: 550 }, installmentPlanned: 715, paidAt: '2026-12-10', paidIncludesAdvance: true },
+      };
+      const rowOf = (emp: any, ym: string, inst: any) => (service as any).salaryRowOf(emp, ym, {
+        salaryTx: [], instMap: new Map([['e1', [inst]]]), vacCtx: { vacations: [], schedules: [] },
+      });
+
+      it('выплаченный месяц: «на рассрочку», пока не отметили «получил»', () => {
+        const [part] = rowOf(empOf(novPaid), '2026-11', phone()).installmentParts;
+        expect(part).toMatchObject({ amount: 550, received: false, missed: { ym: '2026-11', amount: 165, got: 550 } });
+        const [marked] = rowOf(empOf(novPaid), '2026-11', phone({ marks: { '2026-11': { date: '2026-12-11' } } })).installmentParts;
+        expect(marked).toMatchObject({ received: true, receivedAt: '2026-12-11' });
+      });
+
+      it('открытый месяц показывает недобор прошлого, поднятая сумма его закрывает', () => {
+        const [part] = rowOf(empOf(novPaid), '2026-12', phone()).installmentParts;
+        expect(part).toMatchObject({ amount: 715, planned: 715, received: false, missed: { ym: '2026-11', amount: 165, got: 550 }, caughtUp: null });
+        const [caught] = rowOf(empOf(novPaid), '2026-12', phone({ overrides: { '2026-12': 880 } })).installmentParts;
+        expect(caught).toMatchObject({ amount: 880, missed: null, caughtUp: { ym: '2026-11', amount: 165 } });
+      });
+
+      it('«получил» ставится и после выплаты зарплаты, на суммы не влияет', async () => {
+        const inst = phone();
+        installmentRepo.findOne.mockResolvedValue(inst);
+        installmentRepo.save.mockImplementation(async (v: any) => v);
+        employeeRepo.findOne.mockResolvedValue(empOf(novPaid));
+        const svc: any = withInstallments();
+        const res = await svc.setInstallmentMark('i1', { ym: '2026-11', on: true });
+        expect(res.marks['2026-11']).toEqual({ date: expect.any(String) });
+        expect(res.overrides).toEqual({});
+
+        const off = await svc.setInstallmentMark('i1', { ym: '2026-11', on: false });
+        expect(off.marks).toEqual({});
+      });
+
+      it('если из выплаченной зарплаты ничего не удержали — отметить нельзя', async () => {
+        installmentRepo.findOne.mockResolvedValue(phone());
+        employeeRepo.findOne.mockResolvedValue(empOf({ '2026-11': { paid: 4000, paidAt: '2026-12-10' } }));
+        const svc: any = withInstallments();
+        await expect(svc.setInstallmentMark('i1', { ym: '2026-11', on: true })).rejects.toThrow('ничего не удержали');
+      });
+    });
+
     it('месяц, закрытый авансом, открывается для правок без движения денег', async () => {
       const emp: any = {
         id: 'e1', name: 'Бехруз',

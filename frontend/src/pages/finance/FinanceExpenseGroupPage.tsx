@@ -12,7 +12,7 @@ import { EmployeeFormModal, SubFormModal } from './FinForms';
 import FinIcon, { CatIcon } from './FinIcon';
 import MonthNav from './MonthNav';
 import EmployeeSalaryHistory from './EmployeeSalaryHistory';
-import { InstallmentsList, InstallmentSalaryField, INSTALLMENT_COLOR } from './InstallmentsSection';
+import { InstallmentsList, InstallmentSalaryField, InstallmentPayCell, installmentTotals } from './InstallmentsSection';
 import { DebtsList } from './DebtsBoard';
 import { OtherPlanBlock, useOtherPlan, avgBasis } from './OtherPlanBlock';
 import './finance.css';
@@ -211,6 +211,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
 
   const cards = data?.cards ?? { fund: 0, advances: 0, bonuses: 0, fines: 0, paid: 0, toPay: 0 };
   const rows: any[] = data?.rows ?? [];
+  const instTotals = installmentTotals(rows);
   // В историческом месяце уже уволенный сотрудник остаётся в основной
   // ведомости. Не дублируем его второй раз в раскрываемом списке уволенных.
   const visibleIds = new Set(rows.map(employee => employee.id));
@@ -470,7 +471,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                         <td data-label="Аванс" className="num">{Number(e.advance) ? money(e.advance) : <span className="muted">—</span>}</td>
                         <td data-label="Бонус" className="num">{Number(e.bonus) ? money(e.bonus) : <span className="muted">—</span>}</td>
                         <td data-label="Штраф" className="num">{Number(e.fine) ? <span style={{ color: 'var(--red)' }}>{money(e.fine)}</span> : <span className="muted">—</span>}</td>
-                        <td data-label="Рассрочка" className="num">{Number(e.installment) ? <span style={{ color: INSTALLMENT_COLOR }} title={(e.installmentParts || []).filter((p: any) => p.amount > 0).map((p: any) => p.name).join(', ')}>{money(e.installment)}</span> : <span className="muted">—</span>}</td>
+                        <td data-label="Рассрочка" className="num"><InstallmentPayCell row={e} /></td>
                         <td data-label="Отпускные" className="num">
                           {Number(e.vacation) ? <span style={{ color: 'var(--red)' }}>{money(e.vacation)}</span> : !vacPending && <span className="muted">—</span>}
                           {vacPending && <span className="fin-vac-check" title="Отпуск за свой счёт — решите, удерживать ли"><i />проверить</span>}
@@ -564,7 +565,11 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
           <span className="mini muted nowrap">Бонусы <b style={{ color: 'var(--text)' }}>{money(cards.bonuses ?? 0)}</b></span>
           <span className="mini muted nowrap">Штрафы <b style={{ color: 'var(--text)' }}>{money(cards.fines ?? 0)}</b></span>
           {(cards.vacations ?? 0) > 0 && <span className="mini muted nowrap">Отпускные <b style={{ color: 'var(--text)' }}>{money(cards.vacations)}</b></span>}
-          {(cards.installments ?? 0) > 0 && <span className="mini muted nowrap">Рассрочки <b style={{ color: 'var(--text)' }}>{money(cards.installments)}</b></span>}
+          {/* Рассрочки (02.12.2026): на рассрочку — получение не отмечено,
+              удержано — отмечено «получил», не списано — недобор. */}
+          {instTotals.pending > 0 && <span className="mini muted nowrap">На рассрочку <b style={{ color: 'var(--text)' }}>{money(instTotals.pending)}</b></span>}
+          {instTotals.received > 0 && <span className="mini muted nowrap">Рассрочка удержана <b className="pos">{money(instTotals.received)}</b></span>}
+          {instTotals.missed > 0 && <span className="mini muted nowrap">Не списано <b style={{ color: 'var(--amber)' }}>{money(instTotals.missed)}</b></span>}
           <span className="mini muted nowrap">Выплачено <b className="pos">{money(cards.paid)}</b></span>
           <span className="mini muted nowrap">К выплате <b className="neg">{money(cards.toPay)}</b></span>
         </div>

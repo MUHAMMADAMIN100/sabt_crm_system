@@ -270,11 +270,12 @@ export function buildMonthItems(src: PlanSources): any[] {
       done: paidOff,
       comment: `Рассрочка · ${x.employeeName}${late ? ' · просрочено' : ''}`,
       installmentId: x.installmentId, installmentYm: x.ym, installmentMethod: x.method,
+      installmentReceived: x.received !== false,
       details: detailList([
         { label: 'Что куплено', value: x.name },
         { label: 'Как возвращает', value: separate ? 'платит отдельно' : 'удерживаем из зарплаты' },
         { label: 'Срок', value: formatDate(x.date) },
-        late ? { label: 'Статус', value: 'просрочено' } : paidOff ? { label: 'Статус', value: 'получено' } : null,
+        late ? { label: 'Статус', value: 'просрочено' } : paidOff ? { label: 'Статус', value: x.received === false ? 'на рассрочку' : 'получено' } : null,
         { label: 'Остаток по рассрочке', value: money(Number(x.remaining) || 0) },
       ]) });
   }

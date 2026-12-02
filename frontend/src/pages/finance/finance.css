@@ -2976,6 +2976,19 @@
 .fin-root .fin-overpaid { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 5px; color: var(--amber); font-size: 12px; font-weight: 600; }
 .fin-root .fin-overpaid b { font-size: 13px; white-space: nowrap; }
 .fin-root .fin-overpaid-note { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--amber); }
+/* Рассрочка в ведомости (02.12.2026): «на рассрочку» до отметки «получил»,
+   потом «✓ удержано»; недобор — «не списано». */
+.fin-root .fin-inst-cellv { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.25; }
+.fin-root .fin-inst-cellv b { font-weight: 600; white-space: nowrap; }
+.fin-root .fin-inst-cellv small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.fin-root .fin-inst-cellv small.ok { color: var(--green); }
+.fin-root .fin-inst-cellv small.miss { color: var(--amber); font-weight: 600; }
+.fin-root .fin-inst-state-line { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.fin-root .fin-inst-state-line.ok { color: var(--green); }
+.fin-root .fin-inst-missed { font-size: 12.5px; line-height: 1.4; color: var(--amber); margin-top: 4px; }
+.fin-root .fin-inst-missed b { white-space: nowrap; }
+.fin-root .btn.fin-inst-catch { border-color: color-mix(in srgb, var(--amber) 60%, transparent); color: var(--amber); background: transparent; }
+.fin-root .btn.fin-inst-catch:hover { background: color-mix(in srgb, var(--amber) 12%, transparent); }
 .fin-root .fin-vac-hint { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--amber); border-radius: 10px; background: var(--amber-soft); padding: 11px 12px; }
 .fin-root .fin-vac-hint .lead { font-size: 13px; line-height: 1.45; color: var(--text); }
 .fin-root .fin-vac-hint .sum { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--muted); }

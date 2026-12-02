@@ -51,7 +51,7 @@ function PlanningStatusControl({ item, ym, onClose }: { item: any; ym: string; o
     const late = String(item.comment || '').includes('просрочено');
     const label = item.installmentMethod === 'separate'
       ? (done ? 'Получено' : late ? 'Просрочено' : 'Ожидается')
-      : (done ? 'Удержано из зарплаты' : 'Удержим из зарплаты');
+      : (done ? (item.installmentReceived === false ? 'На рассрочку' : 'Удержано из зарплаты') : 'Удержим из зарплаты');
     return (
       <div className="cal-item-rows">
         <div className="cal-item-row"><span>Статус</span><b>{label}</b></div>

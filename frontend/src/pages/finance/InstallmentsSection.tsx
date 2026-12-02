@@ -30,7 +30,13 @@ type Entry = {
   /** Закрыто деньгами / удержано из зарплаты (выплаченной или отмеченное). */
   cash: number; withheld: number; marked: boolean;
   paymentIds: string[]; paidAt: string | null;
+  /** Владелец отметил «получил» (02.12.2026). Выплаченный месяц без отметки —
+   *  «на рассрочку»: удержано из зарплаты, но получение не подтверждено. */
+  received?: boolean;
 };
+
+/** Выплаченный месяц «из зарплаты», получение которого ещё не отметили. */
+const awaitingMark = (e: Entry) => e.frozen && e.status === 'done' && e.received === false;
 
 const MONTHS_NOM = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -567,14 +573,17 @@ function InstallmentBlock({ row, openYm, bank, onEdit, onEntry, onPay, onBankPay
   // Любой месяц нажимается: оплаченный — посмотреть, когда и чем закрыт, и
   // отменить; открытый — отметить, поменять сумму, пропустить.
   const pill = (e: Entry) => {
-    const cls = e.status === 'done' ? 'done' : e.status === 'overdue' ? 'late' : e.status === 'skip' ? 'skip' : e === nextEntry ? 'now' : '';
+    const held = awaitingMark(e);
+    const cls = held ? '' : e.status === 'done' ? 'done' : e.status === 'overdue' ? 'late' : e.status === 'skip' ? 'skip' : e === nextEntry ? 'now' : '';
     const value = e.status === 'skip' ? 'пропуск'
-      : e.status === 'done' ? `✓ ${moneyBare(e.amount)}`
-        : e.status === 'overdue' && e.paid > 0 ? `${moneyBare(e.outstanding)} из ${moneyBare(e.amount)}`
-          : moneyBare(e.outstanding);
-    const note = e.status === 'done'
-      ? (e.cash > 0 && e.paidAt ? `получено ${dayLabel(e.paidAt, true)}` : 'удержано')
-      : e.cash > 0 && e.status !== 'overdue' ? `внесено ${moneyBare(e.cash)}` : null;
+      : held ? moneyBare(e.amount)
+        : e.status === 'done' ? `✓ ${moneyBare(e.amount)}`
+          : e.status === 'overdue' && e.paid > 0 ? `${moneyBare(e.outstanding)} из ${moneyBare(e.amount)}`
+            : moneyBare(e.outstanding);
+    const note = held ? 'на рассрочку'
+      : e.status === 'done'
+        ? (e.cash > 0 && e.paidAt ? `получено ${dayLabel(e.paidAt, true)}` : 'удержано')
+        : e.cash > 0 && e.status !== 'overdue' ? `внесено ${moneyBare(e.cash)}` : null;
     return (
       <button key={e.ym} type="button" className={`fin-inst-p ${cls}`} onClick={() => onEntry(e)}>
         <em>{dayLabel(e.date, true)}{e.status === 'overdue' ? ' · нет' : ''}</em><b>{value}</b>
@@ -623,7 +632,7 @@ function InstallmentBlock({ row, openYm, bank, onEdit, onEntry, onPay, onBankPay
               <span className="hint">
                 {separate ? 'вносит отдельно — отметьте, когда деньги придут'
                   : nextEntry.status === 'waiting' ? `ждёт выплаты зарплаты за ${monthLabel(nextEntry.ym, true)}`
-                    : `удержится из ЗП за ${monthLabel(nextEntry.ym, true)} — ничего делать не нужно`}
+                    : `удержится из ЗП за ${monthLabel(nextEntry.ym, true)} — после выплаты отметьте «Получил»`}
               </span>
             </>
           ) : (
@@ -1055,7 +1064,9 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
   const resetDate = () => run(() => financeApi.setInstallmentDue(inst.id, { ym: entry.ym, date: null }), 'Вернули число');
   const skip = () => run(() => financeApi.setInstallmentMonth(inst.id, { ym: entry.ym, amount: 0 }), 'Месяц пропущен — срок сдвинулся');
   const mark = (on: boolean) => run(() => financeApi.setInstallmentMark(inst.id, { ym: entry.ym, on }),
-    on ? 'Отмечено: удержано из зарплаты' : 'Отметка снята');
+    on ? 'Отмечено: получил' : 'Отметка снята');
+  const held = awaitingMark(entry);
+  const markedAt: string | null = inst.marks?.[entry.ym]?.date ?? null;
   const receive = () => run(() => financeApi.addInstallmentPayment(inst.id, { amount: g, date: gotDate, accountId, ym: entry.ym }), 'Платёж записан');
   const undo = (p: any) => run(() => financeApi.removeInstallmentPayment(inst.id, p.id), 'Получение отменено');
 
@@ -1067,11 +1078,15 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
     badge = { cls: 'skip', text: 'Пропуск' };
     value = '—';
     sub = separate ? 'платежа в этом месяце нет — срок сдвинулся' : `из зарплаты за ${month} не удерживаем — срок сдвинулся`;
+  } else if (held) {
+    badge = { cls: 'wait', text: 'На рассрочку' };
+    value = money(entry.amount);
+    sub = `удержано из зарплаты за ${month}${payout ? `, выплачена ${dayLabel(payout)}` : ''} — получение не отмечено`;
   } else if (entry.status === 'done' && (entry.frozen || entry.marked)) {
     badge = { cls: 'ok', text: '✓ Удержано' };
     value = money(entry.amount);
     sub = entry.frozen
-      ? `из зарплаты за ${month}${payout ? `, выплачена ${dayLabel(payout)}` : ''}`
+      ? `из зарплаты за ${month}${payout ? `, выплачена ${dayLabel(payout)}` : ''}${markedAt ? ` · отмечено ${dayLabel(markedAt)}` : ''}`
       : `из зарплаты за ${month}${entry.paidAt ? ` · отмечено ${dayLabel(entry.paidAt)}` : ''}`;
   } else if (entry.status === 'done') {
     badge = { cls: 'ok', text: '✓ Получено' };
@@ -1101,12 +1116,16 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
         <div className="tx"><div className="v">{value}</div><div className="s">{sub}</div></div>
       </div>
 
-      {/* Открытый месяц «из зарплаты»: отметить, что удержали. */}
-      {isOpen && !separate && !entry.frozen && (
+      {/* Месяц «из зарплаты»: отметить «получил» — до выплаты или после. */}
+      {((isOpen && !separate && !entry.frozen) || held) && (
         <div className="fin-inst-got">
-          <b>Удержали из зарплаты?</b>
-          <button type="button" className="btn fin-inst-ok solid" disabled={busy} onClick={() => mark(true)}>✓ Удержано из зарплаты</button>
-          <span className="hint">Месяц станет зелёным. Удержание {money(entry.outstanding)} в ведомости за {month} остаётся.</span>
+          <b>{held ? 'Деньги получили?' : 'Удержали из зарплаты?'}</b>
+          <button type="button" className="btn fin-inst-ok solid" disabled={busy} onClick={() => mark(true)}>✓ Получил</button>
+          <span className="hint">
+            {held
+              ? 'Месяц станет зелёным, в зарплате и у сотрудника — «удержано». Суммы не изменятся.'
+              : `Месяц станет зелёным, в зарплате и у сотрудника — «удержано». Удержание ${money(entry.outstanding)} в ведомости за ${month} остаётся.`}
+          </span>
         </div>
       )}
 
@@ -1211,6 +1230,12 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
           <span className="fin-inst-undo-note">Месяц снова станет «ожидается». Удержание в ведомости не меняется.</span>
         </>
       )}
+      {entry.frozen && !held && markedAt && (
+        <>
+          <button type="button" className="btn danger fin-inst-undo" disabled={busy} onClick={() => mark(false)}>Снять отметку</button>
+          <span className="fin-inst-undo-note">Снова будет «на рассрочку». Суммы не изменятся.</span>
+        </>
+      )}
       {entry.frozen && (
         <p className="fin-inst-undo-note" style={{ margin: 0 }}>
           Эти деньги удержаны при выплате зарплаты. Отменить можно только вместе с выплатой: «Зарплата» → {month} → «Отменить выплату».
@@ -1308,8 +1333,53 @@ function InstallmentPaymentModal({ row, amount: suggestedRaw, ym, onClose }: {
 
 // ─── Блок в раскрытой строке зарплатной ведомости ─────────────
 
+/** Сумма «не списано» по строке ведомости — недобор рассрочки (02.12.2026). */
+const missedOfRow = (row: any): number =>
+  Math.round(((row?.installmentParts || []) as any[]).reduce((s, p) => s + (Number(p.missed?.amount) || 0), 0) * 100) / 100;
+
+/** Удержание месяца подтверждено: каждую рассрочку с суммой отметили «получил». */
+export function installmentReceived(row: any): boolean {
+  const parts = ((row?.installmentParts || []) as any[]).filter((p) => p.amount > 0);
+  return parts.length > 0 && parts.every((p) => p.received);
+}
+
+/** Итог рассрочек по ведомости: на рассрочку (не отмечено), удержано
+ *  (отмечено «получил»), не списано (недобор). */
+export function installmentTotals(rows: any[]): { pending: number; received: number; missed: number } {
+  let pending = 0, received = 0, missed = 0;
+  for (const r of rows) {
+    for (const p of (r.installmentParts || []) as any[]) {
+      const a = Number(p.amount) || 0;
+      if (p.received) received += a; else pending += a;
+    }
+    missed += missedOfRow(r);
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { pending: r2(pending), received: r2(received), missed: r2(missed) };
+}
+
+/** Ячейка «Рассрочка» в ведомости (02.12.2026): сумма и что с ней. Пока
+ *  владелец не отметил «получил» на странице рассрочек — «на рассрочку»,
+ *  потом «✓ удержано»; недобор — «не списано». */
+export function InstallmentPayCell({ row }: { row: any }) {
+  const total = Number(row.installment) || 0;
+  const missed = missedOfRow(row);
+  if (!(total > 0) && !(missed > 0)) return <span className="muted">—</span>;
+  const ok = installmentReceived(row);
+  const names = ((row.installmentParts || []) as any[]).map((p) => p.name).join(', ');
+  return (
+    <span className="fin-inst-cellv" title={names}>
+      {total > 0 && <b style={{ color: ok ? 'var(--green)' : INSTALLMENT_COLOR }}>{money(total)}</b>}
+      {total > 0 && <small className={ok ? 'ok' : ''}>{ok ? '✓ удержано' : 'на рассрочку'}</small>}
+      {missed > 0 && <small className="miss">не списано {money(missed)}</small>}
+    </span>
+  );
+}
+
 /** «Рассрочка» в месяце сотрудника: что удерживаем, сколько осталось;
- *  в открытом месяце — пропустить или поменять сумму прямо отсюда. */
+ *  в открытом месяце — пропустить или поменять сумму прямо отсюда.
+ *  02.12.2026: «на рассрочку» / «✓ удержано» и недобор прошлого месяца —
+ *  «Удержать и эти N с.» поднимает сумму этого месяца. */
 export function InstallmentSalaryField({ row, ym, frozen }: { row: any; ym: string; frozen: boolean }) {
   const qc = useQueryClient();
   const parts: any[] = row.installmentParts || [];
@@ -1338,10 +1408,39 @@ export function InstallmentSalaryField({ row, ym, frozen }: { row: any; ym: stri
               <b title={p.name}>{p.name}</b>
               <span>{p.amount > 0 ? money(p.amount) : p.skipped ? 'пропуск' : '—'}</span>
             </div>
+            {p.amount > 0 && (
+              <div className={`fin-inst-state-line${p.received ? ' ok' : ''}`}>
+                {p.received
+                  ? `✓ удержано${p.receivedAt ? ` · отмечено ${dayLabel(p.receivedAt, true)}` : ''}`
+                  : `на рассрочку · «Получил» отмечают в «Рассрочках»`}
+              </div>
+            )}
+            {p.missed && (
+              <div className="fin-inst-missed">
+                Не списано{frozen ? '' : ` за ${monthName(p.missed.ym)}`}: <b>{money(p.missed.amount)}</b>
+                {' '}(удержали {money(p.missed.got)} из {money(p.missed.got + p.missed.amount)}){frozen ? ' — осталось в долге' : ''}
+              </div>
+            )}
+            {p.caughtUp && (
+              <div className="mini muted">в том числе {money(p.caughtUp.amount)} не списанных за {monthName(p.caughtUp.ym)}</div>
+            )}
             {p.total > 0 && <div className="progress"><i style={{ width: `${pct}%`, background: INSTALLMENT_COLOR }} /></div>}
             {p.total > 0 && (
               <div className="mini muted">
                 вернули {money(p.paid)} из {money(p.total)}{p.remaining > 0 ? ` · осталось ${money(p.remaining)}` : ''}
+              </div>
+            )}
+            {!frozen && !p.done && !p.skipped && editing !== p.id && (p.missed || p.caughtUp) && (
+              <div className="acts">
+                {p.missed && (
+                  <button type="button" className="btn sm fin-inst-catch"
+                    onClick={() => setMonth(p, Math.round(((Number(p.planned) || 0) + p.missed.amount) * 100) / 100, `Удержим и ${money(p.missed.amount)} за ${monthName(p.missed.ym)}`)}>
+                    Удержать и эти {money(p.missed.amount)}
+                  </button>
+                )}
+                {p.caughtUp && (
+                  <button type="button" className="btn ghost sm" onClick={() => setMonth(p, null, 'Вернули как было')}>Как обычно · {money(p.monthly)}</button>
+                )}
               </div>
             )}
             {!frozen && !p.done && editing !== p.id && (

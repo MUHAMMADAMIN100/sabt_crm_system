@@ -224,9 +224,9 @@ function MyInstallment({ item }: { item: any }) {
                 <span className="text-surface-700 dark:text-surface-200 first-letter:uppercase">
                   {h.kind === 'before' ? 'Вернули раньше' : h.kind === 'salary' ? ymLong(h.ym) : dayMonth(h.date)}
                 </span>
-                <span className="text-surface-400 dark:text-surface-500"> · {h.kind === 'salary' ? 'из зарплаты' : h.kind === 'manual' ? (h.note || 'внесено отдельно') : 'до учёта в CRM'}</span>
+                <span className="text-surface-400 dark:text-surface-500"> · {h.kind === 'salary' ? (h.received === false ? 'на рассрочку' : 'из зарплаты') : h.kind === 'manual' ? (h.note || 'внесено отдельно') : 'до учёта в CRM'}</span>
               </span>
-              <span className="shrink-0 font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{money(h.amount)}</span>
+              <span className={`shrink-0 font-semibold tabular-nums ${h.received === false ? 'text-surface-600 dark:text-surface-300' : 'text-emerald-600 dark:text-emerald-400'}`}>{money(h.amount)}</span>
             </div>
           ))}
           {history.length > 4 && (
@@ -346,7 +346,11 @@ export default function ProfilePage() {
   const fine = Number(row?.fine) || 0
   const vacation = Number(row?.vacation) || 0
   const installment = Number(row?.installment) || 0
-  const installmentNames = ((row?.installmentParts || []) as any[]).map(p => p.name).join(', ')
+  const installmentNames = ((row?.installmentParts || []) as any[]).filter(p => p.amount > 0).map(p => p.name).join(', ')
+  // «Удержано» — только когда руководство отметило «получил» (02.12.2026),
+  // до этого — «на рассрочку».
+  const instParts = ((row?.installmentParts || []) as any[]).filter(p => p.amount > 0)
+  const installmentReceived = instParts.length > 0 && instParts.every(p => p.received)
   const myInstallments: any[] = sal?.installments || []
   const paid = Number(row?.paid) || 0
   const toPay = Number(row?.toPay) || 0
@@ -362,7 +366,7 @@ export default function ProfilePage() {
     { key: 'left', label: row?.frozen ? 'выплачено на руки' : 'остаток к выплате', value: row?.frozen ? paid : toPay, dot: 'bg-emerald-500', text: 'text-emerald-600 dark:text-emerald-400' },
     { key: 'paid', label: 'уже получено', value: row?.frozen ? 0 : paid, dot: 'bg-primary-500', text: 'text-primary-600 dark:text-primary-400' },
     { key: 'fine', label: 'удержано', value: fine + vacation, dot: 'bg-red-500', text: 'text-red-600 dark:text-red-400' },
-    { key: 'inst', label: 'рассрочка', value: installment, dot: 'bg-teal-500', text: 'text-teal-600 dark:text-teal-400' },
+    { key: 'inst', label: installmentReceived ? 'удержано на рассрочку' : 'на рассрочку', value: installment, dot: 'bg-teal-500', text: 'text-teal-600 dark:text-teal-400' },
   ].filter(p => p.value > 0)
 
   // Чего в этом месяце не было — одной серой припиской вместо пустых строк.
@@ -543,7 +547,7 @@ export default function ProfilePage() {
                   )}
 
                   {installment > 0 && (
-                    <Row label="Рассрочка" hint={installmentNames || null} value={`−${money(installment)}`} tone="minus" />
+                    <Row label={installmentReceived ? 'Рассрочка · удержано' : 'На рассрочку'} hint={installmentNames || null} value={`−${money(installment)}`} tone="minus" />
                   )}
 
                   {paid > 0 && (

@@ -1,5 +1,6 @@
 import {
-  allocatePayment, capParts, deductionOf, deductionParts, dueDateOf, manualPaid, plannedFor, schedule, summarize, InstallmentLike,
+  allocatePayment, capParts, deductionOf, deductionParts, dueDateOf, manualPaid, missedIn, missedParts, plannedFor,
+  receivedIn, schedule, summarize, InstallmentLike,
 } from './installments.logic';
 
 const phone = (over: Partial<InstallmentLike> = {}): InstallmentLike => ({
@@ -254,5 +255,51 @@ describe('installments: какие месяцы закрыты', () => {
     const i = separate({ startYm: '2026-10', totalAmount: 1800, monthlyAmount: 600, payments: [{ id: 'p', date: '2026-10-04', amount: 400, alloc: [{ ym: '2026-10', amount: 400 }] }] });
     const [oct] = schedule(i, null, TODAY);
     expect([oct.status, oct.cash, oct.outstanding]).toEqual(['overdue', 400, 200]);
+  });
+});
+
+// 02.12.2026: «удержано» в ведомости — только после отметки «получил»;
+// «не списано» — недобор выплаченного месяца.
+describe('installments: отметка «получил» и «не списано»', () => {
+  const paidNov = (over: Record<string, any> = {}) => ({
+    '2026-11': { installment: 550, installments: { i1: 550 }, paidAt: '2026-12-10', ...over },
+  });
+
+  it('выплаченный месяц без отметки — не получено, с отметкой — получено', () => {
+    expect(receivedIn(phone(), paidNov(), '2026-11')).toBe(false);
+    expect(receivedIn(phone({ marks: { '2026-11': { date: '2026-12-11' } } }), paidNov(), '2026-11')).toBe(true);
+  });
+
+  it('месяцы, выплаченные до 01.12.2026, считаются полученными', () => {
+    expect(receivedIn(phone(), paidNov({ paidAt: '2026-11-10' }), '2026-11')).toBe(true);
+    expect(receivedIn(phone(), paidNov({ paidAt: undefined }), '2026-11')).toBe(true);
+  });
+
+  it('невыплаченный месяц без отметки — не получено', () => {
+    expect(receivedIn(phone(), null, '2026-12')).toBe(false);
+    expect(receivedIn(phone({ marks: { '2026-12': { date: '2026-12-02' } } }), null, '2026-12')).toBe(true);
+  });
+
+  it('удержали 550 из 800 — не списано 250', () => {
+    expect(missedIn(phone(), paidNov({ installmentPlanned: 800 }), '2026-11')).toEqual({ amount: 250, got: 550 });
+  });
+
+  it('без плановой суммы в снимке (старые снимки) недобор не считаем', () => {
+    expect(missedIn(phone(), paidNov(), '2026-11').amount).toBe(0);
+    expect(missedIn(phone(), null, '2026-11').amount).toBe(0);
+  });
+
+  it('пропущенный месяц — не недобор', () => {
+    const i = phone({ overrides: { '2026-11': 0 } });
+    expect(missedIn(i, paidNov({ installmentPlanned: 800 }), '2026-11').amount).toBe(0);
+  });
+
+  it('две рассрочки: недобор с последней и не больше недобора снимка', () => {
+    const a = phone();
+    const b = phone({ id: 'i2', name: 'Ноутбук', monthlyAmount: 500 });
+    const snaps = { '2026-11': { installment: 1_000, installments: { i1: 800, i2: 200 }, installmentPlanned: 1_300, paidAt: '2026-12-10' } };
+    expect(missedParts([a, b], snaps, '2026-11')).toEqual([{ id: 'i2', name: 'Ноутбук', amount: 300, got: 200 }]);
+    const capped = { '2026-11': { ...snaps['2026-11'], installmentPlanned: 1_100 } };
+    expect(missedParts([a, b], capped, '2026-11')).toEqual([{ id: 'i2', name: 'Ноутбук', amount: 100, got: 200 }]);
   });
 });

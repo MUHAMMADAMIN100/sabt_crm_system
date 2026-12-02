@@ -25,6 +25,7 @@ import { FinanceInstallment, InstallmentPayment } from './entities/finance-insta
 import {
   allocatePayment, capParts, deductionParts, isSkipped as installmentSkipped, sumParts,
   schedule as scheduleInstallment, summarize as summarizeInstallment, DeductionPart, ScheduleEntry,
+  missedParts, plannedFor as installmentPlannedFor, receivedIn, shiftYm as installmentShiftYm,
 } from './installments.logic';
 import {
   vacationHint, vacationMonthCost, ScheduleRowLike, VacationDecision, VacationHint, VacationRecordLike,
@@ -5317,7 +5318,8 @@ export class FinanceService implements OnModuleInit {
       fine: found.fine, vacation: found.vacation, paid: found.paid,
       installment: found.installment ?? 0,
       installmentParts: (found.installmentParts || []).filter((x: any) => x.amount > 0)
-        .map((x: any) => ({ id: x.id, name: x.name, amount: x.amount })),
+        // received — «удержано» вместо «на рассрочку» (02.12.2026).
+        .map((x: any) => ({ id: x.id, name: x.name, amount: x.amount, received: !!x.received })),
       toPay: found.toPay, frozen: found.frozen, paidAt: found.paidAt ?? null,
       advanceEntries: found.advanceEntries || [],
       bonusEntries: found.bonusEntries || [],
@@ -6250,28 +6252,46 @@ export class FinanceService implements OnModuleInit {
   ) {
     const amountOf = new Map(parts.map(p => [p.id, p.amount]));
     const known = new Set((insts || []).map(i => i.id));
+    const snaps = e.salarySnapshots;
+    // «Не списано» (02.12.2026): в выплаченном месяце — его недобор, в
+    // открытом — недобор прошлого месяца, если он уже выплачен.
+    const missedYm = frozen ? ym : installmentShiftYm(ym, -1);
+    const missedOf = new Map(missedParts(insts || [], snaps, missedYm, this.installmentWorked(e)).map(m => [m.id, m]));
     const views = (insts || [])
       .filter(i => i.method !== 'separate' || amountOf.has(i.id))
       .filter(i => i.startYm <= ym || amountOf.has(i.id))
       .map(i => {
         const sm = this.installmentSummary(i, e);
+        const monthly = r2(i.monthlyAmount);
+        const planned = installmentPlannedFor(i, ym);
+        const m = missedOf.get(i.id);
+        // «Удержать и эти N с.» поднимает сумму месяца — поднятое закрывает
+        // недобор прошлого месяца.
+        const extra = !frozen && i.overrides?.[ym] != null ? r2(Math.max(0, planned - monthly)) : 0;
+        const missed = m ? r2(Math.max(0, m.amount - extra)) : 0;
+        const caughtUp = m ? r2(Math.min(m.amount, extra)) : 0;
         return {
           id: i.id, name: i.name, amount: amountOf.get(i.id) || 0,
-          monthly: r2(i.monthlyAmount), total: r2(i.totalAmount),
+          monthly, total: r2(i.totalAmount), planned,
           paid: sm.paid, remaining: sm.remaining, endDate: sm.endDate, done: sm.done,
           skipped: installmentSkipped(i, ym),
           custom: i.overrides?.[ym] != null && Number(i.overrides[ym]) > 0,
+          received: i.method !== 'separate' && receivedIn(i, snaps, ym),
+          receivedAt: i.marks?.[ym]?.date ?? null,
+          missed: missed > 0 ? { ym: missedYm, amount: missed, got: m!.got } : null,
+          caughtUp: caughtUp > 0 ? { ym: missedYm, amount: caughtUp } : null,
         };
       });
     // Рассрочку удалили, а удержание в выплаченном месяце осталось — показываем.
     for (const p of parts) {
       if (known.has(p.id)) continue;
       views.push({
-        id: p.id, name: p.name, amount: p.amount, monthly: 0, total: 0, paid: 0, remaining: 0,
+        id: p.id, name: p.name, amount: p.amount, monthly: 0, total: 0, planned: 0, paid: 0, remaining: 0,
         endDate: null, done: true, skipped: false, custom: false,
+        received: true, receivedAt: null, missed: null, caughtUp: null,
       });
     }
-    return frozen ? views.filter(v => v.amount > 0) : views.filter(v => v.amount > 0 || !v.done);
+    return frozen ? views.filter(v => v.amount > 0 || v.missed) : views.filter(v => v.amount > 0 || !v.done);
   }
 
   private installmentDto(i: FinanceInstallment) {
@@ -6292,19 +6312,21 @@ export class FinanceService implements OnModuleInit {
   /** История возврата: удержания выплаченных месяцев и отмеченные
    *  «удержано из зарплаты», платежи деньгами и «вернули до CRM» — новыми сверху. */
   private installmentHistory(i: FinanceInstallment, snaps: Record<string, any> | null | undefined, plan?: ScheduleEntry[]) {
-    type Entry = { key: string; kind: 'salary' | 'manual' | 'before'; ym: string | null; date: string | null; amount: number; note: string | null };
+    // received (02.12.2026): удержание из зарплаты владелец отметил «получил» —
+    // до отметки сотрудник видит «на рассрочку».
+    type Entry = { key: string; kind: 'salary' | 'manual' | 'before'; ym: string | null; date: string | null; amount: number; note: string | null; received: boolean };
     const out: Entry[] = [];
     for (const [ym, s] of Object.entries(snaps || {})) {
       const amount = r2(Number(s?.installments?.[i.id]) || 0);
-      if (YM_RE.test(ym) && amount > 0) out.push({ key: `s-${ym}`, kind: 'salary', ym, date: s?.paidAt ?? null, amount, note: null });
+      if (YM_RE.test(ym) && amount > 0) out.push({ key: `s-${ym}`, kind: 'salary', ym, date: s?.paidAt ?? null, amount, note: null, received: receivedIn(i, snaps, ym) });
     }
     for (const e of plan || []) {
-      if (e.marked && e.withheld > 0) out.push({ key: `m-${e.ym}`, kind: 'salary', ym: e.ym, date: e.paidAt, amount: e.withheld, note: null });
+      if (e.marked && e.withheld > 0) out.push({ key: `m-${e.ym}`, kind: 'salary', ym: e.ym, date: e.paidAt, amount: e.withheld, note: null, received: true });
     }
     for (const p of i.payments || []) {
-      out.push({ key: p.id, kind: 'manual', ym: (p.date || '').slice(0, 7), date: p.date, amount: r2(p.amount), note: p.note ?? null });
+      out.push({ key: p.id, kind: 'manual', ym: (p.date || '').slice(0, 7), date: p.date, amount: r2(p.amount), note: p.note ?? null, received: true });
     }
-    if (Number(i.paidBefore) > 0) out.push({ key: 'before', kind: 'before', ym: null, date: null, amount: r2(i.paidBefore), note: null });
+    if (Number(i.paidBefore) > 0) out.push({ key: 'before', kind: 'before', ym: null, date: null, amount: r2(i.paidBefore), note: null, received: true });
     const at = (x: Entry) => x.date || (x.ym ? `${x.ym}-28` : '');
     return out.sort((a, b) => at(b).localeCompare(at(a)));
   }
@@ -6422,7 +6444,8 @@ export class FinanceService implements OnModuleInit {
         installment: this.installmentDto(i),
         employee: e ? { id: e.id, name: e.name, role: e.role, status: e.status } : null,
         ...this.installmentSummary(i, e),
-        schedule: plan,
+        // received — удержание выплаченного месяца отмечено «получил» (02.12.2026).
+        schedule: plan.map(x => ({ ...x, received: x.frozen ? receivedIn(i, e?.salarySnapshots, x.ym) : x.marked })),
         history: this.installmentHistory(i, e?.salarySnapshots, plan),
       };
     });
@@ -6483,6 +6506,8 @@ export class FinanceService implements OnModuleInit {
           amount: x.amount, outstanding: x.outstanding, status: x.status,
           method: i.method === 'separate' ? 'separate' : 'salary',
           employeeName: e?.name ?? 'Сотрудник', name: i.name, remaining: sm.remaining,
+          // Выплаченный месяц без отметки «получил» — «на рассрочку» (02.12.2026).
+          received: x.frozen ? receivedIn(i, e?.salarySnapshots, x.ym) : x.status === 'done',
         });
       }
     }
@@ -6785,18 +6810,24 @@ export class FinanceService implements OnModuleInit {
     return this.installmentDto(saved);
   }
 
-  /** «Удержано из зарплаты» за месяц (способ «из зарплаты»): месяц зелёный,
-   *  удержание в ведомости остаётся. После выплаты зарплаты месяц берёт сумму
-   *  из снимка — отметка больше не нужна. */
+  /** «Получил» за месяц (способ «из зарплаты»): месяц зелёный, в ведомости и
+   *  у сотрудника — «удержано» вместо «на рассрочку». Удержание в ведомости
+   *  остаётся. После выплаты зарплаты (02.12.2026) отметка тоже ставится —
+   *  только подтверждение, суммы берутся из снимка. */
   async setInstallmentMark(id: string, dto: { ym: string; on: boolean }) {
     const inst = await this.findInstallment(id);
     if (inst.method === 'separate') throw new BadRequestException('Платит отдельно — отметьте «Получено»');
     if (!YM_RE.test(dto.ym || '')) throw new BadRequestException('Некорректный месяц');
     const emp = await this.empRepo.findOne({ where: { id: inst.employeeId } });
-    if (emp && snapOf(emp, dto.ym)) throw new BadRequestException('Зарплата за этот месяц уже выплачена — удержание уже учтено');
+    const snap = emp ? snapOf(emp, dto.ym) : null;
     const map = { ...(inst.marks || {}) };
     if (!dto.on) delete map[dto.ym];
-    else {
+    else if (snap) {
+      if (!(Number(snap.installments?.[inst.id]) > 0)) {
+        throw new BadRequestException('Из зарплаты за этот месяц по этой рассрочке ничего не удержали');
+      }
+      map[dto.ym] = { date: todayISO() };
+    } else {
       const entry = this.installmentSchedule(inst, emp).find(e => e.ym === dto.ym && e.status !== 'skip');
       if (!entry) throw new BadRequestException('В этом месяце удержания нет');
       if (!entry.marked && entry.outstanding <= 0) throw new BadRequestException('Месяц уже закрыт деньгами');
