@@ -198,9 +198,12 @@ export class FinanceController {
 
   // ─── Справочники: Проекты/клиенты ────────────────────────────────
   @Get('projects') listProjects(@Request() req) { return this.service.listProjects(req.user?.role); }
-  @Post('projects') createProject(@Body() dto: CreateProjectDto) { return this.service.createProject(dto); }
-  @Patch('projects/:id') updateProject(@Param('id') id: string, @Body() dto: UpdateProjectDto) { return this.service.updateProject(id, dto); }
+  // Кто создал/изменил — в историю проекта (02.12.2026).
+  @Post('projects') createProject(@Body() dto: CreateProjectDto, @Request() req) { return this.service.createProject(dto, req.user); }
+  @Patch('projects/:id') updateProject(@Param('id') id: string, @Body() dto: UpdateProjectDto, @Request() req) { return this.service.updateProject(id, dto, req.user); }
   @Delete('projects/:id') removeProject(@Param('id') id: string) { return this.service.removeProject(id); }
+  /** История изменений проекта — новые сверху (02.12.2026). */
+  @Get('projects/:id/history') projectHistory(@Param('id') id: string) { return this.service.projectHistory(id); }
   /** Отменить все оплаты проекта (планы + операции) одной транзакцией. */
   @Post('projects/:id/cancel-payments') cancelProjectPayments(@Param('id') id: string) { return this.service.cancelProjectPayments(id); }
 

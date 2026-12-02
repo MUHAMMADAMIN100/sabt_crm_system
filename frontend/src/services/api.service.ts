@@ -745,6 +745,8 @@ export const financeApi = {
   projects: () => api.get('/finance/projects').then(r => r.data),
   createProject: (data: any) => api.post('/finance/projects', data).then(r => r.data),
   updateProject: (id: string, data: any) => api.patch(`/finance/projects/${id}`, data).then(r => r.data),
+  /** История изменений проекта — новые сверху (02.12.2026). */
+  projectHistory: (id: string) => api.get(`/finance/projects/${id}/history`).then(r => r.data),
   removeProject: (id: string) => api.delete(`/finance/projects/${id}`).then(r => r.data),
   // Отменить все оплаты проекта (планы + операции) одной транзакцией на бэке.
   cancelProjectPayments: (id: string) => api.post(`/finance/projects/${id}/cancel-payments`, {}).then(r => r.data),

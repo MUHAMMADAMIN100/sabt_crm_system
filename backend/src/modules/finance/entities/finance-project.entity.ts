@@ -1,4 +1,5 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
+import type { ProjectHistoryEntry } from '../project-history.logic';
 
 /** Направление проекта/клиента для финансов. */
 export type FinanceDirection = 'smm' | 'development' | 'design' | 'maintenance';
@@ -69,6 +70,12 @@ export class FinanceProject {
    *  менеджеру, который отвечал за клиента в день оплаты (14.11.2026). */
   @Column({ type: 'jsonb', nullable: true })
   salesManagerHistory: Array<{ managerId: string | null; from: string }> | null;
+
+  /** История изменений карточки (02.12.2026): [{ at, by, byName, changes:
+   *  [{ field, from, to, fromYm? }] }]. По записям тарифа с fromYm прошлые
+   *  оплаченные циклы SMM считаются по старому тарифу (project-history.logic). */
+  @Column({ type: 'jsonb', nullable: true })
+  history: ProjectHistoryEntry[] | null;
 
   @Column({ type: 'int', default: 0 })
   position: number;

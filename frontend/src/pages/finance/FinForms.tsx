@@ -23,6 +23,65 @@ function DeleteButton({ label, confirmText, busy, onDelete }: {
   );
 }
 
+const PROJECT_STATUS: Record<string, string> = {
+  lead: 'Лид', active: 'Активный', paused: 'На паузе', done: 'Завершён', archived: 'Архив',
+};
+
+/** Дата записи истории: «2 дек. 2026, 11:20». */
+function historyAt(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+const ddmmyyyy = (v: any) => (v ? String(v).slice(0, 10).split('-').reverse().join('.') : '—');
+
+/** Одна правка карточки проекта человеческим языком. */
+export function projectChangeText(c: { field: string; from: any; to: any; fromYm?: string | null }): string {
+  const dirLabel = (v: any) => INCOME_GROUPS.find((g) => g.key === v)?.label ?? String(v ?? '—');
+  const months = (v: any) => (v == null ? 'бессрочно' : `${v} мес.`);
+  switch (c.field) {
+    case 'created': return `Проект добавлен${Number(c.to) > 0 ? ` · тариф ${money(Number(c.to))}` : ''}`;
+    case 'name': return `Название: ${c.from ?? '—'} → ${c.to ?? '—'}`;
+    case 'direction': return `Направление: ${dirLabel(c.from)} → ${dirLabel(c.to)}`;
+    case 'tariff': return `Тариф: ${money(Number(c.from) || 0)} → ${money(Number(c.to) || 0)}${c.fromYm ? ` · с ${monthLabel(c.fromYm, true)}` : ''}`;
+    case 'contractDate': return `Дата контракта: ${ddmmyyyy(c.from)} → ${ddmmyyyy(c.to)}`;
+    case 'status': return `Статус: ${PROJECT_STATUS[c.from] ?? c.from ?? '—'} → ${PROJECT_STATUS[c.to] ?? c.to ?? '—'}`;
+    case 'archived': return c.to ? 'Убран в архив' : 'Возвращён из архива';
+    case 'retentionMonths': return `Срок работы: ${months(c.from)} → ${months(c.to)}`;
+    case 'multiMonth': return `Оплата по месяцам: ${c.to ? 'да' : 'нет'}`;
+    case 'note': return 'Заметка изменена';
+    default: return c.field;
+  }
+}
+
+/** История изменений проекта (02.12.2026): кто, когда и что поменял. */
+function ProjectHistory({ projectId }: { projectId: string }) {
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['finance', 'projectHistory', projectId],
+    queryFn: () => financeApi.projectHistory(projectId),
+  });
+  const items: any[] = data?.history ?? [];
+  return (
+    <details className="fin-proj-history">
+      <summary>История изменений{items.length ? ` · ${items.length}` : ''}</summary>
+      {isLoading ? <p className="mini muted">Загружаю…</p>
+        : isError ? <p className="mini muted">Не удалось загрузить историю.</p>
+        : !items.length ? <p className="mini muted">Изменений пока нет — записываем со 2 декабря 2026.</p>
+        : (
+          <ul>
+            {items.map((h, i) => (
+              <li key={`${h.at}-${i}`}>
+                <span className="mini muted">{historyAt(h.at)}{h.byName ? ` · ${h.byName}` : ''}</span>
+                {(h.changes || []).map((c: any, j: number) => <span key={j}>{projectChangeText(c)}</span>)}
+              </li>
+            ))}
+          </ul>
+        )}
+    </details>
+  );
+}
+
 /** Проект/клиент. direction без возможности смены — со страниц направлений. */
 export function ProjectFormModal({ project, direction, onClose }: {
   project?: FinProject; direction?: string; onClose: () => void;
@@ -97,6 +156,11 @@ export function ProjectFormModal({ project, direction, onClose }: {
         </div>
         <div className="field"><label>Тариф / сумма</label><input inputMode="decimal" value={tariff} onChange={(e) => setTariff(e.target.value)} /></div>
       </div>
+      {isEdit && dir === 'smm' && num(tariff) !== initialValues.tariff && num(tariff) > 0 && (
+        <p className="mini muted" style={{ margin: '-4px 0 0' }}>
+          Новый тариф — с первого месяца, за который ещё не платили: ожидаемая оплата пересчитается. Оплаченные месяцы остаются по старому тарифу.
+        </p>
+      )}
       <div className="form-grid">
         <div className="field"><label>Дата контракта</label><input type="date" value={contractDate} onChange={(e) => setContractDate(e.target.value)} /></div>
         <div className="field"><label>Статус</label>
@@ -125,6 +189,7 @@ export function ProjectFormModal({ project, direction, onClose }: {
           Брендбук / логобук — оплата по месяцам
         </label>
       )}
+      {isEdit && <ProjectHistory projectId={project.id} />}
     </FinModal>
   );
 }

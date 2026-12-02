@@ -1548,6 +1548,65 @@ describe('FinanceService correctness', () => {
       expect(proj).toMatchObject({ contractDate: '2026-06-25', cycleAnchor: null });
     });
 
+    // 02.12.2026: тариф поменяли — ожидаемая оплата пересчитывается, правка
+    // пишется в историю проекта.
+    describe('смена тарифа SMM и история проекта', () => {
+      const akis = (over: any = {}): any => ({
+        id: 'p1', name: 'Akispharma', direction: 'smm', tariff: 5500, status: 'active', archived: false,
+        contractDate: '2026-10-29', cycleAnchor: '2026-11-02', retentionMonths: 3, multiMonth: false, note: null, history: null, ...over,
+      });
+      const plansOf = (dec: any = {}) => [
+        { id: 'nov', projectId: 'p1', ym: '2026-11', partNo: 1, status: 'received', amount: 5500, receivedTxId: 't1', auto: false },
+        { id: 'dec', projectId: 'p1', ym: '2026-12', partNo: 1, status: 'expected', amount: 5500, dueDate: '2026-12-02', auto: false, ...dec },
+      ];
+
+      beforeEach(() => {
+        projectRepo.save.mockImplementation(async (v: any) => v);
+        plannedPaymentRepo.save.mockImplementation(async (v: any) => v);
+      });
+
+      it('ожидаемая оплата неоплаченного месяца встаёт на новый тариф, оплаченный — нет', async () => {
+        const proj = akis();
+        const plans = plansOf();
+        projectRepo.findOne.mockResolvedValue(proj);
+        plannedPaymentRepo.find.mockResolvedValue(plans);
+        await service.updateProject('p1', { tariff: 3500 }, { id: 'u1', name: 'Владелец' });
+        expect(plans[1].amount).toBe(3500);
+        expect(plans[0].amount).toBe(5500);
+        expect(proj.history).toEqual([expect.objectContaining({
+          by: 'u1', byName: 'Владелец',
+          changes: [{ field: 'tariff', from: 5500, to: 3500, fromYm: '2026-12' }],
+        })]);
+      });
+
+      it('договорённость на другую сумму не трогает', async () => {
+        const plans = plansOf({ amount: 4000 });
+        projectRepo.findOne.mockResolvedValue(akis());
+        plannedPaymentRepo.find.mockResolvedValue(plans);
+        await service.updateProject('p1', { tariff: 3500 });
+        expect(plans[1].amount).toBe(4000);
+      });
+
+      it('сохранение без смены тарифа подтягивает устаревший авто-план', async () => {
+        const proj = akis({ tariff: 3500 });
+        const plans = plansOf({ auto: true });
+        projectRepo.findOne.mockResolvedValue(proj);
+        plannedPaymentRepo.find.mockResolvedValue(plans);
+        await service.updateProject('p1', { name: 'Akispharma' });
+        expect(plans[1].amount).toBe(3500);
+        expect(proj.history).toBeNull();
+      });
+
+      it('пауза и архив тоже попадают в историю', async () => {
+        const proj = akis();
+        projectRepo.findOne.mockResolvedValue(proj);
+        plannedPaymentRepo.find.mockResolvedValue([]);
+        await service.updateProject('p1', { status: 'paused' });
+        expect(proj.history[0].changes).toEqual([{ field: 'status', from: 'active', to: 'paused' }]);
+        await expect(service.projectHistory('p1')).resolves.toMatchObject({ history: [expect.objectContaining({ changes: expect.any(Array) })] });
+      });
+    });
+
     it('правка названия банковского кредита не трогает график, правка платежа — перестраивает', async () => {
       const bank: any = { id: 'b1', name: 'Алиф', kind: 'bank', totalAmount: 12000, paidBefore: 0, monthlyPayment: 1000, dueDay: 15 };
       debtRepo.findOne.mockResolvedValue(bank);

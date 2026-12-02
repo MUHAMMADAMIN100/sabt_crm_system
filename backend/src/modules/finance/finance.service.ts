@@ -40,6 +40,7 @@ import {
 import { TelegramService } from '../telegram/telegram.service';
 import { impersonationStore } from '../auth/impersonation';
 import { calendarPays, FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
+import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import {
   isEarningFinanceProject as isEarning,
   isPostedFinanceTransaction,
@@ -690,6 +691,9 @@ export class FinanceService implements OnModuleInit {
     // Состояние SMM-цикла (паузы, удалённые автопланы, правка договора) —
     // только сырым SQL, в сущности колонки нет (15.11.2026).
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "smmCycle" jsonb`);
+    // История изменений проекта (02.12.2026); миграция 1841000 на чистой базе
+    // пропускается — таблицы ещё нет.
+    await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "history" jsonb`);
     // Архивные счета: скрыты из карточек и селектов, история цела.
     await run(`ALTER TABLE finance_accounts ADD COLUMN IF NOT EXISTS "archived" boolean NOT NULL DEFAULT false`);
 
@@ -1905,7 +1909,7 @@ export class FinanceService implements OnModuleInit {
       const projs = this.scopeProjects(m.projects.filter(p => p.direction === dir && isEarning(p)), role);
       const ids = new Set(projs.map(p => p.id));
       const plan = (hideDevPlan && dir === 'development') ? 0
-        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + Number(p.tariff), 0))
+        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + tariffFor(p, ym), 0))
         : r2(planned
           .filter(pp => pp.ym === ym && pp.projectId && ids.has(pp.projectId)
             && (pp.status === 'expected' || (pp.status === 'received' && pp.receivedTxId)))
@@ -2190,7 +2194,7 @@ export class FinanceService implements OnModuleInit {
       const expected = r2(forMonth.filter(p => p.status === 'expected').reduce((s, p) => s + Number(p.amount), 0));
       const paused = m.projects.filter(p => p.direction === dir && !p.archived && p.status === 'paused');
       const plan = (hideDevPlan && dir === 'development') ? 0
-        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + Number(p.tariff), 0))
+        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + tariffFor(p, ym), 0))
         : r2(forMonth
           .filter(p => p.status === 'expected' || (p.status === 'received' && p.receivedTxId))
           .reduce((s, p) => s + Number(p.amount), 0));
@@ -2234,7 +2238,7 @@ export class FinanceService implements OnModuleInit {
           if (prevYm) {
             const prev = pPlans.filter(x => x.ym === prevYm);
             const prevPaid = r2(prev.filter(x => x.status === 'received').reduce((s, x) => s + Number(x.amount), 0));
-            const unclosed = tariff > 0 && prevPaid < tariff - 0.005;
+            const unclosed = tariff > 0 && prevPaid < tariffFor(p, prevYm) - 0.005;
             const closedThisYm = !!p.cycleAnchor && ymOf(p.cycleAnchor) === ym;
             if (unclosed || closedThisYm) cyclePlans = prev;
           }
@@ -2304,7 +2308,7 @@ export class FinanceService implements OnModuleInit {
           part1: partOf(1), part2: partOf(2), paidLife, monthPaid: cyclePaid,
           nextDue: nextPlan ? { plannedId: nextPlan.id, ym: nextPlan.ym, amount: Number(nextPlan.amount), dueDate: nextPlan.dueDate ?? null } : null,
           // «Оплачено» — про отображаемый цикл (не пожизненно).
-          fullyPaid: tariff > 0 && cyclePaid >= tariff - 0.005,
+          fullyPaid: tariff > 0 && cyclePaid >= tariffFor(p, cyclePlans[0]?.ym ?? ym) - 0.005,
           alert: this.smmAlert(p, pPlans, today),
         };
       });
@@ -2493,7 +2497,7 @@ export class FinanceService implements OnModuleInit {
     // До начала контракта долгов нет.
     if (!p.cycleAnchor && p.contractDate && due < p.contractDate) return null;
     const recv = pPlans.filter(x => x.ym === ymOf(due) && x.status === 'received').reduce((s, x) => s + Number(x.amount), 0);
-    if (recv >= Number(p.tariff) - 0.005) return null;
+    if (recv >= tariffFor(p, ymOf(due)) - 0.005) return null;
     if (recv <= 0) return 'pay';
     const daysIn = Math.floor((new Date(today).getTime() - new Date(due).getTime()) / 86400000);
     return daysIn >= 24 ? 'rest' : null;
@@ -4206,8 +4210,11 @@ export class FinanceService implements OnModuleInit {
     const cycleParts = received.filter(x => x.ym === lastYm);
     const cycleReceived = r2(cycleParts.reduce((s, x) => s + Number(x.amount), 0));
     const monthPlans = plans.filter(x => x.ym === lastYm);
+    // Тариф этого цикла (02.12.2026): после смены тарифа закрытые циклы
+    // считаются по старому.
+    const cycleTariff = tariffFor(p, lastYm);
 
-    if (cycleReceived < tariff - 0.005) {
+    if (cycleReceived < cycleTariff - 0.005) {
       // Срок остатка отсчитывается именно от ПЕРВОЙ фактической оплаты
       // цикла, а не от последующей доплаты или даты запуска сервера.
       const datedParts: Array<{ part: FinancePlannedPayment; date: string }> = [];
@@ -4227,7 +4234,7 @@ export class FinanceService implements OnModuleInit {
       // Пауза после первой оплаты сдвигает и срок остатка (15.11.2026): тот
       // же сдвиг, что сделал возврат с паузы, — сверка его больше не теряет.
       const dueDate = addDays(addDays(baseDate, PART2_DUE_DAYS), pauseShiftAfter(state, baseDate));
-      const remainder = r2(tariff - cycleReceived);
+      const remainder = r2(cycleTariff - cycleReceived);
 
       // Если до частичной оплаты уже был план полной первой части, он не
       // должен блокировать остаток: превращаем его в часть 2 и уменьшаем.
@@ -4296,7 +4303,7 @@ export class FinanceService implements OnModuleInit {
     // «Цикл оплачен» повторно (15.11.2026).
     if ((state.dismissed || []).some(d => d?.kind === 'next' && d.ym === nextYm)) return null;
     const next = await ppRepo.save(ppRepo.create({
-      projectId, ym: nextYm, partNo: 1, amount: tariff,
+      projectId, ym: nextYm, partNo: 1, amount: tariffFor(p, nextYm),
       status: 'expected', dueDate: nextDue, auto: true,
     }));
     return { p, next };
@@ -4329,7 +4336,7 @@ export class FinanceService implements OnModuleInit {
         byYm.get(x.ym)!.push(x);
       }
       const coveredYms = [...byYm.keys()]
-        .filter(ym => byYm.get(ym)!.reduce((s, x) => s + Number(x.amount), 0) >= tariff - 0.005)
+        .filter(ym => byYm.get(ym)!.reduce((s, x) => s + Number(x.amount), 0) >= tariffFor(p, ym) - 0.005)
         .sort();
       const lastYm = coveredYms[coveredYms.length - 1];
       if (lastYm) {
@@ -4343,7 +4350,7 @@ export class FinanceService implements OnModuleInit {
         let acc = 0;
         for (const part of parts) {
           acc += part.amount;
-          if (acc >= tariff - 0.005) { coverDate = part.date; break; }
+          if (acc >= tariffFor(p, lastYm) - 0.005) { coverDate = part.date; break; }
         }
       }
     }
@@ -4378,7 +4385,7 @@ export class FinanceService implements OnModuleInit {
       for (const x of plans.filter(y => y.status === 'received')) {
         sums.set(x.ym, (sums.get(x.ym) ?? 0) + Number(x.amount));
       }
-      const coveredYms = [...sums.entries()].filter(([, s]) => s >= tariff - 0.005).map(([ym]) => ym).sort();
+      const coveredYms = [...sums.entries()].filter(([ym, s]) => s >= tariffFor(p, ym) - 0.005).map(([ym]) => ym).sort();
       const lastCovered = coveredYms[coveredYms.length - 1] ?? null;
       // Авто-план уместен в месяце имеющихся оплат (остаток, часть 2) или в
       // месяце следующего цикла. Авто-expected в любом другом месяце — сирота.
@@ -4788,23 +4795,35 @@ export class FinanceService implements OnModuleInit {
     // Со-основателю не отдаём dev-проекты, добавленные с 1 августа.
     return this.scopeProjects(rows, role);
   }
-  async createProject(dto: any) {
+  async createProject(dto: any, actor?: { id?: string | null; name?: string | null } | null) {
     if (!dto.name?.trim()) throw new BadRequestException('Название обязательно');
     const direction = ['smm', 'development', 'design', 'maintenance'].includes(dto.direction) ? dto.direction : 'smm';
     let status = ['lead', 'active', 'paused', 'done', 'archived'].includes(dto.status) ? dto.status : 'active';
     const archived = !!dto.archived || status === 'archived';
     if (archived) status = 'archived';
     const position = await this.projRepo.count();
+    const tariff = Number(dto.tariff) || 0;
     return this.projRepo.save(this.projRepo.create({
-      name: dto.name.trim(), direction, tariff: Number(dto.tariff) || 0, note: dto.note ?? null,
+      name: dto.name.trim(), direction, tariff, note: dto.note ?? null,
       contractDate: dto.contractDate ?? null, archived, multiMonth: !!dto.multiMonth,
       retentionMonths: normRetentionMonths(dto.retentionMonths),
       status, pausedAt: status === 'paused' ? todayISO() : null, position,
+      // Первая запись истории — «проект добавлен» с тарифом (02.12.2026).
+      history: [{
+        at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null,
+        changes: [{ field: 'created', from: null, to: r2(tariff) }],
+      }],
     }));
   }
-  async updateProject(id: string, dto: any) {
+  /** actor — кто меняет: запись в историю проекта (02.12.2026). */
+  async updateProject(id: string, dto: any, actor?: { id?: string | null; name?: string | null } | null) {
     const p = await this.projRepo.findOne({ where: { id } });
     if (!p) throw new NotFoundException('Проект не найден');
+    const before = {
+      name: p.name, direction: p.direction, tariff: p.tariff, contractDate: p.contractDate, status: p.status,
+      archived: p.archived, retentionMonths: p.retentionMonths, multiMonth: p.multiMonth, note: p.note,
+    };
+    const oldTariff = r2(Number(p.tariff) || 0);
     if (dto.name !== undefined) p.name = String(dto.name).trim();
     if (dto.direction !== undefined && ['smm', 'development', 'design', 'maintenance'].includes(dto.direction)) p.direction = dto.direction;
     if (dto.tariff !== undefined) p.tariff = Number(dto.tariff) || 0;
@@ -4855,7 +4874,22 @@ export class FinanceService implements OnModuleInit {
       p.status = nextStatus;
     }
     p.archived = nextArchived;
+    // История (02.12.2026): что поменялось, кто и когда. Новый тариф действует
+    // с первого цикла, за который ещё ничего не заплатили.
+    const changes = projectChanges(before, p);
+    const tariffChanged = r2(Number(p.tariff) || 0) !== oldTariff;
+    const plans = tariffChanged ? ((await this.ppRepo.find({ where: { projectId: p.id } })) || []) : null;
+    if (plans) {
+      const c = changes.find(x => x.field === 'tariff');
+      if (c) c.fromYm = tariffStartYm(plans, currentYm());
+    }
+    if (changes.length) {
+      p.history = appendHistory(p.history, {
+        at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null, changes,
+      });
+    }
     const saved = await this.projRepo.save(p);
+    if (saved.direction === 'smm') await this.syncSmmPlansToTariff(saved, tariffChanged ? oldTariff : null, plans);
     if (contractChanged && saved.direction === 'smm') {
       // Правка даты договора авторитетна и после сверки (15.11.2026): оплаты
       // до сегодняшнего дня больше не задают день цикла (recomputeSmmAnchor),
@@ -4864,6 +4898,37 @@ export class FinanceService implements OnModuleInit {
       await this.ensureSmmFollowUps(saved.id);
     }
     return saved;
+  }
+
+  /** История изменений проекта: новые записи сверху (02.12.2026). */
+  async projectHistory(id: string) {
+    const p = await this.projRepo.findOne({ where: { id } });
+    if (!p) throw new NotFoundException('Проект не найден');
+    return { id: p.id, tariff: r2(Number(p.tariff) || 0), history: [...(p.history || [])].reverse() };
+  }
+
+  /** Ожидаемые платежи SMM — под тариф (02.12.2026): только циклы, где клиент
+   *  ещё ничего не платил и стоит один платёж. Авто-план (его ставит система
+   *  по тарифу) — всегда по тарифу своего цикла; ручной — только если в нём
+   *  стоял ровно старый тариф: договорённость на другую сумму не трогаем. */
+  private async syncSmmPlansToTariff(
+    p: FinanceProject, oldTariff: number | null, known?: FinancePlannedPayment[] | null,
+  ): Promise<number> {
+    const plans = known ?? ((await this.ppRepo.find({ where: { projectId: p.id } })) || []);
+    const paid = new Set(plans.filter(x => x.status === 'received').map(x => x.ym));
+    const fix: FinancePlannedPayment[] = [];
+    for (const x of plans) {
+      if (x.status !== 'expected' || paid.has(x.ym) || x.partNo !== 1) continue;
+      if (plans.filter(y => y.ym === x.ym).length !== 1) continue;
+      const want = tariffFor(p, x.ym);
+      const cur = r2(Number(x.amount) || 0);
+      if (want <= 0 || Math.abs(cur - want) < 0.005) continue;
+      if (!x.auto && !(oldTariff != null && Math.abs(cur - oldTariff) < 0.005)) continue;
+      x.amount = want;
+      fix.push(x);
+    }
+    if (fix.length) await this.ppRepo.save(fix);
+    return fix.length;
   }
 
   /** Возврат проекта с паузы: сроки замороженных ожидаемых платежей и якорь
