@@ -51,6 +51,10 @@ export function projectChangeText(c: { field: string; from: any; to: any; fromYm
     case 'retentionMonths': return `Срок работы: ${months(c.from)} → ${months(c.to)}`;
     case 'multiMonth': return `Оплата по месяцам: ${c.to ? 'да' : 'нет'}`;
     case 'note': return 'Заметка изменена';
+    // Этапы-доработки проекта разработки (03.12.2026).
+    case 'stageAdded': return `Новый этап: ${c.to ?? ''}`;
+    case 'stageChanged': return `Этап изменён: ${c.from ?? ''} → ${c.to ?? ''}`;
+    case 'stageRemoved': return `Этап удалён: ${c.from ?? ''}`;
     default: return c.field;
   }
 }

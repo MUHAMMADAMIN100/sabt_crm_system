@@ -14,6 +14,7 @@ import { UserRole } from '../users/user.entity';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { CreatePlannedPaymentDto } from './dto/create-planned-payment.dto';
+import { CreateProjectStageDto, UpdateProjectStageDto } from './dto/project-stage.dto';
 import { UpdatePlannedPaymentDto } from './dto/update-planned-payment.dto';
 import { ReceivePlannedPaymentDto } from './dto/receive-planned-payment.dto';
 import { PayNowDto } from './dto/pay-now.dto';
@@ -202,6 +203,10 @@ export class FinanceController {
   @Post('projects') createProject(@Body() dto: CreateProjectDto, @Request() req) { return this.service.createProject(dto, req.user); }
   @Patch('projects/:id') updateProject(@Param('id') id: string, @Body() dto: UpdateProjectDto, @Request() req) { return this.service.updateProject(id, dto, req.user); }
   @Delete('projects/:id') removeProject(@Param('id') id: string) { return this.service.removeProject(id); }
+  /** Этапы проекта разработки — доработки со своим названием и суммой (03.12.2026). */
+  @Post('projects/:id/stages') addProjectStage(@Param('id') id: string, @Body() dto: CreateProjectStageDto, @Request() req) { return this.service.addProjectStage(id, dto, req.user); }
+  @Patch('projects/:id/stages/:stageId') updateProjectStage(@Param('id') id: string, @Param('stageId') stageId: string, @Body() dto: UpdateProjectStageDto, @Request() req) { return this.service.updateProjectStage(id, stageId, dto, req.user); }
+  @Delete('projects/:id/stages/:stageId') removeProjectStage(@Param('id') id: string, @Param('stageId') stageId: string, @Request() req) { return this.service.removeProjectStage(id, stageId, req.user); }
   /** История изменений проекта — новые сверху (02.12.2026). */
   @Get('projects/:id/history') projectHistory(@Param('id') id: string) { return this.service.projectHistory(id); }
   /** Отменить все оплаты проекта (планы + операции) одной транзакцией. */

@@ -41,6 +41,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { impersonationStore } from '../auth/impersonation';
 import { calendarPays, FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
+import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
 import {
   isEarningFinanceProject as isEarning,
   isPostedFinanceTransaction,
@@ -694,6 +695,9 @@ export class FinanceService implements OnModuleInit {
     // История изменений проекта (02.12.2026); миграция 1841000 на чистой базе
     // пропускается — таблицы ещё нет.
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "history" jsonb`);
+    // Этапы проекта разработки (03.12.2026); миграция 1843000 на чистой базе
+    // пропускается — таблиц ещё нет.
+    await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "stages" jsonb`);
     // Архивные счета: скрыты из карточек и селектов, история цела.
     await run(`ALTER TABLE finance_accounts ADD COLUMN IF NOT EXISTS "archived" boolean NOT NULL DEFAULT false`);
 
@@ -709,6 +713,7 @@ export class FinanceService implements OnModuleInit {
       status varchar(16) DEFAULT 'expected', "receivedTxId" uuid, auto boolean DEFAULT false,
       "createdAt" timestamptz DEFAULT now())`);
     await run(`ALTER TABLE finance_planned_payments ADD COLUMN IF NOT EXISTS "dueDate" date`);
+    await run(`ALTER TABLE finance_planned_payments ADD COLUMN IF NOT EXISTS "stageId" varchar(40)`);
 
     // Инвентарь (оборудование + линейная амортизация).
     await run(`CREATE TABLE IF NOT EXISTS finance_assets (
@@ -2546,14 +2551,24 @@ export class FinanceService implements OnModuleInit {
           return {
             id: x.id, amount: Number(x.amount), status: x.status, ym: x.ym,
             dueDate: x.dueDate ?? null, receivedAt, effDate,
-            virtual: String(x.id).startsWith('virtual:'), txId: x.receivedTxId,
+            virtual: String(x.id).startsWith('virtual:'), txId: x.receivedTxId, stageId: x.stageId ?? null,
           };
         })
         .sort((a, b) => (a.effDate < b.effDate ? -1 : a.effDate > b.effDate ? 1 : 0));
-      return { project: { id: p.id, name: p.name, direction: p.direction, tariff: Number(p.tariff), note: p.note, multiMonth: p.multiMonth, contractDate: p.contractDate, status: p.status, archived: p.archived }, paidLife, scheduledLife, cells, parts };
+      // Этапы-доработки (03.12.2026): total — договор + этапы; stages — сколько
+      // оплачено и запланировано по каждому. Без этапов — как раньше.
+      const stages = projectStages(p);
+      return {
+        project: {
+          id: p.id, name: p.name, direction: p.direction, tariff: Number(p.tariff), note: p.note, multiMonth: p.multiMonth,
+          contractDate: p.contractDate, status: p.status, archived: p.archived, total: projectTotal(p),
+        },
+        paidLife, scheduledLife, cells, parts,
+        stages: stages.length ? stageViews(p, pPlans.filter(x => !String(x.id).startsWith('virtual:'))) : [],
+      };
     });
     const totals = {
-      tariff: r2(clients.reduce((s, p) => s + Number(p.tariff), 0)),
+      tariff: r2(clients.reduce((s, p) => s + projectTotal(p), 0)),
       perMonth: months.map(mm => ({
         ym: mm,
         total: r2(planned.filter(x => x.ym === mm && x.projectId && ids.has(x.projectId)).reduce((s, x) => s + Number(x.amount), 0)),
@@ -4429,11 +4444,86 @@ export class FinanceService implements OnModuleInit {
     if (!dto.ym) throw new BadRequestException('Укажите месяц');
     const amount = Number(dto.amount);
     if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Сумма должна быть больше нуля');
+    const stageId = await this.checkStage(dto.projectId, dto.stageId);
     return this.ppRepo.save(this.ppRepo.create({
       projectId: dto.projectId ?? null, debtId: dto.debtId ?? null, ym: dto.ym,
       partNo: Number(dto.partNo) || 1, amount, status: 'expected', auto: false,
-      dueDate: dto.dueDate ?? null,
+      dueDate: dto.dueDate ?? null, stageId,
     }));
+  }
+
+  /** Этап части оплаты должен быть у этого проекта (03.12.2026). Пусто —
+   *  основной договор. */
+  private async checkStage(projectId: string | null | undefined, stageId: unknown): Promise<string | null> {
+    if (stageId == null || stageId === '') return null;
+    const p = projectId ? await this.projRepo.findOne({ where: { id: projectId } }) : null;
+    if (!p || !projectStages(p).some(s => s.id === stageId)) throw new BadRequestException('Этап не найден — обновите страницу');
+    return String(stageId);
+  }
+
+  // ─── Этапы проекта разработки (03.12.2026) ─────────────────────────
+
+  private async stageProject(id: string): Promise<FinanceProject> {
+    const p = await this.projRepo.findOne({ where: { id } });
+    if (!p) throw new NotFoundException('Проект не найден');
+    return p;
+  }
+
+  private stageInput(dto: any, partial = false) {
+    try { return cleanStageInput(dto, partial); }
+    catch (e: any) { throw new BadRequestException(e?.message || 'Проверьте этап'); }
+  }
+
+  private stageHistory(p: FinanceProject, actor: { id?: string | null; name?: string | null } | null | undefined,
+    field: string, from: string | null, to: string | null) {
+    p.history = appendHistory(p.history, {
+      at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null,
+      changes: [{ field, from, to }],
+    });
+  }
+
+  /** Новый этап-доработка: название и сумма. Сумма проекта растёт на неё. */
+  async addProjectStage(id: string, dto: any, actor?: { id?: string | null; name?: string | null } | null) {
+    const p = await this.stageProject(id);
+    if (p.direction !== 'development') throw new BadRequestException('Этапы — только у проектов разработки');
+    const { name, amount } = this.stageInput(dto) as { name: string; amount: number };
+    const stage = { id: randomUUID(), name, amount, createdAt: new Date().toISOString() };
+    p.stages = [...projectStages(p), stage];
+    this.stageHistory(p, actor, 'stageAdded', null, stageLabel(stage));
+    await this.projRepo.save(p);
+    return stage;
+  }
+
+  async updateProjectStage(id: string, stageId: string, dto: any, actor?: { id?: string | null; name?: string | null } | null) {
+    const p = await this.stageProject(id);
+    const stages = projectStages(p);
+    const i = stages.findIndex(s => s.id === stageId);
+    if (i < 0) throw new NotFoundException('Этап не найден');
+    const patch = this.stageInput(dto, true);
+    const before = stages[i];
+    const after = { ...before, ...patch };
+    if (after.name === before.name && after.amount === before.amount) return before;
+    stages[i] = after;
+    p.stages = stages;
+    this.stageHistory(p, actor, 'stageChanged', stageLabel(before), stageLabel(after));
+    await this.projRepo.save(p);
+    return after;
+  }
+
+  /** Удалить этап можно, только если у него нет частей оплаты: деньги не
+   *  должны молча переехать в основной договор. */
+  async removeProjectStage(id: string, stageId: string, actor?: { id?: string | null; name?: string | null } | null) {
+    const p = await this.stageProject(id);
+    const stages = projectStages(p);
+    const stage = stages.find(s => s.id === stageId);
+    if (!stage) throw new NotFoundException('Этап не найден');
+    const parts = await this.ppRepo.count({ where: { projectId: id, stageId } as any });
+    if (parts > 0) throw new BadRequestException('У этапа есть части оплаты — сначала удалите их или перенесите в другой этап');
+    p.stages = stages.filter(s => s.id !== stageId);
+    if (!p.stages.length) p.stages = null;
+    this.stageHistory(p, actor, 'stageRemoved', stageLabel(stage), null);
+    await this.projRepo.save(p);
+    return { ok: true };
   }
 
   /** Создать связанную операцию под плановую оплату (доход для проекта / расход для долга). */
@@ -4468,6 +4558,15 @@ export class FinanceService implements OnModuleInit {
   async updatePlannedPayment(id: string, dto: any) {
     const pp = await this.ppRepo.findOne({ where: { id } });
     if (!pp) throw new NotFoundException('Плановая оплата не найдена');
+    // Перенос части в другой этап — только учёт, деньги не трогает: можно и
+    // у полученной (03.12.2026).
+    if (dto.stageId !== undefined) {
+      pp.stageId = await this.checkStage(pp.projectId, dto.stageId);
+      if (dto.amount === undefined && dto.dueDate === undefined) {
+        const moved = await this.ppRepo.save(pp);
+        return { ...moved, amount: Number(moved.amount) };
+      }
+    }
     if (pp.status === 'received') throw new BadRequestException('Полученную оплату нельзя править — отмените её или измените операцию в журнале');
     if (dto.amount !== undefined) {
       const amount = Number(dto.amount);
@@ -4524,6 +4623,8 @@ export class FinanceService implements OnModuleInit {
         await ppRepo.save(ppRepo.create({
           projectId: pp.projectId, debtId: pp.debtId, ym: pp.ym, partNo: restPartNo,
           amount: r2(planned - amount), status: 'expected', dueDate: restDue, auto: false,
+          // Остаток — в том же этапе разработки (03.12.2026).
+          stageId: pp.stageId ?? null,
         }));
         pp.amount = amount;
       }
@@ -4598,6 +4699,7 @@ export class FinanceService implements OnModuleInit {
     const date = String(dto.date || todayISO()).slice(0, 10);
     // Будущая дата — та же «оплата нигде», что и у «Получено» (15.11.2026).
     if (date > todayISO()) throw new BadRequestException('Дата оплаты не может быть в будущем — проведите её, когда деньги придут');
+    const stageId = await this.checkStage(dto.projectId, dto.stageId);
     return this.ds.transaction(async (em) => {
       // Антидубль: повторная отправка (даблклик, ретрай сети) с теми же
       // параметрами в течение минуты не должна провести оплату дважды.
@@ -4611,7 +4713,7 @@ export class FinanceService implements OnModuleInit {
       const tx = await this.buildLinkedTx(em, { projectId: dto.projectId ?? null, debtId: dto.debtId ?? null, amount }, dto.accountId, date, dto.comment);
       const pp = em.getRepository(FinancePlannedPayment).create({
         projectId: dto.projectId ?? null, debtId: dto.debtId ?? null, ym: dto.ym,
-        partNo: Number(dto.partNo) || 1, amount, status: 'received', receivedTxId: tx.id, auto: false,
+        partNo: Number(dto.partNo) || 1, amount, status: 'received', receivedTxId: tx.id, auto: false, stageId,
       });
       const saved = await em.getRepository(FinancePlannedPayment).save(pp);
       return { ...saved, amount: Number(saved.amount) };

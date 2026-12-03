@@ -745,6 +745,10 @@ export const financeApi = {
   projects: () => api.get('/finance/projects').then(r => r.data),
   createProject: (data: any) => api.post('/finance/projects', data).then(r => r.data),
   updateProject: (id: string, data: any) => api.patch(`/finance/projects/${id}`, data).then(r => r.data),
+  /** Этапы проекта разработки — доработки со своим названием и суммой (03.12.2026). */
+  addProjectStage: (id: string, data: { name: string; amount: number }) => api.post(`/finance/projects/${id}/stages`, data).then(r => r.data),
+  updateProjectStage: (id: string, stageId: string, data: { name?: string; amount?: number }) => api.patch(`/finance/projects/${id}/stages/${stageId}`, data).then(r => r.data),
+  removeProjectStage: (id: string, stageId: string) => api.delete(`/finance/projects/${id}/stages/${stageId}`).then(r => r.data),
   /** История изменений проекта — новые сверху (02.12.2026). */
   projectHistory: (id: string) => api.get(`/finance/projects/${id}/history`).then(r => r.data),
   removeProject: (id: string) => api.delete(`/finance/projects/${id}`).then(r => r.data),
@@ -795,7 +799,7 @@ export const financeApi = {
   createAsset: (data: any) => api.post('/finance/assets', data).then(r => r.data),
   updateAsset: (id: string, data: any) => api.patch(`/finance/assets/${id}`, data).then(r => r.data),
   removeAsset: (id: string) => api.delete(`/finance/assets/${id}`).then(r => r.data),
-  updatePlanned: (id: string, data: { amount?: number; dueDate?: string | null }) => api.patch(`/finance/planned-payments/${id}`, data).then(r => r.data),
+  updatePlanned: (id: string, data: { amount?: number; dueDate?: string | null; stageId?: string | null }) => api.patch(`/finance/planned-payments/${id}`, data).then(r => r.data),
 
   // Аренда/подписки
   subscriptions: () => api.get('/finance/subscriptions').then(r => r.data),

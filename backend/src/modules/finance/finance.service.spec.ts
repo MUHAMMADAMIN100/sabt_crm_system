@@ -1548,6 +1548,51 @@ describe('FinanceService correctness', () => {
       expect(proj).toMatchObject({ contractDate: '2026-06-25', cycleAnchor: null });
     });
 
+    // 03.12.2026: этапы-доработки у проекта разработки.
+    describe('этапы проекта разработки', () => {
+      const chrono = (over: any = {}): any => ({
+        id: 'p1', name: 'Chrono.tj', direction: 'development', tariff: 10000, status: 'active', archived: false,
+        history: null, stages: null, ...over,
+      });
+      beforeEach(() => {
+        projectRepo.save.mockImplementation(async (v: any) => v);
+        plannedPaymentRepo.save.mockImplementation(async (v: any) => v);
+        plannedPaymentRepo.create.mockImplementation((v: any) => v);
+      });
+
+      it('новый этап — в проект и в историю', async () => {
+        const p = chrono();
+        projectRepo.findOne.mockResolvedValue(p);
+        const st = await service.addProjectStage('p1', { name: 'Интеграция с 1С', amount: 25000 }, { id: 'f1', name: 'Владелец' });
+        expect(p.stages).toEqual([expect.objectContaining({ id: st.id, name: 'Интеграция с 1С', amount: 25000 })]);
+        expect(p.history[0]).toMatchObject({ byName: 'Владелец', changes: [{ field: 'stageAdded', from: null, to: 'Интеграция с 1С — 25 000 с.' }] });
+      });
+
+      it('часть оплаты привязывается только к своему этапу', async () => {
+        projectRepo.findOne.mockResolvedValue(chrono({ stages: [{ id: 's1', name: 'Интеграция', amount: 25000, createdAt: 'x' }] }));
+        const pp: any = await service.createPlannedPayment({ projectId: 'p1', ym: '2026-12', amount: 15000, stageId: 's1' });
+        expect(pp.stageId).toBe('s1');
+        await expect(service.createPlannedPayment({ projectId: 'p1', ym: '2026-12', amount: 1, stageId: 'чужой' }))
+          .rejects.toThrow('Этап не найден');
+      });
+
+      it('этап с частями оплаты не удаляется', async () => {
+        projectRepo.findOne.mockResolvedValue(chrono({ stages: [{ id: 's1', name: 'Интеграция', amount: 25000, createdAt: 'x' }] }));
+        plannedPaymentRepo.count.mockResolvedValue(2);
+        await expect(service.removeProjectStage('p1', 's1')).rejects.toThrow('У этапа есть части оплаты');
+        plannedPaymentRepo.count.mockResolvedValue(0);
+        await expect(service.removeProjectStage('p1', 's1')).resolves.toEqual({ ok: true });
+      });
+
+      it('полученную часть можно перенести в другой этап — сумма не меняется', async () => {
+        projectRepo.findOne.mockResolvedValue(chrono({ stages: [{ id: 's1', name: 'Интеграция', amount: 25000, createdAt: 'x' }] }));
+        const pp: any = { id: 'pp1', projectId: 'p1', status: 'received', amount: 10000, stageId: null };
+        plannedPaymentRepo.findOne.mockResolvedValue(pp);
+        await expect(service.updatePlannedPayment('pp1', { stageId: 's1' })).resolves.toMatchObject({ stageId: 's1', amount: 10000 });
+        await expect(service.updatePlannedPayment('pp1', { amount: 5 })).rejects.toThrow('Полученную оплату нельзя править');
+      });
+    });
+
     // 02.12.2026: тариф поменяли — ожидаемая оплата пересчитывается, правка
     // пишется в историю проекта.
     describe('смена тарифа SMM и история проекта', () => {

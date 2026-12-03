@@ -1,5 +1,5 @@
 // Доход · направление (SMM / Development / Design). Порт fin-webrand/src/pages/IncomeGroup.tsx.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -7,7 +7,7 @@ import './finance.css';
 import { money, currentYm, shiftYm, todayISO, formatDate, monthLabel, ymOf, daysLabel, daysUntil, pluralRu, INCOME_GROUPS, apiErr, downloadCsv, useYmParam, withYm, parseAmount } from './finlib';
 import FinIcon from './FinIcon';
 import MonthNav from './MonthNav';
-import { keepMonth, FinLoading, FinLoadError, useModalKeys, finConfirm, invalidateFinance, invalidateFinanceAll } from './FinKit';
+import { keepMonth, FinLoading, FinLoadError, FinModal, useModalKeys, finConfirm, invalidateFinance, invalidateFinanceAll } from './FinKit';
 import { ProjectFormModal } from './FinForms';
 import { financeApi } from '@/services/api.service';
 import useNarrow from '@/hooks/useNarrow';
@@ -1098,9 +1098,12 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
   const direct = direction !== 'smm';
   const managers = useSmmManagers(direct);
   const narrow = useNarrow(720);
-  const [cellFor, setCellFor] = useState<{ row: any; ym?: string; plan?: any } | null>(null);
+  const [cellFor, setCellFor] = useState<{ row: any; ym?: string; plan?: any; stageId?: string | null } | null>(null);
   const [editProject, setEditProject] = useState<any>(null);
   const [opsFor, setOpsFor] = useState<any>(null); // операции по проекту
+  // Этап-доработка (03.12.2026): новый — { row }, правка — { row, stage }.
+  const [stageFor, setStageFor] = useState<{ row: any; stage?: any } | null>(null);
+  const withStages = direction === 'development';
 
   async function archiveProject(p: any) {
     try { await financeApi.updateProject(p.id, { archived: true }); invalidateFinanceAll(qc); } catch (e) { toast.error(apiErr(e)); }
@@ -1112,6 +1115,30 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
       invalidateFinanceAll(qc);
     } catch (e) { toast.error(apiErr(e)); }
   }
+
+  /** Части оплаты одной группы (всего проекта или одного этапа). */
+  const partRows = (r: any, list: any[]) => (
+    <div className="fin-pp-parts">
+      {list.map((pl) => {
+        const received = pl.status === 'received';
+        const overdue = !received && String(pl.effDate) < todayISO();
+        const d = String(pl.effDate);
+        const short = d.length >= 10 ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(2, 4)}` : d;
+        return (
+          <button key={pl.id} type="button"
+            className={'fin-part-row' + (received ? ' done' : overdue ? ' over' : '')}
+            title={formatDate(pl.effDate) + (received ? ' · получено' : overdue ? ' · просрочено' : '')}
+            onClick={() => setCellFor({ row: r, plan: pl })}>
+            <span className="fin-part-date">{short}</span>
+            <span className="fin-part-amount num">{money(pl.amount)}</span>
+            <span className={'badge ' + (received ? 'ok' : overdue ? 'over' : 'wait')}>
+              {received ? <><FinIcon name="check" size={12} /> получено</> : (daysLabel(pl.effDate) || 'ожидается')}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   const totReceived = rows.reduce((s, r) => s + Number(r.paidLife || 0), 0);
   const totScheduled = rows.reduce((s, r) => s + Number(r.scheduledLife || 0), 0);
@@ -1125,10 +1152,13 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
       <div className="fin-parts-list">
         {rows.map((r) => {
           const p = r.project;
-          const pct = p.tariff ? Math.min(100, Math.round((r.paidLife / p.tariff) * 100)) : 0;
+          // Сумма проекта = основной договор + этапы-доработки (03.12.2026).
+          const total = Number(p.total ?? p.tariff) || 0;
+          const pct = total ? Math.min(100, Math.round((r.paidLife / total) * 100)) : 0;
           const parts: any[] = r.parts || [];
+          const stages: any[] = r.stages || [];
           const paid = Number(r.paidLife || 0);
-          const toReceive = Math.max(0, Number(p.tariff) - paid);
+          const toReceive = Math.max(0, total - paid);
           return (
             <div className="card fin-project-parts" key={p.id}>
               <div className="fin-pp-head">
@@ -1148,6 +1178,7 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
               )}
 
               <div className="fin-pp-stat">
+                {stages.length > 0 && <span className="mini muted">Всего по проекту {money(total)}</span>}
                 <div className="fin-pp-statrow">
                   <span className="fin-pp-pct">{pct}%</span>
                   <div className="fin-pp-nums">
@@ -1158,33 +1189,38 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
                 <div className="progress"><i style={{ width: pct + '%' }} /></div>
               </div>
 
-              {parts.length === 0 ? (
-                <div className="fin-pp-empty mini muted">Частей пока нет — добавьте первую.</div>
-              ) : (
-                <div className="fin-pp-parts">
-                  {parts.map((pl) => {
-                    const received = pl.status === 'received';
-                    const overdue = !received && String(pl.effDate) < todayISO();
-                    const d = String(pl.effDate);
-                    const short = d.length >= 10 ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(2, 4)}` : d;
+              {stages.length > 0 ? (
+                // Этапы (03.12.2026): у каждого свои части, процент и «осталось».
+                // Оплаченный этап свёрнут — раскрывается нажатием.
+                <div className="fin-stages" aria-label={`Этапы проекта ${p.name}`}>
+                  {stages.map((st) => {
+                    const own = parts.filter((x) => (st.id === null ? !x.stageId || !stages.some((s) => s.id === x.stageId) : x.stageId === st.id));
+                    const stPct = st.amount ? Math.min(100, Math.round((st.paid / st.amount) * 100)) : 0;
                     return (
-                      <button key={pl.id} type="button"
-                        className={'fin-part-row' + (received ? ' done' : overdue ? ' over' : '')}
-                        title={formatDate(pl.effDate) + (received ? ' · получено' : overdue ? ' · просрочено' : '')}
-                        onClick={() => setCellFor({ row: r, plan: pl })}>
-                        <span className="fin-part-date">{short}</span>
-                        <span className="fin-part-amount num">{money(pl.amount)}</span>
-                        <span className={'badge ' + (received ? 'ok' : overdue ? 'over' : 'wait')}>
-                          {received ? <><FinIcon name="check" size={12} /> получено</> : (daysLabel(pl.effDate) || 'ожидается')}
-                        </span>
-                      </button>
+                      <details key={st.id ?? 'main'} className={'fin-stage' + (st.done ? ' done' : '')} open={!st.done}>
+                        <summary>
+                          <span className="fin-stage-name">{st.name}</span>
+                          <span className="fin-stage-sum num">{money(st.amount)}</span>
+                          <span className={'fin-stage-state' + (st.done ? ' ok' : '')}>
+                            {st.done ? <><FinIcon name="check" size={12} /> оплачен</> : `${stPct}%, осталось ${money(st.remaining)}`}
+                          </span>
+                        </summary>
+                        {own.length > 0 ? partRows(r, own) : <div className="fin-pp-empty mini muted">Частей пока нет.</div>}
+                        <div className="fin-stage-actions">
+                          <button className="btn ghost sm" onClick={() => setCellFor({ row: r, stageId: st.id })}><FinIcon name="plus" size={14} /> Добавить часть</button>
+                          {st.id !== null && <button className="btn ghost sm" onClick={() => setStageFor({ row: r, stage: st })}><FinIcon name="edit" size={14} /> Изменить этап</button>}
+                        </div>
+                      </details>
                     );
                   })}
                 </div>
-              )}
+              ) : parts.length === 0 ? (
+                <div className="fin-pp-empty mini muted">Частей пока нет — добавьте первую.</div>
+              ) : partRows(r, parts)}
 
               <div className="fin-pp-foot">
-                <button className="btn ghost sm" onClick={() => setCellFor({ row: r })}><FinIcon name="plus" size={14} /> Добавить часть</button>
+                {stages.length === 0 && <button className="btn ghost sm" onClick={() => setCellFor({ row: r })}><FinIcon name="plus" size={14} /> Добавить часть</button>}
+                {withStages && <button className="btn ghost sm" onClick={() => setStageFor({ row: r })}><FinIcon name="plus" size={14} /> Новый этап</button>}
               </div>
 
               <div className="fin-pp-note"><NoteCell project={p} /></div>
@@ -1195,21 +1231,89 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
 
       <div className="fin-parts-total">
         <span className="mini muted">Итого по направлению</span>
-        <span className="mini">получено <b className="pos">{money(totReceived)}</b> · в плане <b>{money(Math.max(0, totScheduled - totReceived))}</b> · тариф <b>{money(totals.tariff)}</b></span>
+        <span className="mini">получено <b className="pos">{money(totReceived)}</b> · в плане <b>{money(Math.max(0, totScheduled - totReceived))}</b> · {withStages ? 'сумма проектов с этапами' : 'тариф'} <b>{money(totals.tariff)}</b></span>
       </div>
 
-      {cellFor && <CellModal row={cellFor.row} ym={cellFor.ym} plan={cellFor.plan} onClose={() => setCellFor(null)} />}
+      {cellFor && <CellModal row={cellFor.row} ym={cellFor.ym} plan={cellFor.plan} stageId={cellFor.stageId} onClose={() => setCellFor(null)} />}
+      {stageFor && <StageModal row={stageFor.row} stage={stageFor.stage} onClose={() => setStageFor(null)} />}
       {editProject && <ProjectFormModal direction={direction} project={editProject} onClose={() => setEditProject(null)} />}
       {opsFor && <ProjectOperationsModal project={opsFor} onClose={() => setOpsFor(null)} />}
     </>
   );
 }
 
-function CellModal({ row, ym, plan, onClose }: { row: any; ym?: string; plan?: any; onClose: () => void }) {
+/** Этап-доработка проекта разработки (решение владельца 03.12.2026): своё
+ *  название и сумма. Новый — сумма проекта растёт; удалить можно, только
+ *  пока у этапа нет частей оплаты. Всё пишется в историю проекта. */
+function StageModal({ row, stage, onClose }: { row: any; stage?: any; onClose: () => void }) {
+  const inv = useInvalidate();
+  const project = row.project;
+  const isEdit = !!stage;
+  const [name, setName] = useState<string>(stage?.name ?? '');
+  const [amount, setAmount] = useState<string>(stage ? String(stage.amount) : '');
+  const [busy, setBusy] = useState(false);
+  const amt = parseAmount(amount);
+  const valid = name.trim().length > 0 && amt > 0;
+  const hasParts = isEdit && Number(stage.scheduled) > 0;
+
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
+    if (!valid || busy) return;
+    setBusy(true);
+    try {
+      if (isEdit) await financeApi.updateProjectStage(project.id, stage.id, { name: name.trim(), amount: amt });
+      else await financeApi.addProjectStage(project.id, { name: name.trim(), amount: amt });
+      toast.success(isEdit ? 'Этап сохранён' : `Этап «${name.trim()}» добавлен`);
+      inv();
+      onClose();
+    } catch (err) { toast.error(apiErr(err)); setBusy(false); }
+  }
+  async function remove() {
+    if (busy) return;
+    if (!(await finConfirm(`Удалить этап «${stage.name}»? Сумма проекта уменьшится на ${money(stage.amount)}.`, { danger: true, confirmLabel: 'Удалить этап' }))) return;
+    setBusy(true);
+    try { await financeApi.removeProjectStage(project.id, stage.id); toast.success('Этап удалён'); inv(); onClose(); }
+    catch (err) { toast.error(apiErr(err)); setBusy(false); }
+  }
+
+  return (
+    <FinModal title={`${project.name}: ${isEdit ? 'этап' : 'новый этап'}`} onClose={onClose} width={440}
+      footer={<>
+        {isEdit && (
+          <button className="btn danger" style={{ marginRight: 'auto' }} disabled={busy || hasParts}
+            title={hasParts ? 'Сначала удалите части оплаты этого этапа' : undefined} onClick={remove}>Удалить этап</button>
+        )}
+        <button className="btn ghost" onClick={onClose}>Отмена</button>
+        <button className="btn primary" type="button" disabled={busy || !valid} onClick={() => save()}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить этап'}</button>
+      </>}>
+      <form id="fin-stage-form" onSubmit={save}>
+        <div className="field">
+          <label htmlFor="fin-stage-name">Название этапа</label>
+          <input id="fin-stage-name" name="name" autoFocus required maxLength={120} value={name}
+            placeholder="Например: Интеграция с 1С" onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="fin-stage-amount">Сумма этапа, сомони</label>
+          <input id="fin-stage-amount" name="amount" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </div>
+        <p className="mini muted" style={{ margin: 0 }}>
+          {isEdit
+            ? (hasParts ? 'Удалить этап можно, когда у него нет частей оплаты.' : 'Изменение попадёт в историю проекта.')
+            : `Сумма проекта станет ${money((Number(project.total ?? project.tariff) || 0) + (amt > 0 ? amt : 0))}. Части оплаты добавите в самом этапе.`}
+        </p>
+      </form>
+    </FinModal>
+  );
+}
+
+function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string; plan?: any; stageId?: string | null; onClose: () => void }) {
   useModalKeys(onClose);
   const accounts = useAccounts();
   const inv = useInvalidate();
   const project = row.project;
+  // Этапы (03.12.2026): часть оплаты относится к этапу, остаток — по этапу.
+  const stages: any[] = row.stages || [];
+  const [stage, setStage] = useState<string>(stageId ?? plan?.stageId ?? '');
   const [amount, setAmount] = useState(String(plan?.amount ?? ''));
   const [paidNow, setPaidNow] = useState(false);
   const [date, setDate] = useState(todayISO());
@@ -1221,8 +1325,10 @@ function CellModal({ row, ym, plan, onClose }: { row: any; ym?: string; plan?: a
   const effYm = ym ?? plan?.ym ?? ymOf(date);
   const monthName = monthLabel(effYm, true);
 
-  const remaining = project.tariff - (row.scheduledLife ?? 0);
-  const overLimit = project.tariff > 0 && amt > remaining;
+  const curStage = stages.find((s) => (s.id ?? '') === stage);
+  const limit = curStage ? Number(curStage.amount) : Number(project.total ?? project.tariff);
+  const remaining = curStage ? curStage.amount - curStage.scheduled : limit - (row.scheduledLife ?? 0);
+  const overLimit = limit > 0 && amt > remaining;
   // Деньги, полученные будущей датой, сервер не примет; срок плана — может
   // быть любым (15.11.2026).
   const today = todayISO();
@@ -1252,10 +1358,11 @@ function CellModal({ row, ym, plan, onClose }: { row: any; ym?: string; plan?: a
     setBusy(true);
     try {
       const payYm = ymOf(date); // месяц части — по её дате
+      const st = stages.length ? (stage || null) : undefined;
       if (paidNow) {
-        await financeApi.payNow({ projectId: project.id, ym: payYm, amount: amt, accountId, date });
+        await financeApi.payNow({ projectId: project.id, ym: payYm, amount: amt, accountId, date, stageId: st });
       } else {
-        await financeApi.createPlanned({ projectId: project.id, ym: payYm, amount: amt, dueDate: date });
+        await financeApi.createPlanned({ projectId: project.id, ym: payYm, amount: amt, dueDate: date, stageId: st });
       }
       inv();
       onClose();
@@ -1285,10 +1392,26 @@ function CellModal({ row, ym, plan, onClose }: { row: any; ym?: string; plan?: a
           <>
             <div className="modal-body">
               {plan.status === 'received' ? (
-                <p>
-                  Поступление <b>{money(plan.amount)}</b> получено
-                  {plan.receivedAt ? <> <b>{formatDate(plan.receivedAt)}</b></> : null}.
-                </p>
+                <>
+                  <p>
+                    Поступление <b>{money(plan.amount)}</b> получено
+                    {plan.receivedAt ? <> <b>{formatDate(plan.receivedAt)}</b></> : null}.
+                  </p>
+                  {stages.length > 0 && (
+                    <div className="field">
+                      <label htmlFor="fin-part-stage">Этап</label>
+                      <select id="fin-part-stage" value={stage} disabled={busy}
+                        onChange={async (e) => {
+                          const v = e.target.value;
+                          setStage(v);
+                          try { await financeApi.updatePlanned(plan.id, { stageId: v || null }); toast.success('Часть перенесена в этап'); inv(); }
+                          catch (err) { toast.error(apiErr(err)); }
+                        }}>
+                        {stages.map((s) => <option key={s.id ?? 'main'} value={s.id ?? ''}>{s.name}</option>)}
+                      </select>
+                    </div>
+                  )}
+                </>
               ) : (
                 <>
                   <p>Запланировано <b>{money(plan.amount)}</b>. Отметить как полученное?</p>
@@ -1311,6 +1434,14 @@ function CellModal({ row, ym, plan, onClose }: { row: any; ym?: string; plan?: a
         ) : (
           <>
             <div className="modal-body">
+              {stages.length > 0 && (
+                <div className="field">
+                  <label htmlFor="fin-new-part-stage">Этап</label>
+                  <select id="fin-new-part-stage" value={stage} onChange={(e) => setStage(e.target.value)}>
+                    {stages.map((s) => <option key={s.id ?? 'main'} value={s.id ?? ''}>{s.name} — осталось {money(Math.max(0, s.amount - s.scheduled))}</option>)}
+                  </select>
+                </div>
+              )}
               <div className="form-grid">
                 <div className="field"><label>Сумма, сомони</label><input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
                 <div className="field"><label>{paidNow ? 'Дата оплаты' : 'Срок оплаты'}</label><input type="date" max={paidNow ? today : undefined} value={date} onChange={(e) => setDate(e.target.value)} /></div>
@@ -1324,7 +1455,7 @@ function CellModal({ row, ym, plan, onClose }: { row: any; ym?: string; plan?: a
               )}
               {paidNow && futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
               {overLimit
-                ? <p className="mini neg">Больше остатка по проекту. Доступно ещё {money(Math.max(0, remaining))} из {money(project.tariff)}.</p>
+                ? <p className="mini neg">Больше остатка {curStage ? `этапа «${curStage.name}»` : 'по проекту'}. Доступно ещё {money(Math.max(0, remaining))} из {money(limit)}.{!curStage || curStage.id === null ? ' Если клиент платит за доработку — добавьте «Новый этап».' : ''}</p>
                 : <p className="mini muted">Без галочки — план на {monthName} со сроком {formatDate(date)}. С галочкой — деньги уже получены. Остаток: {money(Math.max(0, remaining))}.</p>}
             </div>
             <div className="modal-foot">

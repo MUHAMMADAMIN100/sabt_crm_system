@@ -47,6 +47,10 @@ export class FinancePlannedPayment {
   @Column({ type: 'uuid', nullable: true })
   receivedTxId: string | null;
 
+  /** Этап проекта разработки (03.12.2026); NULL — основной договор. */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  stageId: string | null;
+
   /** Создана автоматически из операции в журнале (SMM часть 1/2). */
   @Column({ type: 'boolean', default: false })
   auto: boolean;

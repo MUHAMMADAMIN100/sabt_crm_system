@@ -1,4 +1,4 @@
-import { IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Matches, Min } from 'class-validator';
+import { IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -22,4 +22,8 @@ export class CreatePlannedPaymentDto {
   /** Срок оплаты (к какой дате ждём платёж). */
   @ApiPropertyOptional({ example: '2026-07-24' }) @IsOptional() @IsISO8601()
   dueDate?: string;
+
+  /** Этап проекта разработки (03.12.2026); null — основной договор. */
+  @ApiPropertyOptional() @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(40)
+  stageId?: string | null;
 }

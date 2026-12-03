@@ -1,5 +1,6 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
 import type { ProjectHistoryEntry } from '../project-history.logic';
+import type { ProjectStage } from '../project-stages.logic';
 
 /** Направление проекта/клиента для финансов. */
 export type FinanceDirection = 'smm' | 'development' | 'design' | 'maintenance';
@@ -76,6 +77,11 @@ export class FinanceProject {
    *  оплаченные циклы SMM считаются по старому тарифу (project-history.logic). */
   @Column({ type: 'jsonb', nullable: true })
   history: ProjectHistoryEntry[] | null;
+
+  /** Этапы-доработки сверх основного договора (03.12.2026): [{ id, name,
+   *  amount, createdAt }]. Сумма проекта = tariff + этапы. */
+  @Column({ type: 'jsonb', nullable: true })
+  stages: ProjectStage[] | null;
 
   @Column({ type: 'int', default: 0 })
   position: number;
