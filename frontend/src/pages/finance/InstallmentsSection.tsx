@@ -45,6 +45,9 @@ const MONTHS_SHORT = ['янв.', 'февр.', 'марта', 'апр.', 'мая',
  *  — это удержание из ЗП за ноябрь, а не за декабрь. */
 const MONTHS_NOM_SHORT = ['янв.', 'февр.', 'март', 'апр.', 'май', 'июнь', 'июль', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
 const salaryMonthShort = (ym: string) => MONTHS_NOM_SHORT[Number(ym.slice(5, 7)) - 1] ?? ym;
+/** Заголовок плашки «из зарплаты»: месяц ЗП, год — если не текущий. */
+const salaryMonthTitle = (ym: string) =>
+  `${salaryMonthShort(ym)}${ym.slice(0, 4) !== todayISO().slice(0, 4) ? ` ${ym.slice(0, 4)}` : ''}`;
 
 /** «10 ноября», «5 сент. 2027» — год только если не текущий. */
 function dayLabel(iso: string, short = false): string {
@@ -584,17 +587,20 @@ function InstallmentBlock({ row, openYm, bank, onEdit, onEntry, onPay, onBankPay
         : e.status === 'done' ? `✓ ${moneyBare(e.amount)}`
           : e.status === 'overdue' && e.paid > 0 ? `${moneyBare(e.outstanding)} из ${moneyBare(e.amount)}`
             : moneyBare(e.outstanding);
-    // «Из зарплаты»: дата на плашке — день выплаты (10-е следующего месяца),
-    // поэтому подписываем, за какой месяц ЗП это удержание (03.12.2026).
-    const forMonth = separate || e.status === 'skip' ? '' : ` за ${salaryMonthShort(e.ym)}`;
-    const note = held ? `на рассрочку${forMonth}`
+    // «Из зарплаты» (03.12.2026): плашка — это месяц зарплаты («нояб.» —
+    // удержание из ЗП за ноябрь), день выплаты (10-е следующего месяца) —
+    // мелко снизу. Владелец думает месяцами ЗП, дата «10 дек.» путала.
+    const bySalary = !separate;
+    const title = bySalary ? salaryMonthTitle(e.ym) : dayLabel(e.date, true);
+    const note = held ? 'на рассрочку'
       : e.status === 'done'
-        ? (e.cash > 0 && e.paidAt ? `получено ${dayLabel(e.paidAt, true)}` : `удержано${forMonth}`)
+        ? (e.cash > 0 && e.paidAt ? `получено ${dayLabel(e.paidAt, true)}` : 'удержано')
         : e.cash > 0 && e.status !== 'overdue' ? `внесено ${moneyBare(e.cash)}`
-          : forMonth ? `из ЗП${forMonth}` : null;
+          : bySalary && e.status !== 'skip' ? `выплата ${dayLabel(e.date, true)}` : null;
     return (
-      <button key={e.ym} type="button" className={`fin-inst-p ${cls}`} onClick={() => onEntry(e)}>
-        <em>{dayLabel(e.date, true)}{e.status === 'overdue' ? ' · нет' : ''}</em><b>{value}</b>
+      <button key={e.ym} type="button" className={`fin-inst-p ${cls}`} onClick={() => onEntry(e)}
+        title={bySalary ? `Из зарплаты за ${monthName(e.ym)} · выплата ${dayLabel(e.date)}` : undefined}>
+        <em>{title}{e.status === 'overdue' ? ' · нет' : ''}</em><b>{value}</b>
         {note && <small>{note}</small>}
       </button>
     );
@@ -1117,7 +1123,7 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
   const coveredBy = (p: any) => plan.filter((x) => x.paymentIds?.includes(p.id));
 
   return (
-    <FinModal title={`${shortName(row.employee?.name) || 'Рассрочка'} · ${dayLabel(entry.date)}`} onClose={onClose} width={620}
+    <FinModal title={`${shortName(row.employee?.name) || 'Рассрочка'} · ${separate ? dayLabel(entry.date) : `ЗП за ${month}`}`} onClose={onClose} width={620}
       footer={<button className="btn ghost" onClick={onClose}>{isOpen || entry.status === 'skip' ? 'Отмена' : 'Закрыть'}</button>}>
       <div className={`fin-inst-state ${badge.cls}`}>
         <span className={`fin-inst-badge ${badge.cls}`}>{badge.text}</span>
@@ -1420,9 +1426,7 @@ export function InstallmentSalaryField({ row, ym, frozen }: { row: any; ym: stri
               <div className={`fin-inst-state-line${p.received ? ' ok' : ''}`}>
                 {p.received
                   ? `✓ удержано${p.receivedAt ? ` · отмечено ${dayLabel(p.receivedAt, true)}` : ''}`
-                  : frozen
-                    ? 'на рассрочку · «Получил» отмечают в «Рассрочках»'
-                    : `на рассрочку · удержится при выплате ${dayLabel(`${shiftYm(ym, 1)}-${String(SALARY_PAY_DAY).padStart(2, '0')}`, true)} · «Получил» — в «Рассрочках»`}
+                  : `на рассрочку за ${monthName(ym)} · «Получил» отмечают в «Рассрочках» на плашке «${salaryMonthShort(ym)}»`}
               </div>
             )}
             {p.missed && (
