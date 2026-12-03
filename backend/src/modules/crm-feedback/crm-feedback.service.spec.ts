@@ -53,6 +53,35 @@ describe('CrmFeedbackService', () => {
     expect(JSON.parse(params[5]).evil).toBeUndefined();
   });
 
+  describe('статус отзыва — автор узнаёт сам', () => {
+    const withUpdate = (row: any) => {
+      const query = jest.fn(async (sql: string, _params?: any[]) => (sql.includes('UPDATE crm_feedback') ? [[row], 1] : []));
+      const telegram = { sendToUser: jest.fn().mockResolvedValue(undefined), appUrl: 'https://crm.test' };
+      const notifications = { create: jest.fn().mockResolvedValue({}) };
+      return { svc: new CrmFeedbackService({ query } as any, telegram as any, notifications as any), telegram, notifications };
+    };
+    const base = { id: 'fb1', userId: 'u1', text: 'Не вижу рассрочку', updatedAt: 'x', resolvedAt: null };
+
+    it('«Сделано» с ответом — колокольчик и Telegram автору', async () => {
+      const { svc, telegram, notifications } = withUpdate({ ...base, status: 'done', ownerNote: 'Исправили', prevStatus: 'new', prevNote: null });
+      const res = await svc.updateFeedback('fb1', { status: 'done', ownerNote: 'Исправили' }, { id: 'f1' });
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({
+        userId: 'u1', title: 'Ваш отзыв о CRM: Сделано', link: '/?feedback=mine',
+      }));
+      expect(telegram.sendToUser).toHaveBeenCalledWith('u1', expect.stringContaining('Ответ: Исправили'));
+      expect((res as any).userId).toBeUndefined();
+    });
+
+    it('ничего не поменялось — тишина; свой отзыв владельцу не шлём', async () => {
+      const same = withUpdate({ ...base, status: 'accepted', ownerNote: null, prevStatus: 'accepted', prevNote: null });
+      await same.svc.updateFeedback('fb1', { status: 'accepted' }, { id: 'f1' });
+      expect(same.telegram.sendToUser).not.toHaveBeenCalled();
+      const own = withUpdate({ ...base, userId: 'f1', status: 'done', ownerNote: null, prevStatus: 'new', prevNote: null });
+      await own.svc.updateFeedback('fb1', { status: 'done' }, { id: 'f1' });
+      expect(own.notifications.create).not.toHaveBeenCalled();
+    });
+  });
+
   it('журнал и все отзывы — только основатель и не через «Войти как»', () => {
     expect(isCrmOwner({ id: 'f1', role: 'founder' })).toBe(true);
     expect(isCrmOwner({ id: 'a1', role: 'admin' })).toBe(false);

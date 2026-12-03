@@ -2,8 +2,10 @@ import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleIni
 import { DataSource } from 'typeorm';
 import { CRM_FEEDBACK_DDL } from '../../database/migrations/1842000000000-CrmFeedback';
 import { TelegramService } from '../telegram/telegram.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/notification.entity';
 import {
-  clampText, errorFingerprint, errorTelegramText, FEEDBACK_KINDS, FEEDBACK_STATUSES, isClientNoise,
+  clampText, errorFingerprint, errorTelegramText, FEEDBACK_KINDS, FEEDBACK_STATUSES, feedbackUpdateText, isClientNoise,
   sanitizeFeedbackContext, shouldNotify, underHourlyCap, validFeedbackImage,
 } from './crm-feedback.logic';
 
@@ -44,6 +46,7 @@ export class CrmFeedbackService implements OnModuleInit {
   constructor(
     private ds: DataSource,
     @Optional() private telegram?: TelegramService,
+    @Optional() private notifications?: NotificationsService,
   ) {}
 
   async onModuleInit() {
@@ -184,7 +187,7 @@ export class CrmFeedbackService implements OnModuleInit {
   async myFeedback(user: CrmUser) {
     if (!user?.id) return [];
     return this.ds.query(
-      `SELECT id, kind, text, status, "ownerNote", "createdAt", "resolvedAt"
+      `SELECT id, kind, text, status, "ownerNote", "createdAt", "updatedAt", "resolvedAt"
          FROM crm_feedback WHERE "userId" = $1 ORDER BY "createdAt" DESC LIMIT 30`,
       [user.id],
     );
@@ -207,7 +210,9 @@ export class CrmFeedbackService implements OnModuleInit {
     return { image: rows[0].image };
   }
 
-  async updateFeedback(id: string, dto: { status?: string; ownerNote?: string | null }) {
+  /** Владелец сменил статус или ответил — автор узнаёт сам (03.12.2026):
+   *  колокольчик в CRM и Telegram. Себе (отзыв самого владельца) не шлём. */
+  async updateFeedback(id: string, dto: { status?: string; ownerNote?: string | null }, actor?: CrmUser | null) {
     const sets: string[] = [`"updatedAt" = now()`];
     const params: any[] = [id];
     if (dto.status !== undefined) {
@@ -221,13 +226,35 @@ export class CrmFeedbackService implements OnModuleInit {
       sets.push(`"ownerNote" = $${params.length}`);
     }
     const rows = await this.ds.query(
-      `UPDATE crm_feedback SET ${sets.join(', ')} WHERE id = $1
-       RETURNING id, status, "ownerNote", "updatedAt", "resolvedAt"`,
+      `WITH prev AS (SELECT status, "ownerNote" FROM crm_feedback WHERE id = $1)
+       UPDATE crm_feedback SET ${sets.join(', ')} WHERE id = $1
+       RETURNING id, status, "ownerNote", "updatedAt", "resolvedAt", "userId", text,
+                 (SELECT status FROM prev) AS "prevStatus", (SELECT "ownerNote" FROM prev) AS "prevNote"`,
       params,
     );
     const row = Array.isArray(rows?.[0]) ? rows[0][0] : rows?.[0];
     if (!row) throw new NotFoundException('Отзыв не найден');
-    return row;
+    const statusChanged = row.status !== row.prevStatus;
+    const noteChanged = !!row.ownerNote && row.ownerNote !== row.prevNote;
+    if ((statusChanged || noteChanged) && row.userId && row.userId !== actor?.id) {
+      await this.notifyAuthor(row.userId, feedbackUpdateText({
+        status: row.status, text: row.text, ownerNote: row.ownerNote, statusChanged, noteChanged,
+      }, this.telegram?.appUrl));
+    }
+    const { userId: _u, text: _t, prevStatus: _p, prevNote: _n, ...out } = row;
+    return out;
+  }
+
+  private async notifyAuthor(userId: string, m: { title: string; message: string; telegram: string }) {
+    try {
+      await this.notifications?.create({
+        userId, type: NotificationType.STATUS_CHANGE, title: m.title, message: m.message,
+        link: '/?feedback=mine', data: { kind: 'crm_feedback' },
+      });
+    } catch (e: any) {
+      this.logger.warn(`feedback bell failed: ${String(e?.message || e).slice(0, 160)}`);
+    }
+    await this.telegram?.sendToUser(userId, m.telegram);
   }
 
   /** Счётчики для кнопки основателя: новые отзывы и открытые ошибки. */

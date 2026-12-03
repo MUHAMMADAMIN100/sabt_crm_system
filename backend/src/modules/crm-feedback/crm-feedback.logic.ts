@@ -104,6 +104,27 @@ export function errorTelegramText(e: {
   return lines.join('\n');
 }
 
+/** Статус отзыва для людей (03.12.2026): «Принят» → «В работе». */
+export const FEEDBACK_STATUS_TITLE: Record<string, string> = {
+  new: 'Снова на рассмотрении', accepted: 'В работе', done: 'Сделано', rejected: 'Отклонено',
+};
+
+/** Сообщение автору отзыва, когда владелец сменил статус или ответил. */
+export function feedbackUpdateText(p: {
+  status: string; text: string; ownerNote?: string | null; statusChanged: boolean; noteChanged: boolean;
+}, appUrl?: string | null): { title: string; message: string; telegram: string } {
+  const statusTitle = FEEDBACK_STATUS_TITLE[p.status] ?? p.status;
+  const title = p.statusChanged ? `Ваш отзыв о CRM: ${statusTitle}` : 'Ответ на ваш отзыв о CRM';
+  const snippet = clampText(p.text, 120) || '';
+  const note = p.noteChanged && p.ownerNote ? clampText(p.ownerNote, 500) : null;
+  const message = note ? `«${snippet}» — ${note}` : `«${snippet}»`;
+  const lines = [`📝 <b>${escapeHtml(title)}</b>`, `«${escapeHtml(snippet)}»`];
+  if (note) lines.push(`Ответ: ${escapeHtml(note)}`);
+  const base = String(appUrl || '').replace(/\/+$/, '');
+  if (base) lines.push(`${base}/?feedback=mine`);
+  return { title, message, telegram: lines.join('\n') };
+}
+
 export interface FeedbackContext {
   path?: string | null;
   search?: string | null;

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
-import { AlertTriangle, Bug, Check, Copy, HelpCircle, Image as ImageIcon, Lightbulb, RotateCcw } from 'lucide-react'
+import { AlertTriangle, Bug, Check, ChevronDown, Copy, HelpCircle, Image as ImageIcon, Lightbulb, RotateCcw } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeCeo } from '@/lib/permissions'
 import { FEEDBACK_STATUS_LABEL } from '@/components/feedback/FeedbackButton'
@@ -24,13 +24,32 @@ const KIND_META: Record<string, { label: string; icon: typeof Bug; tone: string 
   question: { label: 'Вопрос', icon: HelpCircle, tone: 'text-sky-300' },
 }
 
+/** Фильтры списка с числами (03.12.2026): владелец видит, сколько прислали
+ *  и сколько уже сделано. */
 const FEEDBACK_FILTERS: Array<{ key: string; label: string }> = [
-  { key: 'new', label: 'Новые' },
-  { key: 'accepted', label: 'Приняты' },
-  { key: 'done', label: 'Сделано' },
-  { key: 'rejected', label: 'Отклонены' },
   { key: 'all', label: 'Все' },
+  { key: 'new', label: 'Новые' },
+  { key: 'accepted', label: 'В работе' },
+  { key: 'done', label: 'Сделано' },
+  { key: 'rejected', label: 'Отклонено' },
 ]
+
+const STATUS_PILL: Record<string, string> = {
+  new: 'bg-primary-500/15 text-primary-200',
+  accepted: 'bg-amber-500/15 text-amber-300',
+  done: 'bg-emerald-500/15 text-emerald-300',
+  rejected: 'bg-surface-600/40 text-surface-300',
+}
+
+/** «ждёт 3 дн.» для открытых, «сделано 5 дек.» для закрытых. */
+export function feedbackAge(f: FeedbackItem, now = Date.now()): string {
+  if (f.status === 'done' || f.status === 'rejected') {
+    const d = f.resolvedAt ? new Date(f.resolvedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
+    return `${f.status === 'done' ? 'сделано' : 'отклонено'}${d ? ` ${d}` : ''}`
+  }
+  const days = Math.floor((now - new Date(f.createdAt).getTime()) / 86_400_000)
+  return days <= 0 ? 'сегодня' : `ждёт ${days} дн.`
+}
 
 const when = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
@@ -103,13 +122,11 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
   }
 
   return (
-    <article className="card flex flex-col gap-2.5 p-4">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-        <span className={clsx('flex items-center gap-1 font-medium', meta.tone)}><meta.icon size={15} aria-hidden="true" />{meta.label}</span>
-        <b className="text-surface-100">{item.userName ?? 'Сотрудник'}</b>
-        <span className="text-surface-400">{when(item.createdAt)}</span>
-        <span className="ml-auto rounded-full bg-surface-700 px-2 py-0.5 text-[11px] text-surface-200">{FEEDBACK_STATUS_LABEL[item.status] ?? item.status}</span>
-      </header>
+    <div className="flex flex-col gap-2.5 border-t border-surface-700 px-4 pb-4 pt-3">
+      <p className="text-[12px] text-surface-400">
+        <span className={clsx('mr-2 inline-flex items-center gap-1 font-medium', meta.tone)}><meta.icon size={13} aria-hidden="true" />{meta.label}</span>
+        {item.userName ?? 'Сотрудник'}{item.userRole ? ` · ${item.userRole}` : ''} · {when(item.createdAt)}
+      </p>
       <p className="whitespace-pre-line text-[14px] leading-relaxed text-surface-50">{item.text}</p>
       <div className="flex flex-col gap-0.5 text-[12px] text-surface-400">
         {c.path && (
@@ -138,7 +155,7 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
       </div>
       <div className="flex flex-wrap gap-2">
         {item.status !== 'accepted' && item.status !== 'done' && (
-          <button type="button" className="btn btn-secondary text-[13px]" disabled={busy} onClick={() => save({ status: 'accepted' }, 'Принято в работу')}>Принять</button>
+          <button type="button" className="btn btn-secondary text-[13px]" disabled={busy} onClick={() => save({ status: 'accepted' }, 'Взято в работу')}>Взять в работу</button>
         )}
         {item.status !== 'done' && (
           <button type="button" className="btn btn-primary text-[13px]" disabled={busy} onClick={() => save({ status: 'done' }, 'Отмечено: сделано')}><Check size={14} className="mr-1 inline" aria-hidden="true" />Сделано</button>
@@ -150,7 +167,28 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
           <button type="button" className="btn btn-ghost text-[13px]" disabled={busy} onClick={() => save({ status: 'new' }, 'Снова новый')}><RotateCcw size={14} className="mr-1 inline" aria-hidden="true" />Вернуть в новые</button>
         )}
       </div>
-    </article>
+      <p className="text-[12px] text-surface-500">Сотрудник получит уведомление в CRM и в Telegram, когда вы смените статус или ответите.</p>
+    </div>
+  )
+}
+
+/** Строка списка: кто, что, статус, сколько ждёт; нажатие — подробности. */
+function FeedbackRow({ item }: { item: FeedbackItem }) {
+  const [open, setOpen] = useState(false)
+  const meta = KIND_META[item.kind] ?? KIND_META.idea
+  return (
+    <li className="card overflow-hidden p-0">
+      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-700/40">
+        <meta.icon size={16} className={clsx('shrink-0', meta.tone)} aria-label={meta.label} />
+        <span className="w-28 shrink-0 truncate text-[13px] text-surface-200 sm:w-36">{item.userName ?? 'Сотрудник'}</span>
+        <span className="min-w-0 flex-1 truncate text-[14px] text-surface-50">{item.text}</span>
+        <span className="hidden shrink-0 text-[12px] text-surface-400 sm:inline">{feedbackAge(item)}</span>
+        <span className={clsx('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', STATUS_PILL[item.status])}>{FEEDBACK_STATUS_LABEL[item.status] ?? item.status}</span>
+        <ChevronDown size={16} className={clsx('shrink-0 text-surface-400 transition-transform', open && 'rotate-180')} aria-hidden="true" />
+      </button>
+      {open && <FeedbackCard item={item} />}
+    </li>
   )
 }
 
@@ -207,14 +245,16 @@ export default function CrmFeedbackPage() {
   const location = useLocation()
   const user = useAuthStore(s => s.user)
   const tab: 'feedback' | 'errors' = location.pathname.startsWith('/crm-errors') ? 'errors' : 'feedback'
-  const [fStatus, setFStatus] = useState('new')
+  const [fStatus, setFStatus] = useState('all')
+  const [person, setPerson] = useState('')
   const [eStatus, setEStatus] = useState<'open' | 'resolved' | 'all'>('open')
   const allowed = canSeeCeo(user)
 
   const counts = useQuery({ queryKey: crmKeys.counts, queryFn: crmFeedbackApi.counts, enabled: allowed })
+  // Все отзывы разом (до 500) — числа по статусам и фильтры считаются здесь.
   const feedback = useQuery({
-    queryKey: crmKeys.feedback(fStatus),
-    queryFn: () => crmFeedbackApi.list(fStatus),
+    queryKey: crmKeys.feedback('all'),
+    queryFn: () => crmFeedbackApi.list('all'),
     enabled: allowed && tab === 'feedback',
   })
   const errors = useQuery({
@@ -222,7 +262,14 @@ export default function CrmFeedbackPage() {
     queryFn: () => crmFeedbackApi.errors(eStatus),
     enabled: allowed && tab === 'errors',
   })
-  const feedbackItems = useMemo(() => feedback.data ?? [], [feedback.data])
+  const people = useMemo(() => [...new Set((feedback.data ?? []).map(f => f.userName || 'Сотрудник'))].sort((a, b) => a.localeCompare(b, 'ru')), [feedback.data])
+  const byPerson = useMemo(() => (feedback.data ?? []).filter(f => !person || (f.userName || 'Сотрудник') === person), [feedback.data, person])
+  const statusCount = useMemo(() => {
+    const c: Record<string, number> = { all: byPerson.length, new: 0, accepted: 0, done: 0, rejected: 0 }
+    for (const f of byPerson) c[f.status] = (c[f.status] ?? 0) + 1
+    return c
+  }, [byPerson])
+  const feedbackItems = useMemo(() => byPerson.filter(f => fStatus === 'all' || f.status === fStatus), [byPerson, fStatus])
   const errorItems = useMemo(() => errors.data ?? [], [errors.data])
 
   if (!allowed) {
@@ -251,13 +298,21 @@ export default function CrmFeedbackPage() {
 
       {tab === 'feedback' ? (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group" aria-label="Статусы">
             {FEEDBACK_FILTERS.map(f => (
-              <button key={f.key} type="button" onClick={() => setFStatus(f.key)}
-                className={clsx('rounded-full border px-3 py-1 text-[13px]', fStatus === f.key ? 'border-primary-400 bg-primary-500/15 text-primary-200' : 'border-surface-700 text-surface-300 hover:border-surface-500')}>
-                {f.label}
+              <button key={f.key} type="button" onClick={() => setFStatus(f.key)} aria-pressed={fStatus === f.key}
+                className={clsx('flex flex-col items-start rounded-xl border px-3 py-2 text-left',
+                  fStatus === f.key ? 'border-primary-400 bg-primary-500/10' : 'border-surface-700 hover:border-surface-500')}>
+                <span className="text-[12px] text-surface-400">{f.label}</span>
+                <b className="text-[20px] leading-tight text-surface-50">{statusCount[f.key] ?? 0}</b>
               </button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select className="input w-auto text-[13px]" value={person} onChange={e => setPerson(e.target.value)} aria-label="Сотрудник">
+              <option value="">Все сотрудники</option>
+              {people.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
             {feedbackItems.length > 0 && (
               <button type="button" className="btn btn-secondary ml-auto flex items-center gap-1.5 text-[13px]"
                 onClick={() => copy(feedbackForClaude(feedbackItems), `Скопировано: ${feedbackItems.length} — вставьте в чат с Claude`)}>
@@ -268,7 +323,7 @@ export default function CrmFeedbackPage() {
           {feedback.isLoading && <p className="text-surface-400">Загружаю…</p>}
           {feedback.isError && <p className="text-red-300">Не удалось загрузить отзывы.</p>}
           {feedback.data && feedbackItems.length === 0 && <div className="card p-6 text-surface-400">Здесь пока пусто.</div>}
-          {feedbackItems.map(f => <FeedbackCard key={f.id} item={f} />)}
+          {feedbackItems.length > 0 && <ul className="flex flex-col gap-2">{feedbackItems.map(f => <FeedbackRow key={f.id} item={f} />)}</ul>}
         </>
       ) : (
         <>

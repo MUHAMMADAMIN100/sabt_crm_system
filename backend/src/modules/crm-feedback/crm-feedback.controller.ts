@@ -76,7 +76,7 @@ export class CrmFeedbackController {
 
   @Patch(':id')
   @UseGuards(CrmOwnerGuard)
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateFeedbackDto) {
-    return this.service.updateFeedback(id, body);
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateFeedbackDto, @Request() req: any) {
+    return this.service.updateFeedback(id, body, req.user);
   }
 }

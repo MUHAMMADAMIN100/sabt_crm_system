@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { CrmOwnerGuard } from './crm-feedback.access';
 import { CrmErrorsController, CrmFeedbackController } from './crm-feedback.controller';
 import { CrmErrorsInterceptor } from './crm-errors.interceptor';
@@ -13,6 +14,7 @@ import { CrmFeedbackService } from './crm-feedback.service';
  * из глобального TelegramModule.
  */
 @Module({
+  imports: [NotificationsModule],
   controllers: [CrmErrorsController, CrmFeedbackController],
   providers: [
     CrmFeedbackService,

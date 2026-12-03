@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Bug, HelpCircle, ImagePlus, Lightbulb, MessageSquarePlus, Send, X } from 'lucide-react'
+import { Bug, Check, HelpCircle, ImagePlus, Lightbulb, MessageSquarePlus, Send, X } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeCeo } from '@/lib/permissions'
@@ -26,15 +26,57 @@ const KINDS: Array<{ key: FeedbackKind; label: string; icon: typeof Bug; placeho
   { key: 'question', label: 'Вопрос', icon: HelpCircle, placeholder: 'Что непонятно на этой странице?' },
 ]
 
+/** Статусы заявки (03.12.2026): «Принят» стал «В работе» — понятнее. */
 export const FEEDBACK_STATUS_LABEL: Record<string, string> = {
-  new: 'Новый', accepted: 'Принят', done: 'Сделано', rejected: 'Отклонён',
+  new: 'Новый', accepted: 'В работе', done: 'Сделано', rejected: 'Отклонено',
 }
 
-const STATUS_TONE: Record<string, string> = {
-  new: 'bg-primary-500/15 text-primary-300',
-  accepted: 'bg-amber-500/15 text-amber-300',
-  done: 'bg-emerald-500/15 text-emerald-300',
-  rejected: 'bg-surface-500/20 text-surface-300',
+const SEEN_KEY = (userId: string) => `crm-feedback-seen:${userId}`
+function readSeen(userId: string): string {
+  try { return localStorage.getItem(SEEN_KEY(userId)) || '' } catch { return '' }
+}
+function writeSeen(userId: string, iso: string) {
+  try { localStorage.setItem(SEEN_KEY(userId), iso) } catch { /* приватный режим */ }
+}
+
+/** Заявки сотрудника с новостями: владелец сменил статус или ответил после
+ *  того, как человек последний раз открывал «Мои отзывы». */
+export function unseenUpdates(items: FeedbackItem[], seenIso: string): number {
+  return items.filter(f => (f.status !== 'new' || !!f.ownerNote)
+    && !!f.updatedAt && f.updatedAt > (seenIso || '')).length
+}
+
+const shortDay = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
+
+/** Путь заявки: Отправлено → В работе → Сделано (или Отклонено). */
+function StatusSteps({ item }: { item: FeedbackItem }) {
+  const rejected = item.status === 'rejected'
+  const steps = [
+    { key: 'sent', label: 'Отправлено', on: true, date: shortDay(item.createdAt) },
+    { key: 'work', label: 'В работе', on: ['accepted', 'done'].includes(item.status), date: '' },
+    rejected
+      ? { key: 'end', label: 'Отклонено', on: true, date: shortDay(item.resolvedAt) }
+      : { key: 'end', label: 'Сделано', on: item.status === 'done', date: shortDay(item.resolvedAt) },
+  ]
+  return (
+    <ol className="flex items-center gap-1.5 text-[11px]" aria-label={`Статус: ${FEEDBACK_STATUS_LABEL[item.status] ?? item.status}`}>
+      {steps.map((st, i) => (
+        <li key={st.key} className="flex items-center gap-1.5">
+          {i > 0 && <span className={clsx('h-px w-3', st.on ? 'bg-surface-400' : 'bg-surface-700')} aria-hidden="true" />}
+          <span className={clsx('flex items-center gap-1 rounded-full px-2 py-0.5',
+            !st.on ? 'text-surface-500'
+              : st.key === 'end' && rejected ? 'bg-surface-600/40 text-surface-200'
+                : st.key === 'end' ? 'bg-emerald-500/15 text-emerald-300'
+                  : st.key === 'work' ? 'bg-amber-500/15 text-amber-300'
+                    : 'bg-primary-500/15 text-primary-200')}>
+            {st.on && st.key === 'end' && !rejected && <Check size={11} aria-hidden="true" />}
+            {st.label}{st.on && st.date ? ` · ${st.date}` : ''}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
 }
 
 const text = (el: Element | null | undefined) => (el?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null
@@ -86,6 +128,7 @@ async function compressImage(file: Blob): Promise<string> {
 
 export default function FeedbackButton() {
   const location = useLocation()
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const user = useAuthStore(s => s.user)
   const isOwner = canSeeCeo(user)
@@ -95,6 +138,7 @@ export default function FeedbackButton() {
   const [body, setBody] = useState('')
   const [image, setImage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [seen, setSeen] = useState('')
   const ctxRef = useRef<FeedbackContext | null>(null)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -111,11 +155,35 @@ export default function FeedbackButton() {
     enabled: isOwner,
     refetchInterval: 60_000,
   })
+  // Свои заявки — и для вкладки, и для красной точки «есть новости».
   const mine = useQuery({
     queryKey: crmKeys.mine,
     queryFn: crmFeedbackApi.mine,
-    enabled: open && tab === 'mine',
+    enabled: !!user?.id && !user?.impersonator,
+    refetchInterval: 5 * 60_000,
   })
+
+  useEffect(() => { if (user?.id) setSeen(readSeen(user.id)) }, [user?.id])
+
+  // Открыли «Мои отзывы» — новости просмотрены.
+  useEffect(() => {
+    if (!open || tab !== 'mine' || !user?.id) return
+    const now = new Date().toISOString()
+    writeSeen(user.id, now)
+    setSeen(now)
+  }, [open, tab, user?.id, mine.dataUpdatedAt])
+
+  // Ссылка из уведомления «Ваш отзыв: Сделано» — /?feedback=mine.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (params.get('feedback') !== 'mine') return
+    ctxRef.current = captureContext()
+    setTab('mine')
+    setOpen(true)
+    params.delete('feedback')
+    const rest = params.toString()
+    navigate({ pathname: location.pathname, search: rest ? `?${rest}` : '' }, { replace: true })
+  }, [location.search, location.pathname, navigate])
 
   useEffect(() => {
     if (!open) return
@@ -126,7 +194,8 @@ export default function FeedbackButton() {
 
   if (!user || user.impersonator) return null
 
-  const badge = isOwner ? (counts.data?.feedbackNew ?? 0) + (counts.data?.errorsOpen ?? 0) : 0
+  const updates = unseenUpdates(mine.data ?? [], seen)
+  const badge = isOwner ? (counts.data?.feedbackNew ?? 0) + (counts.data?.errorsOpen ?? 0) : updates
   const onDirect = location.pathname.startsWith('/direct')
   const current = KINDS.find(k => k.key === kind) ?? KINDS[0]
   const ctxNow = ctxRef.current
@@ -181,7 +250,7 @@ export default function FeedbackButton() {
       <button
         type="button"
         onClick={() => (open ? setOpen(false) : openPanel())}
-        aria-label={isOwner && badge ? `Сообщить о проблеме · новых: ${badge}` : 'Сообщить о проблеме или идее'}
+        aria-label={badge ? (isOwner ? `Сообщить о проблеме · новых: ${badge}` : `Сообщить о проблеме · новости по заявкам: ${badge}`) : 'Сообщить о проблеме или идее'}
         title="Сообщить о проблеме или идее"
         className={clsx(
           'fixed right-4 z-[35] flex h-12 w-12 items-center justify-center rounded-full bg-primary-500 text-white shadow-lg',
@@ -190,7 +259,7 @@ export default function FeedbackButton() {
         )}
       >
         <MessageSquarePlus size={22} aria-hidden="true" />
-        {isOwner && badge > 0 && (
+        {badge > 0 && (
           <span className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-500 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
             {badge > 99 ? '99+' : badge}
           </span>
@@ -221,7 +290,7 @@ export default function FeedbackButton() {
               <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
                 className={clsx('rounded-lg px-3 py-1.5 text-[13px] font-medium',
                   tab === t ? 'bg-surface-700 text-surface-50' : 'text-surface-400 hover:text-surface-100')}>
-                {t === 'write' ? 'Написать' : 'Мои отзывы'}
+                {t === 'write' ? 'Написать' : `Мои отзывы${!isOwner && updates ? ` · ${updates}` : ''}`}
               </button>
             ))}
           </div>
@@ -280,16 +349,16 @@ export default function FeedbackButton() {
               {mine.data && mine.data.length === 0 && (
                 <p className="text-[13px] text-surface-400">Вы ещё ничего не отправляли. Любая мелочь, которая мешает, — пишите.</p>
               )}
-              {(mine.data ?? []).map((f: FeedbackItem) => (
-                <div key={f.id} className="rounded-xl border border-surface-700 px-3 py-2.5">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-[12px] text-surface-400">{new Date(f.createdAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</span>
-                    <span className={clsx('rounded-full px-2 py-0.5 text-[11px] font-medium', STATUS_TONE[f.status])}>{FEEDBACK_STATUS_LABEL[f.status] ?? f.status}</span>
+              {(mine.data ?? []).map((f: FeedbackItem) => {
+                const fresh = (f.status !== 'new' || !!f.ownerNote) && !!f.updatedAt && f.updatedAt > (seen || '')
+                return (
+                  <div key={f.id} className={clsx('flex flex-col gap-1.5 rounded-xl border px-3 py-2.5', fresh ? 'border-primary-400/60' : 'border-surface-700')}>
+                    <StatusSteps item={f} />
+                    <p className="line-clamp-3 whitespace-pre-line text-[13px] text-surface-100">{f.text}</p>
+                    {f.ownerNote && <p className="text-[12px] text-amber-200">Ответ: {f.ownerNote}</p>}
                   </div>
-                  <p className="line-clamp-3 whitespace-pre-line text-[13px] text-surface-100">{f.text}</p>
-                  {f.ownerNote && <p className="mt-1.5 text-[12px] text-amber-200">Ответ: {f.ownerNote}</p>}
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
 

@@ -18,7 +18,7 @@ vi.mock('@/services/crmFeedback.api', () => ({
   crmFeedbackApi: { create: mocks.create, mine: mocks.mine, counts: mocks.counts },
 }))
 
-import FeedbackButton from './FeedbackButton'
+import FeedbackButton, { unseenUpdates } from './FeedbackButton'
 
 const renderAt = (path: string) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -56,6 +56,39 @@ describe('FeedbackButton', () => {
     mocks.user = { id: 'f1', name: 'Владелец', role: 'founder', isActive: true }
     renderAt('/')
     expect(await screen.findByText('3')).toBeInTheDocument()
+  })
+
+  it('новости по заявке — красная точка у сотрудника, пока не открыл «Мои отзывы»', async () => {
+    const user = userEvent.setup()
+    localStorage.removeItem('crm-feedback-seen:u1')
+    mocks.mine.mockResolvedValue([
+      { id: 'a', kind: 'bug', text: 'Не вижу рассрочку', status: 'done', ownerNote: 'Исправили', createdAt: '2026-11-18T10:00:00Z', updatedAt: '2026-11-20T10:00:00Z', resolvedAt: '2026-11-20T10:00:00Z' },
+      { id: 'b', kind: 'idea', text: 'Тёмная тема', status: 'new', createdAt: '2026-11-19T10:00:00Z', updatedAt: '2026-11-19T10:00:00Z' },
+    ])
+    renderAt('/')
+    const btn = await screen.findByRole('button', { name: 'Сообщить о проблеме · новости по заявкам: 1' })
+    expect(btn).toHaveTextContent('1')
+    await act(async () => { await user.click(btn) })
+    await act(async () => { await user.click(screen.getByRole('tab', { name: /Мои отзывы/ })) })
+    expect(await screen.findByText('Ответ: Исправили')).toBeInTheDocument()
+    expect(screen.getByLabelText('Статус: Сделано')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сообщить о проблеме или идее' })).toBeInTheDocument())
+  })
+
+  it('ссылка из уведомления открывает «Мои отзывы»', async () => {
+    renderAt('/tasks?feedback=mine')
+    expect(await screen.findByRole('tab', { name: /Мои отзывы/, selected: true })).toBeInTheDocument()
+  })
+
+  it('новостями считаются только смена статуса и ответ после просмотра', () => {
+    const items: any[] = [
+      { status: 'new', updatedAt: '2026-12-03T10:00:00Z' },
+      { status: 'accepted', updatedAt: '2026-12-03T10:00:00Z' },
+      { status: 'new', ownerNote: 'Уточните', updatedAt: '2026-12-03T11:00:00Z' },
+      { status: 'done', updatedAt: '2026-12-01T10:00:00Z' },
+    ]
+    expect(unseenUpdates(items, '2026-12-02T00:00:00Z')).toBe(2)
+    expect(unseenUpdates(items, '')).toBe(3)
   })
 
   it('под «Войти как» кнопки нет', () => {
