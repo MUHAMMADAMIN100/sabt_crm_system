@@ -247,6 +247,13 @@ async function bootstrap() {
     return financeImportJson(req, res, next);
   });
 
+  // Отзыв о CRM со скриншотом (03.12.2026): картинка ~0,3–1,5 МБ в JSON —
+  // лимит 3 МБ только для этого адреса, по той же схеме, что импорт выше.
+  const crmFeedbackJson = json({ limit: '3mb' });
+  app.use('/api/crm-feedback', function crmFeedbackBodyParser(req: any, res: any, next: (err?: any) => void) {
+    return crmFeedbackJson(req, res, next);
+  });
+
   app.useGlobalFilters(new ThrottlerExceptionFilter(), new UploadExceptionFilter());
   app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
   app.useGlobalPipes(

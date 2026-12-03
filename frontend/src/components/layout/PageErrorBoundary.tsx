@@ -1,4 +1,5 @@
 import React from 'react'
+import { reportError } from '@/lib/errorReporter'
 
 /** Ошибка загрузки lazy-чанка: после выкладки браузер со старым index.html
  *  просит файл, которого уже нет. Chrome — «Failed to fetch dynamically
@@ -147,6 +148,8 @@ export default class PageErrorBoundary extends React.Component<
     }
     // eslint-disable-next-line no-console
     console.error('[PageErrorBoundary]', error, info?.componentStack)
+    // Журнал ошибок CRM (03.12.2026): упавшая страница — основателю.
+    reportError(error, { kind: 'react', meta: { componentStack: String(info?.componentStack || '').slice(0, 3000) } })
   }
 
   render() {

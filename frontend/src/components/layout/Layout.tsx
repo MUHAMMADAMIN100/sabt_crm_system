@@ -10,6 +10,7 @@ import { useAuthStore } from '@/store/auth.store'
 import { useSocket } from '@/hooks/useSocket'
 import KpiCelebrationWatcher from '@/hooks/useKpiCelebrationWatcher'
 import StampCelebration from '@/components/tasks/StampCelebration'
+import FeedbackButton from '@/components/feedback/FeedbackButton'
 import { authApi } from '@/services/api.service'
 import clsx from 'clsx'
 import { useScrollMemory } from '@/lib/navMemory'
@@ -172,6 +173,8 @@ export default function Layout() {
       {/* «Печать успеха» за выполненную задачу — глобально, чтобы срабатывала
           на любом экране; сама решает, показываться ли роли. */}
       {!onVacation && <StampCelebration />}
+      {/* «Сообщить о проблеме» (03.12.2026) — на каждой странице, справа внизу. */}
+      {!onVacation && <FeedbackButton />}
       {/* Старый общий или выданный администратором пароль: сначала свой. */}
       {mustChangePassword && (
         <div role="dialog" aria-modal="true" aria-labelledby="force-password-title"

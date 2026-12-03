@@ -10,6 +10,7 @@ import { queryClient } from './lib/queryClient'
 import { startPersistedCache, setPersistedCacheUser, wipePersistedCache } from './lib/persistCache'
 import { useAuthStore, type User } from './store/auth.store'
 import { purgeAssetCache } from './components/layout/PageErrorBoundary'
+import { installErrorReporter } from './lib/errorReporter'
 
 // Тёмная тема зафиксирована на всю компанию — включаем класс `dark` ДО первого
 // рендера, чтобы не мигало светлым (сохранённый выбор режима игнорируется).
@@ -68,6 +69,8 @@ try {
 // выкладки): перекачиваем файлы мимо кеша, чтобы испорченная копия не
 // мешала. Саму ошибку ловит PageErrorBoundary и перезагружает страницу.
 window.addEventListener('vite:preloadError', () => { void purgeAssetCache() })
+// Журнал ошибок CRM (03.12.2026): необработанные ошибки сайта — на сервер.
+installErrorReporter()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

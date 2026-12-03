@@ -66,6 +66,8 @@ const CompassDepartmentPage = lazy(() => import('@/pages/compass/DepartmentPage'
 // «Кабинет CEO» (28.11.2026, docs/CEO_SPEC.md): неделя, динамика, настройки —
 // только основателю (canSeeCeo; «Войти как» страница отсекает сама).
 const CeoPage           = lazy(() => import('@/pages/ceo/CeoPage'))
+// Отзывы сотрудников о CRM и журнал ошибок (03.12.2026) — только основатель.
+const CrmFeedbackPage   = lazy(() => import('@/pages/crm-feedback/CrmFeedbackPage'))
 // «Кастинг» (17.11.2026, docs/CASTING_SPEC.md §5): база актёров, блогеров и
 // моделей; /casting/:id открывает карточку поверх списка.
 const CastingPage       = lazy(() => import('@/pages/casting/CastingPage'))
@@ -243,6 +245,8 @@ export default function App() {
           <Route path="compass" element={<RoleGuard><CompassPage /></RoleGuard>} />
           <Route path="compass/:dept" element={<RoleGuard><CompassDepartmentPage /></RoleGuard>} />
           <Route path="ceo" element={<RoleGuard><CeoPage /></RoleGuard>} />
+          <Route path="crm-feedback" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />
+          <Route path="crm-errors" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />
           <Route path="casting" element={<RoleGuard><CastingPage /></RoleGuard>} />
           <Route path="casting/:id" element={<RoleGuard><CastingPage /></RoleGuard>} />
           <Route path="tariffs" element={<RoleGuard><TariffsPage /></RoleGuard>} />

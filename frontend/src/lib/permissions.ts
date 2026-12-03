@@ -640,6 +640,8 @@ export function canAccessRoute(
   // «Кабинет CEO» (28.11.2026) — только основная роль founder; «Войти как»
   // страница отсекает сама (здесь известна только роль).
   if (route === '/ceo' || route.startsWith('/ceo/')) return canSeeCeo({ role })
+  // «Отзывы о CRM» и журнал ошибок (03.12.2026) — как «Кабинет CEO».
+  if (route === '/crm-feedback' || route === '/crm-errors') return canSeeCeo({ role })
   // «Активность команды» — мониторинг для основателя/админа.
   if (route === '/team-activity') return hasAnyRole(role, secondaryRole, ['founder', 'admin'])
   // «Тест новый» — черновой раздел: основатель и админ.

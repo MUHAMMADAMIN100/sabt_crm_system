@@ -54,6 +54,7 @@ import { ProfileStatsModule } from './modules/profile-stats/profile-stats.module
 import { GoalsModule } from './modules/goals/goals.module';
 import { CastingModule } from './modules/casting/casting.module';
 import { CeoModule } from './modules/ceo/ceo.module';
+import { CrmFeedbackModule } from './modules/crm-feedback/crm-feedback.module';
 import { DbIndexesService } from './common/db-indexes.service';
 
 @Module({
@@ -150,6 +151,8 @@ import { DbIndexesService } from './common/db-indexes.service';
     GoalsModule,
     CastingModule,
     CeoModule,
+    // Журнал ошибок CRM и отзывы сотрудников (03.12.2026).
+    CrmFeedbackModule,
   ],
 })
 export class AppModule {}

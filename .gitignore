@@ -31,3 +31,6 @@ firebase-service-account.json
 # открытым текстом — правило не даёт закоммитить их случайным `git add .`.
 /backend/_*.js
 /backend/_*.ts
+
+# Локальные правила защиты hookify (03.12.2026) — у каждого свои, в репозиторий не кладём
+.claude/*.local.md
