@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// «Отзывы о CRM» (03.12.2026): владелец видит список, числа и что сделано.
+// «Заявки о CRM» (03.12.2026): владелец видит список, числа и что сделано.
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
   list: vi.fn(), counts: vi.fn(), update: vi.fn(), errors: vi.fn(),
@@ -83,7 +83,7 @@ describe('CrmFeedbackPage', () => {
   it('не основателю — только сообщение', async () => {
     mocks.user = { id: 'u1', role: 'employee', isActive: true }
     renderPage()
-    expect(screen.getByText('Отзывы и журнал ошибок видит только основатель.')).toBeInTheDocument()
+    expect(screen.getByText('Заявки и журнал ошибок видит только основатель.')).toBeInTheDocument()
     expect(mocks.list).not.toHaveBeenCalled()
   })
 })

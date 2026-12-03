@@ -107,8 +107,8 @@ export function useNavItems(): NavItem[] {
     { to: '/compass',         icon: Compass,         label: 'Компас',            permission: 'dashboard' },
     // «Кабинет CEO» (28.11.2026) — личный кабинет основателя: неделя, индексы.
     { to: '/ceo',             icon: Gauge,           label: 'Кабинет CEO',       permission: 'dashboard' },
-    // «Отзывы о CRM» (03.12.2026) — что пишут сотрудники и ошибки сайта.
-    { to: '/crm-feedback',    icon: MessageSquarePlus, label: 'Отзывы о CRM',    permission: 'dashboard' },
+    // «Заявки о CRM» (03.12.2026) — что пишут сотрудники и ошибки сайта.
+    { to: '/crm-feedback',    icon: MessageSquarePlus, label: 'Заявки о CRM',    permission: 'dashboard' },
     // «Кастинг» (17.11.2026) — актёры, блогеры и модели для съёмок: руководство,
     // руководитель SMM, продюсер, SMM-специалисты, видеографы (canSeeCasting).
     { to: '/casting',         icon: Clapperboard,    label: 'Кастинг',           permission: 'dashboard' },

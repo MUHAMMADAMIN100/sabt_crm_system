@@ -41,6 +41,11 @@ describe('errorReporter', () => {
     expect(mocks.post).not.toHaveBeenCalled()
   })
 
+  it('отказ API (403, 404, обрыв) не шлёт — 5xx сервер пишет сам', () => {
+    reportError(Object.assign(new Error('Request failed with status code 403'), { isAxiosError: true, response: { status: 403 } }))
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
   it('без входа не шлёт, но помнит для отзыва', () => {
     mocks.token = null
     reportError(new Error('boom before login'))

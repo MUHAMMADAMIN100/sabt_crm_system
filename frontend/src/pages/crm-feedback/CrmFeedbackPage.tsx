@@ -5,18 +5,23 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import { AlertTriangle, Bug, Check, ChevronDown, Copy, HelpCircle, Image as ImageIcon, Lightbulb, RotateCcw } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
-import { canSeeCeo } from '@/lib/permissions'
+import { canSeeCeo, ROLE_LABELS } from '@/lib/permissions'
 import { FEEDBACK_STATUS_LABEL } from '@/components/feedback/FeedbackButton'
 import {
   crmFeedbackApi, crmKeys, type CrmErrorItem, type FeedbackItem, type FeedbackStatus,
 } from '@/services/crmFeedback.api'
 
 /**
- * «Отзывы о CRM» (решение владельца 03.12.2026): что пишут сотрудники через
- * кнопку «Сообщить о проблеме» и журнал ошибок сайта и сервера. Владелец
- * раз в день разбирает: принимает, отмечает «Сделано», копирует пачку для
- * Claude одной кнопкой. Только основатель (как «Кабинет CEO»).
+ * «Заявки о CRM» (решение владельца 03.12.2026): что пишут сотрудники через
+ * кнопку «Сообщить о проблеме или идее» и журнал ошибок сайта и сервера.
+ * Владелец раз в день разбирает: берёт в работу, отмечает «Сделано», отвечает,
+ * копирует пачку для Claude одной кнопкой. Только основатель.
+ * Тексты и разметка — по ux-copy, аудиту доступности и Modern Web Guidance:
+ * переключатель «Заявки / Ошибки» — ссылки (это разные адреса, не вкладки),
+ * ответ сотруднику — форма с подписью (Enter отправляет без своего кода).
  */
+
+const roleLabel = (r?: string | null) => (r ? ROLE_LABELS[r] ?? r : '')
 
 const KIND_META: Record<string, { label: string; icon: typeof Bug; tone: string }> = {
   bug: { label: 'Ошибка', icon: Bug, tone: 'text-red-300' },
@@ -56,17 +61,17 @@ const when = (iso?: string | null) =>
 
 /** Пачка отзывов текстом — вставить в чат с Claude. */
 export function feedbackForClaude(items: FeedbackItem[]): string {
-  const lines = [`Отзывы сотрудников о CRM (${items.length}):`, '']
+  const lines = [`Заявки сотрудников о CRM (${items.length}):`, '']
   items.forEach((f, i) => {
     const c = f.context || {}
-    lines.push(`${i + 1}. [${KIND_META[f.kind]?.label ?? f.kind}] ${f.userName ?? 'Сотрудник'}${f.userRole ? ` (${f.userRole})` : ''} · ${when(f.createdAt)}`)
+    lines.push(`${i + 1}. [${KIND_META[f.kind]?.label ?? f.kind}] ${f.userName ?? 'Сотрудник'}${f.userRole ? ` (${roleLabel(f.userRole)})` : ''}, ${when(f.createdAt)}, статус: ${FEEDBACK_STATUS_LABEL[f.status] ?? f.status}`)
     lines.push(`   Текст: ${f.text.replace(/\s+/g, ' ').trim()}`)
     const where = [c.path ? `${c.path}${c.search ?? ''}` : null, c.heading || c.title, c.modal ? `окно «${c.modal}»` : null].filter(Boolean)
     if (where.length) lines.push(`   Где: ${where.join(' · ')}`)
     if (c.recentPaths?.length) lines.push(`   До этого: ${c.recentPaths.slice(-4).map(p => p.path).join(' → ')}`)
     if (c.viewport) lines.push(`   Экран: ${c.viewport.w}×${c.viewport.h}${c.viewport.w < 993 ? ' (телефон/планшет)' : ''}`)
     if (c.recentErrors?.length) lines.push(`   Ошибки на сайте перед этим: ${c.recentErrors.join(' | ')}`)
-    if (f.hasImage) lines.push('   Есть скриншот (в CRM, «Отзывы о CRM»).')
+    if (f.hasImage) lines.push('   Есть скриншот (в CRM, «Заявки о CRM»).')
     if (f.ownerNote) lines.push(`   Моя заметка: ${f.ownerNote}`)
     lines.push('')
   })
@@ -123,20 +128,22 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
 
   return (
     <div className="flex flex-col gap-2.5 border-t border-surface-700 px-4 pb-4 pt-3">
-      <p className="text-[12px] text-surface-400">
-        <span className={clsx('mr-2 inline-flex items-center gap-1 font-medium', meta.tone)}><meta.icon size={13} aria-hidden="true" />{meta.label}</span>
-        {item.userName ?? 'Сотрудник'}{item.userRole ? ` · ${item.userRole}` : ''} · {when(item.createdAt)}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-surface-400">
+        <span className={clsx('inline-flex items-center gap-1 font-medium', meta.tone)}><meta.icon size={14} aria-hidden="true" />{meta.label}</span>
+        <span className="text-surface-200">{item.userName ?? 'Сотрудник'}</span>
+        {item.userRole && <span>{roleLabel(item.userRole)}</span>}
+        <span>{when(item.createdAt)}</span>
       </p>
       <p className="whitespace-pre-line text-[14px] leading-relaxed text-surface-50">{item.text}</p>
       <div className="flex flex-col gap-0.5 text-[12px] text-surface-400">
         {c.path && (
           <span>
-            Где:{' '}
+            Страница:{' '}
             <button type="button" className="text-primary-300 hover:underline" onClick={() => navigate(`${c.path}${c.search ?? ''}`)}>
               {c.heading || c.title || c.path}
             </button>
-            {c.modal ? ` · окно «${c.modal}»` : ''}
-            {c.viewport ? ` · экран ${c.viewport.w}×${c.viewport.h}` : ''}
+            {c.modal ? `, окно «${c.modal}»` : ''}
+            {c.viewport ? `, экран ${c.viewport.w}×${c.viewport.h}${c.viewport.w < 993 ? ' (телефон)' : ''}` : ''}
           </span>
         )}
         {!!c.recentPaths?.length && <span>До этого: {c.recentPaths.slice(-4).map(p => p.path).join(' → ')}</span>}
@@ -145,14 +152,16 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
       {item.hasImage && (img
         ? <a href={img} target="_blank" rel="noreferrer"><img src={img} alt="Скриншот сотрудника" className="max-h-72 rounded-lg border border-surface-700" /></a>
         : <button type="button" onClick={showImage} className="flex w-fit items-center gap-1.5 text-[13px] text-primary-300 hover:text-primary-200"><ImageIcon size={15} aria-hidden="true" />Показать скриншот</button>)}
-      <div className="flex flex-wrap items-center gap-2">
-        <input className="input min-w-[200px] flex-1 text-[13px]" value={note} maxLength={2000}
-          placeholder="Ответ сотруднику (он увидит его в «Мои отзывы»)" onChange={e => setNote(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && note !== (item.ownerNote ?? '')) void save({ ownerNote: note }, 'Ответ сохранён') }} />
-        {note !== (item.ownerNote ?? '') && (
-          <button type="button" className="btn btn-secondary text-[13px]" disabled={busy} onClick={() => save({ ownerNote: note }, 'Ответ сохранён')}>Сохранить</button>
-        )}
-      </div>
+      <form className="flex flex-col gap-1" onSubmit={e => { e.preventDefault(); if (note !== (item.ownerNote ?? '')) void save({ ownerNote: note }, 'Ответ отправлен сотруднику') }}>
+        <label htmlFor={`note-${item.id}`} className="text-[13px] text-surface-300">Ответ сотруднику</label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input id={`note-${item.id}`} name="ownerNote" className="input min-w-[200px] flex-1 text-base lg:text-[14px]" value={note} maxLength={2000}
+            placeholder="Он увидит ответ в «Мои заявки» и получит уведомление" onChange={e => setNote(e.target.value)} />
+          {note !== (item.ownerNote ?? '') && (
+            <button type="submit" className="btn btn-secondary min-h-[40px] text-[13px]" disabled={busy}>Отправить ответ</button>
+          )}
+        </div>
+      </form>
       <div className="flex flex-wrap gap-2">
         {item.status !== 'accepted' && item.status !== 'done' && (
           <button type="button" className="btn btn-secondary text-[13px]" disabled={busy} onClick={() => save({ status: 'accepted' }, 'Взято в работу')}>Взять в работу</button>
@@ -167,7 +176,7 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
           <button type="button" className="btn btn-ghost text-[13px]" disabled={busy} onClick={() => save({ status: 'new' }, 'Снова новый')}><RotateCcw size={14} className="mr-1 inline" aria-hidden="true" />Вернуть в новые</button>
         )}
       </div>
-      <p className="text-[12px] text-surface-500">Сотрудник получит уведомление в CRM и в Telegram, когда вы смените статус или ответите.</p>
+      <p className="text-[12px] text-surface-400">Сотрудник получит уведомление в CRM и в Telegram, когда вы смените статус или ответите.</p>
     </div>
   )
 }
@@ -218,11 +227,11 @@ function ErrorCard({ item }: { item: CrmErrorItem }) {
           {item.source === 'server' ? 'Сервер' : 'Сайт'}
         </span>
         <span className="font-mono text-surface-200">{item.method ? `${item.method} ` : ''}{item.path}{item.status ? ` · ${item.status}` : ''}</span>
-        <span className="ml-auto text-surface-400">×{item.count} · последняя {when(item.lastAt)}</span>
+        <span className="ml-auto text-surface-400">{item.count > 1 ? `${item.count} раз, ` : ''}последняя {when(item.lastAt)}</span>
       </header>
       <p className="break-words font-mono text-[13px] text-surface-50">{item.message}</p>
       <div className="text-[12px] text-surface-400">
-        Впервые {when(item.firstAt)}{item.userName ? ` · ${item.userName}` : ''}{item.notifiedAt ? ' · сообщено в Telegram' : ''}
+        Впервые {when(item.firstAt)}{item.userName ? `, ${item.userName}` : ''}{item.notifiedAt ? '. Сообщено в Telegram' : ''}
       </div>
       {item.stack && (
         <div>
@@ -273,36 +282,36 @@ export default function CrmFeedbackPage() {
   const errorItems = useMemo(() => errors.data ?? [], [errors.data])
 
   if (!allowed) {
-    return <div className="card p-6 text-surface-300">Отзывы и журнал ошибок видит только основатель.</div>
+    return <div className="card p-6 text-surface-300">Заявки и журнал ошибок видит только основатель.</div>
   }
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4 p-4 sm:p-6">
       <div>
-        <h1 className="text-2xl font-semibold text-surface-50">Отзывы о CRM</h1>
+        <h1 className="text-2xl font-semibold text-surface-50">Заявки о CRM</h1>
         <p className="mt-1 text-[14px] text-surface-400">
           Что пишут сотрудники через кнопку справа внизу и какие ошибки случились на сайте и сервере.
         </p>
       </div>
 
-      <div className="flex gap-1" role="tablist">
-        <Link to="/crm-feedback" role="tab" aria-selected={tab === 'feedback'}
-          className={clsx('rounded-lg px-3 py-2 text-[14px] font-medium', tab === 'feedback' ? 'bg-surface-700 text-surface-50' : 'text-surface-400 hover:text-surface-100')}>
-          Отзывы{counts.data?.feedbackNew ? ` · ${counts.data.feedbackNew} новых` : ''}
+      <nav aria-label="Разделы" className="flex gap-1 border-b border-surface-700">
+        <Link to="/crm-feedback" aria-current={tab === 'feedback' ? 'page' : undefined}
+          className={clsx('-mb-px border-b-2 px-3 py-2.5 text-[14px] font-medium', tab === 'feedback' ? 'border-primary-300 text-surface-50' : 'border-transparent text-surface-400 hover:text-surface-100')}>
+          Заявки{counts.data?.feedbackNew ? ` (новых ${counts.data.feedbackNew})` : ''}
         </Link>
-        <Link to="/crm-errors" role="tab" aria-selected={tab === 'errors'}
-          className={clsx('flex items-center gap-1.5 rounded-lg px-3 py-2 text-[14px] font-medium', tab === 'errors' ? 'bg-surface-700 text-surface-50' : 'text-surface-400 hover:text-surface-100')}>
-          <AlertTriangle size={15} aria-hidden="true" />Ошибки{counts.data?.errorsOpen ? ` · ${counts.data.errorsOpen}` : ''}
+        <Link to="/crm-errors" aria-current={tab === 'errors' ? 'page' : undefined}
+          className={clsx('-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-[14px] font-medium', tab === 'errors' ? 'border-primary-300 text-surface-50' : 'border-transparent text-surface-400 hover:text-surface-100')}>
+          <AlertTriangle size={15} aria-hidden="true" />Ошибки{counts.data?.errorsOpen ? ` (${counts.data.errorsOpen})` : ''}
         </Link>
-      </div>
+      </nav>
 
       {tab === 'feedback' ? (
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group" aria-label="Статусы">
             {FEEDBACK_FILTERS.map(f => (
               <button key={f.key} type="button" onClick={() => setFStatus(f.key)} aria-pressed={fStatus === f.key}
-                className={clsx('flex flex-col items-start rounded-xl border px-3 py-2 text-left',
-                  fStatus === f.key ? 'border-primary-400 bg-primary-500/10' : 'border-surface-700 hover:border-surface-500')}>
+                className={clsx('flex flex-col items-start rounded-xl px-3 py-2 text-left',
+                  fStatus === f.key ? 'border-2 border-primary-300 bg-primary-500/10' : 'border border-surface-600 hover:border-surface-400')}>
                 <span className="text-[12px] text-surface-400">{f.label}</span>
                 <b className="text-[20px] leading-tight text-surface-50">{statusCount[f.key] ?? 0}</b>
               </button>
@@ -321,8 +330,10 @@ export default function CrmFeedbackPage() {
             )}
           </div>
           {feedback.isLoading && <p className="text-surface-400">Загружаю…</p>}
-          {feedback.isError && <p className="text-red-300">Не удалось загрузить отзывы.</p>}
-          {feedback.data && feedbackItems.length === 0 && <div className="card p-6 text-surface-400">Здесь пока пусто.</div>}
+          {feedback.isError && <p className="text-red-300">Заявки не загрузились. Обновите страницу.</p>}
+          {feedback.data && feedbackItems.length === 0 && (
+            <div className="card p-6 text-surface-300">{fStatus === 'all' && !person ? 'Заявок пока нет. Когда сотрудник нажмёт кнопку справа внизу и напишет, заявка появится здесь.' : 'С такими условиями заявок нет.'}</div>
+          )}
           {feedbackItems.length > 0 && <ul className="flex flex-col gap-2">{feedbackItems.map(f => <FeedbackRow key={f.id} item={f} />)}</ul>}
         </>
       ) : (
@@ -342,11 +353,11 @@ export default function CrmFeedbackPage() {
             )}
           </div>
           <p className="text-[13px] text-surface-400">
-            О каждой новой ошибке приходит сообщение в Telegram (не больше 10 в час). Повторы считаются здесь — «×N».
+            О каждой новой ошибке приходит сообщение в Telegram, не больше 10 в час. Повторы одной ошибки считаются здесь.
           </p>
           {errors.isLoading && <p className="text-surface-400">Загружаю…</p>}
-          {errors.isError && <p className="text-red-300">Не удалось загрузить журнал.</p>}
-          {errors.data && errorItems.length === 0 && <div className="card p-6 text-surface-400">Ошибок нет.</div>}
+          {errors.isError && <p className="text-red-300">Журнал не загрузился. Обновите страницу.</p>}
+          {errors.data && errorItems.length === 0 && <div className="card p-6 text-surface-300">{eStatus === 'open' ? 'Открытых ошибок нет.' : 'Здесь пусто.'}</div>}
           {errorItems.map(e => <ErrorCard key={e.id} item={e} />)}
         </>
       )}

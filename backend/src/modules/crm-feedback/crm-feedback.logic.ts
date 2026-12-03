@@ -88,7 +88,7 @@ export function underHourlyCap(sentAt: number[], now: number, cap = TELEGRAM_ERR
 /** Сообщение в Telegram об ошибке (HTML, всё пользовательское экранировано). */
 export function errorTelegramText(e: {
   source: string; message: string; path?: string | null; method?: string | null; status?: number | null;
-  userName?: string | null; reappeared?: boolean;
+  userName?: string | null; reappeared?: boolean; suppressed?: number;
 }, appUrl?: string | null): string {
   const where = e.source === 'server'
     ? `Сервер · ${escapeHtml(e.method || '')} ${escapeHtml(e.path || '')}${e.status ? ` · ${e.status}` : ''}`
@@ -99,6 +99,8 @@ export function errorTelegramText(e: {
     `<code>${escapeHtml(clampText(e.message, 300) || '')}</code>`,
   ];
   if (e.userName) lines.push(`Сотрудник: ${escapeHtml(e.userName)}`);
+  // Пока действовал лимит 10 в час, сообщения не уходили — говорим, сколько.
+  if (e.suppressed) lines.push(`Ещё ${e.suppressed} новых ошибок пришли без сообщения (лимит 10 в час) — они в журнале.`);
   const base = String(appUrl || '').replace(/\/+$/, '');
   if (base) lines.push(`${base}/crm-errors`);
   return lines.join('\n');
@@ -114,12 +116,12 @@ export function feedbackUpdateText(p: {
   status: string; text: string; ownerNote?: string | null; statusChanged: boolean; noteChanged: boolean;
 }, appUrl?: string | null): { title: string; message: string; telegram: string } {
   const statusTitle = FEEDBACK_STATUS_TITLE[p.status] ?? p.status;
-  const title = p.statusChanged ? `Ваш отзыв о CRM: ${statusTitle}` : 'Ответ на ваш отзыв о CRM';
+  const title = p.statusChanged ? `Ваша заявка о CRM: ${statusTitle}` : 'Ответ на вашу заявку о CRM';
   const snippet = clampText(p.text, 120) || '';
   const note = p.noteChanged && p.ownerNote ? clampText(p.ownerNote, 500) : null;
   const message = note ? `«${snippet}» — ${note}` : `«${snippet}»`;
   const lines = [`📝 <b>${escapeHtml(title)}</b>`, `«${escapeHtml(snippet)}»`];
-  if (note) lines.push(`Ответ: ${escapeHtml(note)}`);
+  if (note) lines.push(`Ответ руководителя: ${escapeHtml(note)}`);
   const base = String(appUrl || '').replace(/\/+$/, '');
   if (base) lines.push(`${base}/?feedback=mine`);
   return { title, message, telegram: lines.join('\n') };

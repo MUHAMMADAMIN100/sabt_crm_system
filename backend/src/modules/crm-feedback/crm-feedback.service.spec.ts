@@ -35,6 +35,21 @@ describe('CrmFeedbackService', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it('под «Войти как» ошибка в журнал не пишется', async () => {
+    const { svc, query } = make();
+    await svc.record({ source: 'server', message: 'boom', status: 500 }, { id: 'u1', impersonatorId: 'f1' });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('сверх лимита 10 в час — без сообщения, но следующее сообщение говорит, сколько пропущено', async () => {
+    const { svc, telegram } = make();
+    for (let i = 0; i < 12; i++) await svc.record({ source: 'server', message: `boom ${'x'.repeat(i)}`, status: 500 }, user);
+    expect(telegram.sendToUser).toHaveBeenCalledTimes(10);
+    (svc as any).sentAt.length = 0;
+    await svc.record({ source: 'server', message: 'после часа', status: 500 }, user);
+    expect(telegram.sendToUser).toHaveBeenLastCalledWith('f1', expect.stringContaining('Ещё 2 новых ошибок'));
+  });
+
   it('сбой самого журнала не роняет запрос', async () => {
     const query = jest.fn().mockRejectedValue(new Error('db down'));
     const svc = new CrmFeedbackService({ query } as any);
@@ -66,9 +81,9 @@ describe('CrmFeedbackService', () => {
       const { svc, telegram, notifications } = withUpdate({ ...base, status: 'done', ownerNote: 'Исправили', prevStatus: 'new', prevNote: null });
       const res = await svc.updateFeedback('fb1', { status: 'done', ownerNote: 'Исправили' }, { id: 'f1' });
       expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({
-        userId: 'u1', title: 'Ваш отзыв о CRM: Сделано', link: '/?feedback=mine',
+        userId: 'u1', title: 'Ваша заявка о CRM: Сделано', link: '/?feedback=mine',
       }));
-      expect(telegram.sendToUser).toHaveBeenCalledWith('u1', expect.stringContaining('Ответ: Исправили'));
+      expect(telegram.sendToUser).toHaveBeenCalledWith('u1', expect.stringContaining('Ответ руководителя: Исправили'));
       expect((res as any).userId).toBeUndefined();
     });
 

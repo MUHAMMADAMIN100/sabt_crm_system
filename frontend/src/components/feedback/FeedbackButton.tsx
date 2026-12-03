@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,22 +13,28 @@ import { pushTrail, routeTrail } from '@/lib/routeTrail'
 import { crmFeedbackApi, crmKeys, type FeedbackContext, type FeedbackItem, type FeedbackKind } from '@/services/crmFeedback.api'
 
 /**
- * Кнопка «Сообщить о проблеме» на каждой странице (решение владельца
- * 03.12.2026): сотрудник пишет, что не так или что улучшить, — вместе с
- * текстом сами уходят страница, заголовок, открытое окно, последние
- * страницы, размер экрана и версия сайта, чтобы было понятно, о чём речь.
- * Основатель видит на кнопке, сколько новых отзывов и открытых ошибок.
+ * Кнопка «Сообщить о проблеме или идее» на каждой странице (решение владельца
+ * 03.12.2026): сотрудник пишет заявку — вместе с текстом сами уходят страница,
+ * заголовок, открытое окно, последние страницы, экран и версия сайта.
+ * Сотрудник видит статус своих заявок и ответ руководителя, владелец — счётчик
+ * новых заявок и ошибок.
+ *
+ * Устройство по Modern Web Guidance и аудиту доступности (03.12.2026): панель —
+ * нативный <dialog popover="manual"> (верхний слой поверх любых окон CRM, без
+ * войны z-index; страница остаётся рабочей), без поддержки popover — dialog.show();
+ * вкладки — tablist со стрелками; тип — настоящие radio в fieldset; у поля —
+ * видимая подпись; контраст и зоны нажатия — по WCAG AA.
  */
 
-const KINDS: Array<{ key: FeedbackKind; label: string; icon: typeof Bug; placeholder: string }> = [
-  { key: 'bug', label: 'Ошибка', icon: Bug, placeholder: 'Что не работает? Что вы делали перед этим?' },
-  { key: 'idea', label: 'Идея', icon: Lightbulb, placeholder: 'Что улучшить, чтобы работать было быстрее и удобнее?' },
-  { key: 'question', label: 'Вопрос', icon: HelpCircle, placeholder: 'Что непонятно на этой странице?' },
+const KINDS: Array<{ key: FeedbackKind; label: string; icon: typeof Bug; question: string; example: string }> = [
+  { key: 'bug', label: 'Ошибка', icon: Bug, question: 'Что случилось?', example: 'Например: нажимаю «Выплатить», и ничего не происходит' },
+  { key: 'idea', label: 'Идея', icon: Lightbulb, question: 'Что улучшить?', example: 'Например: показывать сумму к выплате сразу на телефоне' },
+  { key: 'question', label: 'Вопрос', icon: HelpCircle, question: 'Что непонятно?', example: 'Например: где поменять даты отпуска?' },
 ]
 
 /** Статусы заявки (03.12.2026): «Принят» стал «В работе» — понятнее. */
 export const FEEDBACK_STATUS_LABEL: Record<string, string> = {
-  new: 'Новый', accepted: 'В работе', done: 'Сделано', rejected: 'Отклонено',
+  new: 'Новая', accepted: 'В работе', done: 'Сделано', rejected: 'Отклонено',
 }
 
 const SEEN_KEY = (userId: string) => `crm-feedback-seen:${userId}`
@@ -39,8 +45,8 @@ function writeSeen(userId: string, iso: string) {
   try { localStorage.setItem(SEEN_KEY(userId), iso) } catch { /* приватный режим */ }
 }
 
-/** Заявки сотрудника с новостями: владелец сменил статус или ответил после
- *  того, как человек последний раз открывал «Мои отзывы». */
+/** Заявки сотрудника с новостями: руководитель сменил статус или ответил
+ *  после того, как человек последний раз открывал «Мои заявки». */
 export function unseenUpdates(items: FeedbackItem[], seenIso: string): number {
   return items.filter(f => (f.status !== 'new' || !!f.ownerNote)
     && !!f.updatedAt && f.updatedAt > (seenIso || '')).length
@@ -49,7 +55,8 @@ export function unseenUpdates(items: FeedbackItem[], seenIso: string): number {
 const shortDay = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
 
-/** Путь заявки: Отправлено → В работе → Сделано (или Отклонено). */
+/** Путь заявки: Отправлено → В работе → Сделано (или Отклонено). Статус —
+ *  словами и галочкой, не только цветом. */
 function StatusSteps({ item }: { item: FeedbackItem }) {
   const rejected = item.status === 'rejected'
   const steps = [
@@ -60,18 +67,18 @@ function StatusSteps({ item }: { item: FeedbackItem }) {
       : { key: 'end', label: 'Сделано', on: item.status === 'done', date: shortDay(item.resolvedAt) },
   ]
   return (
-    <ol className="flex items-center gap-1.5 text-[11px]" aria-label={`Статус: ${FEEDBACK_STATUS_LABEL[item.status] ?? item.status}`}>
+    <ol className="flex flex-wrap items-center gap-1.5 text-[12px]" aria-label={`Статус: ${FEEDBACK_STATUS_LABEL[item.status] ?? item.status}`}>
       {steps.map((st, i) => (
         <li key={st.key} className="flex items-center gap-1.5">
           {i > 0 && <span className={clsx('h-px w-3', st.on ? 'bg-surface-400' : 'bg-surface-700')} aria-hidden="true" />}
           <span className={clsx('flex items-center gap-1 rounded-full px-2 py-0.5',
             !st.on ? 'text-surface-500'
-              : st.key === 'end' && rejected ? 'bg-surface-600/40 text-surface-200'
+              : st.key === 'end' && rejected ? 'bg-surface-700 text-surface-200'
                 : st.key === 'end' ? 'bg-emerald-500/15 text-emerald-300'
                   : st.key === 'work' ? 'bg-amber-500/15 text-amber-300'
                     : 'bg-primary-500/15 text-primary-200')}>
-            {st.on && st.key === 'end' && !rejected && <Check size={11} aria-hidden="true" />}
-            {st.label}{st.on && st.date ? ` · ${st.date}` : ''}
+            {st.on && st.key === 'end' && !rejected && <Check size={12} aria-hidden="true" />}
+            {st.label}{st.on && st.date ? ` ${st.date}` : ''}
           </span>
         </li>
       ))}
@@ -81,10 +88,10 @@ function StatusSteps({ item }: { item: FeedbackItem }) {
 
 const text = (el: Element | null | undefined) => (el?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null
 
-/** Где человек сейчас — снимаем ДО открытия окна, чтобы в «окно» не попало
- *  само окно отзыва. */
+/** Где человек сейчас — снимаем ДО открытия панели, чтобы в «окно» не попала
+ *  сама панель заявки. */
 export function captureContext(): FeedbackContext {
-  const dialog = document.querySelector('[role="dialog"]:not([data-feedback-panel])')
+  const dialog = document.querySelector('[role="dialog"]:not([data-feedback-panel]), dialog[open]:not([data-feedback-panel])')
   return {
     path: window.location.pathname,
     search: window.location.search || null,
@@ -108,7 +115,7 @@ async function compressImage(file: Blob): Promise<string> {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const i = new Image()
       i.onload = () => resolve(i)
-      i.onerror = () => reject(new Error('Не удалось прочитать картинку'))
+      i.onerror = () => reject(new Error('Не удалось прочитать картинку. Попробуйте другой файл.'))
       i.src = url
     })
     for (const [side, quality] of [[1600, 0.8], [1200, 0.7], [900, 0.6]] as const) {
@@ -120,11 +127,13 @@ async function compressImage(file: Blob): Promise<string> {
       const data = canvas.toDataURL('image/jpeg', quality)
       if (data.length < 1_900_000) return data
     }
-    throw new Error('Скриншот слишком большой')
+    throw new Error('Скриншот слишком большой. Обрежьте его и добавьте снова.')
   } finally {
     URL.revokeObjectURL(url)
   }
 }
+
+const supportsPopover = () => typeof HTMLElement !== 'undefined' && Object.prototype.hasOwnProperty.call(HTMLElement.prototype, 'popover')
 
 export default function FeedbackButton() {
   const location = useLocation()
@@ -139,11 +148,18 @@ export default function FeedbackButton() {
   const [image, setImage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [seen, setSeen] = useState('')
+  /** Что было новым в момент открытия «Мои заявки» — подсветка держится,
+   *  пока панель открыта (после ревью 03.12.2026). */
+  const [highlightSince, setHighlightSince] = useState<string | null>(null)
   const ctxRef = useRef<FeedbackContext | null>(null)
+  const panelRef = useRef<HTMLDialogElement>(null)
+  const fabRef = useRef<HTMLButtonElement>(null)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const uid = useId()
+  const ids = { title: `${uid}-title`, tabWrite: `${uid}-tab-write`, tabMine: `${uid}-tab-mine`, text: `${uid}-text`, hint: `${uid}-hint` }
 
-  // Где был человек — для контекста отзыва.
+  // Где был человек — для контекста заявки.
   useEffect(() => {
     const t = window.setTimeout(() => pushTrail(`${location.pathname}${location.search}`, document.title), 300)
     return () => window.clearTimeout(t)
@@ -165,15 +181,21 @@ export default function FeedbackButton() {
 
   useEffect(() => { if (user?.id) setSeen(readSeen(user.id)) }, [user?.id])
 
-  // Открыли «Мои отзывы» — новости просмотрены.
+  // Открыли «Мои заявки» — новости просмотрены. «Просмотрено до» — время
+  // сервера (самое позднее изменение заявки), а не часы телефона: спешащие
+  // часы прятали бы новые ответы.
   useEffect(() => {
-    if (!open || tab !== 'mine' || !user?.id) return
-    const now = new Date().toISOString()
-    writeSeen(user.id, now)
-    setSeen(now)
-  }, [open, tab, user?.id, mine.dataUpdatedAt])
+    if (!open || tab !== 'mine' || !user?.id || !mine.data) return
+    const latest = mine.data.reduce((m, f) => (f.updatedAt && f.updatedAt > m ? f.updatedAt : m), '')
+    if (!latest || latest <= seen) return
+    setHighlightSince(prev => prev ?? seen)
+    writeSeen(user.id, latest)
+    setSeen(latest)
+  }, [open, tab, user?.id, mine.data, seen])
 
-  // Ссылка из уведомления «Ваш отзыв: Сделано» — /?feedback=mine.
+  useEffect(() => { if (!open) setHighlightSince(null) }, [open])
+
+  // Ссылка из уведомления «Ваша заявка: Сделано» — /?feedback=mine.
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     if (params.get('feedback') !== 'mine') return
@@ -185,9 +207,25 @@ export default function FeedbackButton() {
     navigate({ pathname: location.pathname, search: rest ? `?${rest}` : '' }, { replace: true })
   }, [location.search, location.pathname, navigate])
 
+  // Панель — в верхний слой (popover) или обычным неблокирующим dialog.
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+    try {
+      if (open) {
+        if (supportsPopover()) { if (!el.matches(':popover-open')) el.showPopover() }
+        else if (typeof el.show === 'function') { if (!el.open) el.show() }
+        else el.setAttribute('open', '')
+      } else if (supportsPopover()) { if (el.matches(':popover-open')) el.hidePopover() }
+      else if (typeof el.close === 'function') { if (el.open) el.close() }
+      else el.removeAttribute('open')
+    } catch { el.toggleAttribute('open', open) }
+  }, [open])
+
+  // Esc закрывает: popover="manual" сам этого не делает.
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
@@ -199,12 +237,27 @@ export default function FeedbackButton() {
   const onDirect = location.pathname.startsWith('/direct')
   const current = KINDS.find(k => k.key === kind) ?? KINDS[0]
   const ctxNow = ctxRef.current
+  const where = ctxNow?.modal || ctxNow?.heading || ctxNow?.title || ctxNow?.path
 
-  function openPanel() {
+  function openPanel(nextTab: 'write' | 'mine' = 'write') {
     ctxRef.current = captureContext()
-    setTab('write')
+    setTab(nextTab)
     setOpen(true)
-    window.setTimeout(() => areaRef.current?.focus(), 50)
+    if (nextTab === 'write') window.setTimeout(() => areaRef.current?.focus(), 50)
+  }
+
+  // Открыли скриптом — фокус возвращаем на кнопку сами.
+  function close() {
+    setOpen(false)
+    window.setTimeout(() => fabRef.current?.focus(), 0)
+  }
+
+  function onTabKey(e: ReactKeyboardEvent) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+    e.preventDefault()
+    const next = e.key === 'Home' ? 'write' : e.key === 'End' ? 'mine' : tab === 'write' ? 'mine' : 'write'
+    setTab(next)
+    document.getElementById(next === 'write' ? ids.tabWrite : ids.tabMine)?.focus()
   }
 
   function onType(e: ChangeEvent<HTMLTextAreaElement>) {
@@ -217,7 +270,7 @@ export default function FeedbackButton() {
   async function attach(file?: Blob | null) {
     if (!file || !file.type.startsWith('image/')) return
     try { setImage(await compressImage(file)) }
-    catch (err: any) { toast.error(err?.message || 'Не удалось прикрепить скриншот') }
+    catch (err: any) { toast.error(err?.message || 'Не удалось добавить скриншот. Попробуйте другой файл.') }
   }
 
   function onPaste(e: ClipboardEvent) {
@@ -225,155 +278,178 @@ export default function FeedbackButton() {
     if (item) { e.preventDefault(); void attach(item.getAsFile()) }
   }
 
-  async function send() {
+  async function send(e?: FormEvent) {
+    e?.preventDefault()
     const value = body.trim()
     if (value.length < 3 || busy) return
     setBusy(true)
     try {
       await crmFeedbackApi.create({ text: value, kind, context: ctxRef.current ?? captureContext(), image })
-      toast.success('Спасибо! Отзыв отправлен')
+      toast.success('Заявка отправлена. Статус — во вкладке «Мои заявки».')
       setBody('')
       setImage(null)
       qc.invalidateQueries({ queryKey: crmKeys.all })
       setTab('mine')
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Не удалось отправить — попробуйте ещё раз')
+      toast.error(err?.response?.data?.message || 'Заявка не отправилась. Проверьте интернет и нажмите «Отправить заявку» ещё раз.')
     } finally {
       setBusy(false)
     }
   }
 
-  const where = ctxNow?.modal || ctxNow?.heading || ctxNow?.title || ctxNow?.path
+  const fabLabel = badge
+    ? (isOwner ? `Заявки и ошибки CRM: новых ${badge}` : `Сообщить о проблеме или идее. Новости по заявкам: ${badge}`)
+    : 'Сообщить о проблеме или идее'
 
   return createPortal(
     <>
       <button
+        ref={fabRef}
         type="button"
-        onClick={() => (open ? setOpen(false) : openPanel())}
-        aria-label={badge ? (isOwner ? `Сообщить о проблеме · новых: ${badge}` : `Сообщить о проблеме · новости по заявкам: ${badge}`) : 'Сообщить о проблеме или идее'}
+        onClick={() => (open ? close() : openPanel())}
+        aria-label={fabLabel}
+        aria-expanded={open}
         title="Сообщить о проблеме или идее"
         className={clsx(
-          'fixed right-4 z-[35] flex h-12 w-12 items-center justify-center rounded-full bg-primary-500 text-white shadow-lg',
-          'transition hover:bg-primary-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 lg:right-6',
+          'fixed right-4 z-[35] flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg',
+          'transition-colors hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900 lg:right-6',
           onDirect ? 'bottom-[calc(10rem+env(safe-area-inset-bottom))] lg:bottom-24' : 'bottom-[calc(6.25rem+env(safe-area-inset-bottom))] lg:bottom-6',
         )}
       >
         <MessageSquarePlus size={22} aria-hidden="true" />
         {badge > 0 && (
-          <span className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-500 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
+          <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-600 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
             {badge > 99 ? '99+' : badge}
           </span>
         )}
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Сообщить о проблеме"
-          data-feedback-panel=""
-          className={clsx(
-            'fixed z-[60] flex flex-col overflow-hidden border border-surface-700 bg-surface-800 text-surface-100 shadow-2xl',
-            'inset-x-0 bottom-0 max-h-[85vh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]',
-            'lg:inset-x-auto lg:right-6 lg:w-[400px] lg:rounded-2xl lg:pb-0',
-            onDirect ? 'lg:bottom-40' : 'lg:bottom-20',
-          )}
-        >
-          <div className="flex items-center justify-between gap-3 border-b border-surface-700 px-4 py-3">
-            <b className="text-[15px]">Сообщить о проблеме</b>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Закрыть" className="rounded-lg p-1.5 text-surface-400 hover:bg-surface-700 hover:text-surface-100">
-              <X size={18} />
-            </button>
-          </div>
-
-          <div className="flex gap-1 px-4 pt-3" role="tablist">
-            {(['write', 'mine'] as const).map(t => (
-              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={clsx('rounded-lg px-3 py-1.5 text-[13px] font-medium',
-                  tab === t ? 'bg-surface-700 text-surface-50' : 'text-surface-400 hover:text-surface-100')}>
-                {t === 'write' ? 'Написать' : `Мои отзывы${!isOwner && updates ? ` · ${updates}` : ''}`}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'write' ? (
-            <div className="flex flex-col gap-3 overflow-y-auto px-4 py-3" onPaste={onPaste}>
-              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Что это">
-                {KINDS.map(k => (
-                  <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => setKind(k.key)}
-                    className={clsx('flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-[13px] font-medium',
-                      kind === k.key ? 'border-primary-400 bg-primary-500/15 text-primary-200' : 'border-surface-700 text-surface-300 hover:border-surface-500')}>
-                    <k.icon size={15} aria-hidden="true" />{k.label}
-                  </button>
-                ))}
-              </div>
-              <textarea
-                ref={areaRef}
-                value={body}
-                onChange={onType}
-                rows={5}
-                maxLength={4000}
-                placeholder={current.placeholder}
-                aria-label="Текст отзыва"
-                className="input min-h-[120px] resize-y text-[14px]"
-              />
-              {where && (
-                <p className="text-[12px] leading-snug text-surface-400">
-                  Мы увидим, где вы были: <span className="text-surface-200">{where}</span>
-                </p>
-              )}
-              {image ? (
-                <div className="relative w-fit">
-                  <img src={image} alt="Скриншот к отзыву" className="max-h-32 rounded-lg border border-surface-700" />
-                  <button type="button" onClick={() => setImage(null)} aria-label="Убрать скриншот"
-                    className="absolute -right-2 -top-2 rounded-full bg-surface-900 p-1 text-surface-300 hover:text-white">
-                    <X size={14} />
-                  </button>
-                </div>
-              ) : (
-                <button type="button" onClick={() => fileRef.current?.click()}
-                  className="flex w-fit items-center gap-1.5 text-[13px] text-primary-300 hover:text-primary-200">
-                  <ImagePlus size={16} aria-hidden="true" /> Прикрепить скриншот
-                  <span className="text-surface-500">или Ctrl+V</span>
-                </button>
-              )}
-              <input ref={fileRef} type="file" accept="image/*" className="hidden"
-                onChange={e => { void attach(e.target.files?.[0]); e.target.value = '' }} />
-              <button type="button" onClick={send} disabled={busy || body.trim().length < 3}
-                className="btn btn-primary flex items-center justify-center gap-2 disabled:opacity-50">
-                <Send size={16} aria-hidden="true" />{busy ? 'Отправляю…' : 'Отправить'}
+      <dialog
+        ref={panelRef}
+        {...({ popover: 'manual' } as any)}
+        aria-labelledby={ids.title}
+        data-feedback-panel=""
+        className={clsx(
+          'fixed inset-auto m-0 max-w-none border border-surface-700 bg-surface-800 p-0 text-surface-100 shadow-2xl',
+          'bottom-0 left-0 right-0 w-full rounded-t-2xl',
+          'lg:left-auto lg:right-6 lg:w-[400px] lg:rounded-2xl',
+          onDirect ? 'lg:bottom-40' : 'lg:bottom-20',
+          !supportsPopover() && 'z-[60]',
+        )}
+      >
+        {open && (
+          <div className="flex max-h-[85vh] flex-col pb-[env(safe-area-inset-bottom)] lg:max-h-[min(640px,80vh)] lg:pb-0">
+            <div className="flex items-center justify-between gap-3 border-b border-surface-700 py-1 pl-4 pr-1.5">
+              <h2 id={ids.title} className="text-[15px] font-semibold">Сообщить о проблеме или идее</h2>
+              <button type="button" onClick={close} aria-label="Закрыть"
+                className="flex h-11 w-11 items-center justify-center rounded-lg text-surface-400 hover:bg-surface-700 hover:text-surface-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300">
+                <X size={20} aria-hidden="true" />
               </button>
             </div>
-          ) : (
-            <div className="flex flex-col gap-2 overflow-y-auto px-4 py-3">
+
+            <div role="tablist" aria-label="Заявки" className="flex gap-1 px-4 pt-2" onKeyDown={onTabKey}>
+              {(['write', 'mine'] as const).map(t => (
+                <button key={t} id={t === 'write' ? ids.tabWrite : ids.tabMine} type="button" role="tab"
+                  aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)}
+                  className={clsx('-mb-px border-b-2 px-3 py-2.5 text-[14px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300',
+                    tab === t ? 'border-primary-300 text-surface-50' : 'border-transparent text-surface-400 hover:text-surface-100')}>
+                  {t === 'write' ? 'Новая заявка' : `Мои заявки${!isOwner && updates ? ` (${updates})` : ''}`}
+                </button>
+              ))}
+            </div>
+
+            <div role="tabpanel" aria-labelledby={ids.tabWrite} hidden={tab !== 'write'} className="overflow-y-auto border-t border-surface-700">
+              <form onSubmit={send} onPaste={onPaste} className="flex flex-col gap-3 px-4 py-3">
+                <fieldset>
+                  <legend className="mb-1.5 text-[13px] text-surface-400">Что это?</legend>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {KINDS.map(k => (
+                      <label key={k.key} className={clsx('flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-[14px] font-medium',
+                        '[&:has(:focus-visible)]:ring-2 [&:has(:focus-visible)]:ring-primary-300',
+                        kind === k.key ? 'border-primary-300 bg-primary-500/15 text-primary-100' : 'border-surface-500 text-surface-200 hover:border-surface-300')}>
+                        <input type="radio" name="kind" value={k.key} checked={kind === k.key} onChange={() => setKind(k.key)} className="sr-only" />
+                        <k.icon size={16} aria-hidden="true" />{k.label}
+                        {kind === k.key && <Check size={14} aria-hidden="true" />}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={ids.text} className="text-[13px] text-surface-300">{current.question}</label>
+                  <textarea
+                    id={ids.text}
+                    ref={areaRef}
+                    name="text"
+                    value={body}
+                    onChange={onType}
+                    rows={5}
+                    required
+                    minLength={3}
+                    maxLength={4000}
+                    placeholder={current.example}
+                    aria-describedby={where ? ids.hint : undefined}
+                    className="input min-h-[120px] resize-y text-base lg:text-[14px]"
+                  />
+                  {where && (
+                    <p id={ids.hint} className="text-[12px] leading-snug text-surface-400">
+                      Страница прикрепится сама: <span className="text-surface-200">{where}</span>
+                    </p>
+                  )}
+                </div>
+                {image ? (
+                  <div className="relative w-fit">
+                    <img src={image} alt="Скриншот к заявке" className="max-h-32 rounded-lg border border-surface-700" />
+                    <button type="button" onClick={() => setImage(null)} aria-label="Убрать скриншот"
+                      className="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-surface-900 text-surface-300 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300">
+                      <X size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => fileRef.current?.click()}
+                    className="flex min-h-[44px] w-fit items-center gap-1.5 rounded-lg text-[14px] text-primary-300 hover:text-primary-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300">
+                    <ImagePlus size={18} aria-hidden="true" /> Добавить скриншот
+                    <span className="hidden text-surface-400 lg:inline">или вставьте Ctrl+V</span>
+                  </button>
+                )}
+                <input ref={fileRef} type="file" accept="image/*" className="hidden" tabIndex={-1} aria-hidden="true"
+                  onChange={e => { void attach(e.target.files?.[0]); e.target.value = '' }} />
+                <button type="submit" disabled={busy || body.trim().length < 3}
+                  className="btn btn-primary flex min-h-[44px] items-center justify-center gap-2 disabled:opacity-50">
+                  <Send size={16} aria-hidden="true" />{busy ? 'Отправляю…' : 'Отправить заявку'}
+                </button>
+              </form>
+            </div>
+
+            <div role="tabpanel" aria-labelledby={ids.tabMine} hidden={tab !== 'mine'} className="flex flex-col gap-2 overflow-y-auto border-t border-surface-700 px-4 py-3">
               {mine.isLoading && <p className="text-[13px] text-surface-400">Загружаю…</p>}
               {mine.data && mine.data.length === 0 && (
-                <p className="text-[13px] text-surface-400">Вы ещё ничего не отправляли. Любая мелочь, которая мешает, — пишите.</p>
+                <p className="text-[14px] text-surface-300">Заявок пока нет. Если что-то мешает работать — напишите, даже мелочь.</p>
               )}
               {(mine.data ?? []).map((f: FeedbackItem) => {
-                const fresh = (f.status !== 'new' || !!f.ownerNote) && !!f.updatedAt && f.updatedAt > (seen || '')
+                const fresh = (f.status !== 'new' || !!f.ownerNote) && !!f.updatedAt && f.updatedAt > (highlightSince ?? seen ?? '')
                 return (
-                  <div key={f.id} className={clsx('flex flex-col gap-1.5 rounded-xl border px-3 py-2.5', fresh ? 'border-primary-400/60' : 'border-surface-700')}>
+                  <article key={f.id} className={clsx('flex flex-col gap-1.5 rounded-xl border px-3 py-2.5', fresh ? 'border-primary-300' : 'border-surface-700')}>
                     <StatusSteps item={f} />
-                    <p className="line-clamp-3 whitespace-pre-line text-[13px] text-surface-100">{f.text}</p>
-                    {f.ownerNote && <p className="text-[12px] text-amber-200">Ответ: {f.ownerNote}</p>}
-                  </div>
+                    <p className="line-clamp-3 whitespace-pre-line text-[14px] text-surface-100">{f.text}</p>
+                    {f.ownerNote && <p className="text-[13px] text-amber-200">Ответ руководителя: {f.ownerNote}</p>}
+                  </article>
                 )
               })}
             </div>
-          )}
 
-          {isOwner && (
-            <div className="flex gap-4 border-t border-surface-700 px-4 py-2.5 text-[13px]">
-              <Link to="/crm-feedback" onClick={() => setOpen(false)} className="text-primary-300 hover:text-primary-200">
-                Все отзывы{counts.data?.feedbackNew ? ` · новых ${counts.data.feedbackNew}` : ''}
-              </Link>
-              <Link to="/crm-errors" onClick={() => setOpen(false)} className="text-primary-300 hover:text-primary-200">
-                Ошибки{counts.data?.errorsOpen ? ` · ${counts.data.errorsOpen}` : ''}
-              </Link>
-            </div>
-          )}
-        </div>
-      )}
+            {isOwner && (
+              <nav aria-label="Разбор заявок" className="flex gap-1 border-t border-surface-700 px-2 py-1.5 text-[14px]">
+                <Link to="/crm-feedback" onClick={close} className="rounded-lg px-2 py-2 text-primary-300 hover:bg-surface-700 hover:text-primary-200">
+                  Все заявки{counts.data?.feedbackNew ? ` (новых ${counts.data.feedbackNew})` : ''}
+                </Link>
+                <Link to="/crm-errors" onClick={close} className="rounded-lg px-2 py-2 text-primary-300 hover:bg-surface-700 hover:text-primary-200">
+                  Ошибки{counts.data?.errorsOpen ? ` (${counts.data.errorsOpen})` : ''}
+                </Link>
+              </nav>
+            )}
+          </div>
+        )}
+      </dialog>
     </>,
     document.body,
   )

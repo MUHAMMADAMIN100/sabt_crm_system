@@ -41,7 +41,7 @@ describe('FeedbackButton', () => {
     window.history.pushState({}, '', '/finance/expense/salary?ym=2026-11')
     renderAt('/finance/expense/salary?ym=2026-11')
     await act(async () => { await user.click(screen.getByRole('button', { name: 'Сообщить о проблеме или идее' })) })
-    await act(async () => { await user.type(screen.getByLabelText('Текст отзыва'), 'Не вижу рассрочку за ноябрь') })
+    await act(async () => { await user.type(screen.getByLabelText('Что случилось?'), 'Не вижу рассрочку за ноябрь') })
     await act(async () => { await user.click(screen.getByRole('button', { name: /Отправить/ })) })
     await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
     const body = mocks.create.mock.calls[0][0]
@@ -58,7 +58,7 @@ describe('FeedbackButton', () => {
     expect(await screen.findByText('3')).toBeInTheDocument()
   })
 
-  it('новости по заявке — красная точка у сотрудника, пока не открыл «Мои отзывы»', async () => {
+  it('новости по заявке — красная точка у сотрудника, пока не открыл «Мои заявки»', async () => {
     const user = userEvent.setup()
     localStorage.removeItem('crm-feedback-seen:u1')
     mocks.mine.mockResolvedValue([
@@ -66,18 +66,18 @@ describe('FeedbackButton', () => {
       { id: 'b', kind: 'idea', text: 'Тёмная тема', status: 'new', createdAt: '2026-11-19T10:00:00Z', updatedAt: '2026-11-19T10:00:00Z' },
     ])
     renderAt('/')
-    const btn = await screen.findByRole('button', { name: 'Сообщить о проблеме · новости по заявкам: 1' })
+    const btn = await screen.findByRole('button', { name: 'Сообщить о проблеме или идее. Новости по заявкам: 1' })
     expect(btn).toHaveTextContent('1')
     await act(async () => { await user.click(btn) })
-    await act(async () => { await user.click(screen.getByRole('tab', { name: /Мои отзывы/ })) })
-    expect(await screen.findByText('Ответ: Исправили')).toBeInTheDocument()
+    await act(async () => { await user.click(screen.getByRole('tab', { name: /Мои заявки/ })) })
+    expect(await screen.findByText('Ответ руководителя: Исправили')).toBeInTheDocument()
     expect(screen.getByLabelText('Статус: Сделано')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Сообщить о проблеме или идее' })).toBeInTheDocument())
   })
 
-  it('ссылка из уведомления открывает «Мои отзывы»', async () => {
+  it('ссылка из уведомления открывает «Мои заявки»', async () => {
     renderAt('/tasks?feedback=mine')
-    expect(await screen.findByRole('tab', { name: /Мои отзывы/, selected: true })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: /Мои заявки/, selected: true })).toBeInTheDocument()
   })
 
   it('новостями считаются только смена статуса и ответ после просмотра', () => {
@@ -89,6 +89,15 @@ describe('FeedbackButton', () => {
     ]
     expect(unseenUpdates(items, '2026-12-02T00:00:00Z')).toBe(2)
     expect(unseenUpdates(items, '')).toBe(3)
+  })
+
+  it('тип заявки — настоящие radio, у поля видимая подпись по типу', async () => {
+    const user = userEvent.setup()
+    renderAt('/')
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сообщить о проблеме или идее' })) })
+    expect(screen.getByRole('radio', { name: /Ошибка/ })).toBeChecked()
+    await act(async () => { await user.click(screen.getByRole('radio', { name: /Идея/ })) })
+    expect(screen.getByLabelText('Что улучшить?')).toBeInTheDocument()
   })
 
   it('под «Войти как» кнопки нет', () => {

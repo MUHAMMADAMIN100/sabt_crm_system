@@ -41,6 +41,8 @@ const FEEDBACK_PER_10_MIN = 10;
 export class CrmFeedbackService implements OnModuleInit {
   private readonly logger = new Logger(CrmFeedbackService.name);
   private readonly sentAt: number[] = [];
+  /** Новые ошибки, о которых не сообщили из-за лимита 10 в час. */
+  private suppressed = 0;
   private readonly perUser = new Map<string, number[]>();
 
   constructor(
@@ -86,6 +88,9 @@ export class CrmFeedbackService implements OnModuleInit {
   /** Записать ошибку (повтор — счётчик) и, если она новая или вернулась после
    *  «Решено», сообщить основателю. Сам журнал не должен ронять запрос. */
   async record(input: ErrorInput, user?: CrmUser | null): Promise<void> {
+    // «Войти как» не оставляет следов (решение владельца 13.11.2026) — и в
+    // журнале ошибок тоже.
+    if (user?.impersonatorId) return;
     try {
       const message = clampText(input.message, 1000) || 'Без текста';
       const fp = errorFingerprint(input.source, message, input.path, input.method);
@@ -114,11 +119,13 @@ export class CrmFeedbackService implements OnModuleInit {
       );
       const row = rows?.[0];
       if (!row || !shouldNotify({ inserted: !!row.inserted, prevResolvedAt: row.prevResolvedAt })) return;
-      if (!underHourlyCap(this.sentAt, Date.now())) return;
+      if (!underHourlyCap(this.sentAt, Date.now())) { this.suppressed++; return; }
       this.sentAt.push(Date.now());
+      const suppressed = this.suppressed;
+      this.suppressed = 0;
       await this.notifyFounders(errorTelegramText({
         source: input.source, message, path: input.path, method: input.method, status: input.status,
-        userName: this.userLabel(user), reappeared: !row.inserted,
+        userName: this.userLabel(user), reappeared: !row.inserted, suppressed,
       }, this.telegram?.appUrl));
       await this.ds.query(`UPDATE crm_error_logs SET "notifiedAt" = now() WHERE id = $1`, [row.id]);
     } catch (e: any) {

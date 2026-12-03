@@ -44,9 +44,15 @@ function messageOf(error: unknown): { message: string; stack: string | null; nam
   catch { return { message: 'Неизвестная ошибка', stack: null, name: 'Error' } }
 }
 
+/** Ошибка запроса к API (axios): 4xx — обычная работа, 5xx сервер пишет в
+ *  журнал сам, без ответа — обрыв связи. С сайта такие не шлём. */
+function isApiError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as any).isAxiosError === true
+}
+
 export function reportError(error: unknown, extra: { kind?: string; meta?: Record<string, any> } = {}): void {
   try {
-    if (isChunkLoadError(error)) return
+    if (isChunkLoadError(error) || isApiError(error)) return
     const { message, stack, name } = messageOf(error)
     if (!message || isReportNoise(message, stack)) return
     recent.push(message.slice(0, 300))
