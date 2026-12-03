@@ -41,6 +41,10 @@ const awaitingMark = (e: Entry) => e.frozen && e.status === 'done' && e.received
 const MONTHS_NOM = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const MONTHS_SHORT = ['янв.', 'февр.', 'марта', 'апр.', 'мая', 'июня', 'июля', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+/** «за нояб.» — месяц зарплаты на плашке графика (03.12.2026): плашка «10 дек.»
+ *  — это удержание из ЗП за ноябрь, а не за декабрь. */
+const MONTHS_NOM_SHORT = ['янв.', 'февр.', 'март', 'апр.', 'май', 'июнь', 'июль', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+const salaryMonthShort = (ym: string) => MONTHS_NOM_SHORT[Number(ym.slice(5, 7)) - 1] ?? ym;
 
 /** «10 ноября», «5 сент. 2027» — год только если не текущий. */
 function dayLabel(iso: string, short = false): string {
@@ -580,10 +584,14 @@ function InstallmentBlock({ row, openYm, bank, onEdit, onEntry, onPay, onBankPay
         : e.status === 'done' ? `✓ ${moneyBare(e.amount)}`
           : e.status === 'overdue' && e.paid > 0 ? `${moneyBare(e.outstanding)} из ${moneyBare(e.amount)}`
             : moneyBare(e.outstanding);
-    const note = held ? 'на рассрочку'
+    // «Из зарплаты»: дата на плашке — день выплаты (10-е следующего месяца),
+    // поэтому подписываем, за какой месяц ЗП это удержание (03.12.2026).
+    const forMonth = separate || e.status === 'skip' ? '' : ` за ${salaryMonthShort(e.ym)}`;
+    const note = held ? `на рассрочку${forMonth}`
       : e.status === 'done'
-        ? (e.cash > 0 && e.paidAt ? `получено ${dayLabel(e.paidAt, true)}` : 'удержано')
-        : e.cash > 0 && e.status !== 'overdue' ? `внесено ${moneyBare(e.cash)}` : null;
+        ? (e.cash > 0 && e.paidAt ? `получено ${dayLabel(e.paidAt, true)}` : `удержано${forMonth}`)
+        : e.cash > 0 && e.status !== 'overdue' ? `внесено ${moneyBare(e.cash)}`
+          : forMonth ? `из ЗП${forMonth}` : null;
     return (
       <button key={e.ym} type="button" className={`fin-inst-p ${cls}`} onClick={() => onEntry(e)}>
         <em>{dayLabel(e.date, true)}{e.status === 'overdue' ? ' · нет' : ''}</em><b>{value}</b>
@@ -1412,7 +1420,9 @@ export function InstallmentSalaryField({ row, ym, frozen }: { row: any; ym: stri
               <div className={`fin-inst-state-line${p.received ? ' ok' : ''}`}>
                 {p.received
                   ? `✓ удержано${p.receivedAt ? ` · отмечено ${dayLabel(p.receivedAt, true)}` : ''}`
-                  : `на рассрочку · «Получил» отмечают в «Рассрочках»`}
+                  : frozen
+                    ? 'на рассрочку · «Получил» отмечают в «Рассрочках»'
+                    : `на рассрочку · удержится при выплате ${dayLabel(`${shiftYm(ym, 1)}-${String(SALARY_PAY_DAY).padStart(2, '0')}`, true)} · «Получил» — в «Рассрочках»`}
               </div>
             )}
             {p.missed && (
