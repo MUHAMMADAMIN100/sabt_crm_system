@@ -43,9 +43,11 @@ jobs:
           python3 - <<'PY'
           import re
           lines = open('/tmp/test.log', encoding='utf-8', errors='replace').read().splitlines()
-          pat = re.compile(r'(FAIL|✕|×|●|AssertionError|TypeError|ReferenceError|Error:|Expected|Received|expect\(|at .*\.(ts|tsx):\d+)')
-          keep = [re.sub(r'\x1b\[[0-9;]*m', '', l).strip() for l in lines if pat.search(l)]
-          keep = [k for k in keep if k][:250]
+          # Сначала — какие тесты упали и почему; строки стека «at …» и предупреждения act() не берём.
+          pat = re.compile(r'(FAIL|✕|×|●|AssertionError|TypeError|ReferenceError|Error:|Expected|Received|Unable to find|expect\()')
+          clean = [re.sub(r'\x1b\[[0-9;]*m', '', l).strip() for l in lines]
+          keep = [k for k in clean if k and pat.search(k) and not k.startswith('at ') and 'act(' not in k and 'Warning:' not in k]
+          keep = keep[:250]
           esc = lambda t: t.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
           for i in range(0, min(len(keep), 250), 25):
               print('::error title=tests::' + esc('\n'.join(k[:300] for k in keep[i:i + 25])))
@@ -80,9 +82,11 @@ jobs:
           python3 - <<'PY'
           import re
           lines = open('/tmp/test.log', encoding='utf-8', errors='replace').read().splitlines()
-          pat = re.compile(r'(FAIL|✕|×|●|AssertionError|TypeError|ReferenceError|Error:|Expected|Received|expect\(|at .*\.(ts|tsx):\d+)')
-          keep = [re.sub(r'\x1b\[[0-9;]*m', '', l).strip() for l in lines if pat.search(l)]
-          keep = [k for k in keep if k][:250]
+          # Сначала — какие тесты упали и почему; строки стека «at …» и предупреждения act() не берём.
+          pat = re.compile(r'(FAIL|✕|×|●|AssertionError|TypeError|ReferenceError|Error:|Expected|Received|Unable to find|expect\()')
+          clean = [re.sub(r'\x1b\[[0-9;]*m', '', l).strip() for l in lines]
+          keep = [k for k in clean if k and pat.search(k) and not k.startswith('at ') and 'act(' not in k and 'Warning:' not in k]
+          keep = keep[:250]
           esc = lambda t: t.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
           for i in range(0, min(len(keep), 250), 25):
               print('::error title=tests::' + esc('\n'.join(k[:300] for k in keep[i:i + 25])))
