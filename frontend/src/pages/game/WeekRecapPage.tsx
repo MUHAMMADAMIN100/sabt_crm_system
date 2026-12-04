@@ -6,6 +6,8 @@
 // и «Цитадель» — из /game/team и /game/ceo. Главная цель владельца (04.12.2026) —
 // внимание всем проектам: блоки «Куда ушло ваше внимание» (доля против цели) и
 // «Куда двигаются проекты» — из /game/world (portfolio). Только основателю.
+// v3 (05.12.2026): в игре нет денег (п.15) — фонд Цитадели и суммы убраны, Цитадель — только
+// уровнем и процентами; пояснения — в подсказках (GameTip, п.1).
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -23,7 +25,6 @@ import { ceoApi, ceoKeys } from '@/services/ceo.api'
 import { gameApi, gameKeys } from '@/services/game.api'
 import { addDays, isYmd, num, numInput, parseNum, sentLabel, shortDay, weekRangeLabel } from '@/lib/ceo'
 import { mondayOf, pluralRu } from '@/lib/goals'
-import { money } from '@/pages/finance/finlib'
 import { errorText } from '@/components/sales/leadUtils'
 import type { CeoCheckinBody, CeoIndexPart, CeoIndexResult, CeoWeekView } from '@/types/ceo'
 import type { BuildingKind, CeoTownView, PortfolioTown, TeamView } from '@/types/game'
@@ -31,7 +32,7 @@ import {
   Bar, CountNumber, FOCUS, FounderGate, GAME_QUERY, GOLD_TEXT, GameError, GameSkeleton, IndexRing, MUTED, PraiseDialog, ZoneWord,
   byGender, sharesPct, zoneOf, type PraiseTarget,
 } from './founderKit'
-import { Hint } from './gameUi'
+import { Hint, tip } from './gameUi'
 
 type Patch = Omit<CeoCheckinBody, 'weekStart'>
 
@@ -884,7 +885,7 @@ function XpBlock({ week, hours, game, gameLoading, submitted }: {
       ) : gameLoading ? (
         <div className="h-12 animate-pulse rounded-xl bg-surface-100 motion-reduce:animate-none dark:bg-surface-800" />
       ) : null}
-      <Hint text="Опыт — это звания и украшения города. Зарплату и KPI игра не меняет." className={MUTED} />
+      <Hint t="Опыт" text="Звания и украшения города. Зарплату и KPI игра не меняет." className={MUTED} />
     </>
   )
 }
@@ -971,7 +972,7 @@ function AttentionBlock({ portfolio, loading, error, onRetry }: {
           )
         })}
       </ul>
-      <Hint text="Внимание — ваши действия в CRM: задача 3 очка, встреча 3, приоритет недели 5, комментарий 1." className={MUTED} />
+      <Hint t="Внимание" text="Ваши действия в CRM по бизнесу: задача — 3 очка, встреча — 3, приоритет недели — 5, комментарий — 1." className={MUTED} />
     </PortfolioShell>
   )
 }
@@ -1119,7 +1120,7 @@ function TeamWeek({ team, loading, error, onRetry, onPraise }: {
                 {vac.map(p => <span key={p.id} className="rounded-md bg-white px-1.5 leading-6 text-surface-800 dark:bg-surface-800 dark:text-surface-100">{p.name}</span>)}
               </>
             )}
-            <Hint text="Решение по штрафу — в «Активности»; игра не штрафует" className={clsx('ml-auto', MUTED)} />
+            <Hint k="week.late" className={clsx('ml-auto', MUTED)} />
           </div>
           {team.energy && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1231,17 +1232,6 @@ function CitadelWeek({ game, loading, error, onRetry }: { game: CeoTownView | un
           <p className="text-sm text-surface-800 dark:text-surface-100">
             Ур. {c.level} «{c.name}»{c.nextLevel != null ? ` → ур. ${c.nextLevel} «${c.nextName}»` : ' — максимум'}
           </p>
-          {c.fund && (
-            <div className="flex flex-col gap-1">
-              <span className="flex items-baseline justify-between gap-2 text-[13px]">
-                <span className="text-surface-700 dark:text-surface-200">{c.fund.accountName}</span>
-                <span className="tabular-nums"><b className="text-surface-900 dark:text-surface-50">{money(c.fund.saved)}</b> <span className={MUTED}>из {money(c.fund.need)}</span></span>
-              </span>
-              <Bar pct={c.fund.need ? (c.fund.saved / c.fund.need) * 100 : 0} color="#FBBF24"
-                label={`Фонд: ${money(c.fund.saved)} из ${money(c.fund.need)}`} />
-              {c.fund.etaPlan && <span className={clsx('text-xs', MUTED)}>{c.fund.etaPlan}</span>}
-            </div>
-          )}
           {c.req.length > 0 && (
             <ul className="flex flex-col gap-1.5">
               {c.req.map(r => (
@@ -1255,10 +1245,9 @@ function CitadelWeek({ game, loading, error, onRetry }: { game: CeoTownView | un
               ))}
             </ul>
           )}
-          <p className={clsx('text-xs', MUTED)} title={c.ready ? 'Улучшить можно в главном городе' : c.etaText || undefined}>
+          <p className={clsx('text-xs', MUTED)} {...tip(c.ready ? ['Можно улучшать', 'Улучшить — в главном городе.'] : 'level.citadel')}>
             {c.ready ? 'Можно улучшать' : c.bottleneck ? `Узкое место: ${c.bottleneck.toLowerCase()}` : c.etaText}
           </p>
-          {!c.configured && <p className="text-xs text-amber-700 dark:text-amber-400" title="Выберите его в главном городе">Счёт фонда не выбран</p>}
           <Link to="/game/city" className={clsx('inline-flex min-h-[44px] items-center gap-1 self-start text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
             Открыть главный город<ArrowRight size={13} aria-hidden="true" />
           </Link>

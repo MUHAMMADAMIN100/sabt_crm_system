@@ -9,7 +9,15 @@ import { useAuthStore } from '@/store/auth.store'
 import GameLink from '@/lib/game/GameLink'
 import { GAME_SUBNAV, gameLinkActive, gameLinkVisible } from '@/lib/game/gameNav'
 import type { CitadelView, NpcLook, Utilities } from '@/types/game'
+import { autoInstallGameTips } from '@/components/game/GameTip'
+import { tip, type TipArg } from '@/lib/game/tips'
 import '@/lib/game/motion.css'
+
+// Подсказки игры (05.12.2026, п.1): один слой на всё приложение — ставится при первой загрузке
+// любой страницы игры (все они берут что-то из gameUi) и работает только на /game/*.
+autoInstallGameTips()
+export { tip, tipText, TIP, type TipArg, type TipKey } from '@/lib/game/tips'
+export { Term } from '@/components/game/GameTip'
 
 export const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500'
 
@@ -207,13 +215,23 @@ export function GameSkeleton({ label }: { label: string }) {
   )
 }
 
-/** Значок «?» с описанием при наведении (владелец 05.12.2026: пояснений на экране нет — только в подсказках). */
-export function Hint({ text, size = 14, className, style }: { text: string; size?: number; className?: string; style?: CSSProperties }) {
+/**
+ * Значок «?» (владелец 05.12.2026: пояснений на экране нет — только в подсказках). Подсказку
+ * показывает слой GameTip: мышь — сразу при наведении, клавиатура — по фокусу, палец — тап
+ * (переключает) или долгий тап. Текст: `text` (+ заголовок `t`) или ключ из lib/game/tips (`k`).
+ * Зона нажатия — 44×44 на телефоне и 32×32 на компьютере (невидимая рамка вокруг значка).
+ */
+export function Hint({ text, t, k, size = 14, className, style }: {
+  text?: string; t?: string; k?: TipArg; size?: number; className?: string; style?: CSSProperties
+}) {
+  const a = k != null ? tip(k) : tip(t ? [t, text ?? ''] : (text ?? ''))
+  const label = a['data-tip-t'] ? `${a['data-tip-t']}: ${a['data-tip']}` : a['data-tip']
   return (
-    <span role="img" aria-label={text} title={text} tabIndex={0}
-      className={`inline-flex flex-none cursor-help items-center opacity-60 hover:opacity-100 ${FOCUS} ${className ?? ''}`} style={style}>
+    <button type="button" aria-label={`Подсказка. ${label}`} data-tip-toggle="" {...a}
+      className={`relative inline-flex flex-none cursor-help items-center justify-center rounded-full border-0 bg-transparent p-0 opacity-60 before:absolute before:-inset-[15px] before:content-[''] hover:opacity-100 lg:before:-inset-[9px] ${FOCUS} ${className ?? ''}`}
+      style={style}>
       <HelpCircle aria-hidden="true" size={size} />
-    </span>
+    </button>
   )
 }
 
@@ -221,7 +239,7 @@ export function Hint({ text, size = 14, className, style }: { text: string; size
 export function GameError({ onRetry, retrying }: { onRetry: () => void; retrying?: boolean }) {
   return (
     <section role="alert" className="card mx-auto flex max-w-md flex-col items-center gap-2 px-4 py-10 text-center"
-      title="Проверьте связь и попробуйте ещё раз. Данные CRM от этого не пострадали.">
+      {...tip(['Нет связи', 'Проверьте интернет и нажмите «Обновить». Данные CRM от этого не пострадали.'])}>
       <h2 className="font-semibold text-surface-900 dark:text-surface-50">Не удалось загрузить игру</h2>
       <button type="button" onClick={onRetry} disabled={retrying} className="btn-secondary mt-2 min-h-[44px]">
         <RefreshCw aria-hidden="true" className={retrying ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />

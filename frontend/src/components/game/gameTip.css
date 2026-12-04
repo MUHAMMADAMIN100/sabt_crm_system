@@ -1,0 +1,98 @@
+/* «Игра» v3 (05.12.2026, п.1): подсказка «что это и как работает» — слой GameTip.
+   Позиция — transform (её ставит JS по getBoundingClientRect), появление — opacity/transform.
+   Где есть popover API — верхний слой браузера (поверх полного экрана и окна объекта);
+   иначе — fixed в document.fullscreenElement или body. Перекрываем стили браузера для [popover]. */
+.g-tip {
+  position: fixed;
+  inset: auto;
+  left: 0;
+  top: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  z-index: 100;
+  box-sizing: border-box;
+  max-width: min(260px, calc(100vw - 16px));
+  pointer-events: none;
+  color: #F1F5F9;
+  will-change: transform;
+}
+.g-tip[hidden] { display: none; }
+.g-tip[data-mode="touch"],
+.g-tip[data-mode="pin"] { pointer-events: auto; }
+
+.g-tip-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid #3E4553;
+  border-radius: 10px;
+  background: rgba(18, 22, 29, .97);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .42);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.g-tip-t {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: #F8FAFC;
+}
+.g-tip-x {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 400;
+  color: #C9D1DB;
+}
+.g-tip-t:empty, .g-tip-x:empty { display: none; }
+
+/* стрелка — квадрат, повёрнутый на 45°, к цели; --g-tip-ax — её смещение по x */
+.g-tip-arrow {
+  position: absolute;
+  left: var(--g-tip-ax, 50%);
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: rgba(18, 22, 29, .97);
+  border: 1px solid #3E4553;
+  transform: rotate(45deg);
+}
+.g-tip[data-side="top"] .g-tip-arrow { bottom: -5px; border-top: 0; border-left: 0; }
+.g-tip[data-side="bottom"] .g-tip-arrow { top: -5px; border-bottom: 0; border-right: 0; }
+
+@keyframes g-tip-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes g-tip-in-b {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .g-tip[data-anim][data-side="top"] .g-tip-inner { animation: g-tip-in .12s ease-out both; }
+  .g-tip[data-anim][data-side="bottom"] .g-tip-inner { animation: g-tip-in-b .12s ease-out both; }
+}
+.g-tip-inner { position: relative; }
+
+/* Что подсказку имеет. Слова-термины — пунктир снизу; иконки — без подчёркивания.
+   Некликабельное с подсказкой — курсор «?» (:where — нулевая специфичность, классы страниц сильнее). */
+.g-term {
+  text-decoration: underline dotted 1px;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+:where([data-tip]:not(button, a, input, select, textarea, label, summary, [role="button"], [role="link"], [role="radio"], [role="tab"], [role="checkbox"], [role="switch"], [data-tip-toggle])) {
+  cursor: help;
+}
+/* Телефон: долгий тап по значку на карте не открывает меню iOS и не выделяет текст. */
+:where(svg [data-tip], .g-stage [data-tip], [data-tip-toggle]) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

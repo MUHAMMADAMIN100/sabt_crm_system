@@ -8,15 +8,15 @@
 // объектом (GamePopover): стройка — кабинет CEO и задача приоритета, пожар — «Делегировать»
 // (задача CRM: там назначают исполнителя), 1:1 — «Провести 1:1», Ратуша — итоги и план недели,
 // Академия — обучение в итогах, Цитадель — главный город. Все цифры и индексы считает сервер.
-// Главная цель владельца (04.12.2026) — видеть сверху все проекты: над видом остаётся блок
-// «Главные ходы по портфелю» из /game/world. Только имена, без должностей.
+// Главная цель владельца (04.12.2026) — видеть сверху все проекты: над видом — одна строка
+// «Команда · Сверху на все проекты · Куда смотреть» (05.12.2026, п.13: ходы портфеля из /game/world —
+// в колокольчике, а не тремя карточками). Только имена, без должностей. Пояснения — в подсказках (GameTip).
 import { useCallback, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import {
-  AlertTriangle, ArrowRight, BatteryLow, BookOpen, CalendarDays, Castle, Eye, Flag, Flame, Globe2, Hammer, MessageCircle,
-  Pause, Star, UserPlus, Users,
+  ArrowRight, BookOpen, CalendarDays, Castle, Flag, Flame, Globe2, Hammer, MessageCircle, Star, Users,
 } from 'lucide-react'
 import Npc from '@/components/game/art/NpcArt'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
@@ -25,8 +25,14 @@ import { gameApi, gameKeys } from '@/services/game.api'
 import { ceoApi, ceoKeys } from '@/services/ceo.api'
 import { whenLabel } from '@/lib/ceo'
 import type { CeoTownView, NpcLook, TeamView, WorldView } from '@/types/game'
-import { FOCUS, FounderGate, GAME_QUERY, GameError, GameSkeleton, MUTED, usePrefetch } from './founderKit'
+import { FOCUS, FounderGate, GAME_QUERY, GameError, GameSkeleton, usePrefetch } from './founderKit'
 import CeoDesignView, { type CeoPickKind } from './design/ceo/CeoDesignView'
+import { autoInstallGameTips } from '@/components/game/GameTip'
+import { tip } from '@/lib/game/tips'
+import { MovesBell, MovesStrip, useMoves, type Move, type MoveAction } from './MovesBell'
+
+// Подсказки игры (п.1): страница не берёт gameUi — ставим слой сами (повторно не ставится).
+autoInstallGameTips()
 
 /** Опыт основателя за ходы — правила ТЗ (GAME_SPEC §4); начисляет сервер. */
 const XP = { priority: 30, oneOnOne: 20, delegated: 15, recap: 25 } as const
@@ -127,7 +133,7 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
         <PopShell icon={<Hammer size={16} aria-hidden="true" />} chip={p.done ? 'построено' : 'строится'} tone={p.done ? 'gold' : 'ok'} title={p.title}
           sub={p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'Приоритет недели'}>
           <Gain text={p.done ? `+${XP.priority} опыта получено` : `+${XP.priority} опыта`} />
-          <Link to="/ceo?tab=week" className={BTN_MAIN} title="Отметить выполнение и поменять приоритет — в кабинете CEO">Кабинет CEO<ArrowRight size={15} aria-hidden="true" /></Link>
+          <Link to="/ceo?tab=week" className={BTN_MAIN} {...tip(['Кабинет CEO', 'Отметить выполнение и поменять приоритет.'])}>Кабинет CEO<ArrowRight size={15} aria-hidden="true" /></Link>
           {p.taskId && <Link to={`/tasks/${p.taskId}`} className={BTN_SEC}>Задача приоритета</Link>}
         </PopShell>
       ),
@@ -144,7 +150,7 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
           sub={f.fromName ? `от ${f.fromName} · висит на вас` : 'висит на вас'}>
           <Gain text={`+${XP.delegated} опыта`} />
           <Link to={`/tasks/${f.taskId}`} className={BTN_MAIN} aria-label={`Делегировать: открыть задачу «${f.title}» и назначить исполнителя`}
-            title="Потушить — значит передать: назначьте исполнителя, и пожар перестанет висеть на вас. Индекс руководителя растёт.">
+            {...tip(['Делегировать', 'Назначьте исполнителя — пожар перестанет висеть на вас. Индекс руководителя растёт.'])}>
             <Flame size={16} aria-hidden="true" />Делегировать
           </Link>
         </PopShell>
@@ -164,7 +170,7 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
         <PopShell icon={<Flag size={16} aria-hidden="true" />} chip={w.submitted ? 'итоги подведены' : w.isCheckinDay ? 'день итогов' : 'неделя идёт'}
           tone={w.submitted ? 'ok' : 'gold'} title={`Неделя ${w.label}`}
           sub={`Серия итогов: ${w.streak}`}>
-          {noPlan && <p className="m-0 text-[13px] text-surface-200" title="Три приоритета — три стройки города">Плана недели нет</p>}
+          {noPlan && <p className="m-0 text-[13px] text-surface-200" {...tip(['План недели', 'Три приоритета — три стройки города.'])}>Плана недели нет</p>}
           {!noPlan && !w.submitted && <Gain text={`+${XP.recap} опыта`} />}
           <Link to="/game/week" {...prefetch(ceoKeys.week('current'), () => ceoApi.week())} className={noPlan ? BTN_SEC : BTN_MAIN}>
             Итоги недели<ArrowRight size={15} aria-hidden="true" />
@@ -184,7 +190,7 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
         <PopShell icon={<BookOpen size={16} aria-hidden="true" />} chip="обучение" tone="plain" title="Академия"
           sub={lp ? `Часы обучения: ${lp.text}` : 'Часы обучения'}>
           <Link to="/game/week" {...prefetch(ceoKeys.week('current'), () => ceoApi.week())} className={BTN_MAIN}
-            title="Час обучения поднимает индекс развития">
+            {...tip(['Академия', 'Час обучения поднимает индекс развития.'])}>
             Отметить в итогах недели<ArrowRight size={15} aria-hidden="true" />
           </Link>
         </PopShell>
@@ -214,7 +220,7 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
               ))}
             </ul>
           )}
-          <p className="m-0 text-[13px] text-surface-200" title={c.ready ? 'Улучшить можно в главном городе' : c.etaText || undefined}>
+          <p className="m-0 text-[13px] text-surface-200" {...tip(c.ready ? ['Можно улучшать', 'Улучшить — в главном городе.'] : 'level.citadel')}>
             {c.ready ? 'Можно улучшать' : c.bottleneck ? `Узкое место: ${c.bottleneck.toLowerCase()}` : c.etaText}
           </p>
           <Link to="/game/city" className={BTN_MAIN}><Castle size={16} aria-hidden="true" />Главный город</Link>
@@ -231,7 +237,7 @@ function OneOnOnePop({ o, prefetch }: { o: CeoTownView['oneOnOnes'][number]; pre
       sub={whenLabel(o.at) || 'на этой неделе'}>
       <Gain text={o.held ? `+${XP.oneOnOne} опыта получено` : `+${XP.oneOnOne} опыта`} />
       <Link to={`/tasks/${o.taskId}`} className={o.held ? BTN_SEC : BTN_MAIN}
-        title={o.held ? 'Итоги и договорённости — в задаче-встрече' : 'Встреча из календаря CRM. Детали и повестка — в задаче-встрече'}>
+        {...tip(['Встреча 1:1', o.held ? 'Итоги и договорённости — в задаче-встрече.' : 'Из календаря CRM. Повестка — в задаче-встрече.'])}>
         <MessageCircle size={16} aria-hidden="true" />{o.held ? 'Открыть встречу' : 'Провести 1:1'}
       </Link>
       <div className="grid grid-cols-2 gap-1.5">
@@ -279,22 +285,13 @@ function Gain({ text }: { text: string }) {
   )
 }
 
-// ─── Главные ходы по всему портфелю (WeBrand и проекты) ─────────────────
-
-type PortfolioMove = WorldView['moves'][number]
-
-const MOVE_KIND: Record<PortfolioMove['kind'], { icon: ReactNode; word: string; tone: string }> = {
-  attention: { icon: <Eye size={16} aria-hidden="true" />, word: 'нет внимания', tone: 'bg-sky-100 text-sky-800 dark:bg-sky-400/15 dark:text-sky-300' },
-  energy: { icon: <BatteryLow size={16} aria-hidden="true" />, word: 'энергия', tone: 'bg-red-100 text-red-800 dark:bg-red-400/15 dark:text-red-300' },
-  stalled: { icon: <Pause size={16} aria-hidden="true" />, word: 'проект стоит', tone: 'bg-orange-100 text-orange-800 dark:bg-orange-400/15 dark:text-orange-300' },
-  overdue: { icon: <AlertTriangle size={16} aria-hidden="true" />, word: 'просрочки', tone: 'bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300' },
-  free: { icon: <UserPlus size={16} aria-hidden="true" />, word: 'свободные люди', tone: 'bg-green-100 text-green-800 dark:bg-green-400/15 dark:text-green-300' },
-}
+// ─── Главные ходы по всему портфелю (WeBrand и проекты) — колокольчик ─────────────────
 
 /** Куда ведёт ход: город бизнеса, люди с энергией на нуле или свободные. */
-function moveHref(m: PortfolioMove): string {
+function moveHref(m: Move): string {
   if (m.kind === 'energy') return '/game/team?show=lowEnergy'
   if (m.kind === 'free') return '/game/team?show=free'
+  if (m.kind === 'overdue' && m.userId) return '/game/team?show=help'
   if (m.townId) return `/game/town/${m.townId}`
   return '/game/world'
 }
@@ -302,57 +299,34 @@ function moveHref(m: PortfolioMove): string {
 /** Одна доля: 0–1 или 0–100 → проценты. */
 const sharesPctOne = (v: number) => Math.round(v <= 1 ? v * 100 : v)
 
+const NO_MOVES: Move[] = []
+
 function PortfolioMoves({ prefetch }: { prefetch: Prefetch }) {
   const q = useQuery({ queryKey: gameKeys.world, queryFn: gameApi.world, ...GAME_QUERY })
   const w = q.data
-  const colorOf = (townId: string | null) => (townId ? w?.towns.find(t => t.id === townId)?.color : undefined)
-  const nameOf = (townId: string | null) => (townId ? w?.portfolio?.find(t => t.townId === townId)?.name ?? w?.towns.find(t => t.id === townId)?.name : undefined)
+  const s = useMoves(w?.moves ?? NO_MOVES)
+  const action = (m: Move): MoveAction => ({
+    href: moveHref(m),
+    color: m.townId ? w?.towns.find(t => t.id === m.townId)?.color : undefined,
+    canGive: false,
+  })
+  const invested = w && w.investedShare > 0 ? sharesPctOne(w.investedShare) : null
   return (
-    <section aria-labelledby="ct-pm-h" className="flex flex-col gap-2.5 rounded-2xl border border-surface-200 bg-white p-3 dark:border-surface-700 dark:bg-surface-800">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 id="ct-pm-h" className="flex-1 text-[15px] font-semibold text-surface-900 dark:text-surface-50">Главные ходы по портфелю</h2>
+    <section aria-label="Все проекты" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Link to="/game/team" {...prefetch(gameKeys.team, gameApi.team)} className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-surface-300 px-3 text-[13px] font-semibold text-surface-800 hover:bg-surface-100 lg:min-h-[36px] dark:border-surface-600 dark:text-surface-100 dark:hover:bg-surface-700', FOCUS)}>
           <Users size={16} aria-hidden="true" />Команда
         </Link>
-        <Link to="/game/world" className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-surface-900 px-3 text-[13px] font-semibold text-white hover:bg-surface-800 lg:min-h-[36px] dark:bg-surface-50 dark:text-surface-900 dark:hover:bg-white', FOCUS)}>
+        <Link to="/game/world"
+          {...tip(invested != null
+            ? ['Все проекты', `Карта бизнесов сверху. WeBrand отдаёт проектам ${invested}% задач команды за неделю.`]
+            : ['Все проекты', 'Карта бизнесов сверху: куда движется каждый.'])}
+          className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-surface-900 px-3 text-[13px] font-semibold text-white hover:bg-surface-800 lg:min-h-[36px] dark:bg-surface-50 dark:text-surface-900 dark:hover:bg-white', FOCUS)}>
           <Globe2 size={16} aria-hidden="true" />Сверху на все проекты
         </Link>
+        {w && <MovesBell s={s} action={action} />}
       </div>
-      {!w ? (
-        q.isPending
-          ? <div aria-busy="true" aria-label="Загрузка" className="h-14 animate-pulse rounded-xl bg-surface-100 motion-reduce:animate-none dark:bg-surface-700" />
-          : <GameError error={q.error} fallback="Не удалось загрузить портфель." onRetry={() => q.refetch()} />
-      ) : (w.moves ?? []).length === 0 ? (
-        <p className="text-sm text-green-700 dark:text-green-400">Срочных ходов нет</p>
-      ) : (
-        <ol className="grid gap-2 md:grid-cols-3">
-          {(w.moves ?? []).slice(0, 3).map((m, i) => {
-            const k = MOVE_KIND[m.kind] ?? MOVE_KIND.attention
-            const town = nameOf(m.townId)
-            const color = colorOf(m.townId)
-            return (
-              <li key={`${m.kind}-${m.townId ?? ''}-${m.userId ?? ''}-${i}`}>
-                <Link to={moveHref(m)}
-                  className={clsx('flex h-full min-h-[64px] items-start gap-2.5 rounded-xl border border-surface-200 p-2.5 hover:bg-surface-50 dark:border-surface-700 dark:hover:bg-surface-700/60', FOCUS)}>
-                  <span aria-hidden="true" className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', k.tone)}>{k.icon}</span>
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className={clsx('flex items-center gap-1.5 text-xs', MUTED)}>
-                      <span className="font-semibold">{i + 1}. {k.word}</span>
-                      {town && <><i aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: color || '#94A3B8' }} />{town}</>}
-                    </span>
-                    <span className="text-[13px] font-semibold text-surface-900 dark:text-surface-50">{m.text}</span>
-                  </span>
-                </Link>
-              </li>
-            )
-          })}
-        </ol>
-      )}
-      {w && w.investedShare > 0 && (
-        <p className={clsx('text-xs', MUTED)}>
-          WeBrand отдаёт проектам {sharesPctOne(w.investedShare)}% задач команды за неделю.
-        </p>
-      )}
+      <MovesStrip s={s} action={action} />
     </section>
   )
 }

@@ -24,6 +24,7 @@ import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { groundGeometry, iso } from '@/lib/game/iso'
 import type { BuildingKind, CeoTownView, NpcLook } from '@/types/game'
+import { tip, TIP } from '@/lib/game/tips'
 import './ceo.css'
 
 export type CeoPickKind = 'house' | 'npc'
@@ -89,7 +90,8 @@ const plural = (n: number, a: string, b: string, c: string) => {
   const m = Math.abs(n) % 10, h = Math.abs(n) % 100
   return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c
 }
-const money = (v: number) => String(Math.round(Number(v) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' с.'
+// В игре нет денег (владелец 05.12.2026, п.15): золото — результаты бизнесов (штуки), сумм нет нигде.
+const RES_TIP: Record<string, readonly [string, string]> = { gold: TIP.gold, bricks: TIP.bricks, crystals: TIP.crystals }
 /** Творительный падеж имени: «с Мадиной», «с Тимуром» (у тёзок буква фамилии остаётся как есть). */
 function ins(name: string): string {
   const [first, ...rest] = String(name || '').split(' ')
@@ -800,7 +802,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
         </div>
         <span className="gceo-builders" role="img"
           aria-label={`Строители ${data.builders.busy} из ${data.builders.total} заняты. Строители — это приоритеты недели, больше ${data.builders.total} строек сразу нельзя`}
-          title={`Строители = приоритеты недели. Больше ${data.builders.total} строек сразу нельзя — это держит фокус.${free ? ' Свободный строитель — можно взять ещё один приоритет.' : ''}`}>
+          {...tip(['Строители', `Приоритеты недели. Больше ${data.builders.total} строек сразу нельзя — это держит фокус.${free ? ' Свободный строитель — можно взять ещё один.' : ''}`])}>
           <span aria-hidden="true" style={{ display: 'inline-flex', gap: 2 }}>
             {Array.from({ length: data.builders.total }).map((_, i) => {
               const busy = i < data.builders.busy
@@ -820,11 +822,11 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
           {data.clan.resources.map(r => {
             const lk = RLOOK[r.key] ?? { color: '#94A3B8', d: ICON.dot, tint: 'var(--gceo-card-2)' }
             const full = r.pct >= 100
-            const value = r.value == null ? '—' : r.key === 'gold' ? money(r.value) : String(r.value)
-            const needText = r.need == null ? '' : r.key === 'gold' ? money(r.need) : String(r.need)
+            const value = r.value == null ? '—' : String(r.value)
+            const needText = r.need == null ? '' : String(r.need)
             const capText = nextLv == null ? 'максимум' : full ? `хватит для ур. ${nextLv}` : needText ? `для ур. ${nextLv}: ${needText}` : `для ур. ${nextLv}`
             return (
-              <li key={r.key} title={`${r.name} — ${r.what}${r.rateText ? `, ${r.rateText}` : ''}`}>
+              <li key={r.key} {...tip(RES_TIP[r.key] ? [RES_TIP[r.key][0], `${RES_TIP[r.key][1]}${r.rateText ? ` Сейчас: ${r.rateText}.` : ''}`] : [r.name, r.what])}>
                 <span aria-hidden="true" className="gceo-res-ico" style={{ background: lk.tint, color: lk.color }}><Ico d={lk.d} size={15} /></span>
                 <span className="gceo-res-txt">
                   <span style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '0 6px', minWidth: 0 }}>
@@ -885,7 +887,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
               {open && (
                 <div id={popId} role="region" aria-label={`${r.label} — из чего сложен`} className="gceo-pop">
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                    <b style={{ flex: 1, fontSize: 14, lineHeight: '19px', fontWeight: 600 }} title="70 и выше — норма · 50–69 — внимание · ниже 50 — отстаю">{r.label}</b>
+                    <b style={{ flex: 1, fontSize: 14, lineHeight: '19px', fontWeight: 600 }} {...tip([r.label, '70 и выше — норма, 50–69 — внимание, ниже 50 — отстаю.'])}>{r.label}</b>
                     <b style={{ fontSize: 16, color: Z.color }}>{r.ix.value ?? '—'}</b>
                     <button type="button" onClick={() => setOpenIdx(null)} aria-label="Закрыть"
                       style={{ width: 28, height: 28, border: 0, borderRadius: 8, background: 'transparent', color: 'var(--gceo-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -893,7 +895,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
                     </button>
                   </div>
                   <IndexParts parts={r.ix.parts} />
-                  {r.next && <span title="Индекс вырастет" style={{ padding: '7px 9px', borderRadius: 9, background: 'var(--gceo-ok-soft)', color: 'var(--gceo-ok)', fontSize: 12, lineHeight: '16px', fontWeight: 600 }}>{r.next}</span>}
+                  {r.next && <span {...tip(['Как поднять', 'Это поднимет индекс.'])} style={{ padding: '7px 9px', borderRadius: 9, background: 'var(--gceo-ok-soft)', color: 'var(--gceo-ok)', fontSize: 12, lineHeight: '16px', fontWeight: 600 }}>{r.next}</span>}
                 </div>
               )}
             </div>
@@ -901,24 +903,24 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
         })}
         <span className="gceo-sep" aria-hidden="true" />
         {e && (
-          <span className="gceo-stat" title={`Энергия: ${e.reasons.join(', ')}${e.advice ? `. Совет: ${e.advice}` : ''}`}>
+          <span className="gceo-stat" {...tip(['Энергия', `${e.reasons.length ? e.reasons.join(', ') : 'Силы на неделю'}${e.advice ? `. Совет: ${e.advice}` : ''}`])}>
             <EnergyBattery value={e.value} level={e.level} size={14} />
             <span style={{ display: 'flex', flexDirection: 'column', gap: 1 }}><small>энергия</small></span>
           </span>
         )}
-        <span className="gceo-stat" title="Срочное от других, которое висит на вас. Потушить — делегировать">
+        <span className="gceo-stat" {...tip(['Пожары', 'Срочное от других, которое висит на вас. Потушить — делегировать.'])}>
           <span aria-hidden="true" className="gceo-stat-ico" style={{ background: data.fires.length ? 'var(--gceo-late-soft)' : 'var(--gceo-ok-soft)', color: data.fires.length ? 'var(--gceo-late)' : 'var(--gceo-ok)' }}><Ico d={ICON.fire} size={16} /></span>
           <span style={{ display: 'flex', flexDirection: 'column', gap: 1 }}><b style={{ color: data.fires.length ? 'var(--gceo-late)' : 'var(--gceo-ok)' }}>{data.fires.length}</b><small>пожары</small></span>
         </span>
-        <span className="gceo-stat" title="Встречи один на один на этой неделе: проведено из запланированных">
+        <span className="gceo-stat" {...tip(['Встречи 1:1', 'На этой неделе: проведено из запланированных.'])}>
           <span aria-hidden="true" className="gceo-stat-ico" style={{ background: 'var(--gceo-tip-bg)', color: 'var(--gceo-work)' }}><Ico d={ICON.chat} size={16} /></span>
           <span style={{ display: 'flex', flexDirection: 'column', gap: 1 }}><b>{held} из {data.oneOnOnes.length}</b><small>встречи 1:1</small></span>
         </span>
-        <span className="gceo-stat" title="Недель подряд, когда вы подводили итоги">
+        <span className="gceo-stat" {...tip(['Итоги недели', 'Недель подряд, когда вы подводили итоги.'])}>
           <span aria-hidden="true" className="gceo-stat-ico" style={{ background: 'var(--gceo-ok-soft)', color: 'var(--gceo-ok)' }}><Ico d={ICON.cal} size={16} /></span>
           <span style={{ display: 'flex', flexDirection: 'column', gap: 1 }}><b>{data.week.streak}</b><small>{plural(data.week.streak, 'неделя', 'недели', 'недель')} с итогами</small></span>
         </span>
-        <span className="gceo-week" title="Сравнение с собой, а не с другими">
+        <span className="gceo-week" {...tip('ceo.week')}>
           <span style={{ fontSize: 12, lineHeight: '15px', color: 'var(--gceo-muted)' }}>опыт за неделю</span>
           <span style={{ fontSize: 13, lineHeight: '18px' }}>
             <b style={{ fontSize: 15, fontWeight: 700, color: 'var(--gceo-ok)' }}>+{me.weekXp}</b> <span style={{ color: 'var(--gceo-muted)' }}>· прошлая +{me.lastWeekXp}</span>
@@ -987,7 +989,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
 
         <section aria-label="Квесты недели" className="gceo-float gceo-quests">
           <button type="button" className="gceo-qhead" aria-expanded={questsOpen} onClick={() => setQuestsOpen(v => !v)}
-            title={`Сравнение с собой: эта неделя +${me.weekXp}, прошлая +${me.lastWeekXp}. Игра не меняет зарплату и KPI.`}>
+            {...tip('ceo.quests')}>
             <Ico d={ICON.target} size={18} style={{ stroke: 'var(--gceo-gold-text)' }} />
             <b style={{ flex: 1, fontSize: 14, lineHeight: '18px', fontWeight: 600 }}>Квесты недели</b>
             <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--gceo-muted)', fontVariantNumeric: 'tabular-nums' }}>{qDone} из {quests.length}</span>
@@ -1109,7 +1111,7 @@ function IndexParts({ parts }: { parts: CeoTownView['leader']['parts'] }) {
   )
 }
 
-/** «Подробнее»: Цитадель (требования, фонд) и из чего сложены индексы — второстепенное, свёрнуто. */
+/** «Подробнее»: Цитадель (требования — штуками, без денег) и из чего сложены индексы — второстепенное, свёрнуто. */
 function CeoMore({ data }: { data: CeoTownView }) {
   const c = data.clan.citadel
   const bn = c.bottleneck ? c.req.find(q => q.name === c.bottleneck) : null
@@ -1122,8 +1124,8 @@ function CeoMore({ data }: { data: CeoTownView }) {
           <span style={{ fontSize: 12, color: 'var(--gceo-muted)' }}>{c.nextLevel != null ? `До ур. ${c.nextLevel} «${c.nextName}»` : 'Максимальный уровень'}</span>
           {c.req.map(q => {
             const lk = RLOOK[q.key] ?? { color: '#94A3B8', d: ICON.dot, tint: 'var(--gceo-card-2)' }
-            const have = q.have == null ? '—' : q.key === 'gold' ? money(q.have) : String(q.have)
-            const need = q.need == null ? '—' : q.key === 'gold' ? money(q.need) : String(q.need)
+            const have = q.have == null ? '—' : String(q.have)
+            const need = q.need == null ? '—' : String(q.need)
             return (
               <div key={q.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span aria-hidden="true" style={{ flex: 'none', width: 24, height: 24, borderRadius: 7, background: lk.tint, color: lk.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Ico d={lk.d} size={14} /></span>
@@ -1144,17 +1146,6 @@ function CeoMore({ data }: { data: CeoTownView }) {
           {c.etaText && <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gceo-muted)' }}>{c.etaText}</span>}
           {c.task && <span style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600 }}>Ваша задача: {c.task}</span>}
           {c.unlocks && <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gceo-muted)' }}>Откроет: {c.unlocks}</span>}
-          {c.fund && (
-            <span style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, paddingTop: 8, borderTop: '1px solid var(--gceo-line)' }}>
-              <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--gceo-gold-text)' }}>{c.fund.accountName}</span>
-              <span style={{ fontSize: 13 }}><b style={{ fontSize: 18 }}>{money(c.fund.saved)}</b><span style={{ color: 'var(--gceo-muted)' }}> из {money(c.fund.need)}</span></span>
-              <span className="gceo-bar" aria-hidden="true" style={{ height: 9 }}>
-                <i style={{ background: 'linear-gradient(90deg, #F59E0B, #FBBF24)', transform: `scaleX(${c.fund.need ? Math.min(1, c.fund.saved / c.fund.need) : 0})` }} />
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--gceo-muted)' }}>Осталось {money(c.fund.left)}{c.fund.etaPlan ? ` · ${c.fund.etaPlan}` : ''}</span>
-            </span>
-          )}
-          {!c.configured && <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gceo-accent-text)' }} title="Настройте его в главном городе">Счёт фонда не выбран</span>}
         </section>
         <section className="gceo-box" aria-labelledby="gceo-m-l" style={{ padding: 12, gap: 8 }}>
           <h2 id="gceo-m-l" className="gceo-h2">Индекс руководителя — {data.leader.value ?? '—'}</h2>
