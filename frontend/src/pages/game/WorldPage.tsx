@@ -1,31 +1,31 @@
-// «Карта бизнесов» /game/world (04.12.2026, docs/GAME_SPEC.md §1, §5) — только
-// основателю. Главный экран основателя «сверху» (поправка владельца 04.12.2026:
-// «Samad, Sabt, Namo — проекты; WeBrand — основной, приносит деньги. Главная задача —
-// чтобы моё внимание уделялось всем проектам, я явно видел сверху, куда всё
-// двигается и как, и лучше управлял командой и её энергией»).
-// Вид — по макету World.dc.html: столица WeBrand (районы СММ и Разработка, на
-// площади — Цитадель, ссылка на /game), острова Namo, Sabt, Samad с дорожкой
-// стадий, мосты — люди сразу в нескольких бизнесах (compute → workers.multi).
-// У каждого бизнеса: стрелка движения, кольцо внимания, люди с энергией, веха;
-// у WeBrand — выручка и прибыль месяца. Сверху — «Три главных хода».
-// Клик по городу (району или острову) открывает /game/town/:id.
+// «Бизнесы» /game/world (04.12.2026, docs/GAME_SPEC.md §1, §5) — только основателю.
+// Главный экран основателя «сверху» (поправка владельца 04.12.2026: «Samad, Sabt, Namo —
+// проекты; WeBrand — основной, приносит деньги. Главная задача — чтобы моё внимание
+// уделялось всем проектам, я явно видел сверху, куда всё двигается и как, и лучше управлял
+// командой и её энергией»).
 //
 // Проще (владелец 04.12.2026): сверху — кто на работе одной строкой и «Куда смотреть»
 // (до трёх ходов, у каждого кнопка к делу и «Дать задачу» — окно «Закрепить»); ниже —
-// сцена «Схема / Город / Список» с полным экраном (GameStage; по умолчанию «Схема» —
-// бизнесы цепочками этапов по макету Main.dc.html); всё остальное (доли внимания с целями,
-// сколько WeBrand отдаёт проектам, энергия, путь стартапа, помощь, улучшения, свободные) —
-// в «Подробнее» (закрыто). Карту двигают и приближают (usePanZoom). Только имена людей.
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+// сцена «Схема / Город / Список» с полным экраном (GameStage); всё остальное (доли внимания
+// с целями, сколько WeBrand отдаёт проектам, энергия, путь стартапа, помощь, улучшения,
+// свободные) — в «Подробнее» (закрыто). Только имена людей.
+//
+// «Город» — экран по одобренному макету World.dc.html один в один (design/world, 04.12.2026):
+// полоса «Мои бизнесы» со счётчиками и ресурсами клана, карта (столица с районами и Цитаделью,
+// острова, мосты, паром; своё перемещение и зум — usePanZoom внутри вида), панель «Выбранный
+// бизнес». Это формат по умолчанию; кто уже выбрал «Схему» или «Список», остаётся на своём.
+// Нажатие по острову или району выбирает бизнес в панели; по объекту — маленькое окно над ним
+// (GamePopover, как в городе бизнеса); двойной щелчок и кнопки панели — вход в город.
+import { Suspense, lazy, useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import {
-  AlertTriangle, ArrowUp, BatteryLow, ChevronRight, Eye, PauseCircle, User, UserPlus,
+  AlertTriangle, BatteryLow, ChevronRight, Eye, PauseCircle, User, UserPlus,
 } from 'lucide-react'
 import PresenceDot, { presenceSummary } from '@/components/game/PresenceDot'
-import GameStage, { useStageFormat } from '@/components/game/GameStage'
-import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
+import GameStage, { useStageFormat, type StageFormat } from '@/components/game/GameStage'
+import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
 import type { GameAssignBody } from '@/services/game.api'
 import type { AssignDraft } from './town/AssignDialog'
 import { WorldList, WorldSchema } from './WorldViews'
@@ -33,25 +33,23 @@ import { GameTabs, More, errorText } from './gameUi'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeCeo } from '@/lib/permissions'
 import { gameApi, gameKeys } from '@/services/game.api'
-import type { CityView, PortfolioTown, WorldView } from '@/types/game'
-import Building from '@/components/game/Building'
-import Citadel from '@/components/game/Citadel'
+import type { CityView, WorldView } from '@/types/game'
 import Npc from '@/components/game/Npc'
 import { GameError, GameSkeleton } from './founderKit'
-import { calcWorld, type TownCalc, type WorkerCalc } from './town/townCalc'
-import { plural, townShortName } from './town/townLib'
-import { AttentionLine, AttentionRing, MomentumLine, TeamEnergy, attentionWarn, monthOf, somoni } from './town/portfolioUi'
+import { calcWorld, type TownCalc } from './town/townCalc'
+import { num, plural, townShortName } from './town/townLib'
+import { AttentionRing, MomentumLine, TeamEnergy, attentionWarn, monthOf, somoni } from './town/portfolioUi'
 import { ScaleBar, useGameNavigate } from './town/townUi'
-import { CountUp, usePauseWhenHidden } from '@/lib/game/gameMotion'
+import { CountUp } from '@/lib/game/gameMotion'
 import { useTownDraft } from './town/draftStore'
-import {
-  SIGN_SPOTS, WORLD_CANVAS_H, WORLD_CANVAS_W, bridgeBetween, bridgeShape, cliffs, layoutWorld, line, oct, pts, r1,
-  type IsleLayout, type Pt,
-} from './town/worldGeo'
+import WorldDesignView, { CAPITAL_ID, parseBuildingKey, type PickKind } from './design/world/WorldDesignView'
 import './town/town.css'
 
 // Окно «Закрепить» нужно только по кнопке «Дать задачу» — грузим по требованию.
 const AssignDialog = lazy(() => import('./town/AssignDialog'))
+
+/** Форматы сцены: «Схема / Город / Список»; по умолчанию — «Город» (макет World). */
+const FORMATS: StageFormat[] = ['schema', 'city', 'list']
 
 export default function WorldPage() {
   const user = useAuthStore(s => s.user)
@@ -91,6 +89,7 @@ export default function WorldPage() {
 }
 
 type Move = WorldView['moves'][number]
+type Member = WorldView['team'][number]
 const MOVE_KIND: Record<Move['kind'], { word: string; Icon: typeof Eye; color: string; bg: string }> = {
   attention: { word: 'нет внимания', Icon: Eye, color: 'var(--gold-text)', bg: 'var(--gold-soft)' },
   energy: { word: 'энергия', Icon: BatteryLow, color: '#FCA5A5', bg: 'rgba(248,113,113,.14)' },
@@ -119,36 +118,26 @@ function moveLabel(m: Move, world: WorldView): string {
   return m.userId ? 'Команда' : 'Открыть'
 }
 
-/** Мост между островами: кто по нему ходит. */
-interface BridgeInfo { key: string; a: IsleLayout; b: IsleLayout; people: WorkerCalc[] }
+/** Что нажали на карте «Города»: остров/район (town), здание ('townId:buildingId') или человека. */
+interface WorldPick { kind: PickKind; id: string }
 
-/** Вывеска бизнеса на карте: движение, внимание, люди с энергией, веха. */
-function PortfolioBits({ p }: { p: PortfolioTown | null }) {
-  if (!p) return null
-  return (
-    <>
-      <MomentumLine m={p.momentum} />
-      <AttentionLine a={p.attention} size={30} />
-      <TeamEnergy team={p.team} max={4} />
-      {p.milestone && <span className="line-clamp-2 text-xs leading-4 text-[var(--muted)]">Веха: <b className="font-semibold text-[var(--text)]">{p.milestone}</b></span>}
-    </>
-  )
-}
+const POP_BTN = 'inline-flex h-11 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--accent)] px-3 text-[13px] font-semibold text-white lg:h-9'
 
 function WorldScreen({ world, city }: { world: WorldView; city: CityView | null }) {
   const calc = useMemo(() => calcWorld(world.team, world.towns), [world])
-  const { isles, capitalBrand } = useMemo(() => layoutWorld(world.towns), [world.towns])
   const byTown = useMemo(() => new Map(calc.towns.map(t => [t.t.id, t])), [calc])
   const port = useMemo(() => new Map((world.portfolio ?? []).map(p => [p.townId, p])), [world.portfolio])
-  const isleOf = useMemo(() => {
-    const m = new Map<string, IsleLayout>()
-    isles.forEach(I => I.townIds.forEach(id => m.set(id, I)))
-    return m
-  }, [isles])
+  // Столица — агентство (WeBrand) с районами; остальные бизнесы — проекты.
+  const { capitalBrand, capitalIds, projectsN } = useMemo(() => {
+    const agency = world.towns.filter(t => t.kind === 'agency')
+    const brand = agency[0] ? (agency[0].brand || agency[0].name) : null
+    const cap = brand ? agency.filter(t => (t.brand || t.name) === brand) : []
+    return { capitalBrand: brand, capitalIds: cap.map(t => t.id), projectsN: world.towns.length - cap.length }
+  }, [world.towns])
   const [helpAll, setHelpAll] = useState(false)
   const hasDraft = useTownDraft(st => st.draft !== null)
-  // Формат вида: основателю по умолчанию «Схема» (дальше — что выбрал сам).
-  const [format, setFormat] = useStageFormat('world', ['schema', 'city', 'list'], 'schema')
+  // Формат вида: по умолчанию «Город» (макет); сохранённый выбор человека — важнее.
+  const [format, setFormat] = useStageFormat('world', FORMATS, 'city')
   // Кто где по «Сменам» — одной строкой, без основателя.
   const staff = useMemo(() => world.team.filter(m => m.role !== 'founder'), [world.team])
 
@@ -173,60 +162,21 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
     setAssign({ townId, buildingId: x.b.id, userId: who, title: x.b.name, amount: '', unit: 'h', units: '' })
   }
 
-  // масштаб карты под ширину: на узком экране подписи на карте прячем (их заменяет сводка)
-  const wrap = useRef<HTMLDivElement>(null)
-  // карта вне экрана или вкладка скрыта — волны, ходоки и пульс стоят
-  usePauseWhenHidden(wrap)
-  const [w, setW] = useState(0)
-  useEffect(() => {
-    const el = wrap.current
-    if (!el) return
-    const sync = () => setW(el.clientWidth)
-    sync()
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(sync)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  const s = w > 0 ? Math.min(1, w / WORLD_CANVAS_W) : 1
-  const showSigns = s >= 0.7
-  // Двигать и приближать карту (как в стратегии); вид помнится между заходами.
-  const layer = useRef<HTMLDivElement>(null)
-  const pz = usePanZoom(wrap, layer, {
-    storageKey: 'game:view:world',
-    bounds: () => ({ x: Math.max(0, (w - WORLD_CANVAS_W * s) / 2), y: 0, w: WORLD_CANVAS_W * s, h: WORLD_CANVAS_H * s }),
-  })
+  // ---- «Город» (WorldDesignView): выбранный бизнес, окно над объектом, вход в город ----
+  // null — столица целиком, как в макете.
+  const [sel, setSel] = useState<string | null>(null)
+  const { pop, toggle: togglePop, close: closePop } = useGamePopover<WorldPick>()
+  const onPick = useCallback((kind: PickKind, id: string, el: HTMLElement) => togglePop(el, { kind, id }), [togglePop])
+  const go = useGameNavigate()
+  const openTown = useCallback((id: string) => go(id === CAPITAL_ID ? '/game/city' : `/game/town/${id}`), [go])
 
   const label = (id: string) => {
     const t = byTown.get(id)?.t
     return t ? townShortName(t) : id
   }
   const href = (id: string) => `/game/town/${id}`
-  const capitalIds = isles.find(I => I.capital)?.townIds ?? []
-  const capitalMoney = capitalIds.map(id => port.get(id)?.money).find(m => !!m) ?? null
-
-  // ---- мосты: люди, у которых задачи на разных островах ----
-  const bridges = useMemo(() => {
-    const out = new Map<string, BridgeInfo>()
-    calc.workers.filter(x => x.multi).forEach(wk => {
-      const ks = Array.from(new Set(wk.towns.map(t => isleOf.get(t.id)).filter((x): x is IsleLayout => !!x)))
-      for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
-        const [a, b] = ks[i].capital || ks[i].key < ks[j].key ? [ks[i], ks[j]] : [ks[j], ks[i]]
-        const key = `${a.key}~${b.key}`
-        const cur = out.get(key) ?? { key, a, b, people: [] }
-        if (!cur.people.includes(wk)) cur.people.push(wk)
-        out.set(key, cur)
-      }
-    })
-    return Array.from(out.values())
-  }, [calc, isleOf])
-
-  // ---- Цитадель ----
-  const cit = city?.citadel ?? null
-  const buildPct = cit && cit.req.length ? Math.min(...cit.req.map(r => r.pct)) : 100
 
   const frees = calc.workers.filter(x => x.free)
-  const islandsN = isles.filter(I => !I.capital).length
 
   // ---- сводка «Нужна помощь»: стартапы без людей → перегруз → просрочки → остальное ----
   type Help = { key: string; townId: string; color: string; warm: boolean; title: string; sub: string; tag: string }
@@ -270,326 +220,148 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
   const stuck = calc.towns.filter(T => T.t.kind !== 'agency' && !T.next).map(T => T.t.brand || T.t.name)
   const multi = calc.workers.filter(x => x.multi)
 
-  // ================= КАРТА =================
-  // Вся разметка карты — в useMemo: раскрытие списков справа её не перерисовывает.
-  const go = useGameNavigate()
-  const presenceOf = useMemo(() => new Map(world.team.map(m => [m.id, m.presence])), [world.team])
-  const map = useMemo(() => {
-  const vt = (to: string) => (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-    e.preventDefault(); go(to)
-  }
-  const islandsSvg: ReactNode[] = []
-  const sprites: ReactNode[] = []
-  const overlays: ReactNode[] = []
-  const signs: ReactNode[] = []
-  const NSZ = 26, NW = NSZ * 40 / 52
-  const focusRing = (key: string, poly: Pt[]) => (
-    <svg key={key} className="w-focus" aria-hidden width={WORLD_CANVAS_W} height={WORLD_CANVAS_H} viewBox={`0 0 ${WORLD_CANVAS_W} ${WORLD_CANVAS_H}`} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
-      <polygon points={pts(poly)} fill="none" stroke="var(--ring)" strokeWidth={2.5} strokeDasharray="6 4" />
-    </svg>
-  )
-
-  isles.forEach(I => {
-    const P = I.P
-    const Ts = I.townIds.map(id => byTown.get(id)).filter((x): x is TownCalc => !!x)
-    const startup = !I.capital && Ts[0]?.t.kind !== 'agency'
-    const top = I.top
-    const cl = cliffs(P, 0, 0, I.U, I.V, I.c, 0, I.cliff)
-    const shore = oct(P, -26, -26, I.U + 26, I.V + 26, I.c + 16, 0).map(p => [p[0], p[1] + 5] as Pt)
-    const pos = new Map<string, { u: number; v: number; X: number; Y: number }>()
-    const isleSprites: { depth: number; el: ReactNode }[] = []
-    Ts.forEach(T => {
-      const slots = I.slots[T.t.id] ?? []
-      T.buildings.forEach((x, bi) => {
-        const sl = slots[bi]
-        if (!sl) return
-        const p = P(sl[0], sl[1])
-        pos.set(`${T.t.id}:${x.b.id}`, { u: sl[0], v: sl[1], X: p[0], Y: p[1] })
-        const size = I.bsize
-        isleSprites.push({
-          depth: sl[0] + sl[1],
-          el: (
-            <div key={`b-${T.t.id}-${x.b.id}`} className={x.state === 'idle' ? 'w-idle' : ''} aria-hidden
-              style={{ position: 'absolute', left: r1(p[0] - size / 2), top: r1(p[1] - size * 0.8), width: size, height: size, pointerEvents: 'none' }}>
-              <Building kind={x.b.type} color={x.b.color} level={x.b.level} lit={x.lit} late={x.lateN > 0} ready={x.state === 'ready'} size={size} label={x.b.name} />
-            </div>
-          ),
-        })
-        if (x.state === 'idle' && showSigns) {
-          overlays.push(
-            <span key={`vac-${T.t.id}-${x.b.id}`} title={`${label(T.t.id)} — ${x.b.name}: никто не закреплён`} aria-hidden
-              className="pointer-events-none absolute inline-flex h-[18px] -translate-x-1/2 items-center gap-[3px] whitespace-nowrap rounded-[5px] border border-dashed border-[var(--vac-line)] bg-[var(--vac-bg)] pl-1 pr-1.5 text-xs font-semibold leading-4 text-[var(--vac-ink)]"
-              style={{ left: r1(p[0]), top: r1(p[1] - size * 0.8 - 22) }}>
-              <User size={12} aria-hidden />нет людей
-            </span>,
-          )
-        }
-        if (!I.capital && T.next?.id === x.b.id && showSigns) {
-          overlays.push(
-            <span key={`eta-${T.t.id}`} aria-hidden
-              className="pointer-events-none absolute inline-flex h-5 -translate-x-1/2 items-center gap-[3px] whitespace-nowrap rounded-md border border-[var(--gold-text)] bg-[var(--chip)] pl-1 pr-[7px] text-xs font-bold shadow-[0_4px_10px_rgba(0,0,0,.3)]"
-              style={{ left: r1(p[0]), top: r1(p[1] - size * 0.8 - 24) }}>
-              <ArrowUp size={11} aria-hidden className="text-[var(--gold-text)]" />{T.next.text}
-            </span>,
-          )
-        }
-      })
-    })
-    // люди у здания своей текущей задачи
-    const standCount = new Map<string, number>()
-    calc.workers.forEach((wk, wi) => {
-      const j0 = wk.jobs[0]
-      if (!j0 || !I.townIds.includes(j0.townId)) return
-      const ps = pos.get(`${j0.townId}:${j0.job.b}`)
-      if (!ps) return
-      const n = standCount.get(j0.townId + j0.job.b) ?? 0
-      standCount.set(j0.townId + j0.job.b, n + 1)
-      const u = ps.u + 6 + n * 22, v = ps.v + 42, f = P(u, v)
-      isleSprites.push({
-        depth: u + v,
-        el: (
-          <div key={`p-${wk.id}`} aria-hidden style={{ position: 'absolute', left: r1(f[0] - NW / 2), top: r1(f[1] - NSZ), width: NW, height: NSZ, pointerEvents: 'none' }}>
-            <span style={{ position: 'absolute', left: 1, bottom: -2, width: NW - 2, height: 5, borderRadius: '50%', background: 'rgba(0,0,0,.35)' }} />
-            <span style={{ position: 'absolute', left: 0, top: 0 }}><Npc look={wk.look} size={NSZ} act delay={`${(wi * 0.37).toFixed(2)}s`} /></span>
-            {/* статус по «Сменам» — точка над головой (слово — в «Схеме» и «Списке») */}
-            <span style={{ position: 'absolute', left: NW / 2 - 3, top: -7, lineHeight: 0 }}><PresenceDot presence={presenceOf.get(wk.id) ?? 'away'} size={6} /></span>
-          </div>
-        ),
-      })
-    })
-
-    // дороги острова: Г-образно между местами зданий по дорогам бизнеса
-    let roads = ''
-    Ts.forEach(T => {
-      T.t.roads.forEach(rd => {
-        const a = pos.get(`${T.t.id}:${rd[0]}`), b = pos.get(`${T.t.id}:${rd[1]}`)
-        if (!a || !b) return
-        const z = I.capital ? 4 : 0
-        roads += line([P(a.u, a.v, z), P(b.u, a.v, z), P(b.u, b.v, z)]) + ' '
-      })
-    })
-    const plateaus: ReactNode[] = []
-    const warnRings: ReactNode[] = []
-    if (I.capital) {
-      roads += line([P(130, 532), P(320, 532), P(320, 420)]) + ' ' + line([P(490, 215), P(490, 320), P(420, 320)]) + ' '
-      const zone = (tid: string, u0: number, v0: number, u1: number, v1: number) => {
-        const T = byTown.get(tid)
-        if (!T) return
-        const pf = port.get(tid) ?? null
-        const warn = !!pf && attentionWarn(pf.attention)
-        const dtop = oct(P, u0, v0, u1, v1, 18, 4), dcl = cliffs(P, u0, v0, u1, v1, 18, 4, 4)
-        plateaus.push(
-          <g key={'dz' + tid}>
-            <polygon points={dcl.l} fill="var(--cliff-l)" />
-            <polygon points={dcl.r} fill="var(--cliff-r)" />
-            <polygon points={pts(dtop)} fill="var(--plateau)" />
-            <polygon points={pts(dtop)} fill={`${T.t.color}14`} stroke={warn ? 'var(--gold)' : `${T.t.color}55`} strokeWidth={warn ? 2 : 1}
-              strokeDasharray={warn ? '7 5' : undefined} strokeLinejoin="round" className={warn ? 'gm-sel-pulse' : undefined} />
-          </g>,
-        )
-        const b = bounds(dtop)
-        overlays.push(
-          <Link key={'zl' + tid} to={href(tid)} onClick={vt(href(tid))} className="w-isle-btn"
-            aria-label={`Район ${label(tid)}: уровень ${T.level}, план ${T.planPct}%${T.late ? ', просрочено ' + T.late : ''}${pf ? `, ${pf.momentum.text}, внимание: ${pf.attention.text}` : ''}. Открыть город`}
-            style={{ left: b.x, top: b.y, width: b.w, height: b.h, clipPath: `polygon(${b.clip})` }} />,
-          focusRing('zf' + tid, dtop),
-        )
-      }
-      if (I.townIds[0]) zone(I.townIds[0], 12, 372, 248, 608)
-      if (I.townIds[1]) zone(I.townIds[1], 417, 12, 578, 248)
-      // Цитадель на площади — ссылка на главный город
-      const plaza = oct(P, 226, 226, 414, 414, 10, 0)
-      plateaus.push(<polygon key="plaza" points={pts(plaza)} fill="var(--plaza)" stroke="var(--plaza-edge)" strokeWidth={1} />)
-      const base = P(320, 320), CW = 124
-      isleSprites.push({
-        depth: 640,
-        el: (
-          <Link key="citadel" to="/game/city" aria-label={`Цитадель «${cit?.title ?? 'Своя студия'}»${cit ? `, ур. ${cit.level}` : ''} — открыть главный город`}
-            style={{ position: 'absolute', left: r1(base[0] - CW / 2), top: r1(base[1] - CW * 344 / 360 * 0.78), width: CW, display: 'block', borderRadius: 12 }}>
-            <Citadel level={cit?.level ?? 1} wallsPct={buildPct} size={CW} label={`Цитадель «${cit?.title ?? 'Своя студия'}»`} />
-          </Link>
-        ),
-      })
-    } else {
-      const T = Ts[0]
-      const pf = T ? port.get(T.t.id) ?? null : null
-      if (pf && attentionWarn(pf.attention)) {
-        // остров без внимания основателя — золотое пунктирное кольцо (как подсветка «главного хода»)
-        warnRings.push(<polygon key="warn" points={pts(oct(P, -14, -14, I.U + 14, I.V + 14, I.c + 10, 0))} fill="none" stroke="var(--gold)" strokeWidth={2.5} strokeDasharray="8 6" className="gm-sel-pulse" />)
-      }
-      if (T) {
-        const b = bounds(top)
-        overlays.push(
-          <Link key={'il' + I.key} to={href(T.t.id)} onClick={vt(href(T.t.id))} className="w-isle-btn"
-            aria-label={`${T.t.brand || T.t.name}, ${T.t.stage || 'бизнес'}${T.late ? ', просрочено ' + T.late : ''}${pf ? `, ${pf.momentum.text}, внимание: ${pf.attention.text}` : ''}. Открыть город`}
-            style={{ left: b.x, top: b.y, width: b.w, height: b.h, clipPath: `polygon(${b.clip})` }} />,
-          focusRing('if' + I.key, oct(P, -18, -18, I.U + 18, I.V + 18, I.c + 12, 0)),
-        )
-      }
-    }
-
-    islandsSvg.push(
-      <g key={'isle' + I.key}>
-        <polygon points={pts(shore)} fill="var(--shore)" />
-        {warnRings}
-        <polygon points={cl.l} fill="var(--cliff-l)" />
-        <polygon points={cl.r} fill="var(--cliff-r)" />
-        <polygon points={pts(top)} fill={startup ? 'url(#w-gnd-dim)' : 'url(#w-gnd)'} />
-        <path d={line([P(0, I.V - I.c), P(0, I.c), P(I.c, 0), P(I.U - I.c, 0), P(I.U, I.c)])} fill="none" stroke="rgba(255,255,255,.06)" strokeWidth={1} />
-        {plateaus}
-        <path d={roads || 'M0 0'} fill="none" stroke="var(--road)" strokeWidth={I.capital ? 7 : 6} strokeLinejoin="round" strokeLinecap="round" />
-        <path d={roads || 'M0 0'} fill="none" stroke="var(--road-line)" strokeWidth={1} strokeDasharray="4 4" />
-      </g>,
-    )
-    isleSprites.sort((a, b) => a.depth - b.depth).forEach(x => sprites.push(x.el))
-
-    // ---- вывески ----
-    if (!showSigns) return
-    if (I.capital) {
-      signs.push(
-        <div key="sign-cap" className="w-sign" style={{ left: 612, top: 12, width: 250 }}>
-          <Link to="/game/city" className="flex items-center gap-2 rounded text-[var(--text)]" aria-label={`${capitalBrand ?? 'Столица'}, столица — открыть главный город`}>
-            <i aria-hidden className="inline-block h-2 w-2 flex-none rounded-full" style={{ background: 'var(--gold)', boxShadow: '0 0 0 3px var(--gold-soft)' }} />
-            <b className="text-[15px] font-bold leading-5">{capitalBrand ?? 'Столица'}</b>
-            <span className="inline-flex h-5 items-center rounded-[5px] border border-[var(--gold-text)] px-[7px] text-xs font-semibold text-[var(--gold-text)]">столица</span>
-          </Link>
-          {capitalMoney ? (
-            <p className="m-0 text-xs leading-4">
-              <span className="text-[var(--muted)]">Выручка {monthOf(capitalMoney.ym)}: </span><b className="font-semibold">{somoni(capitalMoney.revenue)}</b>
-              <span className="text-[var(--muted)]"> · прибыль </span><b className="font-semibold" style={{ color: capitalMoney.profit < 0 ? 'var(--late)' : 'var(--ok)' }}>{somoni(capitalMoney.profit)}</b>
-            </p>
-          ) : (
-            <p className="m-0 text-xs leading-4 text-[var(--muted)]">Основной бизнес — приносит деньги</p>
-          )}
-          <div className="my-0.5 h-px bg-[var(--line)]" />
-          <div className="flex items-center gap-[7px]">
-            <b className="text-[13px] font-semibold leading-[18px]">Цитадель «{cit?.title ?? 'Своя студия'}»</b>
-            {cit && <span className="ml-auto inline-flex h-5 items-center rounded-[5px] bg-[var(--lvl-bg)] px-[7px] text-xs font-bold text-[var(--lvl-fg)]">ур. {cit.level}</span>}
-          </div>
-          {cit ? (
-            <div className="flex flex-col gap-1">
-              <span className="flex justify-between text-xs leading-4">
-                <span className="text-[var(--muted)]">{cit.nextLevel ? `стройка ур. ${cit.nextLevel}` : 'построена полностью'}</span>
-                <b className="tabular-nums text-[var(--gold-text)]">{buildPct}%</b>
-              </span>
-              <ScaleBar pct={buildPct} color="var(--gold)" />
-            </div>
-          ) : (
-            <span className="text-xs leading-4 text-[var(--muted)]">Сколько накоплено — в главном городе</span>
-          )}
-        </div>,
-      )
-      const spots: { left: number; top: number; width: number }[] = [{ left: 8, top: 312, width: 236 }, { left: 762, top: 236, width: 230 }]
-      Ts.forEach((T, k) => {
-        const sp = spots[k] ?? spots[0]
-        const pf = port.get(T.t.id) ?? null
-        const warn = !!pf && attentionWarn(pf.attention)
-        signs.push(
-          <div key={'sign-' + T.t.id} className="w-sign" style={{ left: sp.left, top: sp.top, width: sp.width, borderColor: warn ? 'var(--gold-line)' : 'var(--line)' }}>
-            <Link to={href(T.t.id)} className="flex items-center gap-2 rounded text-[var(--text)]" aria-label={`Район ${label(T.t.id)}: уровень ${T.level}. Открыть город`}>
-              <i aria-hidden className="inline-block h-2 w-2 flex-none rounded-full" style={{ background: T.t.color, boxShadow: `0 0 0 3px ${T.t.color}33` }} />
-              <b className="text-sm font-bold leading-[18px]">{label(T.t.id)}</b>
-              <span className="text-xs text-[var(--muted)]">район</span>
-              <span className="ml-auto inline-flex h-5 items-center rounded-[5px] bg-[var(--lvl-bg)] px-1.5 text-xs font-bold text-[var(--lvl-fg)]">ур. {T.level}</span>
-            </Link>
-            <PortfolioBits p={pf} />
-            {T.late > 0 && <span className="inline-flex h-5 self-start items-center rounded-[5px] bg-[var(--late)] px-[7px] text-xs font-bold text-[var(--late-ink)]">просрочено {T.late}</span>}
-          </div>,
-        )
-      })
-    } else {
-      const T = Ts[0]
-      if (!T) return
-      const pf = port.get(T.t.id) ?? null
-      const warn = !!pf && attentionWarn(pf.attention)
-      const sp = SIGN_SPOTS[I.spot] ?? { left: 8, top: 8 }
-      const pathNow = T.t.stage === 'Запуск' ? 'Пилоты' : T.t.stage
-      const idx = world.startupPath.indexOf(pathNow)
-      const idleN = T.buildings.filter(x => x.state === 'idle').length
-      signs.push(
-        <div key={'sign-' + T.t.id} className="w-sign" style={{ ...sp, width: 230, borderColor: warn ? 'var(--gold-line)' : 'var(--line)' }}>
-          <Link to={href(T.t.id)} className="flex items-center gap-2 rounded text-[var(--text)]" aria-label={`${T.t.brand || T.t.name}: открыть город`}>
-            <i aria-hidden className="inline-block h-2 w-2 flex-none rounded-full" style={{ background: T.t.color, boxShadow: `0 0 0 3px ${T.t.color}33` }} />
-            <b className="text-[15px] font-bold leading-5">{T.t.brand || T.t.name}</b>
-            <span className="text-xs text-[var(--muted)]">проект</span>
-            {T.t.stage && <span className="ml-auto inline-flex h-5 items-center whitespace-nowrap rounded-[5px] border border-[var(--line)] px-[7px] text-xs font-semibold">{T.t.stage}</span>}
-          </Link>
-          {world.startupPath.length > 0 && T.t.kind !== 'agency' && (
-            <div role="img" aria-label={`Путь стартапа: ${world.startupPath.map((n, k) => n + (k === idx ? ' (сейчас)' : k < idx ? ' (пройдено)' : '')).join(', ')}`} className="flex items-center">
-              {world.startupPath.map((n, k) => (
-                <span key={n} className="flex items-center">
-                  {k > 0 && <i className="inline-block h-0.5 w-2" style={{ background: k <= idx ? 'var(--ok)' : 'var(--line)' }} />}
-                  <i className="inline-block h-2.5 w-2.5 rounded-full border-2"
-                    style={{ background: k < idx ? 'var(--ok)' : k === idx ? 'var(--gold)' : 'transparent', borderColor: k < idx ? 'var(--ok)' : k === idx ? 'var(--gold)' : 'var(--line)', boxShadow: k === idx ? '0 0 0 3px var(--gold-soft)' : 'none' }} />
-                </span>
-              ))}
-              <span className="ml-2 whitespace-nowrap text-xs leading-4 text-[var(--muted)]">сейчас: <b className="font-semibold text-[var(--text)]">{pathNow || '—'}</b></span>
-            </div>
-          )}
-          <PortfolioBits p={pf} />
-          {(idleN > 0 || T.late > 0) && (
-            <span className="flex flex-wrap gap-1">
-              {idleN > 0 && <span className="inline-flex h-5 items-center rounded-[5px] border border-dashed border-[var(--vac-line)] bg-[var(--vac-bg)] px-[7px] text-xs font-semibold text-[var(--vac-ink)]">нет людей: {idleN} из {T.buildings.length}</span>}
-              {T.late > 0 && <span className="inline-flex h-5 items-center rounded-[5px] bg-[var(--late)] px-[7px] text-xs font-bold text-[var(--late-ink)]">просрочено {T.late}</span>}
-            </span>
-          )}
-        </div>,
-      )
-    }
-  })
-
-  // ---- мосты и идущие по ним люди ----
-  const bridgeEls: ReactNode[] = []
-  const walkers: ReactNode[] = []
-  bridges.forEach((br, k) => {
-    const { a, b } = bridgeBetween(br.a, br.b)
-    const g = bridgeShape(a, b)
-    bridgeEls.push(
-      <g key={'br' + br.key}>
-        <path d={g.piers} fill="none" stroke="var(--bridge)" strokeWidth={2.4} strokeLinecap="round" />
-        <path d={g.shadow} fill="none" stroke="rgba(0,0,0,.28)" strokeWidth={11} strokeLinecap="round" />
-        <path d={g.d} fill="none" stroke="var(--bridge-deck)" strokeWidth={12} />
-        <path d={g.d} fill="none" stroke="var(--bridge)" strokeWidth={8} strokeDasharray="2.5 3.5" />
-        <path d={g.rails} fill="none" stroke="var(--bridge)" strokeWidth={1.2} />
-      </g>,
-    )
-    const wk = br.people[0]
-    if (wk && walkers.length < 3) {
-      walkers.push(
-        <div key={'wk' + br.key} className="walker" aria-hidden
-          style={{ position: 'absolute', left: 0, top: 0, width: 24, height: 30, pointerEvents: 'none', willChange: 'transform', offsetPath: `path('${line([g.mid, b, a, g.mid])}')`, offsetAnchor: `12px ${NSZ}px`, animationDuration: `${18 + k * 5}s`, animationDelay: `-${3 + k * 4}s` } as CSSProperties}>
-          <span style={{ position: 'absolute', left: 3, bottom: 2, width: 18, height: 5, borderRadius: '50%', background: 'rgba(0,0,0,.35)' }} />
-          <span style={{ position: 'absolute', left: 2, top: 2 }}><Npc look={wk.look} size={NSZ} walk /></span>
-        </div>,
-      )
-    }
-  })
-
-  return { islandsSvg, sprites, overlays, signs, bridgeEls, walkers }
-  }, [isles, byTown, port, calc, showSigns, cit, buildPct, bridges, capitalBrand, capitalMoney, world.startupPath, go, presenceOf])
-
   const moves = (world.moves ?? []).slice(0, 3)
   const invested = Math.round(Number(world.investedShare) || 0)
+
+  // ---- окно над объектом карты (GamePopover, как в городе бизнеса): коротко, 3–4 строки ----
+  const popData = pop?.data ?? null
+  let popLabel = ''
+  let popBody: ReactNode = null
+  if (popData?.kind === 'building') {
+    const { townId, buildingId } = parseBuildingKey(popData.id)
+    const T = byTown.get(townId)
+    const x = T?.buildings.find(b => b.b.id === buildingId)
+    if (T && x) {
+      const fact = num(x.b.fact), plan = num(x.b.plan)
+      const pct = Math.round(Number(x.pct) || 0)
+      const people = Array.from(new Set(x.jobs.map(j => j.job.npc)))
+        .map(id => world.team.find(m => m.id === id)).filter((m): m is Member => !!m)
+      popLabel = `Здание «${x.b.name}», ${label(townId)}: сделано ${fact} из ${plan}`
+      popBody = (
+        <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{x.b.name}</b>
+            <span className="flex-none text-xs text-[var(--muted)]">{label(townId)} · ур. {num(x.b.level) || 1}</span>
+          </div>
+          <span className="text-[13px] leading-[18px]">
+            сделано <b className="font-semibold tabular-nums">{fact}</b> из <b className="font-semibold tabular-nums">{plan}</b>{x.b.unit ? ` ${x.b.unit}` : ''}
+            <span className="text-[var(--muted)]"> · {pct}%</span>
+          </span>
+          <ScaleBar pct={pct} color={x.b.color} />
+          <span className="text-xs leading-4" style={{ color: x.lateN ? 'var(--late)' : 'var(--muted)' }}>
+            {x.etaText}{x.lateN ? ` · просрочено ${x.lateN}` : ''}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--muted)]">
+            {people.length
+              ? people.map(m => <span key={m.id} className="inline-flex items-center gap-1"><PresenceDot presence={m.presence} size={7} /><span className="text-[var(--text)]">{m.name}</span></span>)
+              : 'Никто не закреплён'}
+          </span>
+          <button type="button" onClick={() => { closePop(); openTown(townId) }} className={POP_BTN}>
+            Открыть город<ChevronRight size={15} aria-hidden />
+          </button>
+        </div>
+      )
+    }
+  } else if (popData?.kind === 'town') {
+    const id = popData.id
+    if (id === CAPITAL_ID) {
+      const name = capitalBrand ?? 'Столица'
+      const cit = city?.citadel ?? null
+      popLabel = `${name}, столица`
+      popBody = (
+        <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{name}</b>
+            <span className="inline-flex h-5 flex-none items-center rounded-[5px] border border-[var(--gold-text)] px-[7px] text-xs font-semibold text-[var(--gold-text)]">столица</span>
+          </div>
+          {capitalIds.length > 0 && <span className="text-[13px] leading-[18px]">Районы: {capitalIds.map(label).join(' и ')}</span>}
+          {cit && <span className="text-xs leading-4 text-[var(--muted)]">Цитадель «{cit.title}», ур. {cit.level}</span>}
+          <button type="button" onClick={() => { closePop(); openTown(CAPITAL_ID) }} className={POP_BTN}>
+            Главный город<ChevronRight size={15} aria-hidden />
+          </button>
+        </div>
+      )
+    } else {
+      const T = byTown.get(id)
+      if (T) {
+        const district = capitalIds.includes(id)
+        const name = district ? label(id) : (T.t.brand || T.t.name)
+        const pf = port.get(id) ?? null
+        popLabel = `${name}: ${district ? 'район' : T.t.stage || 'бизнес'}`
+        popBody = (
+          <div className="flex flex-col gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <i aria-hidden className="inline-block h-2 w-2 flex-none rounded-full" style={{ background: T.t.color }} />
+              <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{name}</b>
+              <span className="flex-none text-xs text-[var(--muted)]">{district ? 'район' : T.t.stage || 'бизнес'}</span>
+            </div>
+            <span className="text-[13px] leading-[18px]">
+              ур. {T.level} · план {T.planPct}%
+              {T.late > 0 && <b className="font-semibold text-[var(--late)]"> · просрочено {T.late}</b>}
+            </span>
+            {pf && <span className="text-xs leading-4 text-[var(--muted)]">{pf.momentum.text}</span>}
+            <button type="button" onClick={() => { closePop(); openTown(id) }} className={POP_BTN}>
+              Войти в город<ChevronRight size={15} aria-hidden />
+            </button>
+          </div>
+        )
+      }
+    }
+  } else if (popData?.kind === 'npc') {
+    const m = world.team.find(x => x.id === popData.id)
+    if (m) {
+      const wk = calc.workers.find(w => w.id === m.id) ?? null
+      const j0 = wk?.jobs[0] ?? null
+      const energy = (world.portfolio ?? []).flatMap(p => p.team).find(p => p.userId === m.id)?.energy ?? null
+      popLabel = `${m.name}${j0 ? ': ' + j0.job.title : ''}`
+      popBody = (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span aria-hidden className="flex h-9 w-8 flex-none items-end justify-center overflow-hidden rounded-lg bg-[var(--card-2)]"><Npc look={m.look} size={30} /></span>
+            <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{m.name}</b>
+            <PresenceDot presence={m.presence} word />
+          </div>
+          {m.statusText && <span className="text-xs leading-4 text-[var(--muted)]">{m.statusText}</span>}
+          <span className="text-[13px] leading-[18px]">
+            {j0 ? (
+              <>
+                {j0.job.title} · {label(j0.townId)} · {j0.finishText === 'сейчас' ? 'закончит сейчас' : `закончит через ${j0.finishText} — ${j0.finishDay}`}
+                {j0.job.late && <b className="text-[var(--late)]"> · просрочено</b>}
+              </>
+            ) : 'Задач на зданиях нет'}
+          </span>
+          {(wk || energy != null) && (
+            <span className="text-xs leading-4 text-[var(--muted)]">
+              {wk ? `Очередь: ${wk.queueText}` : ''}{wk && energy != null ? ' · ' : ''}{energy != null ? `энергия ${energy}%` : ''}
+            </span>
+          )}
+          <Link to="/game/team" onClick={closePop} className="self-start text-[13px] font-semibold text-[var(--accent-text)] underline underline-offset-2">Команда</Link>
+        </div>
+      )
+    }
+  }
 
   return (
     <div className="gm mx-auto flex w-full max-w-7xl flex-col gap-4">
       <header className="flex flex-col gap-3">
         <GameTabs />
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-col gap-px">
-            <h1 className="m-0 text-xl font-semibold leading-[26px] tracking-[-0.01em]">Мои бизнесы</h1>
-            <p className="m-0 text-xs leading-4 text-[var(--muted)]">
-              {capitalBrand ? `${capitalBrand} — основной бизнес` : 'Бизнесы'}{islandsN ? ` и ${islandsN} ${plural(islandsN, 'проект', 'проекта', 'проектов')}` : ''}
-            </p>
-          </div>
+        {(format !== 'city' || staff.length > 0) && <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+          {/* В «Городе» заголовок «Мои бизнесы» — в верхней полосе вида (как в макете), здесь не дублируем. */}
+          {format !== 'city' && (
+            <div className="flex min-w-0 flex-col gap-px">
+              <h1 className="m-0 text-xl font-semibold leading-[26px] tracking-[-0.01em]">Мои бизнесы</h1>
+              <p className="m-0 text-xs leading-4 text-[var(--muted)]">
+                {capitalBrand ? `${capitalBrand} — основной бизнес` : 'Бизнесы'}{projectsN ? ` и ${projectsN} ${plural(projectsN, 'проект', 'проекта', 'проектов')}` : ''}
+              </p>
+            </div>
+          )}
           {staff.length > 0 && (
-            <p className="m-0 inline-flex min-w-0 items-center gap-2 text-[13px] leading-[18px] sm:ml-auto" title="По «Сменам», без основателя">
+            <p className={`m-0 inline-flex min-w-0 items-center gap-2 text-[13px] leading-[18px] ${format !== 'city' ? 'sm:ml-auto' : ''}`} title="По «Сменам», без основателя">
               <PresenceDot presence="working" />
               <span className="min-w-0">{presenceSummary(staff)}</span>
             </p>
           )}
-        </div>
+        </div>}
 
         {hasDraft && (
           <p role="status" className="m-0 rounded-xl border border-[var(--gold-line)] bg-[var(--gold-soft)] px-3 py-2 text-[13px] font-semibold text-[var(--gold-text)]">
@@ -634,42 +406,13 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
         </section>
       </header>
 
-      <GameStage title="Бизнесы" formats={['schema', 'city', 'list']} format={format} onFormat={setFormat}>
+      <GameStage title="Бизнесы" formats={FORMATS} format={format} onFormat={f => { closePop(); setFormat(f) }}>
         {format === 'schema' && <WorldSchema world={world} calc={calc} />}
         {format === 'list' && <WorldList world={world} calc={calc} />}
-        {/* «Город»: карта всегда в DOM (в других форматах скрыта) — её размер, пауза анимаций
-            и перемещение живут своими наблюдателями; вид карты при смене формата не теряется. */}
-        <section aria-label="Карта бизнесов, вид сверху" className={format === 'city' ? 'flex min-w-0 flex-col self-start overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--water)]' : 'hidden'}>
-          <div ref={wrap} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта бизнесов. ${PZ_HINT}`}
-            className="gm-map g-pz relative w-full overflow-hidden"
-            style={{ height: WORLD_CANVAS_H * s, background: 'radial-gradient(ellipse 62% 58% at 48% 44%, var(--sea-hi), transparent 72%), repeating-linear-gradient(26.565deg, var(--wave) 0 1px, transparent 1px 34px), repeating-linear-gradient(-26.565deg, var(--wave) 0 1px, transparent 1px 34px), var(--water)' }}>
-            <div ref={layer} className="g-pz-layer">
-            <div className="absolute top-0" style={{ width: WORLD_CANVAS_W, height: WORLD_CANVAS_H, transform: `scale(${s})`, transformOrigin: '0 0', left: Math.max(0, (w - WORLD_CANVAS_W * s) / 2) }}>
-              <svg aria-hidden width={WORLD_CANVAS_W} height={WORLD_CANVAS_H} viewBox={`0 0 ${WORLD_CANVAS_W} ${WORLD_CANVAS_H}`} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}>
-                <defs>
-                  <linearGradient id="w-gnd" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stopColor="#1C2533" /><stop offset="1" stopColor="#18202B" /></linearGradient>
-                  <linearGradient id="w-gnd-dim" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stopColor="#151D28" /><stop offset="1" stopColor="#121923" /></linearGradient>
-                </defs>
-                {map.bridgeEls}
-                {map.islandsSvg}
-              </svg>
-              {map.sprites}
-              {map.walkers}
-              {map.overlays}
-              {map.signs}
-            </div>
-            </div>
-            <PanZoomControls api={pz} />
-          </div>
-          <div role="note" aria-label="Как читать карту" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--line)] bg-[var(--panel)] px-3.5 py-2.5 text-xs leading-4 text-[var(--muted)]">
-            <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block h-3 w-4 rounded-[3px] border-2 border-dashed border-[var(--gold)]" />Золотой пунктир — проект без вашего внимания</span>
-            <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block h-3 w-4 rounded-[3px] border border-dashed border-[var(--vac-line)]" />Тёмное здание — нет людей</span>
-            <span className="inline-flex items-center gap-1.5"><ArrowUp size={13} aria-hidden className="text-[var(--gold-text)]" />Скоро улучшится</span>
-            <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block h-[7px] w-[22px] rounded-sm" style={{ background: 'repeating-linear-gradient(90deg, var(--bridge) 0 3px, transparent 3px 6px)' }} />Мост — человек в нескольких бизнесах</span>
-            <span className="ml-auto">Нажмите на остров или район — откроется город</span>
-          </div>
-        </section>
-
+        {/* «Город» — макет World целиком: полоса, карта со своим перемещением и зумом, панель. */}
+        {format === 'city' && (
+          <WorldDesignView data={world} city={city} selectedTownId={sel} onSelectTown={setSel} onPick={onPick} onOpenTown={openTown} />
+        )}
       </GameStage>
 
       <More note="внимание, помощь, улучшения, свободные люди" bodyClassName="grid content-start items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -853,14 +596,10 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
           />
         </Suspense>
       )}
+
+      <GamePopover anchor={popBody ? pop?.el ?? null : null} onClose={closePop} label={popLabel || 'Объект'} className="gm" width={280}>
+        {popBody}
+      </GamePopover>
     </div>
   )
-}
-
-/** Габариты многоугольника и clip-path в процентах — для ссылки по форме острова. */
-function bounds(poly: Pt[]) {
-  const xs = poly.map(p => p[0]), ys = poly.map(p => p[1])
-  const x = Math.min(...xs), y = Math.min(...ys)
-  const w = Math.max(...xs) - x || 1, h = Math.max(...ys) - y || 1
-  return { x: r1(x), y: r1(y), w: r1(w), h: r1(h), clip: poly.map(p => `${r1((p[0] - x) / w * 100)}% ${r1((p[1] - y) / h * 100)}%`).join(', ') }
 }
