@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Maximize2, Minimize2 } from 'lucide-react'
+import { Toaster } from 'react-hot-toast'
 import { radioKeyDown, rovingTab } from '@/pages/game/town/townUi'
 
 export type StageFormat = 'city' | 'schema' | 'list'
@@ -128,7 +129,8 @@ export default function GameStage({ title, formats, format, onFormat, children, 
       className={[
         'g-stage flex min-w-0 flex-col',
         full ? 'h-full w-full gap-0 bg-surface-900 text-surface-50' : 'gap-2',
-        fake ? 'fixed inset-0 z-[80]' : '',
+        // z-45: выше меню CRM (z-40), но ниже окон Modal (z-50) — «Дать задачу» видно и тут.
+        fake ? 'fixed inset-0 z-[45]' : '',
         className,
       ].filter(Boolean).join(' ')}>
       {/* Один и тот же div-шапка в обоих режимах — содержимое ниже не перемонтируется. */}
@@ -150,6 +152,8 @@ export default function GameStage({ title, formats, format, onFormat, children, 
       <div className={full ? 'min-h-0 flex-1 overflow-auto p-2 sm:p-3' : 'min-w-0'}>
         {children}
       </div>
+      {/* В настоящем полном экране общий Toaster (в body) не виден — свой, только на это время. */}
+      {native && <Toaster position="top-right" toastOptions={{ style: { borderRadius: '12px', fontSize: '14px' } }} />}
     </div>
   )
 }

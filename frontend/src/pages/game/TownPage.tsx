@@ -278,6 +278,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   // «Быстрые цифры» (QuickFact): ручная цифра здания сохраняется сразу тем же PUT /game/world —
   // берём серверную версию мира с новой цифрой (черновик правок не отправляем, в нём цифру
   // тоже меняем, чтобы «Сохранить изменения» её не откатил).
+  const factSeq = useRef(0)
   const saveFact = useMutation({
     mutationFn: (_v: { townId: string; bid: string; fact: number }) => {
       const cur = qc.getQueryData<WorldView>(gameKeys.world) ?? world
@@ -288,8 +289,10 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
         ? { ...w, towns: w.towns.map(t => (t.id === tid ? { ...t, buildings: t.buildings.map(b => (b.id === bid ? { ...b, fact } : b)) } : t)) }
         : w))
       setDraft(d => (d ? patchBuilding(d, tid, bid, { fact }) : d))
+      return { seq: ++factSeq.current }
     },
-    onSuccess: data => { qc.setQueryData(gameKeys.world, data) },
+    // Ответы могут прийти не по порядку: старый ответ не затирает более новую цифру.
+    onSuccess: (data, _v, ctx) => { if (ctx?.seq === factSeq.current) qc.setQueryData(gameKeys.world, data) },
     onError: e => {
       void qc.invalidateQueries({ queryKey: gameKeys.world })
       toast.error(errorText(e, 'Не удалось сохранить цифру. Попробуйте ещё раз.'))

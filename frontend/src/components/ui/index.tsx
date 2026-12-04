@@ -16,6 +16,12 @@ interface CollapsibleSectionProps {
   persist?: boolean
 }
 
+/** Куда рендерить окна: в элемент полного экрана, если он открыт (иначе браузер их не
+ *  покажет — «Игра» на весь экран, 04.12.2026), обычно — в body. */
+export function portalHost(): HTMLElement {
+  return (typeof document !== 'undefined' && (document.fullscreenElement as HTMLElement | null)) || document.body
+}
+
 export function CollapsibleSection({ id, title, children, defaultOpen = true, className, persist = true }: CollapsibleSectionProps) {
   const storageKey = `dash-collapse:${id}`
   const [open, setOpen] = useState<boolean>(() => {
@@ -257,7 +263,7 @@ export function Modal({ open, onClose, title, children, size = 'md', titleAction
         <div className="p-5 overflow-y-auto flex-1" style={{ WebkitOverflowScrolling: 'touch' }}>{children}</div>
       </div>
     </div>,
-    document.body,
+    portalHost(),
   )
 }
 
@@ -499,7 +505,7 @@ function PhotoLightbox({ url, name, onClose, onBroken }: {
         )}
       </figure>
     </div>,
-    document.body,
+    portalHost(),
   )
 }
 

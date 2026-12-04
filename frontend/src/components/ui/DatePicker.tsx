@@ -97,7 +97,7 @@ function Popover({
     >
       {children}
     </div>,
-    document.body,
+    (document.fullscreenElement as HTMLElement | null) || document.body,
   )
 }
 
