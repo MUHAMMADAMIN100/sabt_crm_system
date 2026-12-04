@@ -1,0 +1,260 @@
+/* «Игра» · Главный город по макету (04.12.2026): biz-design/MainCity.dc.html (компьютер) и
+   MobileCity.dc.html (телефон). Цвета, шрифт и размеры — из <helmet><style> макетов, переменные
+   с префиксом --gc- (тёмная тема — как .t-dark, светлая — html:not(.dark), как .t-light).
+   Движение: ключевые кадры gc-*, только transform и opacity; при prefers-reduced-motion — стоит
+   (вся анимация включается внутри «no-preference»). Пауза вне экрана — класс game-paused
+   (usePauseWhenHidden, lib/game/motion.css). Без filter: drop-shadow — тени нарисованы. */
+
+/* ===================== цвета: компьютер (MainCity .t-dark / .t-light) ===================== */
+.gc-desk{
+  --gc-bg:#191C22;--gc-card:#22262E;--gc-card-2:#2A2F38;--gc-line:#3E4553;--gc-text:#F3F5F8;--gc-muted:#9AA5B3;
+  --gc-accent:#467098;--gc-accent-text:#BAD0E6;--gc-ring:#8DB0D2;--gc-late:#FB923C;--gc-late-ink:#1F1206;--gc-ok:#4ADE80;
+  --gc-track:rgba(255,255,255,.08);--gc-shade:rgba(8,10,14,.62);
+  --gc-ground:#18202B;--gc-ground-2:#1C2533;--gc-tile:rgba(255,255,255,.035);--gc-road:#2B3342;--gc-road-line:#4B5568;
+  --gc-tree:#1F3B2E;--gc-tree-top:#2E5A45;--gc-water:#121A26;--gc-gold:#FBBF24;--gc-gold-ink:#1F1503;
+  --gc-curb:#222A37;--gc-hud:rgba(28,32,39,.96);--gc-strip:#1E222A;--gc-warm:rgba(255,184,92,.22);--gc-lamp:rgba(253,214,140,.32);
+  --gc-lamp-head:#FDE68A;--gc-lamp-post:#4B5568;--gc-sign:rgba(30,34,41,.95);--gc-trunk:#3A2E24;--gc-tree-shadow:rgba(0,0,0,.38);
+  --gc-gold-soft:rgba(251,191,36,.16);--gc-gold-text:#FCD34D;--gc-gold-line:rgba(251,191,36,.55);--gc-ok-soft:rgba(74,222,128,.12);
+  --gc-panel:#1E2229;--gc-panel-head:#262B34;--gc-sea-hi:rgba(70,112,152,.16);--gc-pad:rgba(255,255,255,.04);--gc-pad-line:rgba(255,255,255,.08);
+  --gc-smoke:rgba(214,220,230,.62);--gc-blueprint:rgba(186,208,230,.45);--gc-cloud:rgba(220,230,245,.07);--gc-emb:#1E3550;
+  --gc-amber-soft:rgba(251,146,60,.13);--gc-amber-line:rgba(251,146,60,.5);--gc-dz-line:rgba(255,255,255,.09);
+  --gc-glow-gold:rgba(251,191,36,.30);--gc-label-bg:rgba(25,28,34,.88);--gc-brick:#E57A4E;--gc-crystal:#22D3EE;
+}
+html:not(.dark) .gc-desk{
+  --gc-bg:#F3F5F8;--gc-card:#FFFFFF;--gc-card-2:#F3F5F8;--gc-line:#E2E7ED;--gc-text:#161E28;--gc-muted:#536070;
+  --gc-accent:#1E4263;--gc-accent-text:#1E4263;--gc-ring:#345A7C;--gc-late:#C2410C;--gc-late-ink:#FFFFFF;--gc-ok:#15803D;
+  --gc-track:#E2E7ED;--gc-shade:rgba(17,24,33,.45);
+  --gc-ground:#DDE7D3;--gc-ground-2:#D3DFC8;--gc-tile:rgba(0,0,0,.04);--gc-road:#C7CDD5;--gc-road-line:#FFFFFF;
+  --gc-tree:#5E9A5A;--gc-tree-top:#7DB878;--gc-water:#CFE3F0;--gc-gold:#D97706;--gc-gold-ink:#FFFFFF;
+  --gc-curb:#EEF2E8;--gc-hud:rgba(255,255,255,.97);--gc-strip:#FFFFFF;--gc-warm:rgba(255,220,150,0);--gc-lamp:rgba(253,214,140,0);
+  --gc-lamp-head:#A3ACB8;--gc-lamp-post:#9AA3AE;--gc-sign:rgba(255,255,255,.96);--gc-trunk:#8A6A4A;--gc-tree-shadow:rgba(40,60,30,.2);
+  --gc-gold-soft:#FEF3C7;--gc-gold-text:#92400E;--gc-gold-line:#F59E0B;--gc-ok-soft:#F0FDF4;
+  --gc-panel:#FFFFFF;--gc-panel-head:#F3F5F8;--gc-sea-hi:rgba(255,255,255,.35);--gc-pad:rgba(255,255,255,.38);--gc-pad-line:rgba(30,66,99,.14);
+  --gc-smoke:rgba(110,120,135,.45);--gc-blueprint:rgba(30,66,99,.4);--gc-cloud:rgba(255,255,255,.55);--gc-emb:#1E4263;
+  --gc-amber-soft:#FFEDD5;--gc-amber-line:#FDBA74;--gc-dz-line:rgba(30,66,99,.16);
+  --gc-glow-gold:rgba(245,158,11,.22);--gc-label-bg:rgba(255,255,255,.94);--gc-brick:#C2532F;--gc-crystal:#0E7490;
+}
+
+/* ===================== цвета: телефон (MobileCity .t-dark / .t-light) ===================== */
+.gc-mob{
+  --gc-bg:#191C22;--gc-card:#22262E;--gc-card-2:#2A2F38;--gc-line:#3E4553;--gc-text:#F3F5F8;--gc-muted:#9AA5B3;
+  --gc-accent:#467098;--gc-accent-text:#BAD0E6;--gc-ring:#8DB0D2;--gc-late:#FB923C;--gc-late-ink:#1F1206;--gc-ok:#4ADE80;
+  --gc-track:rgba(255,255,255,.08);--gc-ground:#18202B;--gc-ground-2:#1C2533;--gc-tile:rgba(255,255,255,.035);--gc-road:#2B3342;
+  --gc-road-line:#4B5568;--gc-tree:#1F3B2E;--gc-tree-top:#2E5A45;--gc-gold:#FBBF24;--gc-gold-ink:#1F1503;--gc-gold-text:#FBBF24;
+  --gc-void:#0D1219;--gc-wave:rgba(125,160,200,.05);--gc-cliff:#0B0F15;--gc-edge-hi:rgba(255,255,255,.07);--gc-curb:#20272F;
+  --gc-pole:#5B6578;--gc-lamp:#FDE68A;--gc-lamp-glow:rgba(253,230,138,.5);--gc-pool:rgba(251,191,36,.2);--gc-vignette:rgba(4,6,10,.55);
+  --gc-hud:rgba(24,29,37,.92);--gc-plate:rgba(15,19,26,.88);--gc-scrim:rgba(11,15,21,.95);--gc-ring-soft:rgba(141,176,210,.24);
+  --gc-tip-bg:rgba(70,112,152,.16);--gc-sheet-shadow:rgba(0,0,0,.5);--gc-shadow:rgba(0,0,0,.35);
+  --gc-brick:#E07A55;--gc-brick-new:#F7A07E;--gc-brick-text:#F4A383;--gc-brick-bg:rgba(224,122,85,.16);--gc-crystal:#67E8F9;
+  --gc-crystal-bg:rgba(103,232,249,.14);--gc-gold-bg:rgba(251,191,36,.1);--gc-gold-line:rgba(251,191,36,.45);
+  --gc-late-bg:rgba(251,146,60,.1);--gc-late-line:rgba(251,146,60,.42);--gc-care:#E9CB7F;--gc-care-bg:rgba(233,203,127,.08);
+  --gc-care-line:rgba(233,203,127,.38);--gc-leaf:#6CCB8F;--gc-water-c:#5CC3F0;--gc-heat:#FB923C;--gc-light-c:#FCD34D;--gc-tick:rgba(255,255,255,.4);
+  --gc-pf-l:#8E877A;--gc-pf-r:#6E685E;--gc-pf-t:#A39B8D;--gc-cw-l:#C9C1B2;--gc-cw-r:#A89E8B;--gc-cw-t:#DDD6C8;--gc-joint:rgba(0,0,0,.16);
+  --gc-pile-l:#C8643F;--gc-pile-r:#9E4A2E;--gc-pile-t:#E4876A;--gc-cr-a:#A5F3FC;--gc-cr-b:#22D3EE;--gc-coin:#FBBF24;--gc-coin-d:#B7791F;
+  --gc-crane:#F2B33D;--gc-wood:#B98A55;--gc-gate:#161C26;--gc-bp:#8DB0D2;--gc-bp-fill:rgba(141,176,210,.08);
+  /* общие панели (лента, «Подробнее») — как на компьютере */
+  --gc-panel:#22262E;--gc-panel-head:#2A2F38;--gc-gold-soft:rgba(251,191,36,.1);--gc-label-bg:rgba(15,19,26,.88);
+}
+html:not(.dark) .gc-mob{
+  --gc-bg:#F3F5F8;--gc-card:#FFFFFF;--gc-card-2:#F3F5F8;--gc-line:#E2E7ED;--gc-text:#161E28;--gc-muted:#536070;
+  --gc-accent:#1E4263;--gc-accent-text:#1E4263;--gc-ring:#345A7C;--gc-late:#C2410C;--gc-late-ink:#FFFFFF;--gc-ok:#15803D;
+  --gc-track:#E2E7ED;--gc-ground:#DDE7D3;--gc-ground-2:#D3DFC8;--gc-tile:rgba(0,0,0,.04);--gc-road:#C7CDD5;--gc-road-line:#FFFFFF;
+  --gc-tree:#5E9A5A;--gc-tree-top:#7DB878;--gc-gold:#D97706;--gc-gold-ink:#FFFFFF;--gc-gold-text:#B45309;--gc-void:#CFE3F0;
+  --gc-wave:rgba(255,255,255,.35);--gc-cliff:#B7C7A6;--gc-edge-hi:rgba(255,255,255,.6);--gc-curb:#B4BCC7;--gc-pole:#8A96A6;
+  --gc-lamp:#E2E8F0;--gc-lamp-glow:rgba(0,0,0,0);--gc-pool:rgba(251,191,36,.18);--gc-vignette:rgba(0,0,0,0);--gc-hud:rgba(255,255,255,.95);
+  --gc-plate:rgba(255,255,255,.94);--gc-scrim:rgba(207,227,240,.96);--gc-ring-soft:rgba(52,90,124,.18);--gc-tip-bg:#EAF1F7;
+  --gc-sheet-shadow:rgba(17,24,33,.18);--gc-shadow:rgba(17,24,33,.16);--gc-brick:#C2532F;--gc-brick-new:#E0734C;--gc-brick-text:#A8431F;
+  --gc-brick-bg:#FBE9E2;--gc-crystal:#0E7490;--gc-crystal-bg:#E0F5F9;--gc-gold-bg:#FFF8E6;--gc-gold-line:#F0D188;--gc-late-bg:#FFF3EA;
+  --gc-late-line:#F5C7A6;--gc-care:#8A6D1F;--gc-care-bg:#FBF6E8;--gc-care-line:#E8D9AE;--gc-leaf:#15803D;--gc-water-c:#0369A1;
+  --gc-heat:#C2410C;--gc-light-c:#B45309;--gc-tick:rgba(0,0,0,.28);--gc-pf-l:#C9BFAB;--gc-pf-r:#AEA38D;--gc-pf-t:#DDD5C5;
+  --gc-cw-l:#EFE7D8;--gc-cw-r:#D9CFBC;--gc-cw-t:#FFFCF4;--gc-joint:rgba(0,0,0,.1);--gc-pile-l:#D2694A;--gc-pile-r:#A9502F;--gc-pile-t:#EB8E6F;
+  --gc-cr-a:#67E8F9;--gc-cr-b:#0891B2;--gc-coin:#F59E0B;--gc-coin-d:#B45309;--gc-crane:#E09B1B;--gc-wood:#A57A45;--gc-gate:#3B4350;
+  --gc-bp:#345A7C;--gc-bp-fill:rgba(52,90,124,.06);
+  --gc-panel:#FFFFFF;--gc-panel-head:#F3F5F8;--gc-gold-soft:#FFF8E6;--gc-label-bg:rgba(255,255,255,.94);
+}
+
+/* ===================== каркас ===================== */
+.gc-root{position:relative;font-family:'IBM Plex Sans',system-ui,sans-serif;color:var(--gc-text);-webkit-tap-highlight-color:transparent}
+.gc-root a{color:inherit;text-decoration:none}
+.gc-root button{font-family:inherit;color:inherit}
+.gc-root button:focus-visible,.gc-root a:focus-visible,.gc-root summary:focus-visible{outline:2px solid var(--gc-ring);outline-offset:2px}
+.gc-root button:disabled{cursor:default}
+.gc-desk{display:flex;flex-direction:column;border:1px solid var(--gc-line);border-radius:16px;overflow:hidden;background:var(--gc-bg)}
+.gc-abs{position:absolute;left:0;top:0}
+
+/* ===================== полоса клана (mc-hud) ===================== */
+.gc-hud{flex:none;min-height:72px;box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px;padding:10px 16px;border-bottom:1px solid var(--gc-line);background:var(--gc-strip)}
+.gc-clan{flex:none;display:flex;align-items:center;gap:10px;min-width:0}
+.gc-clan-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.gc-clan-name{margin:0;font-size:17px;line-height:22px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-clan-sub{display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:var(--gc-muted);white-space:nowrap}
+.gc-grow{flex:1 1 0}
+.gc-builders{flex:none;display:flex;align-items:center;gap:10px;height:50px;padding:0 12px;box-sizing:border-box;border-radius:12px;border:1px solid var(--gc-line);background:var(--gc-card)}
+.gc-b-txt{display:flex;flex-direction:column;gap:1px}
+.gc-b-txt b{font-size:15px;line-height:19px;font-weight:700;white-space:nowrap}
+.gc-b-txt span{font-size:12px;line-height:15px;color:var(--gc-muted);white-space:nowrap}
+.gc-huts{display:flex;gap:2px}
+.gc-res-list{flex:none;list-style:none;margin:0;padding:0;display:flex;gap:8px}
+.gc-res-list > li{position:relative}
+.gc-res{position:relative;width:204px;height:52px;box-sizing:border-box;padding:0 10px 0 6px;border-radius:12px;border:1px solid var(--gc-line);background:var(--gc-card);color:var(--gc-text);display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
+.gc-res:hover{background:var(--gc-card-2)}
+.gc-res-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.gc-res-row{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+.gc-res-val{font-size:16px;line-height:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.gc-res-name{font-size:12px;line-height:15px;color:var(--gc-muted)}
+.gc-bar{display:block;height:5px;border-radius:3px;background:var(--gc-track);overflow:hidden}
+.gc-bar > span{display:block;width:100%;height:100%;border-radius:3px}
+.gc-res-cap{font-size:12px;line-height:14px;color:var(--gc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-tip{display:none;position:absolute;right:0;top:58px;z-index:60;width:250px;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid var(--gc-line);background:var(--gc-hud);box-shadow:0 14px 32px rgba(0,0,0,.35);flex-direction:column;gap:4px;font-size:13px;line-height:18px;color:var(--gc-text);font-weight:400;white-space:normal;text-align:left}
+.gc-tip b{font-weight:700}
+.gc-tip span{color:var(--gc-muted)}
+.gc-res:hover .gc-tip,.gc-res:focus-visible .gc-tip{display:flex}
+@media (max-width:1279px){.gc-res{width:auto;min-width:150px}.gc-res-list{flex:1 1 auto}.gc-res-list > li{flex:1 1 0;min-width:0}}
+
+/* ===================== «Подробнее» ===================== */
+.gc-more{border-bottom:1px solid var(--gc-line);background:var(--gc-strip)}
+.gc-more > summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;cursor:pointer;font-size:13px;font-weight:600;color:var(--gc-text)}
+.gc-more > summary::-webkit-details-marker{display:none}
+.gc-more > summary small{font-size:12px;font-weight:400;color:var(--gc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-more > summary svg{flex:none;transition:transform .2s}
+.gc-more[open] > summary svg{transform:rotate(180deg)}
+.gc-more-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;padding:0 16px 14px}
+.gc-mob .gc-more{border:1px solid var(--gc-line);border-radius:16px;background:var(--gc-card-2);overflow:hidden}
+.gc-mob .gc-more > summary{padding:0 12px;font-size:15px}
+.gc-mob .gc-more-body{grid-template-columns:minmax(0,1fr);padding:0 12px 12px}
+
+/* ===================== тело: карта + колонка ===================== */
+.gc-body{display:flex;min-height:0}
+.gc-mapwrap{position:relative;flex:1 1 0;min-width:0}
+.gc-map{position:relative;isolation:isolate;overflow:hidden;contain:layout paint;height:clamp(520px,calc(100vh - 230px),928px);background-color:var(--gc-water);background-image:radial-gradient(ellipse 70% 60% at 50% 46%,var(--gc-sea-hi),transparent 70%)}
+.gc-side{flex:0 0 352px;box-sizing:border-box;max-height:clamp(520px,calc(100vh - 230px),928px);overflow-y:auto;border-left:1px solid var(--gc-line);background:var(--gc-bg);padding:12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin}
+@media (max-width:1199px){.gc-body{flex-direction:column}.gc-side{flex:none;max-height:none;border-left:0;border-top:1px solid var(--gc-line)}}
+/* формат «Список» (страница передаёт listView) — на месте карты; на телефоне лист заходит на него на 16 px */
+.gc-list{box-sizing:border-box;padding:12px}
+.gc-mob .gc-list{padding:12px 12px 28px}
+
+/* ===================== сцена компьютера ===================== */
+.gc-board{position:relative}
+.gc-house{position:absolute;width:96px;height:80px}
+.gc-house:focus-within{z-index:900 !important}
+.gc-hsvg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.gc-hbtn{position:absolute;left:4px;top:14px;width:88px;height:84px;border:0;padding:0;margin:0;background:transparent;border-radius:14px;cursor:pointer}
+.gc-npcbtn{position:absolute;left:24px;top:44px;width:26px;height:34px;border:0;padding:0;margin:0;background:transparent;cursor:pointer}
+.gc-hlabel{position:absolute;left:48px;top:84px;transform:translateX(-50%);height:20px;padding:0 7px;border-radius:6px;background:var(--gc-label-bg);color:var(--gc-text);display:inline-flex;align-items:center;font-size:12px;line-height:16px;font-weight:600;white-space:nowrap;pointer-events:none;box-shadow:0 3px 8px rgba(0,0,0,.18)}
+.gc-sign{position:absolute;left:51px;top:35px;width:20px;height:17px;box-sizing:border-box;border-radius:4px;background:#2A2118;border:1.5px solid #C9995E;color:#FDE68A;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.gc-bricks{position:absolute;left:68px;top:14px;height:20px;padding:0 6px 0 3px;border-radius:999px;background:var(--gc-label-bg);color:var(--gc-text);display:inline-flex;align-items:center;gap:2px;font-size:12px;font-weight:700;white-space:nowrap;pointer-events:none;box-shadow:0 3px 8px rgba(0,0,0,.18)}
+.gc-hours{position:absolute;left:78px;top:40px;height:18px;padding:0 5px;border-radius:5px;background:var(--gc-amber-soft);color:var(--gc-late);font-size:12px;line-height:18px;font-weight:700;white-space:nowrap;pointer-events:none}
+.gc-npc{position:absolute;left:24px;top:44px;display:block;pointer-events:none}
+.gc-dot{position:absolute;left:33px;top:34px;display:flex;align-items:center;gap:2px;line-height:0;pointer-events:none}
+.gc-coffee{position:absolute;left:-2px;top:-17px;height:16px;padding:0 4px;border-radius:8px;background:var(--gc-label-bg);font-size:11px;line-height:16px;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+.gc-hl{position:absolute;left:0;top:40px;width:96px;height:44px;box-sizing:border-box;border-radius:50%;border:2.5px dashed var(--gc-gold);background:var(--gc-gold-soft);pointer-events:none}
+.gc-hl-me{background:transparent;border-style:solid;border-width:2px;opacity:.85}
+.gc-bld{position:absolute;display:block;width:84px;height:84px}
+.gc-cit{position:absolute;left:328px;top:172px;width:360px;height:344px;pointer-events:none;transform:scale(1.25);transform-origin:180px 268px}
+.gc-cbtn{position:absolute;left:30px;top:40px;width:300px;height:300px;border:0;padding:0;margin:0;background:transparent;border-radius:50%;cursor:pointer;pointer-events:auto}
+.gc-csign{position:absolute;left:398px;top:54px;width:220px;box-sizing:border-box;padding:8px 12px 9px;border-radius:12px;border:1.5px solid var(--gc-gold-line);background:var(--gc-sign);color:var(--gc-text);box-shadow:0 10px 26px rgba(0,0,0,.32);display:flex;flex-direction:column;gap:5px;text-align:left;cursor:pointer}
+.gc-csign-h{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--gc-gold-text);white-space:nowrap}
+.gc-csign-t{font-size:15px;line-height:19px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-csign-s{font-size:12px;line-height:16px;color:var(--gc-muted)}
+.gc-dsign{position:absolute;transform:translateX(-50%);display:flex;flex-direction:column;gap:3px;padding:6px 10px 7px;border-radius:10px;border:1px solid var(--gc-line);background:var(--gc-sign);color:var(--gc-text);box-shadow:0 8px 20px rgba(0,0,0,.26);white-space:nowrap}
+.gc-dsign-h{display:flex;align-items:center;gap:6px;font-size:13px;line-height:17px;font-weight:700}
+.gc-dsign-s{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--gc-muted)}
+.gc-stars{display:inline-flex;gap:1px}
+.gc-plot{position:absolute;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 9px 6px;border-radius:9px;background:var(--gc-sign);border:1px dashed var(--gc-line);font-size:12px;line-height:16px;white-space:nowrap;box-shadow:0 6px 16px rgba(0,0,0,.22);pointer-events:none}
+.gc-lamp{position:absolute;width:0;height:0;pointer-events:none}
+.gc-tree{position:absolute;pointer-events:none}
+.gc-walker{position:absolute;left:0;top:0;width:24px;height:42px;pointer-events:none}
+.gc-cloud{position:absolute;left:0;top:0;width:100%;height:120px;pointer-events:none}
+
+/* ===================== карточки поверх карты ===================== */
+.gc-card{position:absolute;box-sizing:border-box;padding:12px;border-radius:16px;border:1px solid var(--gc-line);background:var(--gc-hud);box-shadow:0 14px 36px rgba(0,0,0,.36)}
+.gc-h1{margin:0;font-size:20px;line-height:26px;font-weight:700;letter-spacing:-.01em}
+.gc-sub{margin:0;font-size:12px;line-height:17px;color:var(--gc-muted)}
+.gc-kicker{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.gc-btn{height:36px;padding:0 14px;border-radius:10px;border:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.gc-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;padding-top:8px;border-top:1px solid var(--gc-line);margin:0;list-style:none;padding-left:0}
+.gc-legend li{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--gc-muted);white-space:nowrap}
+.gc-intro{left:12px;top:12px;width:300px;display:flex;flex-direction:column;gap:4px;z-index:5;pointer-events:none}
+.gc-tipcard{left:12px;bottom:12px;width:330px;display:flex;flex-direction:column;gap:6px;z-index:5}
+/* узкое или невысокое окно — карточки не закрывают дома: заголовок прячем, «Главный ход» — под карту */
+@media (max-width:1099px),(max-height:899px){
+  .gc-intro{display:none}
+  .gc-tipcard{position:static;width:auto;border-radius:0;border-width:1px 0 0;box-shadow:none;background:var(--gc-strip)}
+}
+
+/* ===================== панели (mc-panel) ===================== */
+.gc-panel{flex:none;background:var(--gc-panel);border:1px solid var(--gc-line);border-radius:12px;overflow:hidden;min-width:0}
+.gc-ph{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--gc-panel-head);border-bottom:1px solid var(--gc-line)}
+.gc-ph h2,.gc-ph h3{margin:0;flex:1;font-size:12px;line-height:16px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--gc-muted)}
+.gc-ph span{font-size:12px;line-height:16px;color:var(--gc-muted);white-space:nowrap}
+.gc-pb{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.gc-feed{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.gc-feed li{display:flex;align-items:flex-start;gap:8px;padding:7px 12px}
+.gc-feed li + li{border-top:1px solid var(--gc-line)}
+.gc-ava{flex:none;width:30px;height:36px;border-radius:8px;background:var(--gc-card-2);display:flex;align-items:flex-end;justify-content:center;overflow:hidden}
+.gc-ftxt{flex:1;min-width:0;font-size:13px;line-height:18px}
+.gc-ftxt small{display:block;font-size:12px;line-height:16px;color:var(--gc-muted)}
+.gc-amt{font-weight:700;white-space:nowrap}
+.gc-zero{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;background:var(--gc-card-2);color:var(--gc-muted);font-size:12px;font-weight:700}
+.gc-don{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin:0;padding:0;list-style:none}
+.gc-don > li{display:flex;align-items:center;gap:6px;min-width:0}
+.gc-don-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.gc-don-t > span:first-child{display:flex;justify-content:space-between;gap:4px;font-size:12px;line-height:15px}
+.gc-don-t b{font-weight:700;font-variant-numeric:tabular-nums}
+.gc-war{display:flex;align-items:center;gap:8px;font-size:13px;line-height:18px}
+.gc-war-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.gc-war-t small{font-size:12px;line-height:16px;color:var(--gc-muted)}
+.gc-note{font-size:12px;line-height:16px;color:var(--gc-muted)}
+
+/* ===================== телефон ===================== */
+.gc-mob{position:relative;overflow:hidden;border-radius:16px;border:1px solid var(--gc-line);background:var(--gc-card)}
+.gc-mmap{position:relative;height:446px;overflow:hidden;contain:layout paint;background-color:var(--gc-void);background-image:repeating-linear-gradient(153.4deg,var(--gc-wave) 0 1px,transparent 1px 15px)}
+.gc-mmap .g-pz{position:absolute;inset:0}
+.gc-vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 70% at 50% 45%,transparent 55%,var(--gc-vignette))}
+.gc-scrim{position:absolute;left:0;right:0;top:0;height:108px;pointer-events:none;background:linear-gradient(180deg,var(--gc-scrim) 0%,var(--gc-scrim) 48%,transparent 100%)}
+.gc-chips{position:absolute;left:12px;right:12px;top:8px;margin:0;padding:0;list-style:none;display:flex;gap:8px;z-index:3}
+.gc-chips > li{position:relative;flex:1;min-width:0}
+.gc-chip{width:100%;height:52px;box-sizing:border-box;padding:0 8px 0 7px;border-radius:14px;border:1px solid var(--gc-line);background:var(--gc-hud);display:flex;align-items:center;gap:7px;cursor:pointer;box-shadow:0 6px 16px var(--gc-shadow)}
+.gc-info{position:absolute;left:12px;right:12px;top:68px;z-index:4;box-sizing:border-box;padding:10px 4px 10px 12px;border-radius:16px;border:1px solid var(--gc-line);background:var(--gc-hud);box-shadow:0 12px 28px var(--gc-sheet-shadow);display:flex;gap:10px;align-items:flex-start}
+.gc-sheet{position:relative;margin-top:-16px;box-sizing:border-box;padding:8px 16px 20px;border-radius:22px 22px 0 0;border-top:1px solid var(--gc-line);background:var(--gc-card);box-shadow:0 -16px 40px var(--gc-sheet-shadow);display:flex;flex-direction:column;gap:16px}
+.gc-mplate{position:absolute;transform:translateX(-50%);box-sizing:border-box;border-radius:10px;background:var(--gc-plate);display:flex;flex-direction:column;align-items:center;white-space:nowrap;box-shadow:0 2px 8px var(--gc-shadow);pointer-events:none}
+.gc-mhouse{position:absolute;width:104px;height:104px;margin:0;padding:0;border:0;border-radius:16px;background:transparent;cursor:pointer;display:block}
+.gc-mnpc{position:absolute;display:block;margin:0;padding:0;border:0;background:transparent;cursor:pointer}
+.gc-mcbtn{position:absolute;width:166px;height:184px;margin:0;padding:0;border:0;border-radius:24px;background:transparent;cursor:pointer}
+
+/* «+N» над ресурсом, когда он вырос (mc-respop макета) */
+.gc-respop{position:absolute;right:10px;top:-12px;height:22px;padding:0 8px;border-radius:999px;background:var(--gc-gold);color:var(--gc-gold-ink);display:inline-flex;align-items:center;font-size:12px;font-weight:700;white-space:nowrap;pointer-events:none;opacity:0}
+
+/* ===================== движение (только transform и opacity) ===================== */
+@keyframes gc-pop{0%{opacity:0;transform:translateY(8px) scale(.9)}15%{opacity:1;transform:translateY(0) scale(1)}80%{opacity:1}100%{opacity:0;transform:translateY(-18px)}}
+@keyframes gc-smoke{0%{opacity:0;transform:translate(0,0) scale(.6)}20%{opacity:.55}100%{opacity:0;transform:translate(6px,-26px) scale(1.6)}}
+@keyframes gc-water{0%,100%{opacity:.6;transform:scaleY(1)}50%{opacity:1;transform:scaleY(1.15)}}
+@keyframes gc-win{0%,100%{opacity:1}45%{opacity:.82}50%{opacity:1}72%{opacity:.9}}
+@keyframes gc-halo{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.85;transform:scale(1.12)}}
+@keyframes gc-cloud{from{transform:translateX(-12%)}to{transform:translateX(112%)}}
+@keyframes gc-ring{0%,100%{opacity:.6}50%{opacity:1}}
+@keyframes gc-glow{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes gc-flag{0%,100%{transform:skewY(0deg) scaleX(1)}50%{transform:skewY(-6deg) scaleX(.92)}}
+@keyframes gc-crane{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(10deg)}}
+.gc-smoke{transform-box:fill-box;transform-origin:center;opacity:.45}
+.gc-halo{opacity:.6}
+.gc-water{transform-box:fill-box;transform-origin:bottom center}
+.gc-flag{transform-box:fill-box;transform-origin:left center}
+.gc-crane{transform-box:view-box}
+@media (prefers-reduced-motion:no-preference){
+  .gc-smoke{opacity:0;animation:gc-smoke 3.2s ease-out infinite}
+  .gc-smoke-2{animation-delay:-1.05s}
+  .gc-smoke-3{animation-delay:-2.1s}
+  .gc-water{animation:gc-water 1.4s ease-in-out infinite}
+  .gc-win{animation:gc-win 4.5s ease-in-out infinite}
+  .gc-halo{animation:gc-halo 3s ease-in-out infinite}
+  .gc-cloud{animation:gc-cloud 90s linear infinite;will-change:transform}
+  .gc-ring{animation:gc-ring 1.6s ease-in-out infinite}
+  .gc-glow{animation:gc-glow 2.2s ease-in-out infinite}
+  .gc-flag{animation:gc-flag 1.8s ease-in-out infinite}
+  .gc-crane{animation:gc-crane 6s ease-in-out infinite}
+  .gc-walker{will-change:transform}
+  .gc-respop{animation:gc-pop 1.6s ease-out forwards}
+  .gc-more > summary svg{transition:transform .2s}
+}
+@media (prefers-reduced-motion:reduce){.gc-more > summary svg{transition:none}}
