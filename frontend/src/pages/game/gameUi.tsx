@@ -7,7 +7,7 @@ import { useLocation } from 'react-router-dom'
 import { ChevronDown, HelpCircle, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
 import GameLink from '@/lib/game/GameLink'
-import { GAME_SUBNAV, gameLinkActive, gameLinkVisible } from '@/lib/game/gameNav'
+import { GAME_SUBNAV, gameLinkActive, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import type { CitadelView, NpcLook, Utilities } from '@/types/game'
 import { autoInstallGameTips } from '@/components/game/GameTip'
 import { tip, type TipArg } from '@/lib/game/tips'
@@ -254,13 +254,15 @@ export function GameError({ onRetry, retrying }: { onRetry: () => void; retrying
 /**
  * Вкладки игры — только на телефоне (lg:hidden): на компьютере те же разделы — в подменю
  * «Игры» бокового меню. Основателю: Бизнесы · Команда · Главный город; сотруднику:
- * Мой город · Главный город; справа — маленькая ссылка «Правила». Список — общий
+ * Мой город · (Бизнесы — если он в команде бизнеса) · Главный город; справа — маленькая ссылка «Правила». Список — общий
  * с меню (lib/game/gameNav).
  */
 export function GameTabs({ className }: { className?: string }) {
   const user = useAuthStore(s => s.user)
   const { pathname } = useLocation()
-  const tabs = GAME_SUBNAV.filter(l => l.tab && gameLinkVisible(l, user))
+  // Пункт «Бизнесы» для команды бизнеса (who:'member') — по /game/me, как в меню (п.5).
+  const biz = useGameBiz(user, true)
+  const tabs = GAME_SUBNAV.filter(l => l.tab && gameLinkVisible(l, user, { biz }))
   if (!tabs.length) return null
   const onRules = pathname === '/game/rules'
   return (

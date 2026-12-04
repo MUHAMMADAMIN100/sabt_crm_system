@@ -137,7 +137,15 @@
 .gceo-qfoot { padding: 8px 12px 10px; border-top: 1px solid var(--gceo-line); font-size: 12px; line-height: 16px; color: var(--gceo-muted); }
 
 /* ─── панель «Дома недели» под картой ─── */
-.gceo-panel { grid-area: panel; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; border-top: 1px solid var(--gceo-line); background: var(--gceo-bg); }
+/* v3 (05.12.2026, п.2): панель — StageSide id="ceo" (.gceo-side): кнопка «скрыть» в шапке, помнится.
+   Скрытая вне полного экрана — на её месте кнопка «Дома недели»; в полном экране — см. конец файла. */
+.gceo { position: relative; }
+.gceo-side { grid-area: panel; min-width: 0; }
+.gceo-side:not(.g-sheet) { border-top: 1px solid var(--gceo-line); background: var(--gceo-bg); }
+.gceo-side.g-side--inline.is-open { animation-name: gceo-side-in; }
+@keyframes gceo-side-in { from { opacity: 0; transform: translateY(16px); } }
+.gceo:not(.gceo--full) > .g-side-fab { grid-area: panel; position: relative; left: auto; bottom: auto; transform: none; justify-self: center; margin: 10px 0; }
+.gceo-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; background: var(--gceo-bg); }
 .gceo-box { min-width: 0; border-radius: 14px; border: 1px solid var(--gceo-line); background: var(--gceo-hud); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
 .gceo-box h2 { display: flex; align-items: center; gap: 6px; }
 .gceo-row { width: 100%; min-height: 44px; padding: 6px 8px; border-radius: 10px; border: 1.5px solid transparent; background: transparent; color: var(--gceo-text); display: flex; align-items: center; gap: 9px; text-align: left; }
@@ -179,6 +187,7 @@
 .gceo-paused * { animation-play-state: paused !important; }
 
 @media (prefers-reduced-motion: reduce) {
+  .gceo-side.g-side--inline.is-open { animation: none; }
   .gceo-fire, .gceo-flag, .gceo-water, .gceo-lamp, .gceo-cloud, .gceo-citcrane, .gceo-bob, .gceo-pop, .gceo-more[open] > .gceo-more-body { animation: none; }
   .gceo-lbl, .gceo-bub, .gceo-gatetag, .gceo-citplaque, .gceo-more > summary .gceo-chev { transition: none; }
 }
@@ -218,4 +227,40 @@
   .gceo-move-main .gceo-gold-btn { width: 100%; }
   .gceo-friday { flex: 1 1 100%; }
   .gceo-friday > span { flex: 1; min-width: 0; }
+}
+
+/* ─── полный экран GameStage (.gceo--full, v3 05.12.2026): карта на всю высоту, «Подробнее» нет ─── */
+.gceo--full { border: 0; border-radius: 0; }
+.gceo--full .gceo-title { display: none; }
+/* скрытая панель — кнопка по центру низа карты */
+.gceo--full > .g-side-fab { grid-area: map; }
+@media (min-width: 768px) {
+  /* компьютер и планшет: сетка во всю высоту, панель — слой поверх низа карты (справа место для «+ / −») */
+  .gceo--full {
+    flex: 1 1 auto; height: 100%; min-height: 0;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas: 'top' 'hud' 'move' 'map';
+  }
+  .gceo--full .gceo-map { display: block; min-height: 0; overflow: hidden; }
+  .gceo--full .gceo-vp { height: 100%; }
+  .gceo--full .gceo-float { position: absolute; margin: 0; box-shadow: 0 10px 28px rgba(0, 0, 0, .3); }
+  .gceo--full .gceo-gates { width: 236px; }
+  .gceo--full .gceo-quests { width: 300px; }
+  .gceo--full .gceo-side {
+    grid-area: map; align-self: end; position: relative; z-index: 15; margin: 12px 64px 12px 12px;
+    max-height: min(46%, 420px); display: flex; flex-direction: column; overflow: hidden;
+    border: 1px solid var(--g-side-line); border-radius: 14px; background: var(--g-side-bg); box-shadow: 0 18px 44px rgba(0, 0, 0, .42);
+  }
+  .gceo--full .gceo-side > .g-side-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .gceo--full .gceo-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px; background: transparent; }
+}
+@media (max-width: 767px) {
+  /* телефон: карта — первый экран (под шапкой и над листом), остальное — ниже прокруткой; панель — нижний лист */
+  .gceo--full {
+    grid-template-areas: 'map' 'top' 'move' 'hud' 'panel';
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  .gceo--full .gceo-vp { height: max(240px, calc(100dvh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
+  .gceo--full .gceo-side.g-sheet { position: fixed; height: calc(100dvh - 72px - env(safe-area-inset-top)); }
+  .gceo-side.g-sheet .gceo-panel { padding: 0; background: transparent; }
 }

@@ -7,7 +7,9 @@
  * каждой незакрытой — строитель, всего строителей 3), пожары = срочное от других, которое висит на
  * нём, дома 1:1 = встречи с людьми; Ратуша — неделя и итоги, Академия — обучение, вдали — Цитадель,
  * слева — ворота в бизнесы. Сверху — строители, ресурсы клана, уровень, индексы, «Главный ход»;
- * под картой — панель «Дома недели» (все дома списком, их видно и на телефоне).
+ * под картой — панель «Дома недели» (все дома списком, их видно и на телефоне). v3 (05.12.2026, п.2):
+ * панель скрывается кнопкой (StageSide id="ceo", помнится); в полном экране GameStage карта — на всю
+ * высоту, панель — слоем поверх её низа (на телефоне — нижний лист), «Подробнее» не показываем.
  *
  * Сцена — фиксированного размера (CEO_SCENE_W × CEO_SCENE_H), один слой; её оборачивает внешний
  * usePanZoom (lib/game/usePanZoom): двигать, приближать, «Вернуть как было», вид запоминается.
@@ -20,6 +22,8 @@ import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import Building from '@/components/game/art/BuildingArt'
 import EnergyBattery from '@/components/game/EnergyBattery'
+import { useStageFull } from '@/components/game/GameStage'
+import StageSide from '@/components/game/StageSide'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { groundGeometry, iso } from '@/lib/game/iso'
@@ -718,6 +722,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
     try { return typeof window === 'undefined' || window.innerWidth >= 1400 || window.innerWidth < 1024 } catch { return true }
   })
   usePauseWhenHidden(mapRef, 'gceo-paused')
+  const full = useStageFull()
 
   // Доска сжимается под ширину окна карты (не мельче MIN_FIT), дальше — usePanZoom.
   useEffect(() => {
@@ -793,7 +798,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
   const vpStyle = { '--gceo-bh': `${Math.round(CEO_SCENE_H * (fit ?? 0.6))}px` } as CSSProperties
 
   return (
-    <div className="gceo">
+    <div className={full ? 'gceo gceo--full' : 'gceo'}>
       {/* ─── шапка ─── */}
       <header className="gceo-top">
         <div className="gceo-title">
@@ -1028,63 +1033,66 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
         </section>
       </div>
 
-      {/* ─── панель «Дома недели» ─── */}
-      <div className="gceo-panel" role="group" aria-label="Дома недели">
-        <section className="gceo-box" aria-labelledby="gceo-h-p">
-          <h2 id="gceo-h-p" className="gceo-h2"><Ico d={ICON.hammer} size={13} />Стройки — приоритеты недели <span style={{ marginLeft: 'auto' }}>{pDone} из {data.priorities.length}</span></h2>
-          {data.priorities.length === 0 && <p className="gceo-empty" title="Задайте их в кабинете CEO">Приоритетов нет</p>}
-          {data.priorities.map(p => {
-            const key = `p:${p.id}`
-            return (
-              <button key={key} type="button" className="gceo-row" aria-pressed={selectedId === key} onClick={ev => goTo(key, ev.currentTarget)}>
-                <span aria-hidden="true" className="gceo-row-ico" style={{ background: p.done ? 'var(--gceo-gold)' : 'var(--gceo-card-2)', color: p.done ? 'var(--gceo-gold-ink)' : 'var(--gceo-gold-text)' }}>
-                  <Ico d={p.done ? ICON.star : ICON.hammer} size={15} fill={p.done} />
-                </span>
-                <span className="gceo-row-txt">
-                  <b className="gceo-clamp">{p.title}</b>
-                  <small className="gceo-ell">{p.done ? 'построено · +30 опыта' : p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'строится'}</small>
-                </span>
-              </button>
-            )
-          })}
-        </section>
-        <section className="gceo-box" aria-labelledby="gceo-h-f">
-          <h2 id="gceo-h-f" className="gceo-h2" style={{ color: data.fires.length ? 'var(--gceo-late)' : undefined }}><Ico d={ICON.fire} size={13} />Пожары — висят на вас <span style={{ marginLeft: 'auto' }}>{data.fires.length}</span></h2>
-          {data.fires.length === 0 && <p className="gceo-empty">Пожаров нет</p>}
-          {data.fires.map(f => {
-            const key = `f:${f.taskId}`
-            return (
-              <button key={key} type="button" className="gceo-row" aria-pressed={selectedId === key} onClick={ev => goTo(key, ev.currentTarget)}>
-                <span aria-hidden="true" className="gceo-row-ico" style={{ background: 'var(--gceo-late-soft)', color: 'var(--gceo-late)' }}><Ico d={ICON.fire} size={15} /></span>
-                <span className="gceo-row-txt">
-                  <b className="gceo-clamp">{f.title}</b>
-                  <small className="gceo-ell">{f.fromName ? `от ${f.fromName} · ` : ''}потушить — делегировать</small>
-                </span>
-              </button>
-            )
-          })}
-        </section>
-        <section className="gceo-box" aria-labelledby="gceo-h-h">
-          <h2 id="gceo-h-h" className="gceo-h2"><Ico d={ICON.chat} size={13} />Встречи 1:1 <span style={{ marginLeft: 'auto' }}>{held} из {data.oneOnOnes.length}</span></h2>
-          {data.oneOnOnes.length === 0 && <p className="gceo-empty">Встреч 1:1 нет</p>}
-          {data.oneOnOnes.map(o => {
-            const key = `h:${o.taskId}`
-            const look = lookOf?.(o.userId, o.name) ?? lookByName(o.name || o.taskId)
-            const when = shortWhen(o.at)
-            return (
-              <button key={key} type="button" className="gceo-row" aria-pressed={selectedId === key} onClick={ev => goTo(key, ev.currentTarget)}>
-                <span aria-hidden="true" className="gceo-row-ico" style={{ background: 'var(--gceo-card-2)', alignItems: 'flex-end' }}><Npc look={look} size={26} label={o.name} /></span>
-                <span className="gceo-row-txt">
-                  <b className="gceo-ell">{o.name}</b>
-                  <small style={{ color: o.held ? 'var(--gceo-ok)' : 'var(--gceo-gold-text)' }}>{o.held ? '✓ проведена' : when ? `1:1 · ${when}` : '1:1 на неделе'}</small>
-                </span>
-              </button>
-            )
-          })}
-        </section>
-      </div>
+      {/* ─── панель «Дома недели»: скрывается кнопкой (StageSide), в полном экране — поверх низа карты ─── */}
+      <StageSide id="ceo" side="bottom" title="Дома недели" badge="Дома недели" alert={data.fires.length > 0} className="gceo-side"
+        peek={<span className="g-sheet-peek-row"><b>Дома недели</b>{data.fires.length > 0 && <span className="g-sheet-peek-sub">{`пожаров: ${data.fires.length}`}</span>}</span>}>
+        <div className="gceo-panel">
+          <section className="gceo-box" aria-labelledby="gceo-h-p">
+            <h2 id="gceo-h-p" className="gceo-h2"><Ico d={ICON.hammer} size={13} />Стройки — приоритеты недели <span style={{ marginLeft: 'auto' }}>{pDone} из {data.priorities.length}</span></h2>
+            {data.priorities.length === 0 && <p className="gceo-empty" title="Задайте их в кабинете CEO">Приоритетов нет</p>}
+            {data.priorities.map(p => {
+              const key = `p:${p.id}`
+              return (
+                <button key={key} type="button" className="gceo-row" aria-pressed={selectedId === key} onClick={ev => goTo(key, ev.currentTarget)}>
+                  <span aria-hidden="true" className="gceo-row-ico" style={{ background: p.done ? 'var(--gceo-gold)' : 'var(--gceo-card-2)', color: p.done ? 'var(--gceo-gold-ink)' : 'var(--gceo-gold-text)' }}>
+                    <Ico d={p.done ? ICON.star : ICON.hammer} size={15} fill={p.done} />
+                  </span>
+                  <span className="gceo-row-txt">
+                    <b className="gceo-clamp">{p.title}</b>
+                    <small className="gceo-ell">{p.done ? 'построено · +30 опыта' : p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'строится'}</small>
+                  </span>
+                </button>
+              )
+            })}
+          </section>
+          <section className="gceo-box" aria-labelledby="gceo-h-f">
+            <h2 id="gceo-h-f" className="gceo-h2" style={{ color: data.fires.length ? 'var(--gceo-late)' : undefined }}><Ico d={ICON.fire} size={13} />Пожары — висят на вас <span style={{ marginLeft: 'auto' }}>{data.fires.length}</span></h2>
+            {data.fires.length === 0 && <p className="gceo-empty">Пожаров нет</p>}
+            {data.fires.map(f => {
+              const key = `f:${f.taskId}`
+              return (
+                <button key={key} type="button" className="gceo-row" aria-pressed={selectedId === key} onClick={ev => goTo(key, ev.currentTarget)}>
+                  <span aria-hidden="true" className="gceo-row-ico" style={{ background: 'var(--gceo-late-soft)', color: 'var(--gceo-late)' }}><Ico d={ICON.fire} size={15} /></span>
+                  <span className="gceo-row-txt">
+                    <b className="gceo-clamp">{f.title}</b>
+                    <small className="gceo-ell">{f.fromName ? `от ${f.fromName} · ` : ''}потушить — делегировать</small>
+                  </span>
+                </button>
+              )
+            })}
+          </section>
+          <section className="gceo-box" aria-labelledby="gceo-h-h">
+            <h2 id="gceo-h-h" className="gceo-h2"><Ico d={ICON.chat} size={13} />Встречи 1:1 <span style={{ marginLeft: 'auto' }}>{held} из {data.oneOnOnes.length}</span></h2>
+            {data.oneOnOnes.length === 0 && <p className="gceo-empty">Встреч 1:1 нет</p>}
+            {data.oneOnOnes.map(o => {
+              const key = `h:${o.taskId}`
+              const look = lookOf?.(o.userId, o.name) ?? lookByName(o.name || o.taskId)
+              const when = shortWhen(o.at)
+              return (
+                <button key={key} type="button" className="gceo-row" aria-pressed={selectedId === key} onClick={ev => goTo(key, ev.currentTarget)}>
+                  <span aria-hidden="true" className="gceo-row-ico" style={{ background: 'var(--gceo-card-2)', alignItems: 'flex-end' }}><Npc look={look} size={26} label={o.name} /></span>
+                  <span className="gceo-row-txt">
+                    <b className="gceo-ell">{o.name}</b>
+                    <small style={{ color: o.held ? 'var(--gceo-ok)' : 'var(--gceo-gold-text)' }}>{o.held ? '✓ проведена' : when ? `1:1 · ${when}` : '1:1 на неделе'}</small>
+                  </span>
+                </button>
+              )
+            })}
+          </section>
+        </div>
+      </StageSide>
 
-      <CeoMore data={data} />
+      {!full && <CeoMore data={data} />}
     </div>
   )
 }
