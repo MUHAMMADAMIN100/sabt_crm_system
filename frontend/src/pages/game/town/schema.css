@@ -1,0 +1,47 @@
+/* «Схема» бизнеса (04.12.2026) — 1:1 по макетам владельца Business.dc.html (доска одного
+   бизнеса), Main.dc.html (все бизнесы карточками с мини-доской) и Mobile.dc.html (та же доска
+   на телефоне). Цвета — тёмная тема макета; общие с .gm токены (--line, --card, --text,
+   --muted, --ring, --late, --late-ink, --bubble, --track) берутся из town.css. */
+.gs-board {
+  --canvas: #16191E;
+  --dot: rgba(154, 165, 179, .17);
+  --edge: #768093;
+  --note: #F2D774;
+  --work: #7DB3F0;
+  --track: rgba(255, 255, 255, .08);
+  --late-bg: rgba(251, 146, 60, .12);
+  --late-line: rgba(251, 146, 60, .5);
+}
+/* холст доски в точку (Business: 24px, Main: 12px) */
+.gs-canvas {
+  background-color: var(--canvas);
+  background-image: radial-gradient(var(--dot) 1.2px, transparent 1.4px);
+  background-size: 24px 24px;
+}
+.gs-canvas-sm { background-image: radial-gradient(var(--dot) 1px, transparent 1.2px); background-size: 12px 12px; }
+
+/* цвета фигур — как .c-* в макете */
+.gs-board .c-blue { --f: rgba(96, 165, 250, .12); --fs: rgba(96, 165, 250, .24); --bl: rgba(96, 165, 250, .5); --b: #60A5FA; --t: #BFDBFE; }
+.gs-board .c-violet { --f: rgba(167, 139, 250, .12); --fs: rgba(167, 139, 250, .24); --bl: rgba(167, 139, 250, .5); --b: #A78BFA; --t: #DDD6FE; }
+.gs-board .c-teal { --f: rgba(45, 212, 191, .11); --fs: rgba(45, 212, 191, .22); --bl: rgba(45, 212, 191, .48); --b: #2DD4BF; --t: #99F6E4; }
+.gs-board .c-green { --f: rgba(74, 222, 128, .11); --fs: rgba(74, 222, 128, .22); --bl: rgba(74, 222, 128, .48); --b: #4ADE80; --t: #BBF7D0; }
+.gs-board .c-amber { --f: rgba(251, 191, 36, .11); --fs: rgba(251, 191, 36, .22); --bl: rgba(251, 191, 36, .48); --b: #FBBF24; --t: #FDE68A; }
+.gs-board .c-rose { --f: rgba(251, 113, 133, .12); --fs: rgba(251, 113, 133, .24); --bl: rgba(251, 113, 133, .5); --b: #FB7185; --t: #FECDD3; }
+.gs-board .c-slate { --f: rgba(148, 163, 184, .1); --fs: rgba(148, 163, 184, .2); --bl: rgba(148, 163, 184, .42); --b: #94A3B8; --t: #E2E8F0; }
+.gs-board .c-note { --t: #2A220C; --b: #F2D774; }
+
+/* кнопка фигуры: прозрачная, на всю фигуру; фокус — кольцом */
+.gs-hit { position: absolute; inset: 0; border: 0; padding: 0; margin: 0; background: transparent; cursor: pointer; border-radius: 12px; }
+.gs-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 6px; }
+.gs-node:hover .gs-hover { opacity: 1; }
+.gs-hover { opacity: 0; transition: opacity .15s ease-out; }
+@media (prefers-reduced-motion: reduce) { .gs-hover { transition: none; } }
+
+/* мини-доска в карточке бизнеса: наведение — лёгкое приближение (transform) */
+.gs-preview > .gs-mini { transition: transform .2s cubic-bezier(.16, 1, .3, 1); }
+.gs-preview:hover > .gs-mini { transform: translate(-50%, -50%) scale(calc(var(--gs-s) * 1.03)); }
+.gs-preview:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .gs-preview > .gs-mini { transition: none; }
+  .gs-preview:hover > .gs-mini { transform: translate(-50%, -50%) scale(var(--gs-s)); }
+}

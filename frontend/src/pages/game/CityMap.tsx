@@ -11,13 +11,17 @@
 // анимации на паузе (usePauseWhenHidden); ходоков не больше трёх, без filter (тень —
 // эллипс в рисунке персонажа), идут с разной скоростью, один — навстречу; над картой
 // медленно плывут два облака; улучшение Цитадели — салют.
+// Карту можно двигать и приближать, как в стратегии (usePanZoom, 04.12.2026): слой доски
+// едет transform'ом, вид запоминается ('game:view:city'), в углу — «+», «−», «как было».
 import { memo, useMemo, useRef, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import Npc from '@/components/game/Npc'
 import Citadel from '@/components/game/Citadel'
 import Building from '@/components/game/Building'
+import PresenceDot from '@/components/game/PresenceDot'
 import { GROUND_COLORS } from '@/lib/game/iso'
 import { CountUp, Salute, usePauseWhenHidden, useRise } from '@/lib/game/gameMotion'
+import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import type { CityHouse, CityView } from '@/types/game'
 import UtilityHouse from './UtilityHouse'
 import { Cloud } from './TownArt'
@@ -59,7 +63,8 @@ const r1 = (v: number) => Math.round(v * 10) / 10
 
 const PRESENCE: Record<CityHouse['presence'], [string, string]> = {
   working: ['на работе', 'на работе'],
-  away: ['ещё не отметился', 'ещё не отметилась'],
+  break: ['на перерыве', 'на перерыве'],
+  away: ['дома', 'дома'],
   vacation: ['в отпуске', 'в отпуске'],
   off: ['сегодня выходной', 'сегодня выходной'],
 }
@@ -86,7 +91,8 @@ const WALK = [{ dur: 34, delay: 0, rev: false }, { dur: 43, delay: -14, rev: tru
 function CityMap({ city, selected, onSelect, onOpenCitadel, highlight }: {
   city: CityView
   selected: string | null
-  onSelect: (userId: string | null) => void
+  /** Нажали на дом: что показать — решает страница (окно над домом). */
+  onSelect: (userId: string, el: HTMLElement) => void
   onOpenCitadel: () => void
   /** Подсветить дома (основатель: «где нет света»). */
   highlight?: Set<string>
@@ -97,10 +103,17 @@ function CityMap({ city, selected, onSelect, onOpenCitadel, highlight }: {
   const { scale, width } = useFitScale(wrap, W, 0.5)
   const shift = Math.min(0, Math.round((width - W * scale) / 2))
   // Подписи на экране всегда ≥ 12px, поэтому на мелкой доске они относительно крупнее:
-  // от 0.75 — «Имя, роль», от 0.5 — только имя, ещё мельче — без подписей (есть карточка).
+  // от 0.75 — имя и кирпичи недели, от 0.5 — только имя, ещё мельче — без подписей (есть окно дома).
+  // Должностей на карте нет (владелец 04.12.2026: «только имена»).
   const showText = scale >= 0.5
   const showRole = scale >= 0.75
   const { pos, height } = useMemo(() => layoutHouses(city.houses), [city.houses])
+  // Двигать и приближать: содержимое — доска (на телефоне шире окна, края можно подтянуть пальцем).
+  const layer = useRef<HTMLDivElement>(null)
+  const pz = usePanZoom(wrap, layer, {
+    storageKey: 'game:view:city',
+    bounds: () => ({ x: shift, y: 0, w: W * scale, h: Math.round(height * scale) }),
+  })
   const K = GROUND_COLORS.night
   const isCeo = city.viewer === 'ceo'
   const c = city.citadel
@@ -130,7 +143,9 @@ function CityMap({ city, selected, onSelect, onOpenCitadel, highlight }: {
   const ents = useMemo(() => [...pos].sort((a, b) => a.Y - b.Y), [pos])
 
   return (
-    <div ref={wrap} className="g-map rounded-xl border border-surface-200 dark:border-surface-700" style={{ height: Math.round(height * scale) }}>
+    <div ref={wrap} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта главного города. ${PZ_HINT}`}
+      className="g-map g-pz rounded-xl border border-surface-200 dark:border-surface-700" style={{ height: Math.round(height * scale) }}>
+      <div ref={layer} className="g-pz-layer">
       <div className="g-board" style={{ width: W, height, left: shift, transform: `scale(${scale})`, '--g-inv': String(1 / scale) } as CSSProperties}>
         <svg aria-hidden="true" width={W} height={height} viewBox={`0 0 ${W} ${height}`} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}>
           <defs>
@@ -213,7 +228,8 @@ function CityMap({ city, selected, onSelect, onOpenCitadel, highlight }: {
           const hl = highlight?.has(h.userId)
           const name = h.isMe ? 'Вы' : h.name
           const items = utilItems(u)
-          const aria = `${h.isMe ? 'Ваш дом' : h.name}, ${h.roleLabel.toLowerCase()}. ${presenceText(h)}. Вклад недели: ${h.bricksWeek} ${plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}. ${u.summary}.`
+          // Только имя — без должности (владелец 04.12.2026).
+          const aria = `${h.isMe ? 'Ваш дом' : h.name}. ${presenceText(h)}. Вклад недели: ${h.bricksWeek} ${plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}. ${u.summary}.`
           return (
             <div key={h.userId} style={{ position: 'absolute', left: p.X - 48, top: p.Y - 60, width: 96, height: 80, zIndex: p.Y + 400 }}>
               {(sel || hl || h.isMe) && (
@@ -240,12 +256,16 @@ function CityMap({ city, selected, onSelect, onOpenCitadel, highlight }: {
                   {BRICK}{h.bricksWeek}
                 </span>
               )}
-              <button type="button" className="g-hit" onClick={() => onSelect(sel ? null : h.userId)} aria-pressed={sel} aria-label={aria}
+              {/* Статус по «Сменам» — точка над головой (слово — в подписи кнопки и в окне). */}
+              <span aria-hidden="true" style={{ position: 'absolute', left: 37, top: away ? 50 : 36, lineHeight: 0 }}>
+                <PresenceDot presence={h.presence} size={9} />
+              </span>
+              <button type="button" className="g-hit" onClick={e => onSelect(h.userId, e.currentTarget)} aria-pressed={sel} aria-label={aria}
                 title={items.map(x => x.text).join(' · ')}
                 style={{ left: 4, top: 6, width: 88, height: 84 }} />
               {showText && (
                 <span aria-hidden="true" className="g-label g-maptext font-semibold text-surface-50" style={{ left: 48, top: 84, padding: '.15em .55em' }}>
-                  {name}{showRole && <>, <i className="not-italic font-normal text-surface-300">{h.roleLabel.toLowerCase()}</i></>}
+                  {name}
                 </span>
               )}
             </div>
@@ -275,6 +295,8 @@ function CityMap({ city, selected, onSelect, onOpenCitadel, highlight }: {
         <Cloud boardW={W} top={40} delay={-22} />
         <Cloud boardW={W} top={Math.round(height * 0.55)} slow delay={-75} />
       </div>
+      </div>
+      <PanZoomControls api={pz} />
       {!pos.length && (
         <p className="absolute inset-x-0 bottom-3 text-center text-sm text-surface-300">Домов пока нет — они появятся, когда команда начнёт работать в CRM.</p>
       )}

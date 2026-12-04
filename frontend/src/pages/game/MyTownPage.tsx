@@ -11,21 +11,29 @@
 // данные свежие 60 с; соседние экраны (главный город, правила) грузятся заранее при
 // наведении, переход — View Transitions; карта в memo; опыт и проценты докручиваются,
 // прибавка опыта — короткое «+N опыта»; списки ниже экрана — content-visibility.
+//
+// Проще (владелец 04.12.2026): на виду — уровень, энергия, мои дома и квесты (задачи);
+// коммуналка, награды, серия, зарплата, Цитадель и звёзды — в «Подробнее» (закрыто).
+// Разделы игры — подменю «Игры» в боковом меню, на телефоне — вкладки сверху.
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { BookOpen, Castle, Check, Eye, EyeOff, Flame, Hammer, Lock, Scroll, Star, TrendingDown, TrendingUp, Clock, ExternalLink } from 'lucide-react'
+import { Castle, Check, Eye, EyeOff, Flame, Hammer, Lock, Scroll, Star, TrendingDown, TrendingUp, Clock, ExternalLink } from 'lucide-react'
 import Npc from '@/components/game/Npc'
 import Badge from '@/components/game/Badge'
 import EnergyBattery from '@/components/game/EnergyBattery'
+import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
+import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
+import GameStage, { useStageFormat } from '@/components/game/GameStage'
 import GameLink from '@/lib/game/GameLink'
 import { CountUp, PopUp, useRise } from '@/lib/game/gameMotion'
 import { gameApi, gameKeys } from '@/services/game.api'
 import { money, monthLabel } from '@/pages/finance/finlib'
 import type { CrmStatus, EnergyView, GamePerson, House, MyGameView, QuestTask, SalaryView } from '@/types/game'
 import TownMap, { houseColor, houseNums, stateColor } from './TownMap'
-import { Bar, FOCUS, GameError, GameSkeleton, UTIL_META, UtilIcon, errorText, fmtN, plural, utilItems, whenText } from './gameUi'
+import MyTownList from './MyTownList'
+import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, More, UTIL_META, UtilIcon, errorText, fmtN, plural, utilItems, whenText } from './gameUi'
 import './game.css'
 import '@/lib/game/motion.css'
 
@@ -33,16 +41,9 @@ export default function MyTownPage() {
   const q = useQuery({ queryKey: gameKeys.me, queryFn: gameApi.me, staleTime: 60_000, placeholderData: keepPreviousData })
   return (
     <div className="game-root mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <header className="flex flex-col gap-2">
+        <GameTabs />
         <h1 className="page-title">Мой город</h1>
-        <nav aria-label="Разделы игры" className="ml-auto flex flex-wrap gap-2">
-          <GameLink to="/game" className={`btn-secondary min-h-[44px] lg:min-h-[38px] ${FOCUS}`}>
-            <Castle aria-hidden="true" className="h-4 w-4" />Главный город
-          </GameLink>
-          <GameLink to="/game/rules" className={`btn-ghost min-h-[44px] lg:min-h-[38px] ${FOCUS}`}>
-            <BookOpen aria-hidden="true" className="h-4 w-4" />Правила
-          </GameLink>
-        </nav>
       </header>
       {q.isPending
         ? <GameSkeleton label="Загружаем ваш город" />
@@ -55,42 +56,52 @@ export default function MyTownPage() {
 
 function MyBody({ data }: { data: MyGameView }) {
   const me = data.me
-  const [sel, setSel] = useState<string | null>(null)
+  // Нажали на дом на карте или в списке — маленькое окно прямо над ним (владелец 04.12.2026).
+  const hp = useGamePopover<string>()
+  const sel = hp.pop?.data ?? null
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [format, setFormat] = useStageFormat('me', ['city', 'list'], 'city')
   // Окна мерцают в домах, где есть открытый квест дня (по названию проекта).
   const busy = useMemo(() => {
     const names = new Set(data.quests.filter(q => !q.done && q.projectName).map(q => q.projectName as string))
     return new Set(data.houses.filter(h => names.has(h.name)).map(h => h.id))
   }, [data.quests, data.houses])
-  // useCallback — карта в memo не перерисовывается от выбора в списке справа.
-  const pick = useCallback((id: string) => {
-    setSel(id)
-    // На телефоне карточка проекта ниже карты — прокрутим к ней.
-    const el = document.getElementById(`g-house-${id}`)
-    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [])
+  // useCallback — карта в memo не перерисовывается от выбора в списке.
+  const pick = useCallback((id: string, el: HTMLElement) => hp.toggle(el, id), [hp.toggle])
+  const picked = sel ? data.houses.find(h => h.id === sel) ?? null : null
+  const pickedIdx = picked ? data.houses.indexOf(picked) : -1
 
   return (
     <>
       <Hud me={me} builders={data.builders} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_392px]">
         <div className="flex min-w-0 flex-col gap-3">
-          <TownMap me={me} houses={data.houses} selected={sel} onSelect={pick} decorations={data.decorations}
-            citadelPct={data.citadelPct} bricksWeek={data.bricksWeek} busyHouses={busy} />
-          <ProjectsCard houses={data.houses} selected={sel} onSelect={setSel} norms={data.norms} />
-          <div className="grid gap-3 md:grid-cols-2">
-            <UtilitiesCard me={me} />
-            <AwardsShelf data={data} />
-          </div>
+          <GameStage title="Мой город" formats={['city', 'list']} format={format} onFormat={setFormat}>
+            {format === 'list'
+              ? <MyTownList houses={data.houses} onHouse={pick} />
+              : <TownMap me={me} houses={data.houses} selected={sel} onSelect={pick} decorations={data.decorations}
+                  citadelPct={data.citadelPct} bricksWeek={data.bricksWeek} busyHouses={busy} />}
+          </GameStage>
+          <GamePopover anchor={hp.pop?.el ?? null} onClose={hp.close} className="game-root"
+            label={picked ? `${picked.kind === 'sales' ? 'Сделка' : 'Проект'} «${picked.name}»` : 'Проект'}>
+            {picked && <HousePop house={picked} color={houseColor(pickedIdx)} />}
+          </GamePopover>
+          <ProjectsCard houses={data.houses} selected={openId} onSelect={setOpenId} norms={data.norms} />
         </div>
-        <aside aria-label="Квесты, серия и зарплата" className="flex flex-col gap-3">
+        <aside aria-label="Квесты и энергия" className="flex flex-col gap-3">
           <QuestsCard data={data} />
           {me.energy && <EnergyCard energy={me.energy} />}
-          <StreakCard me={me} restore={data.restore} />
-          {me.salary && <SalaryCard salary={me.salary} crm={me.crm} />}
-          <CitadelHorizonCard pct={data.citadelPct} bricks={data.bricksWeek} />
-          {data.praise.length > 0 && <PraiseCard data={data} />}
         </aside>
       </div>
+      <More note={me.salary ? 'зарплата, серия, коммуналка, награды, Цитадель' : 'серия, коммуналка, награды, Цитадель'}
+        bodyClassName="grid content-start items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {me.salary && <SalaryCard salary={me.salary} crm={me.crm} />}
+        <StreakCard me={me} restore={data.restore} />
+        <UtilitiesCard me={me} />
+        <CitadelHorizonCard pct={data.citadelPct} bricks={data.bricksWeek} />
+        {data.praise.length > 0 && <PraiseCard data={data} />}
+        <AwardsShelf data={data} />
+      </More>
     </>
   )
 }
@@ -119,6 +130,8 @@ function Hud({ me, builders }: { me: GamePerson; builders: MyGameView['builders'
         <div className="flex min-w-0 flex-col">
           <b className="truncate text-[17px] font-bold text-surface-900 dark:text-surface-50">{me.name}</b>
           <span className="truncate text-sm text-surface-500 dark:text-surface-400">{lv.title}, ур. {lv.level}</span>
+          {/* Свой статус по «Сменам» (владелец 04.12.2026: «видно, кто на работе, на перерыве или дома»). */}
+          {c && <PresenceDot presence={presenceFromCrm(c.status)} word text={c.statusText} className="mt-0.5" />}
         </div>
       </div>
       <div className="col-span-2 flex flex-col gap-1 sm:col-span-3 xl:w-[220px]">
@@ -229,6 +242,27 @@ function ProjectsCard({ houses, selected, onSelect, norms }: {
 }
 
 const STAGE: Record<House['stage'], string> = { pit: 'котлован', foundation: 'фундамент', walls: 'стены', roof: 'крыша', done: 'готов' }
+
+/** Окно над домом-проектом: «сделано N из M» с полосой и %, состояние и ссылка в CRM. */
+function HousePop({ house: h, color }: { house: House; color: string }) {
+  const n = houseNums(h)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <b className="truncate text-[15px] font-semibold">{h.name}</b>
+      <span className="flex items-baseline gap-1 text-[13px] text-surface-300">
+        Сделано <b className="text-surface-50">{n.num}</b>{n.rest}
+        <span className="ml-auto font-semibold text-surface-50">{h.pct}%</span>
+      </span>
+      <Bar pct={h.pct} color={color} height={6} label={`${h.name}: ${h.pct}%`} />
+      <span className="text-[13px] font-semibold" style={{ color: stateColor(h) }}>{h.stateText}{h.risk ? ` · риск: ${h.risk}` : ''}</span>
+      {h.link && (
+        <Link to={h.link} className={`inline-flex min-h-[36px] items-center gap-1.5 self-start text-[13px] font-semibold text-primary-300 underline underline-offset-2 ${FOCUS}`}>
+          <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />Открыть в CRM
+        </Link>
+      )}
+    </div>
+  )
+}
 
 function HouseDetails({ house: h, color, norms }: { house: House; color: string; norms: MyGameView['norms'] }) {
   return (
@@ -620,7 +654,7 @@ function CitadelHorizonCard({ pct, bricks }: { pct: number; bricks: number }) {
         <Bar pct={pct} height={6} label={`Цитадель: ${pct}%`} />
         <span className="text-xs text-surface-500 dark:text-surface-400">
           Ваш вклад за неделю: {bricks} {plural(bricks, 'кирпич', 'кирпича', 'кирпичей')}.{' '}
-          <GameLink to="/game" className={`font-semibold underline underline-offset-2 ${FOCUS}`}>В главный город</GameLink>
+          <GameLink to="/game/city" className={`font-semibold underline underline-offset-2 ${FOCUS}`}>В главный город</GameLink>
         </span>
       </div>
     </section>

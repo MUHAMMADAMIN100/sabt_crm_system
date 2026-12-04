@@ -1,4 +1,8 @@
-// «Игра» · Главный город (/game) — 04.12.2026, docs/GAME_SPEC.md §1, §7, §8.
+// «Игра» · Главный город (/game/city) — 04.12.2026, docs/GAME_SPEC.md §1, §7, §8.
+// Проще (владелец 04.12.2026: «слишком не усложняй»): на виду — Цитадель, дома людей и
+// ресурсы; лента клана, вклад недели и битва месяца — в одном блоке «Подробнее» (закрыт).
+// Пустая лента не показывается вовсе. Разделы игры — подменю «Игры» в боковом меню,
+// на телефоне — вкладки сверху. Карту можно двигать и приближать (usePanZoom).
 // Вид — по макетам MainCity (компьютер) и MobileCity (телефон): сверху клан,
 // строители и ресурсы; карта с Цитаделью «Своя студия» в центре и домами всех
 // сотрудников с «коммуналкой»; справа (на телефоне — ниже) Цитадель, ваш дом,
@@ -16,18 +20,21 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { BookOpen, Castle, Home } from 'lucide-react'
+import { Castle } from 'lucide-react'
 import ResourceBar from '@/components/game/ResourceBar'
 import Npc from '@/components/game/Npc'
+import PresenceDot from '@/components/game/PresenceDot'
+import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
+import GameStage, { useStageFormat } from '@/components/game/GameStage'
 import useNarrow from '@/hooks/useNarrow'
-import GameLink from '@/lib/game/GameLink'
 import { CountUp } from '@/lib/game/gameMotion'
 import { gameApi, gameKeys } from '@/services/game.api'
 import { money } from '@/pages/finance/finlib'
 import type { CityHouse, CityView, FeedItem } from '@/types/game'
-import CityMap, { presenceText } from './CityMap'
+import CityMap from './CityMap'
+import CityList from './CityList'
 import {
-  Bar, FOCUS, GameError, GameSkeleton, ResourceIcon, Stars, UTIL_KEYS, UTIL_META, UtilIcon,
+  Bar, FOCUS, GameError, GameSkeleton, GameTabs, More, ResourceIcon, Stars, UTIL_KEYS, UTIL_META, UtilIcon,
   citadelPct, fmtN, plural, utilItems, whenText,
 } from './gameUi'
 import './game.css'
@@ -60,16 +67,9 @@ export default function GameCityPage() {
   const q = useQuery({ queryKey: gameKeys.city, queryFn: gameApi.city, staleTime: 60_000, placeholderData: keepPreviousData })
   return (
     <div className="game-root mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <header className="flex flex-col gap-2">
+        <GameTabs />
         <h1 className="page-title">Главный город</h1>
-        <nav aria-label="Разделы игры" className="ml-auto flex flex-wrap gap-2">
-          <GameLink to="/game/me" className={`btn-secondary min-h-[44px] lg:min-h-[38px] ${FOCUS}`}>
-            <Home aria-hidden="true" className="h-4 w-4" />Мой город
-          </GameLink>
-          <GameLink to="/game/rules" className={`btn-ghost min-h-[44px] lg:min-h-[38px] ${FOCUS}`}>
-            <BookOpen aria-hidden="true" className="h-4 w-4" />Правила
-          </GameLink>
-        </nav>
       </header>
       {q.isPending
         ? <GameSkeleton label="Загружаем главный город" />
@@ -89,7 +89,11 @@ function CityBody({ city }: { city: CityView }) {
   const closeDlg = useCallback(() => setDlg(false), [])
   const warmDlg = useCallback(() => { loadCitadel().catch(() => undefined) }, [])
   useIdlePreload(loadCitadel)
-  const [sel, setSel] = useState<string | null>(null)
+  // Нажали на дом (карта или список) — маленькое окно прямо над ним (владелец 04.12.2026).
+  const hp = useGamePopover<string>()
+  const sel = hp.pop?.data ?? null
+  const onHouse = useCallback((id: string, el: HTMLElement) => hp.toggle(el, id), [hp.toggle])
+  const [format, setFormat] = useStageFormat('city', ['city', 'list'], 'city')
   const [hlOn, setHlOn] = useState(false)
   const isCeo = city.viewer === 'ceo'
   const c = city.citadel
@@ -150,8 +154,15 @@ function CityBody({ city }: { city: CityView }) {
               ? 'Общий город клана — его видят все. Нажмите на дом, чтобы увидеть коммуналку, или на Цитадель — что нужно для следующего уровня.'
               : 'Общий город клана. Ваши задачи в срок — кирпичи в стены Цитадели. Нажмите на дом или на Цитадель.'}
           </p>
-          <CityMap city={city} selected={sel} onSelect={setSel} onOpenCitadel={openDlg} highlight={highlight} />
-          {selected && <HouseCard key={selected.userId} house={selected} onClose={() => setSel(null)} />}
+          <GameStage title="Главный город" formats={['city', 'list']} format={format} onFormat={setFormat}>
+            {format === 'list'
+              ? <CityList city={city} onHouse={onHouse} />
+              : <CityMap city={city} selected={sel} onSelect={onHouse} onOpenCitadel={openDlg} highlight={highlight} />}
+          </GameStage>
+          <GamePopover anchor={hp.pop?.el ?? null} onClose={hp.close} className="game-root"
+            label={selected ? (selected.isMe ? 'Ваш дом' : `Дом: ${selected.name}`) : 'Дом'}>
+            {selected && <HousePop house={selected} isCeo={isCeo} />}
+          </GamePopover>
           <div className="flex flex-col gap-2 rounded-xl border border-surface-200 p-3 dark:border-surface-700 sm:flex-row sm:items-center sm:gap-4">
             <ul aria-label="Что видно у домов" className="grid flex-1 grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
               {UTIL_KEYS.map(k => (
@@ -179,14 +190,18 @@ function CityBody({ city }: { city: CityView }) {
           )}
         </div>
 
-        <aside aria-label="Цитадель, лента и вклад" className="grid content-start gap-3 md:grid-cols-2 xl:flex xl:flex-col">
+        <aside aria-label="Цитадель и ваш дом" className="grid content-start gap-3 md:grid-cols-2 xl:flex xl:flex-col">
           <CitadelCard city={city} onOpen={openDlg} onWarm={warmDlg} />
           {me && <MyHouseCard house={me} />}
-          <FeedPanel city={city} byId={byId} />
-          <DonationsPanel city={city} byId={byId} />
-          <WarPanel city={city} />
         </aside>
       </div>
+
+      <More note={city.feed.length ? 'лента клана, вклад недели, битва месяца' : 'вклад недели, битва месяца'}
+        bodyClassName="grid content-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {city.feed.length > 0 && <FeedPanel city={city} byId={byId} />}
+        <DonationsPanel city={city} byId={byId} />
+        <WarPanel city={city} />
+      </More>
 
       {dlgUsed && (
         <Suspense fallback={null}>
@@ -283,32 +298,28 @@ function MyHouseCard({ house }: { house: CityHouse }) {
   )
 }
 
-/** Карточка выбранного дома (на телефоне — вместо подписей на карте). */
-function HouseCard({ house: h, onClose }: { house: CityHouse; onClose: () => void }) {
-  const items = utilItems(h.util)
+/** Окно дома над ним: имя, статус по «Сменам», вклад недели и коммуналка; основателю — «Подробнее». */
+function HousePop({ house: h, isCeo }: { house: CityHouse; isCeo: boolean }) {
+  const off = utilItems(h.util).filter(i => i.state === false)
   return (
-    <section aria-labelledby="g-house-h" className="card g-appear flex items-start gap-3">
-      <span aria-hidden="true" className="flex h-12 w-10 flex-none items-end justify-center overflow-hidden rounded-lg bg-surface-100 dark:bg-surface-700/60">
-        <Npc look={h.look} size={40} label={h.name} />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h2 id="g-house-h" className="text-[15px] font-semibold text-surface-900 dark:text-surface-50">
-          {h.isMe ? 'Ваш дом' : h.name} <span className="font-normal text-surface-500 dark:text-surface-400">· {h.roleLabel}</span>
-        </h2>
-        <span className="text-sm text-surface-500 dark:text-surface-400">
-          {presenceText(h)} · вклад недели: {h.bricksWeek} {plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}
+    <div className="flex flex-col gap-1.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <span aria-hidden="true" className="flex h-9 w-8 flex-none items-end justify-center overflow-hidden rounded-lg bg-surface-700/60">
+          <Npc look={h.look} size={30} />
         </span>
-        <ul className="mt-1 grid gap-1 sm:grid-cols-2">
-          {items.map(i => (
-            <li key={i.key} className="flex items-center gap-1.5 text-sm" style={{ color: i.state === false ? 'var(--g-late)' : undefined }}>
-              <UtilIcon k={i.key} size={14} color={i.state === false ? 'var(--g-late)' : i.state == null ? 'rgb(var(--surf-400))' : undefined} />
-              <span className={i.state === false ? '' : 'text-surface-800 dark:text-surface-100'}>{i.text}</span>
-            </li>
-          ))}
-        </ul>
+        <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{h.isMe ? 'Ваш дом' : h.name}</b>
+        <PresenceDot presence={h.presence} word />
       </div>
-      <button type="button" onClick={onClose} className={`btn-ghost min-h-[44px] flex-none ${FOCUS}`}>Скрыть</button>
-    </section>
+      <span className="text-[13px] text-surface-300">
+        Вклад недели: <b className="text-surface-50">{h.bricksWeek}</b> {plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}
+      </span>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{ color: off.length ? 'var(--g-late)' : 'var(--g-ok)' }}>
+        {off.length ? off.map(i => <span key={i.key} className="inline-flex items-center gap-1"><UtilIcon k={i.key} size={13} color="var(--g-late)" />{i.name.toLowerCase()}: нет</span>) : 'Коммуналка: всё подключено'}
+      </span>
+      {isCeo && !h.isMe && (
+        <Link to="/game/team" className={`self-start text-[13px] font-semibold text-primary-300 underline underline-offset-2 ${FOCUS}`}>Подробнее</Link>
+      )}
+    </div>
   )
 }
 
@@ -335,14 +346,12 @@ function feedAmount(f: FeedItem, isCeo: boolean): { text: string; color: string;
 function FeedPanel({ city, byId }: { city: CityView; byId: Map<string, CityHouse> }) {
   const isCeo = city.viewer === 'ceo'
   const items = city.feed.slice(0, 8)
+  if (!items.length) return null
   return (
     <section aria-labelledby="g-feed-h" className="g-cv overflow-hidden rounded-xl border border-surface-200 bg-surface-50 dark:border-surface-700 dark:bg-surface-800"
       style={{ '--g-cis': '460px' } as CSSProperties}>
       {panelHead('g-feed-h', 'Лента клана', 'кто что принёс')}
-      {items.length === 0 ? (
-        <p className="px-3 py-3 text-sm text-surface-500 dark:text-surface-400">Пока пусто. Первая задача в срок — первый кирпич в ленте.</p>
-      ) : (
-        <ul className="flex flex-col">
+      <ul className="flex flex-col">
           {items.map((f, i) => {
             const h = f.userId ? byId.get(f.userId) : undefined
             const amt = feedAmount(f, isCeo)
@@ -363,8 +372,7 @@ function FeedPanel({ city, byId }: { city: CityView; byId: Map<string, CityHouse
               </li>
             )
           })}
-        </ul>
-      )}
+      </ul>
     </section>
   )
 }

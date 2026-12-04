@@ -1,0 +1,54 @@
+/* «Игра» (04.12.2026): маленькое окно над объектом карты или схемы (GamePopover).
+   Позиция — left/top (их ставит JS по getBoundingClientRect), появление — transform/opacity.
+   Перекрываем стили браузера для [popover] (inset, margin, overflow, фон, рамка). */
+.g-popover {
+  position: fixed;
+  inset: auto;
+  left: -9999px;
+  top: -9999px;
+  margin: 0;
+  overflow: visible;
+  z-index: 90;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--surf-600));
+  border-radius: 12px;
+  background: rgb(var(--surf-800));
+  color: rgb(var(--surf-50));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .45);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+}
+.g-popover:focus { outline: none; }
+.g-popover:focus-visible { outline: 2px solid rgb(var(--prim-400, 96 165 250)); outline-offset: 2px; }
+/* хвостик-стрелка: квадрат, повёрнутый на 45°, к объекту */
+.g-popover-arrow {
+  position: absolute;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: rgb(var(--surf-800));
+  border: 1px solid rgb(var(--surf-600));
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.g-popover[data-side="top"] .g-popover-arrow { bottom: -7px; border-top: 0; border-left: 0; }
+.g-popover[data-side="bottom"] .g-popover-arrow { top: -7px; border-bottom: 0; border-right: 0; }
+
+@keyframes g-popover-in {
+  from { opacity: 0; transform: translateY(4px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes g-popover-in-b {
+  from { opacity: 0; transform: translateY(-4px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .g-popover[data-side="top"] { animation: g-popover-in .16s ease-out both; }
+  .g-popover[data-side="bottom"] { animation: g-popover-in-b .16s ease-out both; }
+}
+/* пока позиция не посчитана — не видно (без вспышки в углу) */
+.g-popover:not([data-side]) { opacity: 0; }

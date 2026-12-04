@@ -10,7 +10,7 @@ import type { Job, TownBuilding, WorldView } from '@/types/game'
 import type { GameAssignBody } from '@/services/game.api'
 import { calcWorld, type WorldCalc } from './townCalc'
 import { radioKeyDown, rovingTab } from './townUi'
-import { genitive, lowerRole, num } from './townLib'
+import { genitive, num } from './townLib'
 
 export interface AssignDraft {
   townId: string
@@ -110,7 +110,7 @@ export default function AssignDialog({ draft, world, towns, calc, busy, onChange
                 <button key={w.id} type="button" role="radio" aria-checked={on} onClick={() => set({ userId: w.id })}
                   tabIndex={rovingTab(on, i, !!draft.userId)}
                   onKeyDown={e => radioKeyDown(e, i, calc.workers.length, k => set({ userId: calc.workers[k].id }))}
-                  aria-label={`${w.name}, ${lowerRole(w.roleLabel)}: ${w.queueText}`}
+                  aria-label={`${w.name}: ${w.queueText}`}
                   className="flex flex-col items-center gap-0.5 rounded-xl border-2 px-0.5 pb-1.5 pt-2"
                   style={{ borderColor: on ? 'var(--ring)' : 'transparent', background: on ? 'var(--card-2)' : 'transparent' }}>
                   <span aria-hidden><Npc look={w.look} size={40} /></span>

@@ -17,7 +17,7 @@ const STALE = 60_000
 /** Данные экрана по адресу (только чтение — GET /game/…). */
 function screenData(path: string): { key: readonly unknown[]; fn: unknown } | null {
   switch (path) {
-    case '/game': return { key: gameKeys.city, fn: gameApi.city }
+    case '/game/city': return { key: gameKeys.city, fn: gameApi.city }
     case '/game/me': return { key: gameKeys.me, fn: gameApi.me }
     case '/game/rules': return { key: gameKeys.rules, fn: gameApi.rules }
     case '/game/ceo': return { key: gameKeys.ceo, fn: gameApi.ceo }
@@ -29,7 +29,7 @@ function screenData(path: string): { key: readonly unknown[]; fn: unknown } | nu
 
 /** Код страниц игры — те же модули, что грузят ленивые маршруты (Vite отдаст один чанк). */
 const SCREEN_CODE: Record<string, () => Promise<unknown>> = {
-  '/game': () => import('@/pages/game/GameCityPage'),
+  '/game/city': () => import('@/pages/game/GameCityPage'),
   '/game/me': () => import('@/pages/game/MyTownPage'),
   '/game/rules': () => import('@/pages/game/RulesPage'),
 }

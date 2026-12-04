@@ -6,12 +6,18 @@
 // Правки основателя (построить, переместить, переименовать, план, источник
 // цифры, дорога, снести) копятся в черновике и уходят одной кнопкой
 // «Сохранить изменения» (PUT /game/world) — без случайных полусохранений.
+//
+// 04.12.2026 (владелец): карту двигают и приближают (usePanZoom — вместо прокрутки; мини-карта
+// и «+ / − / как было» в панели инструментов), нажатие на здание или человека — маленькое окно
+// прямо над ним (GamePopover): у ручных зданий там же «−1 / +1 / вписать» (QuickFact — сразу
+// PUT /game/world, без режима правки) и «Дать задачу» (окно «Закрепить»). Форматы «Город /
+// Схема / Список» и полный экран — GameStage. Только имена людей, без должностей.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import {
-  ArrowUp, Castle, ChevronLeft, CircleDot, ClipboardList, Clock, Hammer, Map as MapIcon, Minus, MousePointer2, Plus,
+  ArrowUp, Castle, ChevronLeft, CircleDot, ClipboardList, Clock, Hammer, Map as MapIcon, Maximize2, Minus, MousePointer2, Plus,
   Route, SlidersHorizontal, Star, Target, AlertTriangle, UserPlus, Users, X,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
@@ -23,17 +29,23 @@ import Building from '@/components/game/Building'
 import Npc from '@/components/game/Npc'
 import { iso } from '@/lib/game/iso'
 import { CountUp, usePauseWhenHidden } from '@/lib/game/gameMotion'
+import { PZ_HINT, usePanZoom } from '@/lib/game/usePanZoom'
+import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
+import GameStage, { useStageFormat } from '@/components/game/GameStage'
+import PresenceDot from '@/components/game/PresenceDot'
 import { GameError, GameSkeleton } from './founderKit'
 import { errorText } from './gameUi'
 import TownMap, { VIEW_H, VIEW_W, VIEW_X, VIEW_Y, statusOf, type Tool, type TownMapProps } from './town/TownMap'
 import type { AssignDraft } from './town/AssignDialog'
+import TownSchema, { TownList } from './town/TownSchema'
+import QuickFact from './town/QuickFact'
 import { useTownDraft } from './town/draftStore'
 import { ScaleBar, useGameNavigate } from './town/townUi'
 import { AttentionRing, MomentumLine, TeamEnergy, attentionWarn } from './town/portfolioUi'
 import { calcWorld, type BuildingCalc, type WorkerCalc } from './town/townCalc'
 import {
   BUILDING_KINDS, ROLE_KINDS, WORLD_H, WORLD_W, addBuilding, addRoad, clamp, freeSpotNear, groupTowns, kindInfo,
-  lowerRole, num, patchBuilding, removeBuilding, removeRoad, snap8, sourceLabel, spotFromGround, toConfig,
+  num, patchBuilding, removeBuilding, removeRoad, snap8, sourceLabel, spotFromGround, toConfig,
   townShortName, unsavedBuildingIds, upgradedFields, withSourceType,
 } from './town/townLib'
 import './town/town.css'
@@ -62,7 +74,7 @@ export default function TownPage() {
               ? 'Под чужой учёткой он не открывается. Вернитесь в свой аккаунт.'
               : 'Города бизнесов видит только основатель.'}
           </p>
-          <Link to={user?.impersonator ? '/' : '/game'} className="btn-secondary mt-2 min-h-[44px]">
+          <Link to={user?.impersonator ? '/' : '/game/city'} className="btn-secondary mt-2 min-h-[44px]">
             {user?.impersonator ? 'На главную' : 'Открыть главный город'}
           </Link>
         </section>
@@ -94,6 +106,8 @@ function accusative(n: string): string {
 const stripJobs = (towns: WorldView['towns']): Town[] => towns.map(({ jobs: _jobs, ...t }) => t)
 
 type Flash = { id: string; text: string; n: number } | null
+/** Что показывает окно над объектом: здание (карта, схема, список) или человек у здания. */
+type TownPop = { kind: 'b'; id: string } | { kind: 'n'; bid: string; jid: string }
 
 function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   const go = useGameNavigate()
@@ -136,11 +150,15 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   const [assign, setAssign] = useState<AssignDraft | null>(null)
   const [ghost, setGhost] = useState<{ id: string } | null>(null)
   const [dropOn, setDropOn] = useState<string | null>(null)
-  const [zoom, setZoom] = useState<number | null>(null)
   const [flash, setFlash] = useState<Flash>(null)
   const [pop, setPop] = useState<Flash>(null)
-  const [view, setView] = useState({ x: 0, y: 0, w: 0, h: 0 })
+  // Формат вида (Город / Схема / Список) и окно над объектом.
+  const [format, setFormat] = useStageFormat('town', ['city', 'schema', 'list'], 'city')
+  const bp = useGamePopover<TownPop>()
   const scroller = useRef<HTMLDivElement>(null)
+  const mapLayer = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<SVGRectElement>(null)
+  const zoomLabel = useRef<HTMLSpanElement>(null)
   // карта вне экрана или вкладка скрыта — движение на карте стоит
   const mapBox = useRef<HTMLElement>(null)
   usePauseWhenHidden(mapBox)
@@ -153,6 +171,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     const c = calc.towns[viewTowns.findIndex(t => t.id === townId)]
     setSel(c ? (c.next?.id ?? c.t.buildings[0]?.id ?? null) : null)
     setTool('select'); setRoadFrom(null); setEditOpen(false); setBizOpen(false); setFocusJob(null); setFlash(null); setPop(null)
+    bp.close()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [townId])
 
@@ -175,7 +194,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     window.setTimeout(() => setPop(f => (f === tok ? null : f)), 1700)
   }
 
-  // ---- масштаб карты: по ширине окна карты, кнопки «Крупнее / Мельче» ----
+  // ---- масштаб карты: доска по окну карты (s), поверх — зум и перемещение окна (usePanZoom) ----
   const [box, setBox] = useState({ w: 0, h: 0 })
   useEffect(() => {
     const el = scroller.current
@@ -186,31 +205,36 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     const ro = new ResizeObserver(sync)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [format])
   const fit = box.w > 0 ? clamp(Math.min(box.w / VIEW_W, (box.h || 9999) / VIEW_H), 0.42, 1) : (narrow ? 0.45 : 0.8)
-  const s = zoom ?? fit
+  const s = fit
   const compact = s < 0.62
-  // рамка мини-карты: не чаще кадра браузера
-  const viewRaf = useRef(0)
-  const syncView = useCallback(() => {
-    if (viewRaf.current) return
-    viewRaf.current = requestAnimationFrame(() => {
-      viewRaf.current = 0
-      const el = scroller.current
-      if (el) setView({ x: el.scrollLeft, y: el.scrollTop, w: el.clientWidth, h: el.clientHeight })
-    })
-  }, [])
-  useEffect(syncView, [s, box.w, box.h, syncView])
-  useEffect(() => () => { if (viewRaf.current) cancelAnimationFrame(viewRaf.current) }, [])
+  // Рамка мини-карты и подпись масштаба — прямо в DOM каждого кадра, без перерисовки страницы.
+  const pz = usePanZoom(scroller, mapLayer, {
+    active: format === 'city',
+    storageKey: `game:view:town:${townId}`,
+    bounds: () => ({ x: 0, y: 0, w: VIEW_W * s, h: VIEW_H * s + 8 }),
+    onFrame: v => {
+      const k = s * v.z
+      if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(k * 100)}%`
+      const r = frameRef.current, el = scroller.current
+      if (!r || !el || !(k > 0)) return
+      const ms = 236 / VIEW_W
+      r.setAttribute('x', ((-v.x / v.z) / s * ms).toFixed(1))
+      r.setAttribute('y', ((-v.y / v.z - 4) / s * ms).toFixed(1))
+      r.setAttribute('width', Math.min(236, el.clientWidth / k * ms).toFixed(1))
+      r.setAttribute('height', Math.min(132, el.clientHeight / k * ms).toFixed(1))
+    },
+  })
 
   // Обработчики карты — постоянные ссылки (карта — memo и не перерисовывается от чужих состояний).
   type MapHandlers = Pick<TownMapProps, 'onBuilding' | 'onGround' | 'onMove' | 'onPerson' | 'onWalker'>
   const mapHandlers = useRef<MapHandlers | null>(null)
   const mapCb: MapHandlers = useMemo(() => ({
-    onBuilding: id => mapHandlers.current?.onBuilding(id),
+    onBuilding: (id, el) => mapHandlers.current?.onBuilding(id, el),
     onGround: (x, y) => mapHandlers.current?.onGround(x, y),
     onMove: (id, x, y) => mapHandlers.current?.onMove(id, x, y),
-    onPerson: (b, j) => mapHandlers.current?.onPerson(b, j),
+    onPerson: (b, j, el) => mapHandlers.current?.onPerson(b, j, el),
     onWalker: w => mapHandlers.current?.onWalker(w),
   }), [])
 
@@ -251,6 +275,27 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     onError: e => { toast.error(errorText(e, 'Не удалось закрепить. Задача не создана.')) },
   })
 
+  // «Быстрые цифры» (QuickFact): ручная цифра здания сохраняется сразу тем же PUT /game/world —
+  // берём серверную версию мира с новой цифрой (черновик правок не отправляем, в нём цифру
+  // тоже меняем, чтобы «Сохранить изменения» её не откатил).
+  const saveFact = useMutation({
+    mutationFn: (_v: { townId: string; bid: string; fact: number }) => {
+      const cur = qc.getQueryData<WorldView>(gameKeys.world) ?? world
+      return gameApi.saveWorld(toConfig(cur.towns))
+    },
+    onMutate: ({ townId: tid, bid, fact }) => {
+      qc.setQueryData<WorldView>(gameKeys.world, w => (w
+        ? { ...w, towns: w.towns.map(t => (t.id === tid ? { ...t, buildings: t.buildings.map(b => (b.id === bid ? { ...b, fact } : b)) } : t)) }
+        : w))
+      setDraft(d => (d ? patchBuilding(d, tid, bid, { fact }) : d))
+    },
+    onSuccess: data => { qc.setQueryData(gameKeys.world, data) },
+    onError: e => {
+      void qc.invalidateQueries({ queryKey: gameKeys.world })
+      toast.error(errorText(e, 'Не удалось сохранить цифру. Попробуйте ещё раз.'))
+    },
+  })
+
   if (!T || !CT) {
     return (
       <div className="gm mx-auto flex w-full max-w-7xl flex-col gap-4">
@@ -283,6 +328,11 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     setAssign({ townId: T.id, buildingId: bid, userId: npc, title: b.name, amount: '', unit: 'h', units: '' })
     setSel(bid); setTool('select'); setRoadFrom(null); setGhost(null); setDropOn(null)
   }
+  /** Быстрые цифры: новое здание (ещё не на сервере) — только в черновик, иначе — сразу на сервер. */
+  const quickFact = (bid: string, fact: number) => {
+    if (unsaved.has(`${T.id}:${bid}`)) { editTowns(ts => patchBuilding(ts, T.id, bid, { fact })); return }
+    saveFact.mutate({ townId: T.id, bid, fact })
+  }
   const upgrade = (bid: string) => {
     const b = T.buildings.find(x => x.id === bid)
     const f = b && upgradedFields(b)
@@ -300,7 +350,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     setSel(r.id); setTool('select'); setEditOpen(true)
     showPop(r.id, '+1 здание')
   }
-  const onBuilding = (bid: string) => {
+  const onBuilding = (bid: string, el?: HTMLElement) => {
     if (pickNpc) { openAssign(bid, pickNpc); return }
     if (tool === 'road') {
       if (!roadFrom) { setRoadFrom(bid); setSel(bid); return }
@@ -311,6 +361,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     }
     if (buildKind) return
     setSel(bid); setFocusJob(null)
+    if (el) bp.toggle(el, { kind: 'b', id: bid })
   }
   const onGround = (gx: number, gy: number) => {
     if (buildKind) {
@@ -325,10 +376,10 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     if (sel || roadFrom || tool !== 'select') { setSel(null); setRoadFrom(null); setTool('select') }
   }
   const scrollTo = (bid: string) => {
-    const b = T.buildings.find(x => x.id === bid), el = scroller.current
-    if (!b || !el) return
+    const b = T.buildings.find(x => x.id === bid)
+    if (!b || format !== 'city') return
     const P = iso(b.x + 66, b.y + 66)
-    el.scrollTo?.({ left: (P.X - VIEW_X) * s - el.clientWidth / 2, top: (P.Y - VIEW_Y) * s - el.clientHeight / 2, behavior: 'smooth' })
+    pz.centerOn((P.X - VIEW_X) * s, (P.Y - VIEW_Y) * s + 4)
   }
   const selectAndShow = (bid: string) => { setSel(bid); setTool('select'); setRoadFrom(null); scrollTo(bid) }
 
@@ -337,7 +388,9 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     const el = board.current
     if (!el) return null
     const r = el.getBoundingClientRect()
-    const X = (clientX - r.left) / s + VIEW_X, Y = (clientY - r.top) / s + VIEW_Y
+    // экранные пиксели на единицу доски: масштаб s × зум окна карты
+    const k = r.width > 0 ? r.width / VIEW_W : s
+    const X = (clientX - r.left) / k + VIEW_X, Y = (clientY - r.top) / k + VIEW_Y
     const list = [...T.buildings].sort((a, c) => (c.x + c.y) - (a.x + a.y))
     for (const b of list) {
       const P = iso(b.x + 66, b.y + 66)
@@ -379,7 +432,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     onBuilding,
     onGround,
     onMove: (bid, x, y) => editTowns(ts => patchBuilding(ts, T.id, bid, { x, y })),
-    onPerson: (bid, jid) => { setSel(bid); setFocusJob(jid); setTool('select'); setRoadFrom(null) },
+    onPerson: (bid, jid, el) => { setSel(bid); setFocusJob(jid); setTool('select'); setRoadFrom(null); bp.toggle(el, { kind: 'n', bid, jid }) },
     onWalker: wid => { setTool(`npc:${wid}`); setRoadFrom(null) },
   }
 
@@ -403,7 +456,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     }
   } else if (fw0 && cx && (cx.state === 'idle' || cx.state === 'short')) {
     move = {
-      text: `${fw0.gender === 'f' ? 'Свободна' : 'Свободен'} ${fw0.name} (${lowerRole(fw0.roleLabel)}) — закрепите`,
+      text: `${fw0.gender === 'f' ? 'Свободна' : 'Свободен'} ${fw0.name} — закрепите`,
       sub: cx.state === 'idle' ? 'Здесь никто не работает' : 'Работы не хватит до плана',
       w: fw0, btn: `Закрепить за «${cx.b.name}»`, gold: false, run: () => openAssign(cx.b.id, fw0.id),
     }
@@ -445,7 +498,6 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     return [p1, p2, p3].map((p, i) => { const m = mm(p.X, p.Y); return `${i ? 'L' : 'M'} ${m.x.toFixed(1)} ${m.y.toFixed(1)}` }).join(' ')
   }).join(' ') || 'M0 0'
   const hallMM = (() => { const P = iso(T.hall.x + 66, T.hall.y + 66); return mm(P.X, P.Y) })()
-  const frameMM = s > 0 ? { x: view.x / s * MS, y: view.y / s * MS, w: Math.min(236, view.w / s * MS), h: Math.min(132, view.h / s * MS) } : null
 
   // ---- полоса ресурсов ----
   const res = [
@@ -520,7 +572,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
           ))}
         </nav>
         <button type="button" onClick={() => setBizOpen(o => !o)} aria-pressed={bizOpen}
-          aria-label="Настройки бизнеса" title="Проекты CRM, направления и доля вашего внимания"
+          aria-label="Настройки бизнеса" title="Команда, проекты CRM, направления и доля вашего внимания"
           className="inline-flex h-11 flex-none items-center gap-1.5 rounded-[10px] border px-3 text-sm font-semibold lg:h-[38px]"
           style={{ borderColor: bizOpen ? 'var(--accent)' : 'var(--line)', background: bizOpen ? 'var(--accent)' : 'var(--card)', color: bizOpen ? '#FFFFFF' : 'var(--text)' }}>
           <SlidersHorizontal size={16} aria-hidden />{!narrow && 'Настройки бизнеса'}
@@ -660,7 +712,8 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
         <svg aria-hidden width={narrow ? 134 : 236} height={narrow ? 75 : 132} viewBox="0 0 236 132" className="absolute left-0 top-0">
           <polygon points={groundMM} fill="var(--ground)" stroke="var(--dz-line)" strokeWidth={1} />
           <path d={roadsMM} fill="none" stroke="var(--road-line)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
-          {frameMM && <rect x={frameMM.x} y={frameMM.y} width={frameMM.w} height={frameMM.h} rx={3} fill="none" stroke="var(--ring)" strokeWidth={1.5} />}
+          {/* рамка видимой части — двигает usePanZoom (onFrame) */}
+          <rect ref={frameRef} x={0} y={0} width={0} height={0} rx={3} fill="none" stroke="var(--ring)" strokeWidth={1.5} />
           <rect x={hallMM.x - 3.5} y={hallMM.y - 3.5} width={7} height={7} rx={1.5} fill="var(--gold)" opacity={0.8} />
         </svg>
         {CT.buildings.map(x => {
@@ -829,8 +882,8 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
           return (
             <button key={w.id} type="button" onPointerDown={e => dockDown(e, w.id)} onPointerMove={dockMove} onPointerUp={dockUp} onPointerCancel={() => { npcDrag.current = null; setGhost(null); setDropOn(null) }}
               onClick={() => dockClick(w.id)} aria-pressed={picked}
-              aria-label={`${w.name}, ${w.roleLabel}, ${w.queueText}${w.free ? '' : `, освободится ${w.freeDay}`}${w.late ? ', есть просрочка' : ''}. Перетащите на здание или нажмите, потом выберите здание`}
-              title={w.roleLabel}
+              aria-label={`${w.name}, ${w.queueText}${w.free ? '' : `, освободится ${w.freeDay}`}${w.late ? ', есть просрочка' : ''}. Перетащите на здание или нажмите, потом выберите здание`}
+              title={w.name}
               className="flex w-[190px] flex-none cursor-grab select-none items-start gap-2 rounded-[14px] border-[1.5px] bg-[var(--card)] pb-2 pl-1.5 pr-2.5 pt-1.5 text-left"
               style={{ borderColor: picked ? 'var(--ring)' : 'var(--line)', touchAction: narrow ? 'auto' : 'none' }}>
               <span aria-hidden className="relative flex h-16 w-[46px] flex-none items-end justify-center rounded-[10px]"
@@ -863,6 +916,58 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     </section>
   )
 
+  // ---- окно над зданием или человеком (GamePopover): коротко, 3–4 строки ----
+  const popData = bp.pop?.data ?? null
+  const popB = popData ? bx.get(popData.kind === 'b' ? popData.id : popData.bid) ?? null : null
+  const popJob = popData && popData.kind === 'n' && popB ? popB.jobs.find(j => j.job.id === popData.jid) ?? null : null
+  const popMan = popJob ? world.team.find(m => m.id === popJob.job.npc) ?? null : null
+  const popPeople = popB
+    ? Array.from(new Set(popB.jobs.map(j => j.job.npc))).map(id => world.team.find(m => m.id === id)).filter((m): m is WorldView['team'][number] => !!m)
+    : []
+  const popWorker = popMan ? calc.workers.find(w => w.id === popMan.id) ?? null : null
+  const popEnergy = popMan ? pt?.team.find(p => p.userId === popMan.id)?.energy ?? null : null
+  const popLabel = popMan ? `${popMan.name}: ${popJob?.job.title ?? ''}` : popB ? `Здание «${popB.b.name}»` : 'Объект'
+  const popBody = !popB ? null : popMan && popJob ? (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <span aria-hidden className="flex h-9 w-8 flex-none items-end justify-center overflow-hidden rounded-lg bg-[var(--card-2)]"><Npc look={popMan.look} size={30} /></span>
+        <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{popMan.name}</b>
+        <PresenceDot presence={popMan.presence} word />
+      </div>
+      {popMan.statusText && <span className="text-xs leading-4 text-[var(--muted)]">{popMan.statusText}</span>}
+      <span className="text-[13px] leading-[18px]">
+        {popJob.job.title} · {popJob.finishText === 'сейчас' ? 'закончит сейчас' : `закончит через ${popJob.finishText} — ${popJob.finishDay}`}
+        {popJob.job.late && <b className="text-[var(--late)]"> · просрочено</b>}
+      </span>
+      {(popWorker || popEnergy != null) && (
+        <span className="text-xs leading-4 text-[var(--muted)]">
+          {popWorker ? `Очередь: ${popWorker.queueText}` : ''}{popWorker && popEnergy != null ? ' · ' : ''}{popEnergy != null ? `энергия ${popEnergy}%` : ''}
+        </span>
+      )}
+      <Link to="/game/team" className="self-start text-[13px] font-semibold text-[var(--accent-text)] underline underline-offset-2">Подробнее</Link>
+    </div>
+  ) : (
+    <div className="flex flex-col gap-2">
+      <div className="flex min-w-0 items-baseline gap-2">
+        <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{popB.b.name}</b>
+        <span className="flex-none text-xs text-[var(--muted)]">ур. {num(popB.b.level) || 1}</span>
+      </div>
+      <QuickFact key={popB.b.id} b={popB.b} pct={popB.pct} compact saving={saveFact.isPending} onSave={f => quickFact(popB.b.id, f)} />
+      <ScaleBar pct={popB.pct} color={popB.b.color} />
+      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--muted)]">
+        {popPeople.length
+          ? popPeople.map(m => <span key={m.id} className="inline-flex items-center gap-1"><PresenceDot presence={m.presence} size={7} /><span className="text-[var(--text)]">{m.name}</span></span>)
+          : 'Никто не закреплён'}
+      </span>
+      <button type="button" disabled={unsaved.has(`${T.id}:${popB.b.id}`)}
+        title={unsaved.has(`${T.id}:${popB.b.id}`) ? 'Сначала сохраните изменения: новое здание сервер ещё не знает' : undefined}
+        onClick={() => { const id = popB.b.id; bp.close(); openAssign(id, null) }}
+        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--accent)] px-3 text-[13px] font-semibold text-white disabled:opacity-50 lg:h-9">
+        <UserPlus size={15} aria-hidden />Дать задачу
+      </button>
+    </div>
+  )
+
   const ghostM = ghost && world.team.find(m => m.id === ghost.id)
   const dropB = dropOn ? T.buildings.find(b => b.id === dropOn) : null
 
@@ -871,17 +976,27 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
       {header}
       {resources}
 
+      <GameStage title={T.name} formats={['city', 'schema', 'list']} format={format} onFormat={f => { bp.close(); setFormat(f) }}>
+      {format === 'schema' ? (
+        <TownSchema tc={CT} team={world.team} selected={sel}
+          onCard={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }} />
+      ) : format === 'list' ? (
+        <TownList tc={CT} team={world.team} onRow={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }} />
+      ) : (
       <section ref={mapBox} aria-label="Карта города" className="relative overflow-hidden rounded-2xl border border-[var(--line)]"
         style={{ height: mapH, backgroundColor: 'var(--water)', backgroundImage: 'radial-gradient(ellipse 70% 60% at 48% 42%, var(--sea-hi), transparent 70%)' }}>
-        <div ref={scroller} onScroll={syncView} className="gm-scroll absolute inset-0 overflow-auto">
-          <div style={{ width: 'max-content', padding: '4px 0' }}>
-            <TownMap
-              ref={board}
-              town={T} tc={CT} calc={calc} team={world.team} scale={s} compact={compact}
-              sel={sel} focusJob={focusJob} tool={tool === 'near' ? 'select' : tool} roadFrom={roadFrom} dropOn={dropOn}
-              flash={flash} pop={pop}
-              {...mapCb}
-            />
+        <div ref={scroller} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта города ${T.name}. ${PZ_HINT}`}
+          className="g-pz absolute inset-0 overflow-hidden">
+          <div ref={mapLayer} className="g-pz-layer">
+            <div style={{ width: 'max-content', padding: '4px 0' }}>
+              <TownMap
+                ref={board}
+                town={T} tc={CT} calc={calc} team={world.team} scale={s} compact={compact}
+                sel={sel} focusJob={focusJob} tool={tool === 'near' ? 'select' : tool} roadFrom={roadFrom} dropOn={dropOn}
+                flash={flash} pop={pop}
+                {...mapCb}
+              />
+            </div>
           </div>
         </div>
 
@@ -907,11 +1022,13 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
             )
           })}
           <span aria-hidden className={narrow ? 'mx-0.5 w-px bg-[var(--line)]' : 'mx-1.5 my-1 h-px bg-[var(--line)]'} />
-          <button type="button" aria-label="Крупнее" title="Крупнее" onClick={() => setZoom(Math.min(1.4, Math.round((s + 0.1) * 10) / 10))}
+          <button type="button" aria-label="Приблизить" title="Приблизить" onClick={pz.zoomIn}
             className={narrow ? 'flex h-11 w-11 items-center justify-center rounded-lg' : 'flex h-[34px] w-[68px] items-center justify-center rounded-lg'}><Plus size={18} aria-hidden /></button>
-          {!narrow && <span className="text-center text-xs leading-4 tabular-nums text-[var(--muted)]">{Math.round(s * 100)}%</span>}
-          <button type="button" aria-label="Мельче" title="Мельче" onClick={() => setZoom(Math.max(0.4, Math.round((s - 0.1) * 10) / 10))}
+          {!narrow && <span ref={zoomLabel} className="text-center text-xs leading-4 tabular-nums text-[var(--muted)]">{Math.round(s * 100)}%</span>}
+          <button type="button" aria-label="Отдалить" title="Отдалить" onClick={pz.zoomOut}
             className={narrow ? 'flex h-11 w-11 items-center justify-center rounded-lg' : 'flex h-[34px] w-[68px] items-center justify-center rounded-lg'}><Minus size={18} aria-hidden /></button>
+          <button type="button" aria-label="Вернуть как было" title="Вернуть как было" onClick={pz.fit}
+            className={narrow ? 'flex h-11 w-11 items-center justify-center rounded-lg' : 'flex h-[34px] w-[68px] items-center justify-center rounded-lg'}><Maximize2 size={16} aria-hidden /></button>
         </div>
 
         {!narrow && palette}
@@ -926,7 +1043,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
 
         {showPath && !hint && !editOpen && (
           <div role="group" aria-label={`Путь ${townShortName(T)}: ${world.startupPath.map((n, k) => n + (k === pathIdx ? ' (сейчас)' : k < pathIdx ? ' (пройдено)' : '')).join(', ')}`}
-            className={narrow ? 'absolute left-2 right-[150px] top-2 flex h-11 items-center gap-2 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--hud)] px-2.5'
+            className={narrow ? 'absolute left-2 top-[60px] flex h-11 max-w-[calc(100%-16px)] items-center gap-2 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--hud)] px-2.5'
               : 'absolute right-3 top-3 flex flex-col gap-1.5 rounded-[14px] border border-[var(--line)] bg-[var(--hud)] px-3 pb-2.5 pt-2 shadow-[0_10px_28px_rgba(0,0,0,.3)]'}>
             <div className="flex items-baseline gap-2 whitespace-nowrap">
               <b className="text-[13px] font-bold leading-[18px]">Путь {townShortName(T)}</b>
@@ -961,9 +1078,11 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
           </button>
         )}
       </section>
+      )}
+      </GameStage>
 
-      {narrow && palette}
-      {narrow && idleBtn}
+      {format === 'city' && narrow && palette}
+      {format === 'city' && narrow && idleBtn}
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]">
         {selCard}
@@ -973,6 +1092,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
             <BusinessPanel
               town={T}
               othersTarget={baseTowns.filter(t => t.id !== T.id).reduce((a, t) => a + (Number(t.attentionTarget) || 0), 0)}
+              people={world.team}
               onPatch={f => editTowns(ts => ts.map(t => (t.id === T.id ? { ...t, ...f } : t)))}
               onClose={() => setBizOpen(false)}
             />
@@ -991,6 +1111,10 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
       </div>
 
       {dock}
+
+      <GamePopover anchor={bp.pop?.el ?? null} onClose={bp.close} label={popLabel} className="gm" width={280}>
+        {popBody}
+      </GamePopover>
 
       {ghost && ghostM && (
         <div aria-hidden ref={el => { ghostEl.current = el; if (el) placeGhost() }} className="pointer-events-none fixed left-0 top-0 z-50 flex flex-col items-center gap-0.5"

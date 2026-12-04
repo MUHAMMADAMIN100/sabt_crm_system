@@ -1,8 +1,13 @@
 // «Игра» (04.12.2026): общие кусочки страниц игры — числа и склонения,
 // «коммуналка», иконки ресурсов, полоска прогресса, масштаб карты,
-// состояния загрузки и ошибки. Только для pages/game.
-import { useEffect, useState, type CSSProperties, type RefObject } from 'react'
-import { RefreshCw } from 'lucide-react'
+// состояния загрузки и ошибки, вкладки игры на телефоне и блок «Подробнее».
+// Только для pages/game.
+import { useEffect, useId, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useLocation } from 'react-router-dom'
+import { ChevronDown, RefreshCw } from 'lucide-react'
+import { useAuthStore } from '@/store/auth.store'
+import GameLink from '@/lib/game/GameLink'
+import { GAME_SUBNAV, gameLinkVisible } from '@/lib/game/gameNav'
 import type { CitadelView, NpcLook, Utilities } from '@/types/game'
 import '@/lib/game/motion.css'
 
@@ -214,6 +219,70 @@ export function GameError({ onRetry, retrying }: { onRetry: () => void; retrying
         <RefreshCw aria-hidden="true" className={retrying ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
         Обновить
       </button>
+    </section>
+  )
+}
+
+// ---------- Навигация и «Подробнее» (владелец 04.12.2026: «проще, а не сложно») ----------
+
+/**
+ * Вкладки игры — только на телефоне (lg:hidden): на компьютере те же разделы — в подменю
+ * «Игры» бокового меню. Основателю: Бизнесы · Команда · Главный город; сотруднику:
+ * Мой город · Главный город; справа — маленькая ссылка «Правила». Список — общий
+ * с меню (lib/game/gameNav).
+ */
+export function GameTabs({ className }: { className?: string }) {
+  const user = useAuthStore(s => s.user)
+  const { pathname } = useLocation()
+  const tabs = GAME_SUBNAV.filter(l => l.tab && gameLinkVisible(l, user))
+  if (!tabs.length) return null
+  const onRules = pathname === '/game/rules'
+  return (
+    <nav aria-label="Разделы игры" className={['flex w-full min-w-0 items-center gap-2 lg:hidden', className].filter(Boolean).join(' ')}>
+      <ul className="m-0 flex min-w-0 flex-1 list-none gap-1 overflow-x-auto rounded-xl border border-surface-200 bg-surface-50 p-1 dark:border-surface-700 dark:bg-surface-800">
+        {tabs.map(t => {
+          const on = pathname === t.to
+          return (
+            <li key={t.to} className="flex-none">
+              <GameLink to={t.to} aria-current={on ? 'page' : undefined}
+                className={`inline-flex min-h-[40px] items-center whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold ${on ? 'bg-primary-600 text-white' : 'text-surface-600 dark:text-surface-300'} ${FOCUS}`}>
+                {t.label}
+              </GameLink>
+            </li>
+          )
+        })}
+      </ul>
+      <GameLink to="/game/rules" aria-current={onRules ? 'page' : undefined}
+        className={`inline-flex min-h-[44px] flex-none items-center text-xs font-semibold underline-offset-2 hover:underline ${onRules ? 'text-surface-900 dark:text-surface-50' : 'text-surface-500 dark:text-surface-400'} ${FOCUS}`}>
+        Правила
+      </GameLink>
+    </nav>
+  )
+}
+
+/**
+ * «Подробнее» — один сворачиваемый блок для второстепенного (закрыт по умолчанию).
+ * Закрытый — содержимое не рисуется вовсе (меньше работы странице).
+ */
+export function More({ children, label = 'Подробнее', note, className, bodyClassName }: {
+  children: ReactNode
+  label?: string
+  /** Короткая подсказка, что внутри. */
+  note?: string
+  className?: string
+  bodyClassName?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <section className={['flex flex-col gap-3', className].filter(Boolean).join(' ')}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(v => !v)}
+        className={`flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-surface-200 bg-surface-50 px-3 text-left text-sm font-semibold text-surface-800 hover:bg-surface-100 dark:border-surface-700 dark:bg-surface-800 dark:text-surface-100 dark:hover:bg-surface-700/60 ${FOCUS}`}>
+        <ChevronDown aria-hidden="true" className={`h-4 w-4 flex-none transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />
+        <span className="flex-none">{label}</span>
+        {note && <span className="min-w-0 truncate text-xs font-normal text-surface-500 dark:text-surface-400">{note}</span>}
+      </button>
+      {open && <div id={id} className={['g-appear', bodyClassName].filter(Boolean).join(' ')}>{children}</div>}
     </section>
   )
 }

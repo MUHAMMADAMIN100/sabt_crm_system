@@ -138,6 +138,8 @@ export function toConfig(towns: (Town & { jobs?: unknown })[]): GameWorldConfig 
         directions: Array.from(new Set(t.crm?.directions ?? [])),
       },
       attentionTarget: Math.max(0, Math.min(100, Math.round(num(t.attentionTarget)))),
+      // команда бизнеса (04.12.2026): старый черновик без поля — пустая (считается по задачам)
+      team: Array.from(new Set((t.team ?? []).filter(id => typeof id === 'string' && id))),
     })),
   }
 }

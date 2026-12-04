@@ -1,0 +1,443 @@
+// «Схема» и «Список» города бизнеса (04.12.2026, владелец: «чтобы чётче было понятно всё»;
+// вид «Схема» — 1:1 по его макетам: Business.dc.html — доска одного бизнеса, Main.dc.html —
+// мини-доска в карточке, Mobile.dc.html — та же доска на телефоне, двигается пальцем).
+// Доска в точку; этапы — фигуры макета (прямоугольник с полосой, круг с кольцом процента,
+// ромб-развилка), стикер «Цель месяца» (ратуша) первым; стрелки-кривые по дорогам; над
+// этапом — закреплённые люди с временем до конца задачи и точкой статуса по «Сменам»;
+// снизу — «просрочено N» и «задач в работе: N». Только имена — без должностей.
+// Двигать и приближать — общий usePanZoom; нажатие на этап открывает окно над ним (страница).
+// Список — самый простой вид: этап, сделано/план, %, кто.
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import Npc from '@/components/game/Npc'
+import PresenceDot from '@/components/game/PresenceDot'
+import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
+import type { BuildingKind, Town, WorldView } from '@/types/game'
+import type { BuildingCalc, BuildingState, TownCalc } from './townCalc'
+import { num } from './townLib'
+import './schema.css'
+
+type Member = WorldView['team'][number]
+
+/** Порядок зданий цепочкой по дорогам: от конца цепочки, ближайшего к ратуше, обходом по дорогам;
+ *  несвязанные дорогами — в конце, по расстоянию до ратуши. */
+export function chainOrder(t: Pick<Town, 'buildings' | 'roads' | 'hall'>): string[] {
+  const byId = new Map(t.buildings.map(b => [b.id, b]))
+  const adj = new Map<string, string[]>(t.buildings.map(b => [b.id, []]))
+  t.roads.forEach(([a, c]) => {
+    if (a === c || !adj.has(a) || !adj.has(c)) return
+    if (!adj.get(a)!.includes(c)) adj.get(a)!.push(c)
+    if (!adj.get(c)!.includes(a)) adj.get(c)!.push(a)
+  })
+  const dist = (id: string) => {
+    const b = byId.get(id)
+    return b ? Math.hypot(b.x - t.hall.x, b.y - t.hall.y) : Infinity
+  }
+  const byDist = (a: string, b: string) => dist(a) - dist(b)
+  const out: string[] = []
+  const seen = new Set<string>()
+  // связные куски по дорогам: сначала тот, что ближе к ратуше
+  const comps: string[][] = []
+  t.buildings.forEach(b => {
+    if (seen.has(b.id) || !adj.get(b.id)!.length) return
+    const comp: string[] = []
+    const q = [b.id]
+    seen.add(b.id)
+    while (q.length) {
+      const u = q.shift()!
+      comp.push(u)
+      adj.get(u)!.forEach(v => { if (!seen.has(v)) { seen.add(v); q.push(v) } })
+    }
+    comps.push(comp)
+  })
+  seen.clear()
+  comps.sort((a, b) => Math.min(...a.map(dist)) - Math.min(...b.map(dist)))
+  comps.forEach(comp => {
+    const ends = comp.filter(id => adj.get(id)!.length <= 1).sort(byDist)
+    const start = ends[0] ?? [...comp].sort(byDist)[0]
+    // обход в глубину: цепочка идёт по порядку, у развилок — сначала ближняя к ратуше ветка
+    const stack = [start]
+    while (stack.length) {
+      const u = stack.pop()!
+      if (seen.has(u)) continue
+      seen.add(u)
+      out.push(u)
+      const next = adj.get(u)!.filter(v => !seen.has(v)).sort(byDist).reverse()
+      stack.push(...next)
+    }
+  })
+  t.buildings.map(b => b.id).filter(id => !seen.has(id)).sort(byDist).forEach(id => out.push(id))
+  return out
+}
+
+/** Состояние этапа словом и цветом. */
+export const STATE_META: Record<BuildingState, { word: string; color: string }> = {
+  ready: { word: 'готово', color: 'var(--gold)' },
+  eta: { word: 'идёт', color: 'var(--ok)' },
+  short: { word: 'отстаёт', color: 'var(--late)' },
+  idle: { word: 'не начато', color: 'var(--muted)' },
+}
+
+/** Этапы города в порядке цепочки. */
+export function orderedBuildings(tc: TownCalc): BuildingCalc[] {
+  const by = new Map(tc.buildings.map(x => [x.b.id, x]))
+  return chainOrder(tc.t).map(id => by.get(id)).filter((x): x is BuildingCalc => !!x)
+}
+
+/** Закреплённые за этапом люди (по задачам), без повторов. */
+export function stagePeople(x: BuildingCalc, team: Member[]): Member[] {
+  const out: Member[] = []
+  x.jobs.forEach(j => {
+    const m = team.find(p => p.id === j.job.npc)
+    if (m && !out.includes(m)) out.push(m)
+  })
+  return out
+}
+
+/** Только имя (первое слово) — без фамилии и должности. */
+export const firstName = (n: string) => String(n || '').trim().split(/\s+/)[0] || n
+
+// ───────── Доска (раскладка общая: доска бизнеса и мини-доска в карточке) ─────────
+
+export type ShapeKind = 'rect' | 'circle' | 'diamond' | 'note'
+export type ShapeColor = 'blue' | 'violet' | 'teal' | 'green' | 'amber' | 'rose' | 'slate' | 'note'
+
+export interface BoardNode {
+  id: string
+  kind: ShapeKind
+  color: ShapeColor
+  x: number; y: number; w: number; h: number
+  /** Этап (у стикера цели — null). */
+  calc: BuildingCalc | null
+}
+export interface BoardEdge { key: string; d: string }
+export interface BoardLayout { nodes: BoardNode[]; edges: BoardEdge[]; W: number; H: number }
+
+/** Ширина доски — как в макете (1264). */
+export const BOARD_W = 1264
+const COLS = 6
+const PITCH_X = 212
+const TOP = 96
+const PITCH_Y = 300
+const SIZE: Record<ShapeKind, [number, number]> = { rect: [168, 132], circle: [148, 148], diamond: [212, 148], note: [196, 148] }
+
+/** Вид здания → фигура макета: деньги и съёмка — круг с кольцом, развилка — ромб, прочее — прямоугольник. */
+function kindOf(t: BuildingKind): ShapeKind {
+  if (t === 'bank' || t === 'studio') return 'circle'
+  if (t === 'crossroad') return 'diamond'
+  return 'rect'
+}
+
+const HUES: [ShapeColor, number][] = [['blue', 213], ['violet', 255], ['teal', 172], ['green', 142], ['amber', 43], ['rose', 351]]
+/** Цвет здания → цветовая схема макета (ближайший оттенок). */
+export function colorOf(hex: string): ShapeColor {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim())
+  if (!m) return 'slate'
+  const n = parseInt(m[1], 16)
+  const r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn
+  if (d < 0.08) return 'slate'
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4
+  h = (h * 60 + 360) % 360
+  let best: ShapeColor = 'slate', bd = 999
+  HUES.forEach(([c, hh]) => { const dd = Math.min(Math.abs(h - hh), 360 - Math.abs(h - hh)); if (dd < bd) { bd = dd; best = c } })
+  return best
+}
+
+const r1 = (v: number) => Math.round(v * 10) / 10
+/** Кривая-стрелка между фигурами — как edgeOf в макете (горизонтально или вертикально). */
+function edgePath(A: BoardNode, B: BoardNode, a = 2, b = 3): string {
+  const acx = A.x + A.w / 2, acy = A.y + A.h / 2, bcx = B.x + B.w / 2, bcy = B.y + B.h / 2
+  const dx = bcx - acx, dy = bcy - acy
+  let x1: number, y1: number, x2: number, y2: number, c1x: number, c1y: number, c2x: number, c2y: number
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    const dir = dx >= 0 ? 1 : -1
+    x1 = dir > 0 ? A.x + A.w + a : A.x - a; y1 = acy
+    x2 = dir > 0 ? B.x - b : B.x + B.w + b; y2 = bcy
+    const k = Math.max(28, Math.abs(x2 - x1) / 2)
+    c1x = x1 + dir * k; c1y = y1; c2x = x2 - dir * k; c2y = y2
+  } else {
+    const dir = dy >= 0 ? 1 : -1
+    x1 = acx; y1 = dir > 0 ? A.y + A.h + a : A.y - a
+    x2 = bcx; y2 = dir > 0 ? B.y - b : B.y + B.h + b
+    const k = Math.max(28, Math.abs(y2 - y1) / 2)
+    c1x = x1; c1y = y1 + dir * k; c2x = x2; c2y = y2 - dir * k
+  }
+  return `M ${r1(x1)} ${r1(y1)} C ${r1(c1x)} ${r1(c1y)}, ${r1(c2x)} ${r1(c2y)}, ${r1(x2)} ${r1(y2)}`
+}
+
+/**
+ * Раскладка доски: стикер «Цель месяца» и этапы цепочкой (chainOrder) змейкой по 6 в ряд —
+ * чётные ряды слева направо, нечётные — справа налево (как ряды макета). Стрелки: стикер →
+ * первый этап, соседние этапы, соединённые дорогой (без дорог — все соседние), и остальные
+ * дороги (развилки).
+ */
+export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3]): BoardLayout {
+  const list = orderedBuildings(tc)
+  const items: Omit<BoardNode, 'x' | 'y' | 'w' | 'h'>[] = [
+    { id: '__goal', kind: 'note', color: 'note', calc: null },
+    ...list.map(x => ({ id: x.b.id, kind: kindOf(x.b.type), color: colorOf(x.b.color), calc: x })),
+  ]
+  const nodes: BoardNode[] = items.map((it, i) => {
+    const r = Math.floor(i / COLS), c = i % COLS
+    const col = r % 2 === 0 ? c : COLS - 1 - c
+    const [w, h] = SIZE[it.kind]
+    const cx = 16 + col * PITCH_X + 84, cy = TOP + r * PITCH_Y + 74
+    return { ...it, x: Math.max(4, cx - w / 2), y: cy - h / 2, w, h }
+  })
+  const idx = new Map(nodes.map((n, i) => [n.id, i]))
+  const roads = tc.t.roads.filter(([a, b]) => a !== b && idx.has(a) && idx.has(b))
+  const linked = (a: string, b: string) => roads.some(([p, q]) => (p === a && q === b) || (p === b && q === a))
+  const pairs: [number, number][] = []
+  if (nodes.length > 1) pairs.push([0, 1])
+  for (let i = 1; i + 1 < nodes.length; i++) {
+    if (!roads.length || linked(nodes[i].id, nodes[i + 1].id)) pairs.push([i, i + 1])
+  }
+  roads.forEach(([a, b]) => {
+    const ia = idx.get(a)!, ib = idx.get(b)!
+    if (Math.abs(ia - ib) === 1) return
+    pairs.push(ia < ib ? [ia, ib] : [ib, ia])
+  })
+  const edges = pairs.map(([a, b], k) => ({ key: `${nodes[a].id}>${nodes[b].id}:${k}`, d: edgePath(nodes[a], nodes[b], gap[0], gap[1]) }))
+  const rows = Math.max(1, Math.ceil(nodes.length / COLS))
+  return { nodes, edges, W: BOARD_W, H: TOP + (rows - 1) * PITCH_Y + 148 + 64 }
+}
+
+/** Тело фигуры — как BODY в макете. */
+export function shapeBody(kind: ShapeKind, pct: number, thick = false): CSSProperties {
+  if (kind === 'rect') return { borderRadius: 18, background: 'var(--f)', border: `${thick ? 3 : 1.5}px solid var(--bl)` }
+  if (kind === 'circle') return { borderRadius: '50%', background: `conic-gradient(var(--b) 0 ${pct}%, var(--track) ${pct}% 100%)` }
+  if (kind === 'diamond') return { clipPath: 'polygon(50% 0, 100% 50%, 50% 100%, 0 50%)', background: 'var(--fs)' }
+  return { borderRadius: 6, background: 'var(--note)', boxShadow: thick ? undefined : '0 8px 20px rgba(0,0,0,.25)' }
+}
+
+/** Цель месяца для стикера: «Цель декабря: 8 договоров». */
+export function goalText(t: Pick<Town, 'goal'>): string {
+  return String(t.goal || '').trim() || 'Цель месяца не задана'
+}
+
+/** Ширина элемента (ResizeObserver) — чтобы доска вписалась. */
+export function useWidth(ref: RefObject<HTMLElement>): number {
+  const [w, setW] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const sync = () => setW(el.clientWidth)
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [ref])
+  return w
+}
+
+const PAD: Record<ShapeKind, string> = { rect: '14px 16px', circle: '0 20px', diamond: '0 26%', note: '16px 18px' }
+const TITLE: Record<ShapeKind, number> = { rect: 14, circle: 13, diamond: 12, note: 15 }
+const NUM: Record<ShapeKind, number> = { rect: 32, circle: 30, diamond: 24, note: 26 }
+const BADGE_RIGHT: Record<ShapeKind, number> = { rect: -10, circle: -14, diamond: 16, note: -10 }
+const SEL_RADIUS: Record<ShapeKind, string> = { rect: '24px', circle: '50%', diamond: '10px', note: '10px' }
+const MAX_CREW = 4
+
+/** Фигура этапа на доске бизнеса (Business.dc.html: view-режим фигуры). */
+function StageShape({ n, team, selected, onCard }: {
+  n: BoardNode & { calc: BuildingCalc }
+  team: Member[]
+  selected: boolean
+  onCard: (bid: string, el: HTMLElement) => void
+}) {
+  const x = n.calc
+  const st = STATE_META[x.state] ?? STATE_META.idle
+  const fact = num(x.b.fact), plan = num(x.b.plan)
+  const center = n.kind !== 'rect'
+  const people = stagePeople(x, team)
+  const names = people.map(p => firstName(p.name)).join(', ')
+  const crew = x.jobs.slice(0, MAX_CREW)
+  return (
+    <div className={`gs-node c-${n.color}`} style={{ position: 'absolute', left: n.x, top: n.y, width: n.w, height: n.h }}>
+      <div aria-hidden style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', ...shapeBody(n.kind, x.pct) }} />
+      {n.kind === 'circle' && (
+        <div aria-hidden style={{ position: 'absolute', inset: 7, borderRadius: '50%', background: 'linear-gradient(var(--f), var(--f)), var(--canvas)' }} />
+      )}
+      <div aria-hidden className="gs-hover" style={{ position: 'absolute', inset: -4, borderRadius: SEL_RADIUS[n.kind], border: '1.5px solid var(--bl)', pointerEvents: 'none' }} />
+      <button type="button" className="gs-hit" onClick={e => onCard(x.b.id, e.currentTarget)} aria-pressed={selected}
+        aria-label={`${x.b.name}: сделано ${fact} из ${plan} ${x.b.unit}, ${x.pct}%, ${st.word}${x.lateN ? `, просрочено ${x.lateN}` : ''}${names ? `. Закреплены: ${names}` : '. Никто не закреплён'}`} />
+      <div aria-hidden style={{
+        position: 'absolute', inset: 0, boxSizing: 'border-box', padding: PAD[n.kind], display: 'flex', flexDirection: 'column',
+        justifyContent: n.kind === 'rect' ? 'space-between' : 'center', alignItems: center ? 'center' : 'flex-start',
+        textAlign: center ? 'center' : 'left', gap: 4, pointerEvents: 'none',
+      }}>
+        <span style={{ fontSize: TITLE[n.kind], lineHeight: 1.3, fontWeight: 600, color: 'var(--t)', overflowWrap: 'anywhere' }}>{x.b.name}</span>
+        <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: center ? 'center' : 'flex-start', gap: 5, flexWrap: 'wrap' }}>
+          <b style={{ fontSize: NUM[n.kind], lineHeight: 1.1, fontWeight: 700, color: 'var(--text)', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.01em' }}>{fact}</b>
+          <span style={{ fontSize: 14, color: 'var(--muted)' }}>из {plan}</span>
+        </span>
+        {x.b.unit && <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--muted)' }}>{x.b.unit}</span>}
+        {n.kind === 'rect' && (
+          <span style={{ display: 'block', width: '100%', height: 5, borderRadius: 3, background: 'var(--track)', overflow: 'hidden' }}>
+            <span style={{ display: 'block', height: '100%', width: '100%', background: 'var(--b)', borderRadius: 3, transform: `scaleX(${x.pct / 100})`, transformOrigin: 'left' }} />
+          </span>
+        )}
+      </div>
+
+      {/* закреплённые люди над этапом: время до конца задачи и точка статуса */}
+      {crew.length > 0 && (
+        <div aria-hidden style={{ position: 'absolute', left: '50%', bottom: '100%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'flex-end', pointerEvents: 'none' }}>
+          {crew.map((jx, i) => {
+            const m = team.find(p => p.id === jx.job.npc)
+            if (!m) return null
+            const late = jx.job.late
+            return (
+              <span key={jx.job.id} title={firstName(m.name)} style={{ position: 'relative', width: 36, height: 64, margin: '0 -1px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end' }}>
+                <span style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', height: 17, padding: '0 6px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', background: late ? 'var(--late)' : 'var(--bubble)', color: late ? 'var(--late-ink)' : 'var(--bubble-ink)' }}>
+                  {(late ? '! ' : '') + jx.finishText}
+                </span>
+                <Npc look={m.look} size={44} bob delay={`${(i * 0.4).toFixed(1)}s`} />
+                <span style={{ position: 'absolute', right: 2, bottom: 4, lineHeight: 0 }}><PresenceDot presence={m.presence} size={8} /></span>
+              </span>
+            )
+          })}
+          {x.jobs.length > MAX_CREW && (
+            <span style={{ alignSelf: 'center', marginLeft: 4, height: 18, padding: '0 6px', borderRadius: 999, background: 'var(--bubble)', color: 'var(--bubble-ink)', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center' }}>+{x.jobs.length - MAX_CREW}</span>
+          )}
+        </div>
+      )}
+
+      {x.lateN > 0 && (
+        <span aria-hidden style={{ position: 'absolute', bottom: -11, right: BADGE_RIGHT[n.kind], height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--late)', color: 'var(--late-ink)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', pointerEvents: 'none' }}>
+          просрочено {x.lateN}
+        </span>
+      )}
+      {x.jobs.length > 0 && (
+        <span aria-hidden style={{ position: 'absolute', left: -24, right: -24, top: 'calc(100% + 18px)', display: 'flex', justifyContent: 'center', fontSize: 12, lineHeight: '16px', color: 'var(--muted)', pointerEvents: 'none' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <i style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--work)', display: 'inline-block' }} />задач в работе: {x.jobs.length}
+          </span>
+        </span>
+      )}
+      {selected && (
+        <div aria-hidden style={{ position: 'absolute', inset: -7, border: '2px solid var(--ring)', borderRadius: SEL_RADIUS[n.kind], pointerEvents: 'none' }} />
+      )}
+    </div>
+  )
+}
+
+/** Стикер «Цель месяца» (ратуша) — первым на доске. */
+function GoalNote({ n, text, small = false }: { n: BoardNode; text: string; small?: boolean }) {
+  return (
+    <div className="c-note" role={small ? undefined : 'note'} aria-label={small ? undefined : `Ратуша — цель месяца: ${text}`}
+      style={{ position: 'absolute', left: n.x, top: n.y, width: n.w, height: n.h }}>
+      <div aria-hidden style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', ...shapeBody('note', 0, small) }} />
+      <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', padding: small ? '14px 16px' : PAD.note, display: 'flex', flexDirection: 'column', justifyContent: small ? 'center' : 'flex-start', gap: 4, overflow: 'hidden' }}>
+        <span style={{ fontSize: small ? 22 : TITLE.note, lineHeight: small ? 1.2 : 1.3, fontWeight: small ? 600 : 500, color: 'var(--t)', overflowWrap: 'anywhere' }}>{text}</span>
+      </div>
+    </div>
+  )
+}
+
+/** Стрелки доски (SVG поверх, под фигурами). */
+export function BoardEdges({ L, idPrefix, stroke = 2, marker = 12 }: { L: BoardLayout; idPrefix: string; stroke?: number; marker?: number }) {
+  const mid = `${idPrefix}-ah`
+  const m = marker
+  return (
+    <svg aria-hidden width={L.W} height={L.H} viewBox={`0 0 ${L.W} ${L.H}`}
+      style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', fill: 'none', stroke: 'var(--edge)', strokeWidth: stroke, strokeLinecap: 'round' }}>
+      <defs>
+        <marker id={mid} markerUnits="userSpaceOnUse" orient="auto" markerWidth={m} markerHeight={m} refX={m - 2} refY={m / 2} overflow="visible">
+          <path d={`M1 1 L${m - 1} ${m / 2} L1 ${m - 1} Z`} style={{ stroke: 'none', fill: 'var(--edge)' }} />
+        </marker>
+      </defs>
+      {L.edges.map(e => <path key={e.key} d={e.d} markerEnd={`url(#${mid})`} />)}
+    </svg>
+  )
+}
+
+/**
+ * Доска одного бизнеса — по Business.dc.html (компьютер) и Mobile.dc.html (телефон: та же доска
+ * крупно, двигается пальцем). Вписывается по ширине (на телефоне не мельче 0.72 — края
+ * подтягиваются пальцем), двигается и приближается общим usePanZoom; вид запоминается.
+ */
+export default function TownSchema({ tc, team, onCard, selected = null }: {
+  tc: TownCalc
+  team: WorldView['team']
+  onCard: (bid: string, el: HTMLElement) => void
+  selected?: string | null
+}) {
+  const L = useMemo(() => boardLayout(tc), [tc])
+  const wrap = useRef<HTMLDivElement>(null)
+  const layer = useRef<HTMLDivElement>(null)
+  const w = useWidth(wrap)
+  const s = w > 0 ? Math.max(0.72, Math.min(1, (w - 8) / BOARD_W)) : 1
+  const height = Math.round(Math.min(L.H * s, 640))
+  const pz = usePanZoom(wrap, layer, {
+    storageKey: `game:view:schema:${tc.t.id}`,
+    bounds: () => ({ x: 0, y: 0, w: BOARD_W * s, h: L.H * s }),
+  })
+  const goal = goalText(tc.t)
+  return (
+    <div ref={wrap} tabIndex={0} role="group" aria-roledescription="схема" aria-label={`Схема бизнеса ${tc.t.name}. ${PZ_HINT}`}
+      className="gs-board gs-canvas g-pz relative overflow-hidden rounded-2xl border border-[var(--line)]" style={{ height }}>
+      <div ref={layer} className="g-pz-layer">
+        <div style={{ position: 'absolute', left: 0, top: 0, width: L.W, height: L.H, transform: `scale(${s})`, transformOrigin: '0 0' }}>
+          <BoardEdges L={L} idPrefix={`gs-${tc.t.id}`} />
+          {L.nodes.map(n => (n.calc
+            ? <StageShape key={n.id} n={n as BoardNode & { calc: BuildingCalc }} team={team} selected={selected === n.id} onCard={onCard} />
+            : <GoalNote key={n.id} n={n} text={goal} />))}
+        </div>
+      </div>
+      {L.nodes.length <= 1 && (
+        <p className="absolute inset-x-0 bottom-3 m-0 text-center text-sm text-[var(--muted)]">Этапов пока нет — постройте здания на карте «Город».</p>
+      )}
+      <PanZoomControls api={pz} />
+    </div>
+  )
+}
+
+/** «Список» города бизнеса: этап, сделано/план, %, кто. На телефоне «кто» — под названием. */
+export function TownList({ tc, team, onRow }: {
+  tc: TownCalc
+  team: WorldView['team']
+  onRow: (bid: string, el: HTMLElement) => void
+}) {
+  const list = orderedBuildings(tc)
+  return (
+    <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)]">
+    <table className="w-full table-fixed border-collapse text-[13px] leading-[18px]">
+      <caption className="sr-only">Этапы {tc.t.name}: сделано, план и кто работает</caption>
+      <thead>
+        <tr className="bg-[var(--card-2)] text-left text-xs text-[var(--muted)]">
+          <th scope="col" className="px-3 py-2 font-semibold">Этап</th>
+          <th scope="col" className="w-[30%] px-2 py-2 font-semibold md:w-[22%]">Сделано</th>
+          <th scope="col" className="w-[52px] px-2 py-2 text-right font-semibold">%</th>
+          <th scope="col" className="hidden w-[30%] px-3 py-2 font-semibold md:table-cell">Кто</th>
+        </tr>
+      </thead>
+      <tbody>
+        {list.map(x => {
+          const st = STATE_META[x.state] ?? STATE_META.idle
+          const names = stagePeople(x, team).map(p => firstName(p.name)).join(', ')
+          return (
+            <tr key={x.b.id} className="border-t border-[var(--line)] align-top">
+              <td className="px-3 py-2">
+                <button type="button" onClick={e => onRow(x.b.id, e.currentTarget)}
+                  className="flex min-h-[32px] max-w-full items-center gap-1.5 rounded text-left font-semibold hover:underline">
+                  <i aria-hidden className="inline-block h-2.5 w-2.5 flex-none rounded-full" style={{ background: st.color }} />
+                  <span className="min-w-0 break-words">{x.b.name}</span>
+                </button>
+                <span className="block text-xs text-[var(--muted)] md:hidden">{names || 'никто'}</span>
+              </td>
+              <td className="px-2 py-2 tabular-nums">
+                <b>{num(x.b.fact)}</b><span className="text-[var(--muted)]"> / {num(x.b.plan)} {x.b.unit}</span>
+              </td>
+              <td className="px-2 py-2 text-right font-bold tabular-nums" style={{ color: st.color }}>{x.pct}%</td>
+              <td className="hidden px-3 py-2 md:table-cell">{names || <span className="text-[var(--muted)]">никто</span>}</td>
+            </tr>
+          )
+        })}
+        {list.length === 0 && (
+          <tr><td colSpan={4} className="px-3 py-3 text-[var(--muted)]">Зданий пока нет.</td></tr>
+        )}
+      </tbody>
+    </table>
+    </div>
+  )
+}

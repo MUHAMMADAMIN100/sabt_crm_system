@@ -6,16 +6,20 @@
 // вода = Telegram, дым = смена, сад = без переработок), уровень, серия, рост к
 // своей прошлой неделе, опоздания, KPI и зарплата месяца (раскрывается). Справа —
 // «Ходы руководителя» из тех же данных. Порядок — как в команде, без рейтинга.
+// Проще (владелец 04.12.2026): на виду — энергия команды, фильтры, люди и ходы;
+// сводка недели, «Рост недели» и Цитадель — в «Подробнее» (закрыто). Разделы игры —
+// подменю «Игры» в боковом меню, на телефоне — вкладки сверху.
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import {
-  ArrowDown, ArrowRight, ArrowUp, BatteryLow, Briefcase, CalendarDays, Castle, Check, ChevronDown, Clock, DoorOpen,
+  ArrowDown, ArrowRight, ArrowUp, BatteryLow, Briefcase, CalendarDays, Castle, Check, ChevronDown, Clock,
   Droplet, Flame, HelpCircle, Home, Layers, LayoutGrid, Leaf, Lightbulb, Minus, Scale, Star, TrendingUp, UserPlus, Users,
 } from 'lucide-react'
 import Npc from '@/components/game/Npc'
 import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
+import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
 import Building, { BUILDING_NAMES } from '@/components/game/Building'
 import { gameApi, gameKeys } from '@/services/game.api'
 import type { AllocationItem, BuildingKind, TeamView } from '@/types/game'
@@ -26,6 +30,7 @@ import {
   APPEAR, Bar, FOCUS, FounderGate, GAME_QUERY, GOLD_TEXT, GameError, GameSkeleton, MUTED, PraiseDialog, byGender, sharesPct,
   usePrefetch, type PraiseTarget,
 } from './founderKit'
+import { GameTabs, More } from './gameUi'
 
 type Person = TeamView['people'][number]
 
@@ -114,6 +119,7 @@ function TeamTowns() {
   if (!data) {
     return (
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+        <GameTabs />
         <h1 className="page-title">Города команды</h1>
         {q.isPending
           ? <GameSkeleton blocks={[56, 44, 360]} />
@@ -134,17 +140,11 @@ function TeamTowns() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
       <header className="flex flex-col gap-3">
+        <GameTabs />
         <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
           <h1 className="page-title">Города команды</h1>
           <p className={clsx('text-sm', MUTED)}>Каждый — к себе прошлому, без рейтинга</p>
         </div>
-        <ul aria-label="Команда за неделю" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <Stat icon={<Users size={15} aria-hidden="true" />} value={people.length} label={pluralRu(people.length, 'человек', 'человека', 'человек')} />
-          <Stat icon={<TrendingUp size={15} aria-hidden="true" />} value={upN} label="растут" tone="text-green-700 dark:text-green-400" />
-          <Stat icon={<HelpCircle size={15} aria-hidden="true" />} value={helpN} label="нужна помощь" tone={helpN ? 'text-orange-700 dark:text-orange-300' : undefined} />
-          <Stat icon={<Star size={15} aria-hidden="true" />} value={xpW} label="опыта за неделю"
-            extra={`${dXp >= 0 ? '+' : '−'}${Math.abs(dXp)} к прошлой`} />
-        </ul>
         <TeamEnergy view={data} onShowLow={() => { setFilter('lowEnergy'); setSalaryOpen(null) }} />
       </header>
 
@@ -195,10 +195,22 @@ function TeamTowns() {
 
         <aside aria-label="Подсказки основателю" className="flex min-w-0 flex-col gap-3">
           <Moves view={data} isFree={isFree} starred={starred} onPraise={openPraise} />
-          <Growth people={people} />
-          <CitadelNote view={data} />
         </aside>
       </div>
+
+      <More note="неделя команды, рост к себе, Цитадель" bodyClassName="flex flex-col gap-3">
+        <ul aria-label="Команда за неделю" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <Stat icon={<Users size={15} aria-hidden="true" />} value={people.length} label={pluralRu(people.length, 'человек', 'человека', 'человек')} />
+          <Stat icon={<TrendingUp size={15} aria-hidden="true" />} value={upN} label="растут" tone="text-green-700 dark:text-green-400" />
+          <Stat icon={<HelpCircle size={15} aria-hidden="true" />} value={helpN} label="нужна помощь" tone={helpN ? 'text-orange-700 dark:text-orange-300' : undefined} />
+          <Stat icon={<Star size={15} aria-hidden="true" />} value={xpW} label="опыта за неделю"
+            extra={`${dXp >= 0 ? '+' : '−'}${Math.abs(dXp)} к прошлой`} />
+        </ul>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Growth people={people} />
+          <CitadelNote view={data} />
+        </div>
+      </More>
 
       <PraiseDialog target={praise} onClose={closePraise} onSent={markSent} />
     </div>
@@ -238,11 +250,11 @@ const PersonCard = memo(function PersonCard({ p, index, free, starred, salaryOpe
     c?.lateNotice ? byGender(p.gender, 'предупредил заранее', 'предупредила заранее') : null,
     c && (c.fined || c.forgiven) ? `штраф ${c.fined} / прощено ${c.forgiven}` : null,
   ].filter(Boolean).join(' · ')
-  const StatusIcon = c?.mood === 'late' ? Clock : c?.mood === 'vacation' ? Briefcase : c?.mood === 'absent' ? DoorOpen : Check
-  const statusTone = c?.mood === 'late' ? 'text-orange-700 dark:text-orange-300' : c?.mood === 'ok' ? 'text-green-700 dark:text-green-400' : MUTED
+  // Где сейчас по «Сменам» (владелец 04.12.2026): точка и слово, рядом — текст смены.
+  const presence = presenceFromCrm(c?.status)
 
   return (
-    <li aria-label={`${p.name}, ${p.level.title}, ${p.roleLabel}`}
+    <li aria-label={`${p.name}, ${p.level.title}`}
       // Длинный список: браузер не рисует карточки вне экрана.
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 600px' }}
       className={clsx(
@@ -254,6 +266,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, starred, salaryOpe
       <div className="flex flex-col gap-2 px-3 pb-3 pt-2.5">
         <div className="flex items-center gap-2">
           <h3 className="min-w-0 truncate text-[15px] font-semibold text-surface-900 dark:text-surface-50">{p.name}</h3>
+          <PresenceDot presence={presence} text={c?.statusText} />
           <span className="shrink-0 rounded-md bg-amber-100 px-1.5 text-xs font-bold leading-5 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300">ур. {L}</span>
           <span className="flex-1" />
           <span
@@ -266,7 +279,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, starred, salaryOpe
         </div>
 
         <div className="flex items-center gap-2">
-          <span title={p.roleLabel} className="max-w-[55%] shrink-0 truncate text-xs text-surface-700 dark:text-surface-200">{p.level.title}</span>
+          <span className="max-w-[55%] shrink-0 truncate text-xs text-surface-700 dark:text-surface-200">{p.level.title}</span>
           <Bar pct={p.level.pct} color="#FBBF24" className="flex-1"
             label={`Уровень ${L}: ${p.level.into} из ${p.level.need} опыта до уровня ${L + 1}`} />
           <span aria-hidden="true" className={clsx('shrink-0 text-xs tabular-nums', MUTED)}>{p.level.into}/{p.level.need}</span>
@@ -339,8 +352,8 @@ const PersonCard = memo(function PersonCard({ p, index, free, starred, salaryOpe
 
         <ul className="flex flex-col gap-1 text-xs">
           <li className="flex min-w-0 items-center gap-1.5">
-            <StatusIcon size={13} aria-hidden="true" className={clsx('shrink-0', statusTone)} />
-            <span className="min-w-0 truncate text-surface-800 dark:text-surface-100" title={c?.statusText}>{c?.statusText || 'Статус смены неизвестен'}</span>
+            <PresenceDot presence={presence} word />
+            <span className="min-w-0 truncate text-surface-800 dark:text-surface-100" title={c?.statusText}>{c?.statusText || 'смены сегодня нет'}</span>
           </li>
           {lateBits && (
             <li className="flex min-w-0 items-center gap-1.5">
@@ -798,7 +811,7 @@ function CitadelNote({ view }: { view: TeamView }) {
           Дальше — ур. {c.nextLevel} «{c.nextName}»{c.bottleneck ? `, узкое место: ${c.bottleneck.toLowerCase()}` : ''}. {c.etaText}
         </p>
       )}
-      <Link to="/game" className={clsx('inline-flex min-h-[44px] items-center gap-1 text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
+      <Link to="/game/city" className={clsx('inline-flex min-h-[44px] items-center gap-1 text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
         Открыть главный город<ArrowRight size={13} aria-hidden="true" />
       </Link>
     </section>

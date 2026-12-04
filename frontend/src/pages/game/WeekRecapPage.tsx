@@ -1260,7 +1260,7 @@ function CitadelWeek({ game, loading, error, onRetry }: { game: CeoTownView | un
             {c.ready ? 'Требования выполнены — Цитадель можно улучшить в главном городе.' : c.bottleneck ? `Узкое место — ${c.bottleneck.toLowerCase()}. ${c.etaText}` : c.etaText}
           </p>
           {!c.configured && <p className="text-xs text-amber-700 dark:text-amber-400">Счёт фонда не выбран — выберите его в настройках игры.</p>}
-          <Link to="/game" className={clsx('inline-flex min-h-[44px] items-center gap-1 self-start text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
+          <Link to="/game/city" className={clsx('inline-flex min-h-[44px] items-center gap-1 self-start text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
             Открыть главный город<ArrowRight size={13} aria-hidden="true" />
           </Link>
         </>

@@ -8,9 +8,11 @@
 // Плавность (04.12.2026, правила владельца «без лагов»): карта в React.memo; вне экрана
 // или в скрытой вкладке анимации на паузе; персонаж без filter (тень — эллипс в рисунке);
 // дом перешёл на новую стадию или уровень — один «прыжок улучшения»; над городом плывёт облако.
+// Карту можно двигать и приближать, как в стратегии (usePanZoom, 04.12.2026); вид запоминается.
 import { memo, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import Npc from '@/components/game/Npc'
 import { CountUp, usePauseWhenHidden, useRise } from '@/lib/game/gameMotion'
+import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import type { GamePerson, House } from '@/types/game'
 import ProjectHouse from './ProjectHouse'
 import UtilityHouse from './UtilityHouse'
@@ -87,7 +89,8 @@ function TownMap({ me, houses, selected, onSelect, decorations, citadelPct, bric
   me: GamePerson
   houses: House[]
   selected: string | null
-  onSelect: (id: string) => void
+  /** Нажали на дом (или его табличку): окно над ним показывает страница. */
+  onSelect: (id: string, el: HTMLElement) => void
   decorations: string[]
   citadelPct: number
   bricksWeek: number
@@ -98,6 +101,7 @@ function TownMap({ me, houses, selected, onSelect, decorations, citadelPct, bric
   usePauseWhenHidden(wrap)
   const { scale } = useFitScale(wrap, W)
   const showText = scale >= 0.62
+  const layer = useRef<HTMLDivElement>(null)
   const u = me.util
   const light = u.ai === true
 
@@ -123,9 +127,15 @@ function TownMap({ me, houses, selected, onSelect, decorations, citadelPct, bric
   }, [houses])
 
   const decoName = decorations.length ? decorations.map(d => DECO[d] ?? d).join(', ') : ''
+  const pz = usePanZoom(wrap, layer, {
+    storageKey: 'game:view:me',
+    bounds: () => ({ x: 0, y: 0, w: W * scale, h: Math.round(lay.H * scale) }),
+  })
 
   return (
-    <div ref={wrap} className="g-map rounded-xl border border-surface-200 dark:border-surface-700" style={{ height: Math.round(lay.H * scale) }}>
+    <div ref={wrap} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта моего города. ${PZ_HINT}`}
+      className="g-map g-pz rounded-xl border border-surface-200 dark:border-surface-700" style={{ height: Math.round(lay.H * scale) }}>
+      <div ref={layer} className="g-pz-layer">
       <div className="g-board" style={{ width: W, height: lay.H, transform: `scale(${scale})`, '--g-inv': String(1 / scale) } as CSSProperties}>
         <svg aria-hidden="true" width={W} height={lay.H} viewBox={`0 0 ${W} ${lay.H}`} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
           <polygon points={lay.ground} fill="var(--g-ground)" />
@@ -160,11 +170,11 @@ function TownMap({ me, houses, selected, onSelect, decorations, citadelPct, bric
               <JumpOnRise step={houseStep(h)}>
                 <ProjectHouse house={h} color={houseColor(i)} light={light} busy={busyHouses?.has(h.id)} />
               </JumpOnRise>
-              <button type="button" className="g-hit" onClick={() => onSelect(h.id)} aria-pressed={sel}
+              <button type="button" className="g-hit" onClick={e => onSelect(h.id, e.currentTarget)} aria-pressed={sel}
                 aria-label={`${h.kind === 'sales' ? 'Сделка' : 'Проект'} «${h.name}»: ${n.num}${n.rest}, ${h.stateText}${h.risk ? `, риск: ${h.risk}` : ''}`}
                 style={{ left: 10, top: 20, width: 90, height: 128 }} />
               {showText && (
-                <div aria-hidden="true" onClick={() => onSelect(h.id)} className="g-maptext-sm absolute flex cursor-pointer flex-col gap-[.2em] rounded-[10px] text-surface-50"
+                <div aria-hidden="true" onClick={e => onSelect(h.id, e.currentTarget)} className="g-maptext-sm absolute flex cursor-pointer flex-col gap-[.2em] rounded-[10px] text-surface-50"
                   style={{ left: -25, top: 150, width: 160, padding: '.45em .6em .5em', background: 'var(--g-label-bg)', border: `1.5px solid ${sel ? 'var(--g-ring)' : 'transparent'}`, boxShadow: '0 6px 16px rgba(0,0,0,.25)' }}>
                   {pill && (
                     <span className="absolute font-bold" style={{ left: 8, top: '-1.1em', padding: '0 .6em', borderRadius: 999, background: pill[1], color: pill[2], lineHeight: '1.6em' }}>{pill[0]}</span>
@@ -215,6 +225,8 @@ function TownMap({ me, houses, selected, onSelect, decorations, citadelPct, bric
 
         <Cloud boardW={W} top={Math.round(lay.H * 0.3)} slow delay={-50} />
       </div>
+      </div>
+      <PanZoomControls api={pz} />
       <span className="sr-only">
         В вашем городе {houses.length} {plural(houses.length, 'дом', 'дома', 'домов')}; свой дом: {u.summary}; Цитадель клана построена на {citadelPct}%;
         ваш вклад за неделю — {bricksWeek} {plural(bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}.

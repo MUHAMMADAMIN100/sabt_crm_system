@@ -115,7 +115,7 @@ export function FounderGate({ children }: { children: ReactNode }) {
               ? 'Под чужой учёткой эта страница не открывается. Вернитесь в свой аккаунт.'
               : 'Эту страницу игры видит только основатель.'}
           </p>
-          <Link to={user?.impersonator ? '/' : '/game'} className={clsx('btn-secondary mt-2 min-h-[44px]', FOCUS)}>
+          <Link to={user?.impersonator ? '/' : '/game/city'} className={clsx('btn-secondary mt-2 min-h-[44px]', FOCUS)}>
             {user?.impersonator ? 'На главную' : 'Открыть главный город'}
           </Link>
         </section>

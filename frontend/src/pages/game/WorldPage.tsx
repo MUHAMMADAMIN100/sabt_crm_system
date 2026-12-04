@@ -9,12 +9,27 @@
 // У каждого бизнеса: стрелка движения, кольцо внимания, люди с энергией, веха;
 // у WeBrand — выручка и прибыль месяца. Сверху — «Три главных хода».
 // Клик по городу (району или острову) открывает /game/town/:id.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+//
+// Проще (владелец 04.12.2026): сверху — кто на работе одной строкой и «Куда смотреть»
+// (до трёх ходов, у каждого кнопка к делу и «Дать задачу» — окно «Закрепить»); ниже —
+// сцена «Схема / Город / Список» с полным экраном (GameStage; по умолчанию «Схема» —
+// бизнесы цепочками этапов по макету Main.dc.html); всё остальное (доли внимания с целями,
+// сколько WeBrand отдаёт проектам, энергия, путь стартапа, помощь, улучшения, свободные) —
+// в «Подробнее» (закрыто). Карту двигают и приближают (usePanZoom). Только имена людей.
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
 import {
   AlertTriangle, ArrowUp, BatteryLow, ChevronRight, Eye, PauseCircle, User, UserPlus,
 } from 'lucide-react'
+import PresenceDot, { presenceSummary } from '@/components/game/PresenceDot'
+import GameStage, { useStageFormat } from '@/components/game/GameStage'
+import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
+import type { GameAssignBody } from '@/services/game.api'
+import type { AssignDraft } from './town/AssignDialog'
+import { WorldList, WorldSchema } from './WorldViews'
+import { GameTabs, More, errorText } from './gameUi'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeCeo } from '@/lib/permissions'
 import { gameApi, gameKeys } from '@/services/game.api'
@@ -24,7 +39,7 @@ import Citadel from '@/components/game/Citadel'
 import Npc from '@/components/game/Npc'
 import { GameError, GameSkeleton } from './founderKit'
 import { calcWorld, type TownCalc, type WorkerCalc } from './town/townCalc'
-import { lowerRole, plural, townShortName } from './town/townLib'
+import { plural, townShortName } from './town/townLib'
 import { AttentionLine, AttentionRing, MomentumLine, TeamEnergy, attentionWarn, monthOf, somoni } from './town/portfolioUi'
 import { ScaleBar, useGameNavigate } from './town/townUi'
 import { CountUp, usePauseWhenHidden } from '@/lib/game/gameMotion'
@@ -34,6 +49,9 @@ import {
   type IsleLayout, type Pt,
 } from './town/worldGeo'
 import './town/town.css'
+
+// Окно «Закрепить» нужно только по кнопке «Дать задачу» — грузим по требованию.
+const AssignDialog = lazy(() => import('./town/AssignDialog'))
 
 export default function WorldPage() {
   const user = useAuthStore(s => s.user)
@@ -52,7 +70,7 @@ export default function WorldPage() {
               ? 'Под чужой учёткой она не открывается. Вернитесь в свой аккаунт.'
               : 'Карту бизнесов видит только основатель.'}
           </p>
-          <Link to={user?.impersonator ? '/' : '/game'} className="btn-secondary mt-2 min-h-[44px]">
+          <Link to={user?.impersonator ? '/' : '/game/city'} className="btn-secondary mt-2 min-h-[44px]">
             {user?.impersonator ? 'На главную' : 'Открыть главный город'}
           </Link>
         </section>
@@ -91,6 +109,16 @@ export function moveHref(m: Move): string {
   return '/game/world'
 }
 
+/** Подпись кнопки хода — сразу к делу: «Открыть Sabt», «Разгрузить», «Кто свободен». */
+function moveLabel(m: Move, world: WorldView): string {
+  const t = m.townId ? world.towns.find(x => x.id === m.townId) : undefined
+  if (m.kind === 'energy') return 'Разгрузить'
+  if (m.kind === 'free' && !t) return 'Кто свободен'
+  if (m.kind === 'overdue' && m.userId) return 'Помочь'
+  if (t) return `Открыть ${t.kind === 'agency' ? townShortName(t) : (t.brand || t.name)}`
+  return m.userId ? 'Команда' : 'Открыть'
+}
+
 /** Мост между островами: кто по нему ходит. */
 interface BridgeInfo { key: string; a: IsleLayout; b: IsleLayout; people: WorkerCalc[] }
 
@@ -119,6 +147,31 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
   }, [isles])
   const [helpAll, setHelpAll] = useState(false)
   const hasDraft = useTownDraft(st => st.draft !== null)
+  // Формат вида: основателю по умолчанию «Схема» (дальше — что выбрал сам).
+  const [format, setFormat] = useStageFormat('world', ['schema', 'city', 'list'], 'schema')
+  // Кто где по «Сменам» — одной строкой, без основателя.
+  const staff = useMemo(() => world.team.filter(m => m.role !== 'founder'), [world.team])
+
+  // «Дать задачу» из хода: окно «Закрепить» с этим бизнесом (здание без людей → не хватает рук → первое).
+  const qc = useQueryClient()
+  const [assign, setAssign] = useState<AssignDraft | null>(null)
+  const assignM = useMutation({
+    mutationFn: (body: GameAssignBody) => gameApi.assign(body),
+    onSuccess: data => {
+      qc.setQueryData(gameKeys.world, data)
+      void qc.invalidateQueries({ queryKey: ['tasks'] })
+      setAssign(null)
+      toast.success('Задача создана — она уже в «Задачах» у сотрудника')
+    },
+    onError: e => { toast.error(errorText(e, 'Не удалось закрепить. Задача не создана.')) },
+  })
+  const giveTask = (townId: string, userId: string | null) => {
+    const T = byTown.get(townId)
+    const x = T && (T.buildings.find(b => b.state === 'idle') ?? T.buildings.find(b => b.state === 'short') ?? T.buildings[0])
+    if (!x) return
+    const who = userId && world.team.some(m => m.id === userId) ? userId : null
+    setAssign({ townId, buildingId: x.b.id, userId: who, title: x.b.name, amount: '', unit: 'h', units: '' })
+  }
 
   // масштаб карты под ширину: на узком экране подписи на карте прячем (их заменяет сводка)
   const wrap = useRef<HTMLDivElement>(null)
@@ -137,6 +190,12 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
   }, [])
   const s = w > 0 ? Math.min(1, w / WORLD_CANVAS_W) : 1
   const showSigns = s >= 0.7
+  // Двигать и приближать карту (как в стратегии); вид помнится между заходами.
+  const layer = useRef<HTMLDivElement>(null)
+  const pz = usePanZoom(wrap, layer, {
+    storageKey: 'game:view:world',
+    bounds: () => ({ x: Math.max(0, (w - WORLD_CANVAS_W * s) / 2), y: 0, w: WORLD_CANVAS_W * s, h: WORLD_CANVAS_H * s }),
+  })
 
   const label = (id: string) => {
     const t = byTown.get(id)?.t
@@ -195,7 +254,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
     const last = x.towns[x.towns.length - 1]
     help.push({
       key: 'w:' + x.id, townId: last.id, color: last.color, warm: true, tag: 'перегрузка',
-      title: `${x.name}, ${lowerRole(x.roleLabel)}`,
+      title: x.name,
       sub: `${x.towns.map(t => label(t.id)).join(' + ')} · очередь ${calc.fmt(x.hours)}, освободится ${x.freeDay}${x.late ? ', есть просрочка' : ''}`,
     })
   })
@@ -214,6 +273,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
   // ================= КАРТА =================
   // Вся разметка карты — в useMemo: раскрытие списков справа её не перерисовывает.
   const go = useGameNavigate()
+  const presenceOf = useMemo(() => new Map(world.team.map(m => [m.id, m.presence])), [world.team])
   const map = useMemo(() => {
   const vt = (to: string) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
@@ -292,6 +352,8 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
           <div key={`p-${wk.id}`} aria-hidden style={{ position: 'absolute', left: r1(f[0] - NW / 2), top: r1(f[1] - NSZ), width: NW, height: NSZ, pointerEvents: 'none' }}>
             <span style={{ position: 'absolute', left: 1, bottom: -2, width: NW - 2, height: 5, borderRadius: '50%', background: 'rgba(0,0,0,.35)' }} />
             <span style={{ position: 'absolute', left: 0, top: 0 }}><Npc look={wk.look} size={NSZ} act delay={`${(wi * 0.37).toFixed(2)}s`} /></span>
+            {/* статус по «Сменам» — точка над головой (слово — в «Схеме» и «Списке») */}
+            <span style={{ position: 'absolute', left: NW / 2 - 3, top: -7, lineHeight: 0 }}><PresenceDot presence={presenceOf.get(wk.id) ?? 'away'} size={6} /></span>
           </div>
         ),
       })
@@ -343,7 +405,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
       isleSprites.push({
         depth: 640,
         el: (
-          <Link key="citadel" to="/game" aria-label={`Цитадель «${cit?.title ?? 'Своя студия'}»${cit ? `, ур. ${cit.level}` : ''} — открыть главный город`}
+          <Link key="citadel" to="/game/city" aria-label={`Цитадель «${cit?.title ?? 'Своя студия'}»${cit ? `, ур. ${cit.level}` : ''} — открыть главный город`}
             style={{ position: 'absolute', left: r1(base[0] - CW / 2), top: r1(base[1] - CW * 344 / 360 * 0.78), width: CW, display: 'block', borderRadius: 12 }}>
             <Citadel level={cit?.level ?? 1} wallsPct={buildPct} size={CW} label={`Цитадель «${cit?.title ?? 'Своя студия'}»`} />
           </Link>
@@ -387,7 +449,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
     if (I.capital) {
       signs.push(
         <div key="sign-cap" className="w-sign" style={{ left: 612, top: 12, width: 250 }}>
-          <Link to="/game" className="flex items-center gap-2 rounded text-[var(--text)]" aria-label={`${capitalBrand ?? 'Столица'}, столица — открыть главный город`}>
+          <Link to="/game/city" className="flex items-center gap-2 rounded text-[var(--text)]" aria-label={`${capitalBrand ?? 'Столица'}, столица — открыть главный город`}>
             <i aria-hidden className="inline-block h-2 w-2 flex-none rounded-full" style={{ background: 'var(--gold)', boxShadow: '0 0 0 3px var(--gold-soft)' }} />
             <b className="text-[15px] font-bold leading-5">{capitalBrand ?? 'Столица'}</b>
             <span className="inline-flex h-5 items-center rounded-[5px] border border-[var(--gold-text)] px-[7px] text-xs font-semibold text-[var(--gold-text)]">столица</span>
@@ -505,7 +567,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
   })
 
   return { islandsSvg, sprites, overlays, signs, bridgeEls, walkers }
-  }, [isles, byTown, port, calc, showSigns, cit, buildPct, bridges, capitalBrand, capitalMoney, world.startupPath, go])
+  }, [isles, byTown, port, calc, showSigns, cit, buildPct, bridges, capitalBrand, capitalMoney, world.startupPath, go, presenceOf])
 
   const moves = (world.moves ?? []).slice(0, 3)
   const invested = Math.round(Number(world.investedShare) || 0)
@@ -513,6 +575,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
   return (
     <div className="gm mx-auto flex w-full max-w-7xl flex-col gap-4">
       <header className="flex flex-col gap-3">
+        <GameTabs />
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-col gap-px">
             <h1 className="m-0 text-xl font-semibold leading-[26px] tracking-[-0.01em]">Мои бизнесы</h1>
@@ -520,15 +583,12 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
               {capitalBrand ? `${capitalBrand} — основной бизнес` : 'Бизнесы'}{islandsN ? ` и ${islandsN} ${plural(islandsN, 'проект', 'проекта', 'проектов')}` : ''}
             </p>
           </div>
-          {capitalBrand && (
-            <p className="m-0 rounded-[10px] border border-[var(--line)] bg-[var(--panel)] px-3 py-2 text-[13px] leading-[18px]">
-              {capitalBrand} отдаёт проектам <b className="text-base font-bold tabular-nums text-[var(--gold-text)]"><CountUp value={invested} format={v => `${Math.round(v)}%`} /></b> задач команды
-              <span className="text-[var(--muted)]"> за неделю</span>
+          {staff.length > 0 && (
+            <p className="m-0 inline-flex min-w-0 items-center gap-2 text-[13px] leading-[18px] sm:ml-auto" title="По «Сменам», без основателя">
+              <PresenceDot presence="working" />
+              <span className="min-w-0">{presenceSummary(staff)}</span>
             </p>
           )}
-          <Link to="/game" className="ml-auto inline-flex h-11 items-center gap-1 rounded-[10px] border border-[var(--line)] bg-[var(--panel)] px-3 text-[13px] font-semibold text-[var(--accent-text)] lg:h-9">
-            Главный город<ChevronRight size={14} aria-hidden />
-          </Link>
         </div>
 
         {hasDraft && (
@@ -537,26 +597,35 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
           </p>
         )}
         <section aria-labelledby="w-moves-h" className="flex flex-col gap-2 rounded-2xl border-[1.5px] border-[var(--gold-line)] bg-[var(--panel)] p-3">
-          <h2 id="w-moves-h" className="m-0 text-sm font-semibold leading-5 text-[var(--gold-text)]">Три главных хода</h2>
+          <h2 id="w-moves-h" className="m-0 text-sm font-semibold leading-5 text-[var(--gold-text)]">Куда смотреть</h2>
           {moves.length === 0 ? (
             <p className="m-0 text-[13px] text-[var(--muted)]">Срочных ходов нет: все проекты движутся, у людей есть силы.</p>
           ) : (
-            <ol className="m-0 grid list-none gap-2 p-0 md:grid-cols-3">
+            <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
               {moves.map((m, i) => {
                 const k = MOVE_KIND[m.kind] ?? MOVE_KIND.attention
                 const color = m.townId ? world.towns.find(t => t.id === m.townId)?.color : undefined
+                const canGive = m.kind !== 'energy' && !!m.townId && (byTown.get(m.townId)?.buildings.length ?? 0) > 0
                 return (
-                  <li key={i} className="flex">
-                    <Link to={moveHref(m)} className="w-row flex w-full items-start gap-2.5 rounded-xl border border-[var(--line)] p-2.5 text-[13px] leading-[18px] text-[var(--text)]">
-                      <span aria-hidden className="flex h-8 w-8 flex-none items-center justify-center rounded-lg" style={{ background: k.bg, color: k.color }}><k.Icon size={16} /></span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: k.color }}>
-                          {color && <i aria-hidden className="inline-block h-2 w-2 rounded-full" style={{ background: color }} />}{k.word}
-                        </span>
-                        <span className="font-semibold">{m.text}</span>
+                  <li key={i} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-[var(--line)] p-2 text-[13px] leading-[18px]">
+                    <span aria-hidden className="flex h-7 w-7 flex-none items-center justify-center rounded-lg" style={{ background: k.bg, color: k.color }}><k.Icon size={15} /></span>
+                    <span className="flex min-w-0 flex-1 basis-[180px] flex-col">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: k.color }}>
+                        {color && <i aria-hidden className="inline-block h-2 w-2 rounded-full" style={{ background: color }} />}{k.word}
                       </span>
-                      <ChevronRight size={16} aria-hidden className="mt-2 flex-none text-[var(--muted)]" />
-                    </Link>
+                      <span className="font-semibold">{m.text}</span>
+                    </span>
+                    <span className="flex flex-none flex-wrap gap-1.5">
+                      <Link to={moveHref(m)} className="inline-flex h-11 items-center gap-1 rounded-[10px] border border-[var(--line)] bg-[var(--card)] px-3 text-[13px] font-semibold text-[var(--accent-text)] lg:h-9">
+                        {moveLabel(m, world)}<ChevronRight size={14} aria-hidden />
+                      </Link>
+                      {canGive && (
+                        <button type="button" onClick={() => giveTask(m.townId as string, m.userId)}
+                          className="inline-flex h-11 items-center gap-1 rounded-[10px] bg-[var(--accent)] px-3 text-[13px] font-semibold text-white lg:h-9">
+                          <UserPlus size={14} aria-hidden />Дать задачу
+                        </button>
+                      )}
+                    </span>
                   </li>
                 )
               })}
@@ -565,10 +634,16 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
         </section>
       </header>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_396px]">
-        <section aria-label="Карта бизнесов, вид сверху" className="flex min-w-0 flex-col self-start overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--water)]">
-          <div ref={wrap} className="gm-map relative w-full"
+      <GameStage title="Бизнесы" formats={['schema', 'city', 'list']} format={format} onFormat={setFormat}>
+        {format === 'schema' && <WorldSchema world={world} calc={calc} />}
+        {format === 'list' && <WorldList world={world} calc={calc} />}
+        {/* «Город»: карта всегда в DOM (в других форматах скрыта) — её размер, пауза анимаций
+            и перемещение живут своими наблюдателями; вид карты при смене формата не теряется. */}
+        <section aria-label="Карта бизнесов, вид сверху" className={format === 'city' ? 'flex min-w-0 flex-col self-start overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--water)]' : 'hidden'}>
+          <div ref={wrap} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта бизнесов. ${PZ_HINT}`}
+            className="gm-map g-pz relative w-full overflow-hidden"
             style={{ height: WORLD_CANVAS_H * s, background: 'radial-gradient(ellipse 62% 58% at 48% 44%, var(--sea-hi), transparent 72%), repeating-linear-gradient(26.565deg, var(--wave) 0 1px, transparent 1px 34px), repeating-linear-gradient(-26.565deg, var(--wave) 0 1px, transparent 1px 34px), var(--water)' }}>
+            <div ref={layer} className="g-pz-layer">
             <div className="absolute top-0" style={{ width: WORLD_CANVAS_W, height: WORLD_CANVAS_H, transform: `scale(${s})`, transformOrigin: '0 0', left: Math.max(0, (w - WORLD_CANVAS_W * s) / 2) }}>
               <svg aria-hidden width={WORLD_CANVAS_W} height={WORLD_CANVAS_H} viewBox={`0 0 ${WORLD_CANVAS_W} ${WORLD_CANVAS_H}`} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }}>
                 <defs>
@@ -583,6 +658,8 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
               {map.overlays}
               {map.signs}
             </div>
+            </div>
+            <PanZoomControls api={pz} />
           </div>
           <div role="note" aria-label="Как читать карту" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--line)] bg-[var(--panel)] px-3.5 py-2.5 text-xs leading-4 text-[var(--muted)]">
             <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block h-3 w-4 rounded-[3px] border-2 border-dashed border-[var(--gold)]" />Золотой пунктир — проект без вашего внимания</span>
@@ -593,7 +670,15 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
           </div>
         </section>
 
-        <aside aria-label="Сводка по бизнесам" className="flex min-w-0 flex-col gap-3">
+      </GameStage>
+
+      <More note="внимание, помощь, улучшения, свободные люди" bodyClassName="grid content-start items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {capitalBrand && (
+            <p className="m-0 rounded-[10px] border border-[var(--line)] bg-[var(--panel)] px-3 py-2 text-[13px] leading-[18px]">
+              {capitalBrand} отдаёт проектам <b className="text-base font-bold tabular-nums text-[var(--gold-text)]"><CountUp value={invested} format={v => `${Math.round(v)}%`} /></b> задач команды
+              <span className="text-[var(--muted)]"> за неделю</span>
+            </p>
+          )}
           <section aria-labelledby="w-biz-h" className="overflow-hidden rounded-[10px] border border-[var(--line)] bg-[var(--panel)]">
             <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--panel-head)] px-3.5 py-2">
               <h2 id="w-biz-h" className="m-0 flex-1 text-[13px] font-semibold leading-[18px]">Куда движется каждый бизнес</h2>
@@ -617,6 +702,11 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
                           <span className="text-xs font-semibold leading-4" style={{ color: warn ? 'var(--gold-text)' : 'var(--muted)' }}>Внимание: {pf.attention.text}</span>
                           <TeamEnergy team={pf.team} max={5} />
                           {pf.milestone && <span className="text-xs leading-4 text-[var(--muted)]">Веха: <b className="font-semibold text-[var(--text)]">{pf.milestone}</b></span>}
+                          {T.t.kind !== 'agency' && world.startupPath.length > 0 && (() => {
+                            const now = T.t.stage === 'Запуск' ? 'Пилоты' : T.t.stage
+                            const k = world.startupPath.indexOf(now)
+                            return <span className="text-xs leading-4 text-[var(--muted)]">Путь стартапа: {world.startupPath.map((n, i) => (i === k ? `[${n}]` : n)).join(' → ')}</span>
+                          })()}
                           {pf.money && (
                             <span className="text-xs leading-4">
                               <span className="text-[var(--muted)]">Выручка {monthOf(pf.money.ym)}: </span><b className="font-semibold">{somoni(pf.money.revenue)}</b>
@@ -713,7 +803,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
                     <span className="flex min-w-0 flex-1 flex-col gap-1">
                       <span className="flex items-baseline gap-2 text-[13px] leading-[18px]">
                         <b className="font-semibold">{m.name}</b>
-                        <span className="min-w-0 flex-1 truncate text-xs text-[var(--muted)]">{lowerRole(m.roleLabel)} · очередь {calc.fmt(m.hours)}</span>
+                        <span className="min-w-0 flex-1 truncate text-xs text-[var(--muted)]">очередь {calc.fmt(m.hours)}</span>
                         {m.late && <span className="flex-none text-xs font-semibold text-[var(--late)]">просрочка</span>}
                       </span>
                       <span role="img" aria-label={m.towns.map(t => `${label(t.id)} ${t.text}`).join(', ')} className="flex h-[5px] gap-0.5">
@@ -741,14 +831,28 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
                   <span aria-hidden className="flex h-[52px] w-11 flex-none items-end justify-center rounded-md bg-[var(--card-2)]"><Npc look={f.look} size={42} bob /></span>
                   <span className="flex flex-col gap-0.5">
                     <b className="text-sm font-semibold leading-5">{f.name}</b>
-                    <span className="text-xs leading-4 text-[var(--muted)]">{lowerRole(f.roleLabel)} · <span className="font-semibold text-[var(--ok)]">{f.queueText}</span></span>
+                    <span className="text-xs leading-4 font-semibold text-[var(--ok)]">{f.queueText}</span>
                   </span>
                 </div>
               ))}
             </div>
           </section>
-        </aside>
-      </div>
+      </More>
+
+      {assign && (
+        <Suspense fallback={null}>
+          <AssignDialog
+            draft={assign}
+            world={world}
+            towns={world.towns}
+            calc={calc}
+            busy={assignM.isPending}
+            onChange={setAssign}
+            onClose={() => setAssign(null)}
+            onSave={body => assignM.mutate(body)}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

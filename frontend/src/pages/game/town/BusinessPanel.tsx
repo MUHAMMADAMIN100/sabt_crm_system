@@ -2,11 +2,13 @@
 // бизнесу — проекты CRM и направления клиентов (по ним сервер считает внимание
 // основателя, людей и движение проекта), и целевая доля внимания основателя.
 // Правки идут в черновик мира и сохраняются «Сохранить изменения» (PUT /game/world).
+// «Команда проекта» (04.12.2026): наши же люди (Town.team — id); пусто — команда по задачам.
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
+import Npc from '@/components/game/Npc'
 import { projectsApi } from '@/services/api.service'
-import type { Town } from '@/types/game'
+import type { Town, WorldView } from '@/types/game'
 
 interface ProjectRow { id: string; name: string; projectType?: string | null; archived?: boolean | null; status?: string | null }
 
@@ -14,7 +16,9 @@ interface Props {
   town: Town
   /** Сумма целей внимания остальных бизнесов — чтобы видеть, сколько остаётся до 100%. */
   othersTarget: number
-  onPatch: (fields: Partial<Pick<Town, 'crm' | 'attentionTarget'>>) => void
+  /** Люди CRM для «Команды проекта» (те же, что на карте; только имена). */
+  people: WorldView['team']
+  onPatch: (fields: Partial<Pick<Town, 'crm' | 'attentionTarget' | 'team'>>) => void
   onClose: () => void
 }
 
@@ -23,8 +27,11 @@ const DIRS: { value: 'smm' | 'development'; label: string }[] = [
   { value: 'development', label: 'Разработка' },
 ]
 
-export default function BusinessPanel({ town, othersTarget, onPatch, onClose }: Props) {
+export default function BusinessPanel({ town, othersTarget, people, onPatch, onClose }: Props) {
   const crm = town.crm ?? { projectIds: [], directions: [] }
+  const team = useMemo(() => town.team ?? [], [town.team])
+  const inTeam = useMemo(() => new Set(team), [team])
+  const toggleMember = (id: string) => onPatch({ team: inTeam.has(id) ? team.filter(x => x !== id) : [...team, id] })
   const target = Math.round(Number(town.attentionTarget) || 0)
   const [search, setSearch] = useState('')
   const q = useQuery({ queryKey: ['projects'], queryFn: () => projectsApi.list(), staleTime: 60_000 })
@@ -72,6 +79,30 @@ export default function BusinessPanel({ town, othersTarget, onPatch, onClose }: 
           Сумма по всем бизнесам — {sum}%{Math.abs(sum - 100) > 10 ? ' (лучше около 100%)' : ''}. Внимание — ваши задачи, проверки и решения по проектам бизнеса за неделю.
         </p>
       </section>
+
+      <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+        <legend className="mb-2 flex w-full items-baseline gap-2 p-0 text-sm font-semibold">
+          Команда проекта <span className="text-xs font-normal text-[var(--muted)]">{team.length ? `выбрано ${team.length}` : 'по задачам'}</span>
+        </legend>
+        {people.length === 0 ? (
+          <p className="m-0 text-xs text-[var(--muted)]">Людей пока нет.</p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {people.map(m => {
+              const on = inTeam.has(m.id)
+              return (
+                <label key={m.id} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border pl-2.5 pr-3 text-[13px] font-semibold lg:h-9"
+                  style={{ borderColor: on ? 'var(--ring)' : 'var(--line)', background: on ? 'var(--card-2)' : 'transparent' }}>
+                  <input type="checkbox" checked={on} onChange={() => toggleMember(m.id)} className="h-4 w-4 flex-none accent-[var(--accent)]" />
+                  <span aria-hidden className="flex h-7 w-6 flex-none items-end justify-center overflow-hidden"><Npc look={m.look} size={24} /></span>
+                  {m.name}
+                </label>
+              )
+            })}
+          </div>
+        )}
+        <p className="m-0 text-xs leading-4 text-[var(--muted)]">Наши же люди. Пусто — команда считается по задачам.</p>
+      </fieldset>
 
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
         <legend className="mb-2 p-0 text-sm font-semibold">Направления клиентов</legend>

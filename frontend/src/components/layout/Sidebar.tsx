@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuthStore } from '@/store/auth.store'
 import { useTranslation } from '@/i18n'
 import { hasPermissionAny, getUserPositionLabel, canSeeProjectStories, canManageAccess, canSeeSmmSection, userCan, isDevDirector, hasAnyRole, type Permission } from '@/lib/permissions'
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useNavItems } from './navItems'
+import { GAME_SUBNAV, gameLinkVisible } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 
 /** Подпункты раздела «Финансы» (Fin System · WebRand). */
@@ -40,6 +41,8 @@ interface SubNavItem {
   perm?: 'dev-tracker.view' | 'dev-tracker.manage'
   /** Только для этих ролей (основная или вторая роль, 15.11.2026). */
   roles?: string[]
+  /** Своё правило видимости (подменю «Игры»: экраны основателя или «Мой город»). */
+  show?: (user: ReturnType<typeof useAuthStore.getState>['user']) => boolean
 }
 
 /** Подпункты раздела «СММ». */
@@ -74,12 +77,19 @@ const EMPLOYEES_SUBNAV: SubNavItem[] = [
   { to: '/employees/kpi', label: 'KPI', icon: BarChart3, roles: ['founder', 'admin'] },
 ]
 
+/** Подпункты «Игры» (04.12.2026): список и видимость — общие с шторкой «Ещё»
+ *  на телефоне и вкладками на страницах игры (lib/game/gameNav). */
+const GAME_SECTION: SubNavItem[] = GAME_SUBNAV.map(l => ({
+  to: l.to, label: l.label, icon: l.icon, exact: true, show: user => gameLinkVisible(l, user),
+}))
+
 /** Раскрывающиеся разделы с подпунктами: путь пункта меню → его подменю.
- *  «СММ» и «Разработка» рендерятся одним и тем же блоком. */
+ *  «СММ», «Разработка», «Сотрудники» и «Игра» рендерятся одним и тем же блоком. */
 const SECTION_SUBNAV: Record<string, SubNavItem[]> = {
   '/smm': SMM_SUBNAV,
   '/dev': DEV_SUBNAV,
   '/employees': EMPLOYEES_SUBNAV,
+  '/game': GAME_SECTION,
 }
 
 interface SidebarProps { open: boolean; onClose: () => void; onToggle: () => void }
@@ -113,6 +123,14 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   const [openSections, setOpenSections] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(Object.keys(SECTION_SUBNAV).map(base => [base, sectionActive(base)])))
   const toggleSection = (base: string) => setOpenSections(prev => ({ ...prev, [base]: !prev[base] }))
+  // Пришли внутрь раздела не через меню (ссылка со страницы) — раздел раскрывается сам
+  // (04.12.2026: «Игра» — на любом /game/*), свёрнутый вручную остальной список не трогаем.
+  useEffect(() => {
+    Object.keys(SECTION_SUBNAV).forEach(base => {
+      if (sectionActive(base)) setOpenSections(prev => (prev[base] ? prev : { ...prev, [base]: true }))
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname])
   // «Ещё» — свёрнутая нижняя группа навбара (только у основателя).
   const [moreOpen, setMoreOpen] = useState(false)
 
@@ -289,8 +307,8 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                 </li>
               )
             }
-            // «СММ» / «Разработка» — раскрывающиеся разделы с подпунктами.
-            // Один блок на оба раздела.
+            // «СММ» / «Разработка» / «Сотрудники» / «Игра» — раскрывающиеся разделы
+            // с подпунктами. Один блок на все.
             if (SECTION_SUBNAV[item.to]) {
               const isSecActive = sectionActive(item.to)
               const isSecOpen = !!openSections[item.to]
@@ -321,7 +339,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                   </button>
                   {open && isSecOpen && (
                     <ul className="mt-1 ml-3 pl-3 border-l border-white/10 space-y-0.5">
-                      {SECTION_SUBNAV[item.to].filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles))).map(sub => (
+                      {SECTION_SUBNAV[item.to].filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user))).map(sub => (
                         <li key={sub.to}>
                           <NavLink
                             to={sub.to}

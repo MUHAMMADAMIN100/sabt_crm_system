@@ -5,14 +5,19 @@
 // На мелком масштабе (телефон) таблички заменяются короткими значками, как в MobileTown.
 // Плавность (владелец 04.12.2026): карта — memo, разметка считается в useMemo;
 // здание при перетаскивании едет через transform (rAF), в состояние — только при отпускании.
-import { forwardRef, memo, useMemo, useRef, type CSSProperties, type PointerEvent as RPointerEvent } from 'react'
+// Карта лежит в окне usePanZoom (TownPage): поверх масштаба s есть ещё зум окна, поэтому
+// экранные сдвиги переводим через настоящий размер доски на экране (getBoundingClientRect).
+// Здание в режиме «Выбрать» тянется само (data-pz-skip — карта под ним не едет); нажатие
+// на землю — по click, чтобы перетаскивание карты не снимало выбор и не ставило здания.
+import { forwardRef, memo, useMemo, useRef, type CSSProperties, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from 'react'
 import Building from '@/components/game/Building'
 import IsoGround from '@/components/game/IsoGround'
 import Npc from '@/components/game/Npc'
+import PresenceDot from '@/components/game/PresenceDot'
 import { BOARD_H, BOARD_W, iso, unIso } from '@/lib/game/iso'
 import type { Job, Town, WorldView } from '@/types/game'
 import type { BuildingCalc, TownCalc, WorldCalc } from './townCalc'
-import { BSIZE, WORLD_H, WORLD_W, clamp, kindInfo, lowerRole, num, snap8 } from './townLib'
+import { BSIZE, WORLD_H, WORLD_W, clamp, kindInfo, num, snap8 } from './townLib'
 import { ScaleBar } from './townUi'
 
 /** Окно обзора на доске — как в макете (OX, OY, VW, VH). */
@@ -39,13 +44,13 @@ export interface TownMapProps {
   dropOn: string | null
   flash: { id: string; text: string } | null
   pop: { id: string; text: string } | null
-  /** Нажали на здание (что делать — решает страница по инструменту). */
-  onBuilding: (id: string) => void
+  /** Нажали на здание (что делать — решает страница по инструменту; el — для окна над зданием). */
+  onBuilding: (id: string, el: HTMLElement) => void
   /** Нажали на пустую землю: точка в координатах земли. */
   onGround: (gx: number, gy: number) => void
   /** Перетащили здание (вызывается один раз — при отпускании). */
   onMove: (id: string, x: number, y: number) => void
-  onPerson: (buildingId: string, jobId: string) => void
+  onPerson: (buildingId: string, jobId: string, el: HTMLElement) => void
   onWalker: (userId: string) => void
 }
 
@@ -63,7 +68,14 @@ function slotOf(b: { x: number; y: number }, i: number) {
   return i % 2 === 0 ? { x: b.x + 10, y: b.y + 150 + k * 44 } : { x: Math.min(WORLD_W - 10, b.x + 150 + k * 44), y: b.y + 10 }
 }
 
-type Drag = { id: string; sx: number; sy: number; bx: number; by: number; nx: number; ny: number; moved: boolean; el: HTMLElement | null; raf: number }
+type Drag = { id: string; sx: number; sy: number; bx: number; by: number; nx: number; ny: number; moved: boolean; el: HTMLElement | null; raf: number; k: number }
+
+/** Сколько экранных пикселей в одной единице доски сейчас: масштаб s × зум окна карты. */
+function screenScale(el: Element | null, s: number): number {
+  const board = el?.closest('[data-board]')
+  const w = board?.getBoundingClientRect().width ?? 0
+  return w > 0 ? w / VIEW_W : s
+}
 
 const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p, ref) {
   const { town, tc, calc, team, scale: s, compact, sel, focusJob, tool, roadFrom, dropOn, flash, pop, onBuilding, onGround, onMove, onPerson, onWalker } = p
@@ -72,10 +84,11 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
   const pickNpc = tool.startsWith('npc:') ? tool.slice(4) : null
   const building = tool.startsWith('build:')
 
-  const onBoardDown = (e: RPointerEvent<HTMLDivElement>) => {
+  const onBoardClick = (e: RMouseEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return
     const r = e.currentTarget.getBoundingClientRect()
-    const g = unIso((e.clientX - r.left) / s + VIEW_X, (e.clientY - r.top) / s + VIEW_Y)
+    const k = r.width > 0 ? r.width / VIEW_W : s
+    const g = unIso((e.clientX - r.left) / k + VIEW_X, (e.clientY - r.top) / k + VIEW_Y)
     onGround(g.x, g.y)
   }
 
@@ -105,7 +118,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
       if (tool !== 'select') return
       const b = byB.get(id)
       if (!b) return
-      drag.current = { id, sx: e.clientX, sy: e.clientY, bx: b.x, by: b.y, nx: b.x, ny: b.y, moved: false, el: e.currentTarget.parentElement, raf: 0 }
+      drag.current = { id, sx: e.clientX, sy: e.clientY, bx: b.x, by: b.y, nx: b.x, ny: b.y, moved: false, el: e.currentTarget.parentElement, raf: 0, k: screenScale(e.currentTarget, s) }
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* jsdom */ }
     }
     const onDragMove = (e: RPointerEvent<HTMLButtonElement>) => {
@@ -114,7 +127,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
       if (!d.moved && Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) < 6) return
       d.moved = true
       // сдвиг на экране → сдвиг на земле (обратная изометрия), шаг 8
-      const g0 = unIso(0, 0), g1 = unIso((e.clientX - d.sx) / s, (e.clientY - d.sy) / s)
+      const g0 = unIso(0, 0), g1 = unIso((e.clientX - d.sx) / d.k, (e.clientY - d.sy) / d.k)
       d.nx = snap8(clamp(d.bx + (g1.x - g0.x), 0, WORLD_W - BSIZE))
       d.ny = snap8(clamp(d.by + (g1.y - g0.y), 0, WORLD_H - BSIZE))
       if (!d.raf) d.raf = requestAnimationFrame(() => paint(d))
@@ -135,9 +148,9 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
       drag.current = null
       if (d) reset(d)
     }
-    const onClickB = (id: string) => {
+    const onClickB = (id: string, el: HTMLElement) => {
       if (swallowClick.current) { swallowClick.current = false; return }
-      onBuilding(id)
+      onBuilding(id, el)
     }
 
     const out: { key: number; el: JSX.Element }[] = []
@@ -164,12 +177,12 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
             <span aria-hidden key={jump ? 'j' + pop?.text : 'n'} className={jump ? 'gm-jump' : undefined} style={{ position: 'absolute', left: 0, top: 0, display: 'block' }}>
               <Building kind={b.type} color={b.color} level={lvl} lit={x.lit} late={x.lateN > 0} ready={x.state === 'ready'} smoke={working} size={bs} label={aria} />
             </span>
-            <button type="button" aria-label={aria} aria-pressed={selected}
+            <button type="button" aria-label={aria} aria-pressed={selected} data-pz-skip={tool === 'select' ? '' : undefined}
               onPointerDown={e => onDown(e, b.id)} onPointerMove={onDragMove} onPointerUp={onUp} onPointerCancel={onCancel}
-              onClick={() => onClickB(b.id)}
+              onClick={e => onClickB(b.id, e.currentTarget)}
               style={{ position: 'absolute', left: 16 * s, top: 8 * s, width: 100 * s, height: 122 * s, border: 0, padding: 0, background: 'transparent', borderRadius: 18 * s, cursor, pointerEvents: 'auto', touchAction: 'none' }} />
             {!compact ? (
-              <div onClick={() => onClickB(b.id)} aria-hidden
+              <div onClick={e => onClickB(b.id, e.currentTarget)} aria-hidden
                 style={{ position: 'absolute', left: 66 * s - 78, top: 134 * s, width: 156, boxSizing: 'border-box', padding: '6px 9px 7px', borderRadius: 10, background: 'var(--plaque)', border: `1.5px solid ${selected ? 'var(--ring)' : suggest ? 'var(--ok)' : x.state === 'ready' ? 'var(--gold-line)' : 'transparent'}`, boxShadow: '0 6px 16px rgba(0,0,0,.25)', display: 'flex', flexDirection: 'column', gap: 3, pointerEvents: 'auto', cursor }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   <span style={{ flex: 'none', height: 18, padding: '0 6px', borderRadius: 6, background: 'var(--card-2)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700 }}>ур. {lvl}</span>
@@ -215,13 +228,12 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
         if (j.late) tip2 += ' · просрочено'
         const fl = jx.finishText === 'сейчас' ? 'Закончит сейчас' : `Закончит через ${jx.finishText} — ${jx.finishDay}`
         const tip3 = fl + (num(j.units) ? ` · +${num(j.units)} ${b.unit || ''}` : '')
-        const role = lowerRole(m.roleLabel)
         const foc = selected && focusJob === j.id
         out.push({
           key: slot.x + slot.y,
           el: (
-            <button key={'n' + j.id} type="button" className="npc-pin" onClick={() => onPerson(b.id, j.id)}
-              aria-label={`${m.name}, ${role}: ${j.title}. ${tip2}. ${tip3}`}
+            <button key={'n' + j.id} type="button" className="npc-pin" onClick={e => onPerson(b.id, j.id, e.currentTarget)}
+              aria-label={`${m.name}: ${j.title}. ${tip2}. ${tip3}`}
               style={{ position: 'absolute', left: sx(Q.X) - 20 * s, top: sy(Q.Y) - 70 * s, width: 40 * s, height: 76 * s, padding: 0, margin: 0, border: 0, background: 'transparent', cursor: 'pointer' }}>
               <span aria-hidden style={{ position: 'absolute', left: 5 * s, bottom: 0, width: 30 * s, height: 12 * s, boxSizing: 'border-box', borderRadius: '50%', background: foc ? 'var(--sel-fill)' : 'var(--tree-shadow)', border: `2px solid ${foc ? 'var(--ring)' : 'transparent'}` }} />
               <span aria-hidden style={{ position: 'absolute', left: 3 * s, bottom: 3 * s, display: 'block' }}>
@@ -232,7 +244,12 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
               </span>
               {!compact && (
                 <span aria-hidden style={{ position: 'absolute', left: '50%', top: 76 * s, transform: 'translateX(-50%)', height: 18, boxSizing: 'border-box', padding: '0 6px', borderRadius: 6, border: `1px solid ${foc ? 'var(--ring)' : j.late ? 'var(--late)' : 'var(--tag-line)'}`, background: 'var(--tag)', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, lineHeight: '16px', whiteSpace: 'nowrap', boxShadow: '0 2px 6px rgba(0,0,0,.22)' }}>
-                  <b style={{ fontWeight: 600, color: 'var(--text)' }}>{m.name},</b><span style={{ color: 'var(--muted)' }}>{role}</span>
+                  <PresenceDot presence={m.presence} size={7} /><b style={{ fontWeight: 600, color: 'var(--text)' }}>{m.name}</b>
+                </span>
+              )}
+              {compact && (
+                <span aria-hidden style={{ position: 'absolute', left: '50%', top: -26, transform: 'translateX(-50%)', lineHeight: 0 }}>
+                  <PresenceDot presence={m.presence} size={7} />
                 </span>
               )}
               <span aria-hidden className="npc-tip" style={{ position: 'absolute', left: '50%', bottom: 'calc(100% + 16px)', width: 'max-content', maxWidth: 240, boxSizing: 'border-box', padding: '7px 10px', borderRadius: 10, border: `1px solid ${j.late ? 'var(--late)' : 'var(--line)'}`, background: 'var(--hud)', boxShadow: '0 10px 24px rgba(0,0,0,.35)', display: 'flex', flexDirection: 'column', gap: 2, textAlign: 'left', whiteSpace: 'normal', pointerEvents: 'none' }}>
@@ -320,18 +337,17 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
     })
     const dur = Math.max(8, Math.round(plen / (30 * s)))
     return calc.workers.filter(w => w.free).slice(0, MAX_WALKERS).map((w, k) => {
-      const role = lowerRole(w.roleLabel)
       const tip = `${w.gender === 'f' ? 'Свободна' : 'Свободен'} — ищет дело`
       return (
         <button key={'w' + w.id} type="button" className={k % 2 ? 'walker walker-rev npc-pin' : 'walker npc-pin'}
           onPointerDown={e => e.stopPropagation()} onClick={() => onWalker(w.id)}
-          aria-label={`${w.name}, ${role} — ${tip}. Нажмите и выберите здание`}
+          aria-label={`${w.name} — ${tip}. Нажмите и выберите здание`}
           style={{ position: 'absolute', left: 0, top: 0, width: 34 * s, height: 50 * s, padding: 0, margin: 0, border: 0, background: 'transparent', cursor: 'pointer', willChange: 'transform', offsetPath: `path('${d}')`, offsetAnchor: `${17 * s}px ${48 * s}px`, offsetDistance: `${35 + k * 15}%`, animationDuration: `${dur}s`, animationDelay: `${-Math.round(dur * (0.18 + 0.29 * k) * 10) / 10}s` } as CSSProperties}>
           <span aria-hidden style={{ position: 'absolute', left: 4 * s, bottom: 0, width: 26 * s, height: 9 * s, borderRadius: '50%', background: 'var(--tree-shadow)' }} />
           <span aria-hidden style={{ position: 'absolute', left: 1 * s, bottom: 2 * s, display: 'block' }}><Npc look={w.look} size={40 * s} walk /></span>
           {!compact && (
             <span aria-hidden style={{ position: 'absolute', left: '50%', top: 52 * s, transform: 'translateX(-50%)', height: 18, boxSizing: 'border-box', padding: '0 6px', borderRadius: 6, border: '1px solid var(--tag-line)', background: 'var(--tag)', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, lineHeight: '16px', whiteSpace: 'nowrap' }}>
-              <b style={{ fontWeight: 600, color: 'var(--text)' }}>{w.name},</b><span style={{ color: 'var(--muted)' }}>{role}</span>
+              <b style={{ fontWeight: 600, color: 'var(--text)' }}>{w.name}</b>
             </span>
           )}
           <span aria-hidden className="npc-tip" style={{ position: 'absolute', left: '50%', bottom: 'calc(100% + 4px)', width: 'max-content', maxWidth: 230, boxSizing: 'border-box', padding: '7px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--hud)', display: 'flex', flexDirection: 'column', gap: 2, textAlign: 'left', whiteSpace: 'normal', pointerEvents: 'none' }}>
@@ -349,7 +365,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
   )
 
   return (
-    <div ref={ref} data-board="1" onPointerDown={onBoardDown} className="gm-map"
+    <div ref={ref} data-board="1" onClick={onBoardClick} className="gm-map"
       style={{ position: 'relative', width: VIEW_W * s, height: VIEW_H * s, overflow: 'hidden', cursor: building ? 'crosshair' : 'default', touchAction: building ? 'none' : 'pan-x pan-y', userSelect: 'none' }}>
       {ground}
       {walkers}

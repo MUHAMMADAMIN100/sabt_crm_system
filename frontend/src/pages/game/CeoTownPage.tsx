@@ -112,7 +112,7 @@ function CeoTown() {
         </div>
         <span className="flex-1" />
         <nav aria-label="Игра" className="flex flex-wrap gap-2">
-          <Link to="/game" className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-50 px-3 text-[13px] font-semibold text-amber-800 hover:bg-amber-100 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20', FOCUS)}>
+          <Link to="/game/city" className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-50 px-3 text-[13px] font-semibold text-amber-800 hover:bg-amber-100 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20', FOCUS)}>
             <Castle size={16} aria-hidden="true" />Главный город
           </Link>
           <Link to="/game/team" {...prefetch(gameKeys.team, gameApi.team)} className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-surface-300 px-3 text-[13px] font-semibold text-surface-800 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-100 dark:hover:bg-surface-700', FOCUS)}>
@@ -910,7 +910,7 @@ function ObjectCard({ data, sel, lookOf, onClose }: {
         <p className="text-[13px] text-surface-700 dark:text-surface-200">
           {cit.ready ? 'Требования выполнены — улучшить можно в главном городе.' : cit.bottleneck ? `Узкое место — ${cit.bottleneck.toLowerCase()}. ${cit.etaText}` : cit.etaText}
         </p>
-        <Link to="/game" className={BTN_GOLD}><Castle size={16} aria-hidden="true" />Открыть главный город</Link>
+        <Link to="/game/city" className={BTN_GOLD}><Castle size={16} aria-hidden="true" />Открыть главный город</Link>
       </CardShell>
     )
   }

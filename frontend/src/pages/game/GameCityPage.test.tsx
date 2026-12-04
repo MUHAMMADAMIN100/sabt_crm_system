@@ -6,10 +6,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CityView } from '@/types/game'
 
 // «Игра» · главный город (04.12.2026): рендер, суммы золота только основателю,
-// «Улучшить» — только основателю и только когда всё собрано.
+// «Улучшить» — только основателю и только когда всё собрано. Лента, вклад и битва
+// месяца — в «Подробнее» (закрыто по умолчанию), пустой ленты нет вовсе.
 // Окно Цитадели и форма фонда грузятся лениво (lazy) — их ждём через findBy….
-const mocks = vi.hoisted(() => ({ city: vi.fn(), upgrade: vi.fn(), settings: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  city: vi.fn(), upgrade: vi.fn(), settings: vi.fn(),
+  user: { id: 'u1', name: 'Мадина', role: 'smm_specialist', isActive: true } as any,
+}))
 
+vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user }) }))
 vi.mock('@/services/game.api', () => ({
   gameKeys: {
     all: ['game'], me: ['game', 'me'], city: ['game', 'city'], ceo: ['game', 'ceo'],
@@ -66,9 +71,14 @@ function city(viewer: 'ceo' | 'employee', over: Partial<CityView['citadel']> = {
   }
 }
 
+/** Открыть блок «Подробнее» (лента клана, вклад недели, битва месяца). */
+async function openMore(user: ReturnType<typeof userEvent.setup>) {
+  await act(async () => { await user.click(await screen.findByRole('button', { name: /^Подробнее/ })) })
+}
+
 const renderPage = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={['/game']}>
+    <MemoryRouter initialEntries={['/game/city']}>
       <GameCityPage />
     </MemoryRouter>
   </QueryClientProvider>,
@@ -81,21 +91,40 @@ describe('GameCityPage', () => {
     mocks.settings.mockReset()
   })
 
-  it('рисует клан, дома с подписью и ленту', async () => {
+  it('рисует клан и дома; лента и битва месяца — в «Подробнее»', async () => {
+    const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('employee'))
     renderPage()
     expect(await screen.findByText('Клан WeBrand')).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'Главный город' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Ваш дом, смм-специалист/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Тимур, разработчик\. в отпуске/ })).toBeInTheDocument()
+    // вкладки игры (на телефоне): сотруднику — «Мой город» и «Главный город»
+    expect(screen.getByRole('link', { name: 'Мой город' })).toHaveAttribute('href', '/game/me')
+    expect(screen.getByRole('link', { name: 'Главный город' })).toHaveAttribute('aria-current', 'page')
+    // второстепенное закрыто
+    expect(screen.queryByRole('heading', { name: 'Битва месяца' })).not.toBeInTheDocument()
+    await openMore(user)
     expect(screen.getByText('отчёт клиенту в срок', { exact: false })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Битва месяца' })).toBeInTheDocument()
   })
 
+  it('пустая лента клана не показывается вовсе', async () => {
+    const user = userEvent.setup()
+    mocks.city.mockResolvedValue({ ...city('employee'), feed: [] })
+    renderPage()
+    await screen.findByText('Клан WeBrand')
+    await openMore(user)
+    expect(screen.getByRole('heading', { name: 'Битва месяца' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Лента клана' })).not.toBeInTheDocument()
+  })
+
   it('сотруднику — без сумм золота: только проценты', async () => {
+    const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('employee'))
     renderPage()
     await screen.findByText('Клан WeBrand')
+    await openMore(user)
     expect(screen.queryByText(/12\s000\s*с\./)).not.toBeInTheDocument()
     expect(screen.queryByText(/30\s000\s*с\./)).not.toBeInTheDocument()
     expect(screen.getByText('+ золото в фонд')).toBeInTheDocument()
@@ -118,6 +147,7 @@ describe('GameCityPage', () => {
     mocks.upgrade.mockResolvedValue(city('ceo', { level: 3, name: 'Стены', nextLevel: 4, nextName: 'Башни', ready: false }))
     renderPage()
     await screen.findByText('Клан WeBrand')
+    await openMore(user)
     expect(screen.getAllByText(/\+12\s000\s*с\./).length).toBeGreaterThan(0)
     await act(async () => { await user.click(screen.getByRole('button', { name: 'Что нужно и все уровни' })) })
     const up = await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })

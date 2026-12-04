@@ -38,8 +38,8 @@ const world: WorldView = {
   moves: [],
   investedShare: 20,
   team: [
-    { id: 'u1', name: 'Мадина', role: 'smm_specialist', roleLabel: 'СММ-специалист', gender: 'f', look },
-    { id: 'u2', name: 'Тимур', role: 'developer', roleLabel: 'Разработчик', gender: 'm', look },
+    { id: 'u1', name: 'Мадина', role: 'smm_specialist', roleLabel: 'СММ-специалист', gender: 'f', look, presence: 'working', statusText: 'пришла в 09:05 — вовремя' },
+    { id: 'u2', name: 'Тимур', role: 'developer', roleLabel: 'Разработчик', gender: 'm', look, presence: 'break', statusText: null },
   ],
   startupPath: ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые деньги', 'Рост'],
   towns: [{
@@ -54,6 +54,7 @@ const world: WorldView = {
     roads: [['a', 'b'], ['b', 'i']],
     crm: { projectIds: [], directions: ['smm'] },
     attentionTarget: 50,
+    team: [],
     jobs: [
       { id: 't1', npc: 'u2', b: 'a', title: 'Ответить на заявки', amount: 4, unit: 'h', units: 6, late: false, deadline: null },
     ],

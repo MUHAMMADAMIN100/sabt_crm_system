@@ -10,17 +10,16 @@
 // первого экрана браузер не рисует, пока до них не доскроллили (content-visibility).
 import type { CSSProperties, ReactNode } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { BatteryFull, BatteryLow, Castle, Home, Lock } from 'lucide-react'
+import { BatteryFull, BatteryLow, Lock } from 'lucide-react'
 import Building from '@/components/game/Building'
 import Npc from '@/components/game/Npc'
 import Badge from '@/components/game/Badge'
-import GameLink from '@/lib/game/GameLink'
 import { gameApi, gameKeys } from '@/services/game.api'
 import { money } from '@/pages/finance/finlib'
 import { ROLE_LABELS } from '@/lib/permissions'
 import type { BuildingKind, RulesView } from '@/types/game'
 import UtilityHouse from './UtilityHouse'
-import { FOCUS, GameError, NEUTRAL_LOOK, ResourceIcon, UTIL_KEYS, UTIL_META, UtilIcon, fmtN, plural } from './gameUi'
+import { GameError, GameTabs, NEUTRAL_LOOK, ResourceIcon, UTIL_KEYS, UTIL_META, UtilIcon, fmtN, plural } from './gameUi'
 import './game.css'
 import '@/lib/game/motion.css'
 
@@ -28,16 +27,10 @@ export default function RulesPage() {
   const q = useQuery({ queryKey: gameKeys.rules, queryFn: gameApi.rules, staleTime: 60_000, placeholderData: keepPreviousData })
   return (
     <div className="game-root mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      {/* Разделы игры — подменю «Игры» в боковом меню; на телефоне — вкладки (04.12.2026). */}
+      <header className="flex flex-col gap-2">
+        <GameTabs />
         <h1 className="page-title">Правила игры</h1>
-        <nav aria-label="Разделы игры" className="ml-auto flex flex-wrap gap-2">
-          <GameLink to="/game" className={`btn-secondary min-h-[44px] lg:min-h-[38px] ${FOCUS}`}>
-            <Castle aria-hidden="true" className="h-4 w-4" />Главный город
-          </GameLink>
-          <GameLink to="/game/me" className={`btn-secondary min-h-[44px] lg:min-h-[38px] ${FOCUS}`}>
-            <Home aria-hidden="true" className="h-4 w-4" />Мой город
-          </GameLink>
-        </nav>
       </header>
       {q.isPending ? (
         <div role="status" aria-label="Загружаем правила" className="flex flex-col gap-4">

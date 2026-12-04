@@ -7,7 +7,13 @@ import type { MyGameView } from '@/types/game'
 
 // «Игра» · мой город (04.12.2026): рендер, квесты ведут на задачу в CRM,
 // своя зарплата — только если сервер её прислал, сундук, энергия.
-const mocks = vi.hoisted(() => ({ me: vi.fn(), chest: vi.fn() }))
+// Зарплата, серия, коммуналка, награды и Цитадель — в «Подробнее» (закрыто).
+const mocks = vi.hoisted(() => ({
+  me: vi.fn(), chest: vi.fn(),
+  user: { id: 'u1', name: 'Мадина', role: 'smm_specialist', isActive: true } as any,
+}))
+
+vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user }) }))
 
 vi.mock('@/services/game.api', () => ({
   gameKeys: {
@@ -66,6 +72,11 @@ function view(over: Partial<MyGameView> = {}, meOver: Partial<MyGameView['me']> 
   }
 }
 
+/** Открыть блок «Подробнее» (зарплата, серия, коммуналка, награды, Цитадель). */
+async function openMore(user: ReturnType<typeof userEvent.setup>) {
+  await act(async () => { await user.click(await screen.findByRole('button', { name: /^Подробнее/ })) })
+}
+
 const renderPage = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={['/game/me']}>
@@ -82,11 +93,14 @@ describe('MyTownPage', () => {
   })
 
   it('рисует уровень, проекты, квесты и Цитадель в процентах', async () => {
+    const user = userEvent.setup()
     mocks.me.mockResolvedValue(view())
     renderPage()
     expect(await screen.findByText('Контент-мейкер, ур. 7')).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'Мой город' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Проект «Кофейня «Сахар»»: 12 из 20/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Цитадель построена на 48%' })).not.toBeInTheDocument()
+    await openMore(user)
     expect(screen.getByRole('heading', { name: 'Цитадель построена на 48%' })).toBeInTheDocument()
     // «Сделано» ведёт на задачу в CRM, а не закрывает её из игры.
     const link = screen.getByRole('link', { name: /Сделано: открыть задачу «Отчёт клиенту за ноябрь»/ })
@@ -95,9 +109,11 @@ describe('MyTownPage', () => {
   })
 
   it('без зарплаты (null) блока «Моя зарплата» нет', async () => {
+    const user = userEvent.setup()
     mocks.me.mockResolvedValue(view())
     renderPage()
     await screen.findByText('Контент-мейкер, ур. 7')
+    await openMore(user)
     expect(screen.queryByRole('heading', { name: /Моя зарплата/ })).not.toBeInTheDocument()
     expect(screen.queryByText('видите только вы')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Скрыть суммы/ })).not.toBeInTheDocument()
@@ -107,6 +123,8 @@ describe('MyTownPage', () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view({}, { salary: { ym: '2026-12', salary: 5000, bonus: 700, fine: 100, advance: 2000, paid: 2000, toPay: 3600 } }))
     renderPage()
+    await screen.findByText('Контент-мейкер, ур. 7')
+    await openMore(user)
     const card = (await screen.findByRole('heading', { name: 'Моя зарплата за декабрь' })).closest('section') as HTMLElement
     expect(within(card).getByText('видите только вы')).toBeInTheDocument()
     expect(within(card).getByText(/3\s600\s*с\./)).toBeInTheDocument()

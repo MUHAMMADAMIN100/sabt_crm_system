@@ -4,7 +4,7 @@ import { useAuthStore } from '@/store/auth.store'
 import Layout from '@/components/layout/Layout'
 import { PageLoader } from '@/components/ui'
 import PageErrorBoundary from '@/components/layout/PageErrorBoundary'
-import { canAccessRoute, userCan } from '@/lib/permissions'
+import { canAccessRoute, canSeeCeo, userCan } from '@/lib/permissions'
 import toast from 'react-hot-toast'
 
 const AuthPage          = lazy(() => import('@/pages/auth/AuthPage'))
@@ -47,6 +47,12 @@ function DevIndex() {
 function DevAlias({ to }: { to: string }) {
   const { search } = useLocation()
   return <Navigate to={`${to}${search}`} replace />
+}
+// «Игра» без подраздела (04.12.2026, владелец: «проще»): основателю — карта бизнесов,
+// остальным (и под «Войти как») — свой город. Главный город — /game/city.
+function GameIndex() {
+  const user = useAuthStore(s => s.user)
+  return <Navigate to={canSeeCeo(user) ? '/game/world' : '/game/me'} replace />
 }
 const AnalyticsPage     = lazy(() => import('@/pages/analytics/AnalyticsPage'))
 const NotificationsPage = lazy(() => import('@/pages/notifications/NotificationsPage'))
@@ -254,7 +260,8 @@ export default function App() {
           <Route path="compass" element={<RoleGuard><CompassPage /></RoleGuard>} />
           <Route path="compass/:dept" element={<RoleGuard><CompassDepartmentPage /></RoleGuard>} />
           <Route path="ceo" element={<RoleGuard><CeoPage /></RoleGuard>} />
-          <Route path="game" element={<RoleGuard><GameCityPage /></RoleGuard>} />
+          <Route path="game" element={<RoleGuard><GameIndex /></RoleGuard>} />
+          <Route path="game/city" element={<RoleGuard><GameCityPage /></RoleGuard>} />
           <Route path="game/me" element={<RoleGuard><GameMyTownPage /></RoleGuard>} />
           <Route path="game/ceo" element={<RoleGuard><GameCeoTownPage /></RoleGuard>} />
           <Route path="game/team" element={<RoleGuard><GameTeamPage /></RoleGuard>} />

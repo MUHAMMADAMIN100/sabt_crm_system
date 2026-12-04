@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { MoreHorizontal, Plus, X, ClipboardCheck, FolderKanban, Image as ImageIcon,
   KanbanSquare, BarChart3, FileText, CalendarRange, Search, Wallet, TrendingUp, TrendingDown, Users,
   Building2, Package, Activity, Settings, Car, Network, Target, Megaphone, Code2, ChevronDown,
-  UserPlus, PhoneCall, CalendarPlus } from 'lucide-react'
+  UserPlus, PhoneCall, CalendarPlus, Castle } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeSmmSection, canSeeDevSection, userCan, isDevLead, getRoleLabel, hasAnyRole } from '@/lib/permissions'
@@ -13,6 +13,7 @@ import { Avatar } from '@/components/ui'
 import { tasksApi } from '@/services/api.service'
 import { invalidateSales } from '@/lib/salesQueries'
 import { useNavItems, isSalesUser } from './navItems'
+import { GAME_SUBNAV, gameLinkVisible } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 import { useHistoryOverlay } from '@/lib/navMemory'
 import useNarrow from '@/hooks/useNarrow'
@@ -223,6 +224,13 @@ export default function BottomNav() {
     ].filter(l => l.show)
   }, [user])
 
+  // Подразделы «Игры» (04.12.2026) — как у «СММ» и «Финансов»: тот же список и те же
+  // правила видимости, что в боковом меню (navItems.GAME_SUBNAV).
+  const gameLinks = useMemo(() => {
+    if (!items.some(i => i.to === '/game')) return []
+    return GAME_SUBNAV.filter(l => gameLinkVisible(l, user)).map(l => ({ to: l.to, label: l.label, icon: l.icon }))
+  }, [user, items])
+
   // Поиск по шторке: разделов вместе с подразделами больше двадцати, и
   // пролистывать их глазами дольше, чем набрать два слога.
   const match = (label: string) => {
@@ -242,6 +250,7 @@ export default function BottomNav() {
     { key: 'employees', title: 'Сотрудники', icon: Users, root: '/employees', links: employeeLinks, end: true, on: isOn('/employees') },
     { key: 'smm', title: 'СММ', icon: Megaphone, root: '/smm', links: smmLinks, end: true, on: isOn('/smm') },
     { key: 'dev', title: 'Разработка', icon: Code2, root: '/dev', links: devLinks, end: false, on: isDevRoute },
+    { key: 'game', title: 'Игра', icon: Castle, root: '/game', links: gameLinks, end: true, on: isOn('/game') },
   ].filter(g => g.links.length > 0)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   useEffect(() => {

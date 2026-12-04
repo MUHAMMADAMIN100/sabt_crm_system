@@ -242,8 +242,9 @@ export interface CityHouse {
   gender: 'm' | 'f';
   look: NpcLook;
   util: Utilities;
-  /** Только «работает / в отпуске / не отметился» — без опозданий для чужих. */
-  presence: 'working' | 'away' | 'vacation' | 'off';
+  /** По «Сменам», без опозданий для чужих: working — на работе, break — перерыв,
+   *  away — дома (ушёл или ещё не отметился), vacation — отпуск/больничный, off — выходной. */
+  presence: 'working' | 'break' | 'away' | 'vacation' | 'off';
   bricksWeek: number;
   isMe: boolean;
 }
@@ -367,7 +368,13 @@ export interface WorldView {
   /** Часы команды, ушедшие на проекты кроме WeBrand, за неделю (по задачам) — «сколько WeBrand отдаёт проектам». */
   investedShare: number;
   towns: (Town & { jobs: Job[] })[];
-  team: { id: string; name: string; role: string; roleLabel: string; gender: 'm' | 'f'; look: NpcLook }[];
+  team: {
+    id: string; name: string; role: string; roleLabel: string; gender: 'm' | 'f'; look: NpcLook;
+    /** Где сейчас по «Сменам» (экран основателя). */
+    presence: CityHouse['presence'];
+    /** «пришёл в 09:05 — вовремя, сейчас перерыв»; null — смены нет. */
+    statusText: string | null;
+  }[];
   /** Путь стартапа (для kind !== 'agency'). */
   startupPath: string[];
 }

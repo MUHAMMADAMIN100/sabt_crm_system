@@ -136,9 +136,9 @@ describe('gameTransition', () => {
     const svt = vi.fn()
     Object.defineProperty(document, 'startViewTransition', { configurable: true, writable: true, value: svt })
     try {
-      gameTransition(navigate as unknown as NavigateFunction)('/game')
+      gameTransition(navigate as unknown as NavigateFunction)('/game/city')
       expect(svt).not.toHaveBeenCalled()
-      expect(navigate).toHaveBeenCalledWith('/game', undefined)
+      expect(navigate).toHaveBeenCalledWith('/game/city', undefined)
     } finally {
       delete (document as unknown as { startViewTransition?: unknown }).startViewTransition
     }

@@ -10,7 +10,7 @@ const L = (skin: string, hair: string, hairStyle: NpcLook['hairStyle'], shirt: s
   ({ skin, hair, hairStyle, shirt, acc, tie })
 const FEM: Record<string, true> = { mad: true, nig: true, fir: true, zar: true, sit: true }
 const member = (id: string, name: string, roleLabel: string, look: NpcLook): GameTeamMember =>
-  ({ id, name, role: 'employee', roleLabel, gender: FEM[id] ? 'f' : 'm', look })
+  ({ id, name, role: 'employee', roleLabel, gender: FEM[id] ? 'f' : 'm', look, presence: 'working', statusText: null })
 
 const team: GameTeamMember[] = [
   member('dal', 'Далер', 'Видеограф', L('#E0AC83', '#2F3A4A', 'cap', '#2DD4BF', 'camera')),
@@ -33,7 +33,7 @@ const J = (id: string, npc: string, b: string, title: string, amount: number | s
   ({ id, npc, b, title, amount: amount as number, unit, units, late, deadline: null })
 const town = (id: string, name: string, kind: TownWithJobs['kind'], color: string, districts: [string, number, number][],
   buildings: TownBuilding[], roads: [string, string][], jobs: Job[]): TownWithJobs =>
-  ({ id, brand: name.split(' ')[0], name, kind, stage: 'Бизнес', sub: '', color, goal: '', hall: { x: 110, y: 450 }, districts, buildings, roads, jobs, crm: { projectIds: [], directions: [] }, attentionTarget: 0 })
+  ({ id, brand: name.split(' ')[0], name, kind, stage: 'Бизнес', sub: '', color, goal: '', hall: { x: 110, y: 450 }, districts, buildings, roads, jobs, crm: { projectIds: [], directions: [] }, attentionTarget: 0, team: [] })
 
 const towns: TownWithJobs[] = [
   town('smm', 'WeBrand · СММ', 'agency', '#2DD4BF', [['Квартал продаж', 90, 28], ['Производство', 600, 24], ['Клиенты и деньги', 520, 410]], [
