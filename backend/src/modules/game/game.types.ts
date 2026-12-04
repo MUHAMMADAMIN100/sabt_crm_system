@@ -2,6 +2,15 @@
 // frontend/src/types/game.ts; меняя форму, правьте обе стороны и ТЗ.
 // Все числа — из CRM (задачи, контент-план, продажи, «Смены», «Финансы», KPI,
 // кабинет CEO) или из настроек основателя; игра ничего не выдумывает.
+//
+// v3 (05.12.2026, отзыв владельца): В ИГРЕ НЕТ ДЕНЕГ — ни сумм, ни сомони, ни зарплаты,
+// ни выручки, ни штрафов, ни у кого (включая основателя). Денежные поля ниже помечены
+// @deprecated: сервер отдаёт null / 0, фронт их не рисует; удалить в v3.1.
+// Игра не пишет в «Финансы», зарплату, KPI и «Смены» — награды и монеты только игровые.
+// Сотруднику — просто: на экране уровень, монеты, сундук, дома; цифры и формулы — в подсказках.
+// Новое v3: ремесло роли (CraftView), развитие бизнеса (FactRequest.kind), свойства человека
+// (GamePropertyDef / PersonPropertyView), «чем занят сейчас» (ActivityView), монеты и награды
+// (CoinsView / RewardDef / RewardClaim), схема ↔ город (StageInput, Town.rev).
 
 /** Тип здания (рисунок компонента Building). */
 export type BuildingKind =
@@ -34,17 +43,110 @@ export interface LevelInfo {
   levelsToNextTitle: number | null;
 }
 
-/** «Коммуналка» дома: свет = ИИ, вода = Telegram, тепло = смена, сад = без переработок. */
+/**
+ * «Коммуналка» дома: свет = ИИ, вода = Telegram, тепло = смена, сад = без переработок.
+ * v3: ai / tg / shift / rest — это состояние ПРИБОРОВ свет / вода / тепло / сад с учётом
+ * свойств человека и ручных отметок основателя (см. UtilityChannel, PersonPropertyView).
+ */
 export interface Utilities {
+  /** Свет (v3: прибор light — ИИ, интернет, подписки для работы). */
   ai: boolean | null;
+  /** Вода (v3: прибор water — Telegram). */
   tg: boolean | null;
-  /** null — сегодня не рабочий день / отпуск. */
+  /** Тепло (v3: прибор heat — смена). null — сегодня не рабочий день / отпуск. */
   shift: boolean | null;
+  /** Сад (v3: прибор garden — без переработок). */
   rest: boolean | null;
   weekHours: number | null;
   offCount: number;
-  /** «не хватает: свет, вода» / «всё подключено». */
+  /** «не хватает: свет, вода» / «всё подключено». v3: себе и основателю — «нет: интернет»,
+   *  остальным — «не всё подключено» (без причин). */
   summary: string;
+  /** v3: четыре прибора с тем, чего не хватает (missing — только себе и основателю). */
+  channels?: UtilityChannel[];
+  /** v3: оснащение, которое у человека есть (ноутбук, камера…) — значки у дома, видят все. */
+  gear?: { id: string; name: string; icon: PropertyIcon }[];
+}
+
+// ---- v3: свойства / оснащение человека (п.10) ----
+
+/** Прибор дома: свет, вода, тепло, сад. */
+export type UtilityKey = 'light' | 'water' | 'heat' | 'garden';
+
+/** Свойство, которое CRM определяет сама: ИИ (ai_usage за 7 дн.), Telegram привязан,
+ *  смена сегодня, отдых (не больше 45 ч за неделю). */
+export type AutoPropertyKey = 'ai' | 'tg' | 'shift' | 'rest';
+
+/** Значок свойства или оснащения. */
+export type PropertyIcon =
+  | 'wifi' | 'bolt' | 'sparkles' | 'instagram' | 'telegram' | 'clock' | 'leaf'
+  | 'laptop' | 'camera' | 'phone' | 'mic' | 'headphones' | 'lamp' | 'chair' | 'book' | 'key' | 'star';
+
+/**
+ * Свойство в каталоге основателя (game_settings['props']). По умолчанию:
+ * Интернет, ИИ-помощник, Подписки для работы (Instagram, CapCut…) → свет; Telegram → вода;
+ * Смена → тепло; Отдых → сад; Ноутбук, Камера → оснащение (utility = null).
+ */
+export interface GamePropertyDef {
+  /** [a-z0-9_-]{1,40}. */
+  id: string;
+  /** «Интернет», «Подписка Instagram». До 40 символов. */
+  name: string;
+  icon: PropertyIcon;
+  /** К какому прибору относится; null — оснащение (просто значок у дома, прибор не гасит). */
+  utility: UtilityKey | null;
+  /** Считается из CRM сама; null — только ручная отметка основателя. */
+  auto: AutoPropertyKey | null;
+  /** Кому нужно (ключи UserRole); пусто — всем. Не нужно роли — у человека has = null. */
+  roles: string[];
+  /** Встроенное: нельзя удалить (можно переименовать и сменить значок). */
+  builtIn: boolean;
+}
+
+/**
+ * Свойство у конкретного человека. Итог: ручная отметка основателя важнее автоопределения.
+ * Без отметки: авто — по CRM, ручное — has = null («не отмечено», прибор не гасит).
+ */
+export interface PersonPropertyView {
+  id: string;
+  name: string;
+  icon: PropertyIcon;
+  utility: UtilityKey | null;
+  /** true — есть, false — нет (гасит прибор), null — не нужно роли / не отмечено / нет данных. */
+  has: boolean | null;
+  /** Откуда has: 'founder' — ручная отметка основателя, 'auto' — из CRM, 'none' — нет ни того, ни другого. */
+  source: 'founder' | 'auto' | 'none';
+  /** Что показала CRM для авто-свойства (только основателю; иначе null). */
+  autoHas: boolean | null;
+  /** Заметка основателя («ноутбук компании») — только основателю; иначе null. */
+  note: string | null;
+}
+
+/** Прибор дома и почему он не горит. */
+export interface UtilityChannel {
+  key: UtilityKey;
+  /** «Свет», «Вода», «Тепло», «Сад». */
+  name: string;
+  /** Горит, если ни одно свойство прибора не false; null — сегодня не считается (выходной, отпуск). */
+  on: boolean | null;
+  /** Чего не хватает («Интернет») — себе и основателю; остальным пусто. */
+  missing: string[];
+}
+
+/** GET /game/props — основателю: каталог и отметки всех. */
+export interface PropsView {
+  catalog: GamePropertyDef[];
+  people: { userId: string; name: string; props: PersonPropertyView[] }[];
+}
+
+/** PUT /game/people/:userId/props. has: null — снять отметку (вернуть автоопределение). */
+export interface PersonPropsInput {
+  items: { id: string; has: boolean | null; note?: string | null }[];
+}
+
+/** PUT /game/props/catalog — весь каталог; встроенные удалить нельзя (400). До 30 свойств. */
+export interface PropsCatalogInput {
+  items: GamePropertyDef[];
 }
 
 /** Статус по «Сменам» и опоздания — только себе и основателю. */
@@ -56,7 +158,9 @@ export interface CrmStatus {
   startedLabel: string | null;
   lateMin: number | null;
   lateMonth: number;
+  /** @deprecated v3: штрафы — это деньги, в игре их нет. Сервер отдаёт 0, фронт не показывает. */
   fined: number;
+  /** @deprecated v3: см. fined — всегда 0. */
   forgiven: number;
   /** Предупредил(а) заранее (одобренная заявка на опоздание сегодня). */
   lateNotice: boolean;
@@ -87,7 +191,10 @@ export interface AllocationItem {
   tasks: number;
 }
 
-/** Зарплата месяца — только сам человек и основатель; под «Войти как» — null. */
+/**
+ * @deprecated v3 (владелец 05.12.2026): зарплату в игре не показываем НИКОМУ — экран могут
+ * увидеть другие. Сервер больше не заполняет (GamePerson.salary = null); удалить в v3.1.
+ */
 export interface SalaryView {
   ym: string;
   salary: number;
@@ -118,7 +225,14 @@ export interface GamePerson {
   energy: EnergyView | null;
   /** null, если смотрящему не положено (чужой человек для не-основателя). */
   crm: CrmStatus | null;
+  /** @deprecated v3: всегда null — зарплаты в игре нет ни у кого (п.4). */
   salary: SalaryView | null;
+  /** v3: свойства / оснащение (п.10) — себе (без autoHas и note) и основателю; иначе нет поля. */
+  props?: PersonPropertyView[];
+  /** v3: баланс монет — себе и основателю; иначе нет поля. */
+  coins?: number;
+  /** v3: чем занят сейчас (п.7). */
+  activity?: ActivityView;
 }
 
 /** Дом сотрудника — его рабочий объект по роли. */
@@ -153,9 +267,87 @@ export interface QuestTask {
   late: boolean;
   /** «Указ основателя». */
   fromFounder: boolean;
+  /** Опыт за квест (с весом сложности). На экране сотрудника — только в подсказке. */
   xp: number;
   projectName: string | null;
+  /** task — закрыть задачу со сроком сегодня; step (v3) — «шаг дня» по многодневной работе:
+   *  done = сегодня было движение (время по задаче, этап карточки, шаг лида). Нет поля — task. */
   done: boolean;
+  /** v3: вид квеста (см. done). */
+  kind?: 'task' | 'step';
+  /** v3: вес сложности ×1 / ×2 / ×3. */
+  weight?: CraftWeight;
+  /** v3: для step — id единицы ремесла (CraftUnit.id). */
+  unitId?: string | null;
+}
+
+// ---- v3: ремесло роли (п.3, 14) ----
+
+/**
+ * Ремесло — игровая механика роли. edit — монтажёр-дизайнер (ролики), design — его макеты
+ * (только вид работы в активности), smm — СММ и проверка сторис, shoot — видеограф и продюсер,
+ * sales — продажи, dev — разработка, pm — проект-менеджер (мэр), tasks — остальные.
+ */
+export type CraftKind = 'edit' | 'design' | 'smm' | 'shoot' | 'sales' | 'dev' | 'pm' | 'tasks';
+
+/**
+ * Вес сложности: ×1 лёгкая, ×2 средняя, ×3 сложная. Источник по порядку: storyPoints задачи
+ * (≤2 / 3–7 / 8+), estimatedHours (<3 / 3–8 / >8), тип карточки контент-плана (макет, пост,
+ * сторис ×1; рилс, карусель ×2; видео ×3), иначе ×1. На свою задачу (selfMade) вес не действует.
+ */
+export type CraftWeight = 1 | 2 | 3;
+
+/** Многодневная работа — «стройка» (ролик, выезд, лид, проект, бизнес мэра, задача). */
+export interface CraftUnit {
+  /** taskId, id карточки контент-плана, leadId, projectId или townId — по ремеслу. */
+  id: string;
+  /** Своя работа — своё название («Рилс: открытие салона»). */
+  title: string;
+  townId: string | null;
+  townName: string | null;
+  color: string | null;
+  weight: CraftWeight;
+  /** Этапы стройки: монтаж — «В работе, На проверке, Сдан»; продажи — этажи воронки;
+   *  разработка — этапы проекта; мэр — здания бизнеса по цепочке. */
+  stages: string[];
+  /** Индекс текущего этапа в stages. */
+  stage: number;
+  /** Без правок пока (монтаж/дизайн); null — проверки ещё не было или не про это ремесло. */
+  clean: boolean | null;
+  deadline: string | null;
+  late: boolean;
+  /** Сегодня было движение (шаг дня). */
+  movedToday: boolean;
+  /** Опыт при сдаче в срок, с бонусом «без правок» — для подсказки, не на экран. */
+  xpIfOnTime: number;
+  /** Ссылка внутри CRM. */
+  link: string | null;
+}
+
+/** Ремесло человека в «Моём городе». */
+export interface CraftView {
+  kind: CraftKind;
+  /** «Мастерская», «Лента», «Выезд», «Воронка», «Лаборатория», «Ратуша», «Задачи». */
+  name: string;
+  /** Одна фраза-правило: «Каждый ролик — стройка на несколько дней. Сдал без правок — бонус.» */
+  line: string;
+  /** Работы в процессе, до 6 (старые первыми). */
+  units: CraftUnit[];
+  /** Итог месяца: сдано работ; из них без правок (null — ремеслу не нужно); опыт ремесла. */
+  month: { done: number; clean: number | null; xp: number };
+  /** Сегодня сделан хотя бы один шаг (условие step-квеста). */
+  stepToday: boolean;
+}
+
+/** Правило ремесла (экран «Правила»): одна фраза на экране, подробности — в подсказке. */
+export interface RoleCraftRule {
+  kind: CraftKind;
+  name: string;
+  line: string;
+  /** Ключи UserRole, которым принадлежит ремесло. */
+  roles: string[];
+  /** Подробности для подсказки: [что сделал, что получил] («Сдал без правок», «+5 × вес»). */
+  tips: [string, string][];
 }
 
 export interface AchievementView {
@@ -175,12 +367,18 @@ export interface PraiseView {
   createdAt: string;
 }
 
-/** Цитадель для всех: суммы золота — только основателю (иначе null). */
+/**
+ * Ресурс клана. v3: «Золото» — НЕ деньги и не счёт фонда, а результаты бизнесов (одобренные
+ * заявки любого вида + этапы, дошедшие до плана месяца) — штуки, видят все. Кирпичи — задачи
+ * в срок, кристаллы — выигранные сделки.
+ */
 export interface ResourceView {
   key: 'gold' | 'bricks' | 'crystals';
   name: string;
   what: string;
+  /** Сколько есть (штуки). v3: число для всех; null — источник не ответил. */
   value: number | null;
+  /** Сколько нужно до следующего уровня Цитадели (штуки); null — максимум. */
   need: number | null;
   pct: number;
   rateText: string | null;
@@ -189,7 +387,8 @@ export interface ResourceView {
 export interface CitadelLevel {
   level: number;
   name: string;
-  /** null у золота — смотрящему не положено видеть сумму. */
+  /** v3: все три — штуки, для всех (золото = результаты бизнесов, по уровням 0/10/25/45/80).
+   *  null у золота остаётся в типе только для совместимости. */
   need: { gold: number | null; bricks: number; crystals: number };
   task: string | null;
   unlocks: string;
@@ -210,17 +409,20 @@ export interface CitadelView {
   etaText: string;
   task: string | null;
   unlocks: string | null;
-  /** Только основателю: счёт фонда и прогноз по взносам. */
+  /** @deprecated v3: денег в игре нет — счёт фонда не читается, всегда null. */
   fund: { accountName: string; saved: number; need: number; left: number; months: { ym: string; amount: number }[]; etaPlan: string | null } | null;
   levels: CitadelLevel[];
-  /** Настроен ли счёт фонда (иначе на экране — подсказка основателю). */
+  /** @deprecated v3: счёт фонда больше не нужен — всегда true. */
   configured: boolean;
 }
 
 export interface FeedItem {
   userId: string | null;
   name: string;
-  kind: 'brick' | 'crystal' | 'gold' | 'praise' | 'citadel' | 'levelup' | 'late';
+  /** v3: + result (одобрена заявка: результат / изучил / идея), reward (вручена награда
+   *  из магазина — только public), craft (бонус ремесла: цикл СММ, выезд, этап проекта). */
+  kind: 'brick' | 'crystal' | 'gold' | 'praise' | 'citadel' | 'levelup' | 'late' | 'result' | 'reward' | 'craft';
+  /** Штуки (кирпичи, кристаллы, золото-результаты, опыт, уровень). НИКОГДА не деньги. */
   amount: number;
   text: string;
   at: string;
@@ -247,6 +449,51 @@ export interface CityHouse {
   presence: 'working' | 'break' | 'away' | 'vacation' | 'off';
   bricksWeek: number;
   isMe: boolean;
+  /** v3: чем занят сейчас — главный город соединяет все города (п.8). */
+  activity?: ActivityView;
+}
+
+// ---- v3: «чем занят сейчас» (п.7, 8) ----
+
+/** Состояние по «Сменам»: work — на смене (working), break — перерыв, sleep — дома / ещё не
+ *  отметился (away, «zzz»), off — выходной, vacation — отпуск или больничный (чужим — «Отдыхает»). */
+export type ActivityState = 'work' | 'break' | 'sleep' | 'off' | 'vacation';
+
+/** Где стоит человечек в главном городе: office — офис (работает, ходит), field — на выезде
+ *  (съёмка), meeting — переговорная, home — у своего дома. */
+export type ActivityPlace = 'office' | 'field' | 'meeting' | 'home';
+
+/**
+ * Что человек делает прямо сейчас. Источник (только при state = work), по порядку: идущий
+ * таймер по задаче → встреча, время которой идёт → съёмка сегодня → задача «в работе» (самая
+ * свежая) → ничего («В офисе»). Задача ушла из работы — активность исчезает.
+ */
+export interface ActivityView {
+  state: ActivityState;
+  place: ActivityPlace;
+  /** Вид работы (meeting — встреча); null — не на смене или задачи в работе нет. */
+  kind: CraftKind | 'meeting' | null;
+  /** «Монтаж», «Съёмка», «Контент», «Продажи», «Разработка», «Управление», «Встреча», «Задача». */
+  kindLabel: string | null;
+  /** Бизнес работы (по закреплению → проектам бизнеса → направлению). */
+  townId: string | null;
+  townName: string | null;
+  color: string | null;
+  /** Одна строка по клику: «Монтаж · WeBrand СММ», «На выезде · Namo», «Дома, спит», «Выходной». */
+  text: string;
+  /** Откуда известно; null — не на смене. */
+  source: 'timer' | 'meeting' | 'shoot' | 'task' | 'shift' | null;
+  /** Когда началось (ISO) — себе и основателю; остальным null. */
+  since: string | null;
+  /** Задача — только себе и основателю; остальным null (видят лишь бизнес и вид работы). */
+  task: { id: string; title: string; projectName: string | null } | null;
+}
+
+/** GET /game/city/activity — лёгкий опрос раз в 60 с для движения в главном городе. */
+export interface CityActivityView {
+  /** Момент расчёта (ISO). */
+  at: string;
+  people: { userId: string; presence: CityHouse['presence']; activity: ActivityView }[];
 }
 
 export interface CityView {
@@ -284,12 +531,141 @@ export interface MyGameView {
   citadelPct: number;
   /** Нормы продаж месяца (только у менеджеров продаж). */
   norms: { key: string; label: string; value: number; target: number; percent: number }[] | null;
+  /** v3: ремесло роли — многодневные работы и шаг дня (нет у основателя). */
+  craft?: CraftView;
+  /** v3: монеты, цель-копилка и последние поступления. */
+  coins?: CoinsView;
+}
+
+// ---- v3: монеты и награды без денег (п.11, 14) ----
+
+/**
+ * Монеты — игровая валюта для магазина наград. Заработано = floor(опыт сезона / 10) + бонусы
+ * монетами от основателя. balance = заработано − held − потрачено (не меньше 0).
+ * Видят только сам человек и основатель. В деньги не превращаются.
+ */
+export interface CoinsView {
+  balance: number;
+  /** Заморожено в заявках на награды (pending). */
+  held: number;
+  /** Заработано за эту неделю (пн–вс). */
+  earnedWeek: number;
+  /** Последние поступления, до 10: «+2 · рилс в срок», «+5 · бонус от основателя». */
+  recent: { text: string; delta: number; at: string }[];
+  /** Цель-копилка: выбранная награда, иначе самая дешёвая из ещё недоступных; null — каталог пуст. */
+  goal: { rewardId: string; name: string; icon: RewardIcon; price: number; left: number; pct: number; chosen: boolean } | null;
+}
+
+export type RewardIcon =
+  | 'sun' | 'clock' | 'lunch' | 'book' | 'pick' | 'crown' | 'chat' | 'gift' | 'star' | 'home' | 'cup' | 'medal';
+
+/**
+ * Награда в магазине (game_settings['rewards']). Каталог задаёт основатель. Только неденежные
+ * призы: выходной, уйти раньше, обед с командой, курс или книга, выбор задачи, звание, 1:1.
+ * Цена — только в монетах; суммы денег в name и note сервер отклоняет (400).
+ */
+export interface RewardDef {
+  /** [a-z0-9_-]{1,40}. */
+  id: string;
+  /** «Выходной день». До 60 символов. */
+  name: string;
+  icon: RewardIcon;
+  /** Цена в монетах, 1–10 000. */
+  price: number;
+  /** Короткое пояснение для подсказки («по согласованию, не в пятницу»). До 200 символов. */
+  note: string;
+  active: boolean;
+  /** Сколько раз в месяц один человек может взять; null — без ограничения. */
+  stockMonth: number | null;
+  /** С какого уровня доступна; null — всем. */
+  minLevel: number | null;
+  /** Показывать вручение в ленте главного города. */
+  public: boolean;
+  /** Порядок в магазине. */
+  order: number;
+}
+
+/** Заявка на награду: сотрудник просит → основатель подтверждает (или отказывает). */
+export interface RewardClaim {
+  id: string;
+  rewardId: string;
+  rewardName: string;
+  icon: RewardIcon;
+  /** Монеты на момент заявки. */
+  price: number;
+  userId: string;
+  userName: string;
+  /** Пожелание сотрудника («в пятницу 15-го»). */
+  note: string;
+  /** pending — ждёт (монеты заморожены), approved — вручено, rejected — отказ (монеты вернулись),
+   *  cancelled — отменил сам (монеты вернулись). */
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  reason: string | null;
+  /** Когда вручат — текст основателя («пт, 15 дек»). */
+  when: string | null;
+}
+
+/** GET /game/rewards. */
+export interface RewardsView {
+  coins: CoinsView;
+  /** Активные награды; основателю — все (и неактивные). */
+  catalog: (RewardDef & {
+    /** Хватает монет, уровня и лимита месяца. */
+    canClaim: boolean;
+    /** Почему нельзя: «ещё 40 монет», «с 5-го уровня», «уже брали в этом месяце»; null — можно. */
+    why: string | null;
+  })[];
+  /** Свои заявки за 60 дней. */
+  claims: RewardClaim[];
+  /** Ждут решения — только основателю (остальным пусто). */
+  toReview: RewardClaim[];
+}
+
+/** POST /game/rewards/claim. */
+export interface RewardClaimInput {
+  rewardId: string;
+  /** До 200 символов. */
+  note?: string;
+}
+
+/** POST /game/rewards/claims/:id/approve | reject. */
+export interface RewardDecisionInput {
+  /** approve: когда вручат, до 60 символов. */
+  when?: string;
+  /** reject: причина, до 200 символов. */
+  reason?: string;
+}
+
+/** POST /game/rewards/goal. null — снять цель. */
+export interface RewardGoalInput {
+  rewardId: string | null;
+}
+
+/** PUT /game/rewards/catalog — весь каталог, до 30 наград. */
+export interface RewardCatalogInput {
+  items: RewardDef[];
+}
+
+/** POST /game/coins/grant — бонус монетами от основателя (только плюс). */
+export interface CoinGrantInput {
+  userId: string;
+  /** 1–100. */
+  coins: number;
+  /** За что, до 200 символов — увидит сотрудник. */
+  reason: string;
 }
 
 // ---- Бизнесы (города) ----
 export interface BuildingSource {
-  /** casting_base — сколько анкет в базе кастинга CRM (Namo «База лиц»), 04.12.2026. */
-  type: 'manual' | 'tasks_done' | 'won_deals' | 'new_leads' | 'revenue' | 'content_published' | 'casting_base';
+  /** casting_base — сколько анкет в базе кастинга CRM (Namo «База лиц»), 04.12.2026.
+   *  paid_clients (v3) — сколько клиентов оплатили за месяц (штуки: COUNT DISTINCT клиентов
+   *  с проведённым доходом по направлению; суммы не читаются).
+   *  revenue — @deprecated v3: деньги в игре не считаются; разовая правка карты меняет на
+   *  paid_clients, новые здания с revenue сервер отклоняет. */
+  type: 'manual' | 'tasks_done' | 'won_deals' | 'new_leads' | 'revenue' | 'content_published' | 'casting_base' | 'paid_clients';
   direction?: 'smm' | 'development';
 }
 
@@ -298,6 +674,7 @@ export interface TownBuilding {
   type: BuildingKind;
   color: string;
   name: string;
+  /** Единица в штуках («клиентов», «анкет»). v3: денежные единицы (с., сомони, $, руб) запрещены. */
   unit: string;
   plan: number;
   /** Для manual — число основателя; для остальных сервер подставляет факт из CRM. */
@@ -310,6 +687,9 @@ export interface TownBuilding {
    *  подтверждено; 0 — пустой участок, каждое подтверждённое улучшение достраивает дом.
    *  Нет поля — 'count' (обычная цифра «сделано из плана»). 05.12.2026. */
   mode?: 'count' | 'level';
+  /** v3: место выбрал сервер (авто-размещение нового этапа схемы на свободном участке).
+   *  Основатель перетащил здание — false, больше само не двигается. Нет поля — false. */
+  auto?: boolean;
 }
 
 export interface Town {
@@ -336,19 +716,103 @@ export interface Town {
   /** «Мэр» бизнеса — подтверждает результаты команды и сам вписывает цифры (владелец 05.12:
    *  PM Самад для Namo, Sabt, Samad). null — только основатель. */
   mayorId: string | null;
+  /** v3: версия схемы — растёт на каждой правке этапов и дорог. Правка с чужой rev → 409
+   *  «Схему уже поменяли — обновите». Нет поля — 0. */
+  rev?: number;
 }
 
-/** Заявка сотрудника «сделали результат» — мэр (или основатель) подтверждает, и здание растёт. */
+// ---- v3: схема ↔ город (п.12) ----
+// Этап схемы = здание города (TownBuilding), стрелка = дорога (Town.roads). Один источник
+// данных: добавили этап в схеме — в городе сразу дом на свободном участке, соединили — дорога.
+
+/** POST /game/towns/:id/stages — новый этап (основатель, мэр). */
+export interface StageInput {
+  /** Текущая Town.rev. */
+  rev: number;
+  /** До 40 символов. */
+  name: string;
+  /** Штуки; денежные единицы — 400. */
+  unit: string;
+  plan: number;
+  /** Нет — по источнику: manual → office, level → lab, new_leads → post, won_deals → office,
+   *  content_published → tower, paid_clients → bank, casting_base → library, tasks_done → workshop. */
+  type?: BuildingKind;
+  mode?: 'count' | 'level';
+  /** Нет — manual. Мэру — только manual. revenue — 400. */
+  source?: BuildingSource;
+  /** После какого этапа: дорога [afterId, новый]. null / нет — в конец цепочки. */
+  afterId?: string | null;
+  /** true — вставить в разрыв: дорога afterId → X становится afterId → новый → X. */
+  insert?: boolean;
+  /** Своё место; нет — авто-размещение (auto = true): сетка x ∈ {90, 330, 570, 810, 1050},
+   *  y = 70 + 200·k, первый свободный участок ближе к afterId (или к последнему этапу). */
+  x?: number;
+  y?: number;
+}
+
+/** PATCH /game/towns/:id/stages/:bid — изменить этап. x/y → auto = false. Мэр не меняет source. */
+export interface StagePatch {
+  rev: number;
+  name?: string;
+  unit?: string;
+  plan?: number;
+  type?: BuildingKind;
+  mode?: 'count' | 'level';
+  source?: BuildingSource;
+  x?: number;
+  y?: number;
+}
+
+/** POST | DELETE /game/towns/:id/roads — соединить / разъединить этапы. */
+export interface RoadInput {
+  rev: number;
+  from: string;
+  to: string;
+}
+
+/**
+ * GET /game/towns/:id — город бизнеса для его команды и мэра (п.5): смотреть, что двигается,
+ * подавать результаты, идеи, «изучил». Без денег, без внимания основателя, без энергии.
+ */
+export interface TownMemberView {
+  viewer: 'founder' | 'mayor' | 'member';
+  /** Может править схему (основатель, мэр). */
+  canEdit: boolean;
+  /** Может подтверждать заявки (основатель, мэр). */
+  canDecide: boolean;
+  /** Город без attentionTarget и crm (rev всегда есть). */
+  town: Omit<Town, 'attentionTarget' | 'crm'> & { rev: number };
+  jobs: Job[];
+  /** Команда и мэр: только имя (без фамилии и должности). Задачи в activity — null для не-основателя. */
+  people: { userId: string; name: string; gender: 'm' | 'f'; look: NpcLook; isMayor: boolean; presence: CityHouse['presence']; activity: ActivityView }[];
+  /** Движение бизнеса и ближайшая веха (как в портфеле). */
+  momentum: PortfolioTown['momentum'];
+  milestone: string;
+  /** Участнику — свои заявки этого бизнеса; мэру и основателю — ждущие решения. */
+  requests: FactRequest[];
+  /** Летопись: одобренные результаты, идеи, «изучил» за 30 дней (новые первыми). */
+  chronicle: FactRequest[];
+}
+
+/**
+ * Заявка сотрудника по бизнесу — мэр (или основатель) подтверждает. v3 (п.5) — три вида:
+ *  - result — «сделали результат»: здание растёт на delta, +10 опыта, +1 золото клану;
+ *  - learning — «изучил» (конкуренты, урок, разбор): +5 опыта, книга в летописи города;
+ *  - idea — «идея»: +5 опыта; при одобрении можно сразу создать задачу CRM (RequestApproveInput).
+ * learning и idea дают опыт не больше 3 раз в неделю каждого вида.
+ */
 export interface FactRequest {
   id: string;
   townId: string;
   townName: string;
+  /** v3: '' — заявка про весь бизнес (learning / idea без здания). */
   buildingId: string;
+  /** '' — без здания. */
   buildingName: string;
   unit: string;
   userId: string;
   userName: string;
-  /** На сколько вырос результат (для 'level' — 1 улучшение). */
+  /** На сколько вырос результат (для 'level' — 1 улучшение). v3: у learning / idea — 0. */
   delta: number;
   note: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -356,6 +820,39 @@ export interface FactRequest {
   decidedAt: string | null;
   decidedByName: string | null;
   reason: string | null;
+  /** v3: вид заявки; нет поля — result. */
+  kind?: FactRequestKind;
+  /** v3: коротко, что сделано / изучено / предложено (до 120 символов). */
+  title?: string;
+  /** v3: ссылка на материал (урок, документ, пост); null — нет. */
+  link?: string | null;
+  /** v3: задача CRM, созданная из одобренной идеи; null — нет. */
+  taskId?: string | null;
+  /** v3: опыт, который получил автор после одобрения (0 — лимит недели); null — ещё не решено. */
+  xp?: number | null;
+}
+
+/** v3: вид заявки по бизнесу. */
+export type FactRequestKind = 'result' | 'learning' | 'idea';
+
+/** POST /game/requests (v3). result — buildingId обязателен и delta > 0 (у 'level' — 1);
+ *  learning / idea — buildingId необязателен, title обязателен, delta не нужен. */
+export interface FactRequestInput {
+  townId: string;
+  kind?: FactRequestKind;
+  buildingId?: string;
+  delta?: number;
+  title?: string;
+  /** До 300 символов. */
+  note?: string;
+  /** http(s), до 500 символов. */
+  link?: string;
+}
+
+/** POST /game/requests/:id/approve (v3, тело необязательно). Только для idea: сразу задача CRM
+ *  (обычная задача, исполнитель получает уведомление; закрепляется за зданием заявки). */
+export interface RequestApproveInput {
+  createTask?: { assigneeId: string; title?: string; deadline?: string | null };
 }
 
 /** Бизнес-стройка в «Моём городе»: бизнесы, где человек в команде или мэр. */
@@ -366,7 +863,11 @@ export interface MyProjectTown {
   stage: string;
   isMayor: boolean;
   mayorName: string | null;
+  /** v3: денежных зданий нет — все здания видны всей команде. */
   buildings: { id: string; type: BuildingKind; name: string; unit: string; fact: number; plan: number; mode: 'count' | 'level'; source: BuildingSource['type'] }[];
+  /** v3: может править схему этого бизнеса (мэр, основатель). Открыть город (GET /game/towns/:id)
+   *  могут все, у кого бизнес есть в этом списке. */
+  canEdit?: boolean;
 }
 
 /** Задача CRM, привязанная к зданию («закрепить»). */
@@ -375,6 +876,7 @@ export interface Job {
   npc: string;
   b: string;
   title: string;
+  /** Сколько займёт — часы или дни (см. unit). Не деньги. */
   amount: number;
   unit: 'h' | 'd';
   units: number;
@@ -400,7 +902,7 @@ export interface PortfolioTown {
   energyAvg: number | null;
   /** Ближайшая веха: план месяца или следующая стадия стартапа. */
   milestone: string;
-  /** Только WeBrand и только основателю: выручка и прибыль месяца из «Финансов». */
+  /** @deprecated v3: денег в игре нет — выручка и прибыль не читаются, всегда null. */
   money: { revenue: number; profit: number; ym: string } | null;
 }
 
@@ -419,9 +921,13 @@ export interface WorldView {
     presence: CityHouse['presence'];
     /** «пришёл в 09:05 — вовремя, сейчас перерыв»; null — смены нет. */
     statusText: string | null;
+    /** v3: чем занят сейчас — основателю с задачей. */
+    activity?: ActivityView;
   }[];
   /** Путь стартапа (для kind !== 'agency'). */
   startupPath: string[];
+  /** v3: заявки на награды, ждущие решения основателя. */
+  rewardClaims?: RewardClaim[];
 }
 
 /** Конфиг, который основатель сохраняет через PUT /game/world. */
@@ -450,6 +956,10 @@ export interface TeamView {
   free: string[];
   utilities: { noLight: string[]; noWater: string[]; noHeat: string[]; noGarden: string[] };
   citadel: CitadelView;
+  /** v3: каталог свойств — основатель отмечает у человека, что есть (people[].props). */
+  propsCatalog?: GamePropertyDef[];
+  /** v3: заявки на награды, ждущие решения. */
+  rewardClaims?: RewardClaim[];
 }
 
 export interface RulesView {
@@ -459,4 +969,15 @@ export interface RulesView {
   titles: Record<string, string[]>;
   achievements: AchievementView[];
   citadelLevels: CitadelLevel[];
+  /** v3 (п.9, 14): правила в 5 коротких фразах — то, что видно на экране сотрудника.
+   *  «Работаешь — твой город растёт.» / «Каждая работа — дом. Сложная работа приносит больше.» /
+   *  «За работу в срок получаешь монеты, а монеты меняешь на призы.» / «Закрыл дела дня — открой сундук.» /
+   *  «Помог бизнесу — отправь результат, идею или то, что изучил.» Цифры — только в подсказках. */
+  simple?: { icon: 'house' | 'weight' | 'coin' | 'chest' | 'idea'; text: string }[];
+  /** v3: ремесло смотрящего (null — у основателя). */
+  myCraft?: RoleCraftRule | null;
+  /** v3: ремёсла всех ролей (своё — первым). */
+  crafts?: RoleCraftRule[];
+  /** v3: активные награды магазина (что можно получить). */
+  rewards?: RewardDef[];
 }
