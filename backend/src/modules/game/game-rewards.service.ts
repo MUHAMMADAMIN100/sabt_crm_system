@@ -14,9 +14,18 @@
  * Опыт берём из того же расчёта, что видит человек: GameService.me / team (b1). Ссылка —
  * лениво через ModuleRef, без цикла в DI. GameService может передать себя сам: useXpSource.
  *
+ * Владелец 05.12.2026 — монеты общая валюта всех ролей, ещё два способа их потратить:
+ *  - здания и декор в своём городе (game_purchases): списание сразу, без одобрения, под той же
+ *    блокировкой человека, что и заявки, — баланс не уходит в минус, позиция покупается один раз;
+ *  - обмен на реальный бонус по курсу основателя (game_settings 'coinRate', по умолчанию выключен):
+ *    заявка замораживает монеты (не больше одной ожидающей, perMonth в месяц) → основателю
+ *    колокольчик и Telegram → подтвердил (списано, «Бонус X с. будет выплачен») или отклонил
+ *    (монеты вернулись). Ни в «Финансы», ни в зарплату, ни в ленту — платит основатель сам;
+ *    курс и суммы видит только сам человек и основатель.
+ *
  * Для b1 (GameService): coinsFor — CoinsView в /game/me; balances — people[].coins в /game/team;
  * pendingClaims — rewardClaims в team/world; activeCatalog — rules.rewards;
- * REWARD_FEED_KINDS + rewardFeedItem (logic) — лента города.
+ * REWARD_FEED_KINDS + rewardFeedItem (logic) — лента города; ownedBuildings — купленное в «Моём городе».
  */
 import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
@@ -35,10 +44,12 @@ import { firstName, gameNames } from './game.logic';
 import { GAME_REWARDS_DDL, GAME_REWARD_NOTIFICATION_TYPES } from './game-rewards.ddl';
 import {
   MY_CLAIMS_DAYS, REWARD_EVENT_KINDS, REWARD_SETTING_KEYS,
-  buildCoinsView, claimBlock, claimView, coinBalance, coinsWord, normalizeCatalog,
-  validateClaimNote, validateDecision, validateGrant, validateRewardCatalog,
+  buildCoinsView, buyBlock, claimBlock, claimView, coinBalance, coinsWord, exchangeBlock, exchangeView, normalizeCatalog,
+  normalizeRate, normalizeShop, ownedView, somFor,
+  validateClaimNote, validateDecision, validateGrant, validateRate, validateRewardCatalog, validateShopCatalog,
 } from './game-rewards.logic';
-import type { CoinGrantRow, CoinIncome, RewardClaimRow } from './game-rewards.logic';
+import type { CoinExchangeRow, CoinGrantRow, CoinIncome, PurchaseRow, RewardClaimRow } from './game-rewards.logic';
+import type { CoinExchange, CoinRate, OwnedBuilding, ShopItem, ShopView } from './game-rewards.types';
 import type { GameViewer } from './game.service';
 import type { CoinsView, MyGameView, RewardClaim, RewardDef, RewardsView, TeamView } from './game.types';
 
@@ -72,6 +83,10 @@ const CLAIM_COLS = `c.id::text AS id, c."userId"::text AS "userId", c."rewardId"
   c.note, c.status, c.reason, c."when", c."decidedBy"::text AS "decidedBy", c."decidedAt", c."createdAt"`;
 const RETURNING = `RETURNING id::text AS id, "userId"::text AS "userId", "rewardId", "rewardName", icon, price, note,
   status, reason, "when", "decidedBy"::text AS "decidedBy", "decidedAt", "createdAt"`;
+const EX_COLS = `x.id::text AS id, x."userId"::text AS "userId", x.coins, x.som, x.status, x.reason,
+  x."decidedBy"::text AS "decidedBy", x."decidedAt", x."createdAt"`;
+const EX_RETURNING = `RETURNING id::text AS id, "userId"::text AS "userId", coins, som, status, reason,
+  "decidedBy"::text AS "decidedBy", "decidedAt", "createdAt"`;
 
 @Injectable()
 export class GameRewardsService implements OnModuleInit {
@@ -232,17 +247,9 @@ export class GameRewardsService implements OnModuleInit {
     if (!def) throw new BadRequestException('Такой награды нет в магазине');
     const xp = await this.xpOf(user, user.id);
     const row = await this.ds.transaction(async m => {
-      // Одна заявка человека за раз: двойное нажатие не потратит монеты дважды.
-      await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`game_reward:${user.id}`]);
-      const [sums, grants, used] = await Promise.all([
-        this.sums(m, [user.id], start), this.grants(m, [user.id], start), this.usedMonth(m, user.id),
-      ]);
-      const balance = coinBalance({
-        xp: xp.xp,
-        granted: (grants[user.id] || []).reduce((s, g) => s + g.coins, 0),
-        held: sums[user.id]?.held || 0,
-        spent: sums[user.id]?.spent || 0,
-      });
+      // Одна трата человека за раз: двойное нажатие не потратит монеты дважды.
+      await this.lockCoins(m, user.id);
+      const [balance, used] = await Promise.all([this.balanceOf(m, user.id, xp, start), this.usedMonth(m, user.id)]);
       const why = claimBlock(def, { balance, level: xp.level ?? null, usedMonth: used[def.id] || 0, founder: false });
       if (why) throw new BadRequestException(`Пока нельзя: ${why}`);
       const r = await m.query(
@@ -357,11 +364,7 @@ export class GameRewardsService implements OnModuleInit {
     } catch (e: any) {
       this.bad(e, 'Неверный каталог');
     }
-    await this.ds.query(
-      `INSERT INTO game_settings (key, value, "updatedAt") VALUES ($1, $2::jsonb, now())
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()`,
-      [REWARD_SETTING_KEYS.catalog, JSON.stringify(list)],
-    );
+    await this.saveSetting(REWARD_SETTING_KEYS.catalog, list);
     this.changed([user.id]);
     return list;
   }
@@ -391,7 +394,266 @@ export class GameRewardsService implements OnModuleInit {
     return this.coinsFor(target.id, xp);
   }
 
+  // ─── Здания за монеты ─────────────────────────────────────────────────
+
+  /** Купленные здания и декор человека — для «Моего города» (b1). Сбой базы — пусто. */
+  async ownedBuildings(userId: string): Promise<OwnedBuilding[]> {
+    try {
+      return (await this.purchaseRows(this.ds, userId)).map(ownedView);
+    } catch (e: any) {
+      this.logger.warn(`game owned buildings failed: ${String(e?.message || e).slice(0, 160)}`);
+      return [];
+    }
+  }
+
+  /** GET /game/shop — каталог, купленное, баланс; курс — только себе. */
+  async shop(user: GameViewer): Promise<ShopView> {
+    this.assertMember(user);
+    return this.shopView(user, await this.xpOf(user, user.id));
+  }
+
+  /** POST /game/shop/buy — списание сразу, атомарно; не в минус, каждая позиция один раз. */
+  async buy(user: GameViewer, body: { itemId: string }): Promise<ShopView> {
+    this.assertMember(user);
+    if (user.impersonatorId) throw new ForbiddenException('Под «Войти как» ничего не купить');
+    const [catalog, start] = await Promise.all([this.shopCatalog(), this.startDate()]);
+    const item = catalog.find(i => i.id === String(body?.itemId || '') && i.active);
+    if (!item) throw new BadRequestException('Такого здания нет в магазине');
+    const xp = await this.xpOf(user, user.id);
+    await this.ds.transaction(async m => {
+      await this.lockCoins(m, user.id);
+      const [balance, rows] = await Promise.all([this.balanceOf(m, user.id, xp, start), this.purchaseRows(m, user.id)]);
+      const why = buyBlock(item, { balance, owned: rows.some(r => r.itemId === item.id) });
+      if (why) throw new BadRequestException(`Пока нельзя: ${why}`);
+      const r = await m.query(
+        `INSERT INTO game_purchases ("userId", "itemId", name, kind, style, price) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT ("userId", "itemId") DO NOTHING RETURNING id::text AS id`,
+        [user.id, item.id, item.name, item.kind, item.style, item.price],
+      );
+      if (!rowsOf(r)[0]) throw new BadRequestException('Пока нельзя: уже есть в вашем городе');
+    });
+    this.changed([user.id]);
+    return this.shopView(user, xp);
+  }
+
+  /** PUT /game/shop/catalog — весь каталог зданий (до 40), без сумм денег. */
+  async saveShop(user: GameViewer, items: unknown): Promise<ShopItem[]> {
+    this.assertFounder(user);
+    let list: ShopItem[];
+    try {
+      list = validateShopCatalog(items);
+    } catch (e: any) {
+      this.bad(e, 'Неверный каталог');
+    }
+    await this.saveSetting(REWARD_SETTING_KEYS.shop, list);
+    this.changed([user.id]);
+    return list;
+  }
+
+  // ─── Обмен монет на бонус ────────────────────────────────────────────
+
+  /** PUT /game/coins/rate — курс и лимит в месяц; без coinsPerUnit и unitSom — обмен выключен. */
+  async setRate(user: GameViewer, body: { coinsPerUnit?: number | null; unitSom?: number | null; perMonth?: number }): Promise<CoinRate | null> {
+    this.assertFounder(user);
+    let rate: CoinRate | null;
+    try {
+      rate = validateRate(body);
+    } catch (e: any) {
+      this.bad(e, 'Неверный курс');
+    }
+    await this.saveSetting(REWARD_SETTING_KEYS.coinRate, rate);
+    this.changed([user.id]);
+    return rate;
+  }
+
+  /** POST /game/coins/exchange — заявка, монеты замораживаются; основателям колокольчик и Telegram. */
+  async exchange(user: GameViewer, body: { coins: number }): Promise<CoinExchange> {
+    this.assertMember(user);
+    if (user.impersonatorId) throw new ForbiddenException('Под «Войти как» монеты не обменять');
+    if (canManageGame(user)) throw new BadRequestException('Обмен — для команды: основатель платит бонус сам');
+    const coins = Number(body?.coins);
+    const [rate, start] = await Promise.all([this.rate(), this.startDate()]);
+    if (!rate) throw new BadRequestException('Обмен монет пока выключен');
+    const xp = await this.xpOf(user, user.id);
+    const row = await this.ds.transaction(async m => {
+      await this.lockCoins(m, user.id);
+      const [balance, ex] = await Promise.all([this.balanceOf(m, user.id, xp, start), this.exchangeCounts(m, user.id)]);
+      const why = exchangeBlock({ rate, balance, pending: ex.pending > 0, usedMonth: ex.month, founder: false }, coins);
+      if (why) throw new BadRequestException(`Пока нельзя: ${why}`);
+      const r = await m.query(
+        `INSERT INTO game_coin_exchanges ("userId", coins, "coinsPerUnit", "unitSom", som) VALUES ($1, $2, $3, $4, $5) ${EX_RETURNING}`,
+        [user.id, coins, rate.coinsPerUnit, rate.unitSom, somFor(coins, rate)],
+      );
+      return rowsOf(r)[0] as CoinExchangeRow | undefined;
+    }).catch((e: any) => {
+      // Уникальный индекс «одна ожидающая» — последняя страховка от гонки.
+      if (e?.code === '23505') throw new BadRequestException('Пока нельзя: уже есть заявка — дождитесь решения');
+      throw e;
+    });
+    if (!row) throw new BadRequestException('Заявка не сохранилась — попробуйте ещё раз');
+    const users = (await this.data.activeUsers()) || [];
+    const founders = users.filter(u => u.isFounder && u.id !== user.id).map(u => u.id);
+    const who = firstName(user.name) || 'Сотрудник';
+    for (const id of founders) {
+      await this.notify(id, NotificationType.GAME_REWARD, '💱 Обмен монет',
+        `${who}: ${row.coins} ${coinsWord(row.coins)} → бонус ${row.som} с. Подтвердите или отклоните.`, '/game/team');
+    }
+    this.changed([user.id, ...founders]);
+    return exchangeView(row, gameNames(users));
+  }
+
+  /** GET /game/coins/exchanges — свои за 60 дней; основателю — ожидающие всех. */
+  async exchanges(user: GameViewer): Promise<CoinExchange[]> {
+    this.assertMember(user);
+    const [rows, names] = await Promise.all([
+      this.exchangeRows(canManageGame(user) ? { status: 'pending' } : { userId: user.id, sinceDays: MY_CLAIMS_DAYS }),
+      this.names(),
+    ]);
+    return rows.map(r => exchangeView(r, names));
+  }
+
+  /** POST /game/coins/exchanges/:id/approve — монеты списаны, сотруднику «Бонус X с. будет выплачен». */
+  async approveExchange(user: GameViewer, id: string): Promise<CoinExchange> {
+    this.assertFounder(user);
+    const row = await this.decideExchange(String(id || ''), user.id, 'approved', null);
+    await this.notify(row.userId, NotificationType.GAME_REWARD_DECIDED, '💱 Обмен подтверждён',
+      `Бонус ${row.som} с. будет выплачен. Списано ${row.coins} ${coinsWord(row.coins)}.`, '/game/me');
+    this.changed([user.id, row.userId]);
+    return exchangeView(row, await this.names());
+  }
+
+  /** POST /game/coins/exchanges/:id/reject — отказ, монеты возвращаются. */
+  async rejectExchange(user: GameViewer, id: string, body?: { reason?: string }): Promise<CoinExchange> {
+    this.assertFounder(user);
+    let reason: string | null;
+    try {
+      reason = validateDecision({ reason: body?.reason }).reason;
+    } catch (e: any) {
+      this.bad(e, 'Неверная причина');
+    }
+    const row = await this.decideExchange(String(id || ''), user.id, 'rejected', reason);
+    await this.notify(row.userId, NotificationType.GAME_REWARD_DECIDED, 'Обмен монет отклонён',
+      `${reason ? `${reason}. ` : ''}${row.coins} ${coinsWord(row.coins)} вернулись.`, '/game/me');
+    this.changed([user.id, row.userId]);
+    return exchangeView(row, await this.names());
+  }
+
   // ─── Внутреннее ───────────────────────────────────────────────────────
+
+  /** Все траты человека (награды, здания, обмен) — под одной блокировкой в транзакции. */
+  private async lockCoins(m: Querier, userId: string): Promise<void> {
+    await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`game_reward:${userId}`]);
+  }
+
+  private async balanceOf(q: Querier, userId: string, xp: XpInfo, start: string): Promise<number> {
+    const [sums, grants] = await Promise.all([this.sums(q, [userId], start), this.grants(q, [userId], start)]);
+    return coinBalance({
+      xp: num(xp?.xp),
+      granted: (grants[userId] || []).reduce((s, g) => s + g.coins, 0),
+      held: sums[userId]?.held || 0,
+      spent: sums[userId]?.spent || 0,
+    });
+  }
+
+  private async shopView(user: GameViewer, xp: XpInfo): Promise<ShopView> {
+    const founder = canManageGame(user);
+    const [catalog, start, rate, rows, ex] = await Promise.all([
+      this.shopCatalog(), this.startDate(), this.rate(), this.purchaseRows(this.ds, user.id), this.exchangeCounts(this.ds, user.id),
+    ]);
+    const balance = await this.balanceOf(this.ds, user.id, xp, start);
+    const owned = rows.map(r => r.itemId);
+    const mine = new Set(owned);
+    return {
+      buildings: catalog.filter(i => founder || i.active).map(i => {
+        const why = buyBlock(i, { balance, owned: mine.has(i.id) });
+        return { ...i, owned: mine.has(i.id), canBuy: !why, why };
+      }),
+      owned,
+      balance,
+      rate,
+      exchangeWhy: exchangeBlock({ rate, balance, pending: ex.pending > 0, usedMonth: ex.month, founder }),
+    };
+  }
+
+  private async purchaseRows(q: Querier, userId: string): Promise<PurchaseRow[]> {
+    const r = await q.query(
+      `SELECT "itemId", name, kind, style, "createdAt" FROM game_purchases
+        WHERE "userId"::text = $1 ORDER BY "createdAt" LIMIT 200`,
+      [userId],
+    );
+    return rowsOf(r) as PurchaseRow[];
+  }
+
+  /** Ожидающие обмены и обмены этого месяца (ждут + подтверждены). */
+  private async exchangeCounts(q: Querier, userId: string): Promise<{ pending: number; month: number }> {
+    const r = await q.query(
+      `SELECT COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
+              COUNT(*) FILTER (WHERE status IN ('pending', 'approved')
+                AND ("createdAt" AT TIME ZONE '${TZ}') >= date_trunc('month', now() AT TIME ZONE '${TZ}'))::int AS month
+         FROM game_coin_exchanges
+        WHERE "userId"::text = $1`,
+      [userId],
+    );
+    const x = rowsOf(r)[0] || {};
+    return { pending: num(x.pending), month: num(x.month) };
+  }
+
+  private async exchangeRows(opts: { userId?: string; status?: 'pending'; sinceDays?: number }): Promise<CoinExchangeRow[]> {
+    const params: any[] = [];
+    const where: string[] = [];
+    if (opts.userId) {
+      params.push(opts.userId);
+      where.push(`x."userId"::text = $${params.length}`);
+    }
+    if (opts.status) {
+      params.push(opts.status);
+      where.push(`x.status = $${params.length}`);
+    }
+    if (opts.sinceDays) {
+      params.push(Math.max(1, Math.floor(opts.sinceDays)));
+      where.push(`x."createdAt" >= now() - make_interval(days => $${params.length}::int)`);
+    }
+    const r = await this.ds.query(
+      `SELECT ${EX_COLS}, u.name AS "userName", d.name AS "decidedByName"
+         FROM game_coin_exchanges x
+         LEFT JOIN users u ON u.id = x."userId"
+         LEFT JOIN users d ON d.id = x."decidedBy"
+        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+        ORDER BY x."createdAt" DESC
+        LIMIT 200`,
+      params,
+    );
+    return rowsOf(r) as CoinExchangeRow[];
+  }
+
+  /** Атомарно: только pending; иначе понятная ошибка. */
+  private async decideExchange(id: string, by: string, status: 'approved' | 'rejected', reason: string | null): Promise<CoinExchangeRow> {
+    const r = await this.ds.query(
+      `UPDATE game_coin_exchanges SET status = $2, reason = $3, "decidedBy" = $4, "decidedAt" = now()
+        WHERE id::text = $1 AND status = 'pending' ${EX_RETURNING}`,
+      [id, status, reason, by],
+    );
+    const row = rowsOf(r)[0] as CoinExchangeRow | undefined;
+    if (row) return row;
+    const e = rowsOf(await this.ds.query(`SELECT status FROM game_coin_exchanges WHERE id::text = $1`, [id]))[0];
+    throw new BadRequestException(e ? 'По заявке уже решили' : 'Заявка не найдена');
+  }
+
+  private async shopCatalog(): Promise<ShopItem[]> {
+    return normalizeShop(await this.setting(REWARD_SETTING_KEYS.shop));
+  }
+
+  private async rate(): Promise<CoinRate | null> {
+    return normalizeRate(await this.setting(REWARD_SETTING_KEYS.coinRate));
+  }
+
+  private async saveSetting(key: string, value: unknown): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO game_settings (key, value, "updatedAt") VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()`,
+      [key, JSON.stringify(value)],
+    );
+  }
 
   /** Атомарно: только pending; иначе понятная ошибка. */
   private async decide(id: string, by: string, status: 'approved' | 'rejected', d: { when: string | null; reason: string | null }): Promise<RewardClaimRow> {
@@ -484,16 +746,27 @@ export class GameRewardsService implements OnModuleInit {
     return typeof d === 'string' && DAY_RE.test(d) ? d : START_DATE;
   }
 
-  /** held — ждут решения (любой давности); spent — вручено с начала сезона. */
+  /** held — ждут решения (награды и обмен, любой давности); spent — вручено, куплено и обменяно
+   *  с начала сезона. */
   private async sums(q: Querier, ids: string[], start: string): Promise<Record<string, { held: number; spent: number }>> {
+    const since = `("createdAt" AT TIME ZONE '${TZ}')::date >= $2::date`;
     const r = await q.query(
-      `SELECT "userId"::text AS uid,
-              COALESCE(SUM(price) FILTER (WHERE status = 'pending'), 0)::int AS held,
-              COALESCE(SUM(price) FILTER (WHERE status = 'approved'
-                AND ("createdAt" AT TIME ZONE '${TZ}')::date >= $2::date), 0)::int AS spent
-         FROM game_reward_claims
-        WHERE "userId"::text = ANY($1::text[])
-        GROUP BY "userId"`,
+      `SELECT uid, COALESCE(SUM(held), 0)::int AS held, COALESCE(SUM(spent), 0)::int AS spent
+         FROM (
+           SELECT "userId"::text AS uid,
+                  CASE WHEN status = 'pending' THEN price ELSE 0 END AS held,
+                  CASE WHEN status = 'approved' AND ${since} THEN price ELSE 0 END AS spent
+             FROM game_reward_claims WHERE "userId"::text = ANY($1::text[])
+           UNION ALL
+           SELECT "userId"::text, 0, CASE WHEN ${since} THEN price ELSE 0 END
+             FROM game_purchases WHERE "userId"::text = ANY($1::text[])
+           UNION ALL
+           SELECT "userId"::text,
+                  CASE WHEN status = 'pending' THEN coins ELSE 0 END,
+                  CASE WHEN status = 'approved' AND ${since} THEN coins ELSE 0 END
+             FROM game_coin_exchanges WHERE "userId"::text = ANY($1::text[])
+         ) s
+        GROUP BY uid`,
       [ids, start],
     );
     return Object.fromEntries(rowsOf(r).map((x: any) => [String(x.uid), { held: num(x.held), spent: num(x.spent) }]));

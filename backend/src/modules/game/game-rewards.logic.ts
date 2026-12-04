@@ -11,13 +11,17 @@
  */
 import { firstName } from './game.logic';
 import type { CoinsView, FeedItem, RewardClaim, RewardDef, RewardIcon } from './game.types';
+import type {
+  CoinExchange, CoinExchangeStatus, CoinRate, OwnedBuilding, ShopDecorStyle, ShopItem, ShopStyle,
+} from './game-rewards.types';
 
 export const REWARD_ICONS: RewardIcon[] = [
   'sun', 'clock', 'lunch', 'book', 'pick', 'crown', 'chat', 'gift', 'star', 'home', 'cup', 'medal',
 ];
 
-/** Ключи game_settings: каталог (RewardDef[]) и цели-копилки ({ userId: rewardId }). */
-export const REWARD_SETTING_KEYS = { catalog: 'rewards', goals: 'reward_goals' } as const;
+/** Ключи game_settings: каталог (RewardDef[]), цели-копилки ({ userId: rewardId }),
+ *  магазин зданий (ShopItem[]) и курс обмена монет (CoinRate | нет записи — выключен). */
+export const REWARD_SETTING_KEYS = { catalog: 'rewards', goals: 'reward_goals', shop: 'shop', coinRate: 'coinRate' } as const;
 
 /** События game_events (kind — varchar, без миграции): бонус монетами и вручённая награда. */
 export const REWARD_EVENT_KINDS = { coins: 'coins', reward: 'reward' } as const;
@@ -339,4 +343,193 @@ export function rewardFeedItem(e: {
     return { userId: e.userId, name: who, kind: 'praise', amount: 0, text: `бонус от основателя${e.text ? `: «${e.text}»` : ''}`, at: e.createdAt };
   }
   return null;
+}
+
+// ─── Здания за монеты (владелец, 05.12.2026) ──────────────────────────────
+
+export const SHOP_BUILDING_STYLES = ['tile', 'cube', 'tower', 'studio', 'loft', 'tent', 'balcony', 'garden'] as const;
+export const SHOP_DECOR_STYLES: ShopDecorStyle[] = ['fountain', 'trees', 'lamps', 'statue'];
+export const SHOP_STYLES: ShopStyle[] = [...SHOP_BUILDING_STYLES, ...SHOP_DECOR_STYLES];
+export const MAX_SHOP_ITEMS = 40;
+
+/** Каталог по умолчанию: 8 зданий и 4 декора, 30–300 монет. Каждую позицию — один раз. */
+export const DEFAULT_SHOP: ShopItem[] = [
+  { id: 'tent', name: 'Шатёр', kind: 'building', style: 'tent', price: 40, note: 'Лёгкий шатёр у дома', active: true, order: 1 },
+  { id: 'tile', name: 'Домик с черепицей', kind: 'building', style: 'tile', price: 60, note: 'Уютный домик', active: true, order: 2 },
+  { id: 'cube', name: 'Мастерская-куб', kind: 'building', style: 'cube', price: 80, note: 'Место для своих идей', active: true, order: 3 },
+  { id: 'balcony', name: 'Дом с балконом', kind: 'building', style: 'balcony', price: 120, note: 'Вид на весь город', active: true, order: 4 },
+  { id: 'garden', name: 'Дом с садом', kind: 'building', style: 'garden', price: 150, note: 'Зелёный двор', active: true, order: 5 },
+  { id: 'studio', name: 'Студия', kind: 'building', style: 'studio', price: 180, note: 'Своя студия в городе', active: true, order: 6 },
+  { id: 'loft', name: 'Лофт', kind: 'building', style: 'loft', price: 220, note: 'Большой лофт', active: true, order: 7 },
+  { id: 'tower', name: 'Башня', kind: 'building', style: 'tower', price: 300, note: 'Самое высокое здание города', active: true, order: 8 },
+  { id: 'lamps', name: 'Фонари', kind: 'decor', style: 'lamps', price: 30, note: 'Свет на улице', active: true, order: 9 },
+  { id: 'trees', name: 'Сад', kind: 'decor', style: 'trees', price: 40, note: 'Деревья у дома', active: true, order: 10 },
+  { id: 'fountain', name: 'Фонтан', kind: 'decor', style: 'fountain', price: 60, note: 'Фонтан на площади', active: true, order: 11 },
+  { id: 'statue', name: 'Статуя', kind: 'decor', style: 'statue', price: 90, note: 'Памятник своим победам', active: true, order: 12 },
+];
+
+export const shopKindOf = (style: ShopStyle): ShopItem['kind'] =>
+  (SHOP_DECOR_STYLES as string[]).includes(style) ? 'decor' : 'building';
+
+/** Одна позиция из тела PUT /game/shop/catalog. kind считается по style. */
+export function validateShopItem(raw: unknown, index: number): ShopItem {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const n = index + 1;
+  const id = String(r.id ?? '');
+  if (!ID_RE.test(id)) throw new Error(`Позиция ${n}: id — латиница, цифры, _ и -, до 40 символов`);
+  const name = cleanText(r.name, 60, `Позиция ${n}: название`, true);
+  const note = cleanText(r.note, 200, `Позиция ${n}: пояснение`);
+  const style = String(r.style ?? '') as ShopStyle;
+  if (!SHOP_STYLES.includes(style)) throw new Error(`Позиция ${n}: неизвестный вид здания`);
+  if (!isInt(r.price, 1, 10_000)) throw new Error(`Позиция ${n}: цена — целое число монет от 1 до 10 000`);
+  if (r.order !== undefined && !isInt(r.order, -1000, 1000)) throw new Error(`Позиция ${n}: порядок — целое число`);
+  if (r.active !== undefined && typeof r.active !== 'boolean') throw new Error(`Позиция ${n}: active — да или нет`);
+  return { id, name, kind: shopKindOf(style), style, price: r.price as number, note, active: r.active !== false, order: (r.order ?? n) as number };
+}
+
+const sortShop = (list: ShopItem[]): ShopItem[] =>
+  [...list].sort((a, b) => a.order - b.order || a.price - b.price || a.name.localeCompare(b.name, 'ru'));
+
+export function validateShopCatalog(items: unknown): ShopItem[] {
+  if (!Array.isArray(items)) throw new Error('Каталог — список зданий');
+  if (items.length > MAX_SHOP_ITEMS) throw new Error(`В каталоге не больше ${MAX_SHOP_ITEMS} позиций`);
+  const out = items.map((x, i) => validateShopItem(x, i));
+  const seen = new Set<string>();
+  for (const r of out) {
+    if (seen.has(r.id)) throw new Error(`Позиция «${r.name}»: id повторяется`);
+    seen.add(r.id);
+  }
+  return sortShop(out);
+}
+
+/** Сохранённый каталог: нет записи — по умолчанию; битые позиции молча пропускаем. */
+export function normalizeShop(stored: unknown): ShopItem[] {
+  if (!Array.isArray(stored)) return sortShop(DEFAULT_SHOP);
+  const out: ShopItem[] = [];
+  const seen = new Set<string>();
+  stored.slice(0, MAX_SHOP_ITEMS).forEach((x, i) => {
+    try {
+      const r = validateShopItem(x, i);
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        out.push(r);
+      }
+    } catch {
+      // битая запись — не показываем
+    }
+  });
+  return sortShop(out);
+}
+
+/** Почему нельзя купить; null — можно. */
+export function buyBlock(item: ShopItem, c: { balance: number; owned: boolean }): string | null {
+  if (c.owned) return 'уже есть в вашем городе';
+  if (!item.active) return 'Сейчас недоступно';
+  if (c.balance < item.price) {
+    const left = item.price - c.balance;
+    return `ещё ${left} ${coinsWord(left)}`;
+  }
+  return null;
+}
+
+export interface PurchaseRow {
+  itemId: string;
+  name: string;
+  kind: string;
+  style: string;
+  createdAt: string | Date | null;
+}
+
+export function ownedView(row: PurchaseRow): OwnedBuilding {
+  const style = (SHOP_STYLES.includes(row.style as ShopStyle) ? row.style : 'tile') as ShopStyle;
+  return { itemId: row.itemId, name: row.name, kind: shopKindOf(style), style, boughtAt: isoOf(row.createdAt) || new Date(0).toISOString() };
+}
+
+// ─── Обмен монет на бонус по курсу основателя ─────────────────────────────
+
+export const MAX_EXCHANGE_UNITS = 100;
+export const MAX_EXCHANGES_PER_MONTH = 10;
+
+/** Тело PUT /game/coins/rate. coinsPerUnit и unitSom пустые — обмен выключен (null). */
+export function validateRate(body: { coinsPerUnit?: unknown; unitSom?: unknown; perMonth?: unknown } | null | undefined): CoinRate | null {
+  const c = body?.coinsPerUnit;
+  const u = body?.unitSom;
+  if ((c === null || c === undefined) && (u === null || u === undefined)) return null;
+  if (!isInt(c, 1, 10_000)) throw new Error('Монет за единицу — целое число от 1 до 10 000');
+  if (!isInt(u, 1, 100_000)) throw new Error('Сомони за единицу — целое число от 1 до 100 000');
+  const p = body?.perMonth ?? 1;
+  if (!isInt(p, 1, MAX_EXCHANGES_PER_MONTH)) throw new Error(`Обменов в месяц — от 1 до ${MAX_EXCHANGES_PER_MONTH}`);
+  return { coinsPerUnit: c as number, unitSom: u as number, perMonth: p as number };
+}
+
+/** Сохранённый курс; битый или нет записи — обмен выключен. */
+export function normalizeRate(stored: unknown): CoinRate | null {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
+  try {
+    return validateRate(stored as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+export interface ExchangeContext {
+  rate: CoinRate | null;
+  balance: number;
+  /** Есть ли ожидающая заявка обмена. */
+  pending: boolean;
+  /** Обменов в этом месяце (ждут + подтверждены). */
+  usedMonth: number;
+  founder: boolean;
+}
+
+/** Почему нельзя обменять coins монет (без coins — хотя бы coinsPerUnit); null — можно. */
+export function exchangeBlock(c: ExchangeContext, coins?: number): string | null {
+  if (c.founder) return 'Обмен — для команды';
+  if (!c.rate) return 'Обмен монет пока выключен';
+  if (c.pending) return 'уже есть заявка — дождитесь решения';
+  if (c.usedMonth >= c.rate.perMonth) {
+    return c.rate.perMonth === 1 ? 'уже меняли в этом месяце' : `в этом месяце — не больше ${c.rate.perMonth} обменов`;
+  }
+  const want = coins ?? c.rate.coinsPerUnit;
+  if (!Number.isInteger(want) || want < c.rate.coinsPerUnit || want % c.rate.coinsPerUnit !== 0) {
+    return `меняется кратно ${c.rate.coinsPerUnit} ${coinsWord(c.rate.coinsPerUnit)}`;
+  }
+  if (want > c.rate.coinsPerUnit * MAX_EXCHANGE_UNITS) return 'слишком много за один раз';
+  if (c.balance < want) {
+    const left = want - c.balance;
+    return `ещё ${left} ${coinsWord(left)}`;
+  }
+  return null;
+}
+
+/** Сколько сомони за coins монет по курсу (coins кратно coinsPerUnit). */
+export const somFor = (coins: number, rate: CoinRate): number => Math.floor(coins / rate.coinsPerUnit) * rate.unitSom;
+
+export interface CoinExchangeRow {
+  id: string;
+  userId: string;
+  coins: number;
+  som: number;
+  status: CoinExchangeStatus;
+  reason: string | null;
+  decidedBy: string | null;
+  decidedAt: string | Date | null;
+  createdAt: string | Date | null;
+  userName?: string | null;
+  decidedByName?: string | null;
+}
+
+export function exchangeView(row: CoinExchangeRow, names?: Map<string, string>): CoinExchange {
+  return {
+    id: row.id,
+    userId: row.userId,
+    userName: names?.get(row.userId) || firstName(row.userName) || 'Сотрудник',
+    coins: Number(row.coins) || 0,
+    som: Number(row.som) || 0,
+    status: row.status,
+    reason: row.reason ?? null,
+    createdAt: isoOf(row.createdAt) || new Date(0).toISOString(),
+    decidedAt: isoOf(row.decidedAt),
+    decidedByName: row.decidedBy ? names?.get(row.decidedBy) || firstName(row.decidedByName) || 'Основатель' : null,
+  };
 }
