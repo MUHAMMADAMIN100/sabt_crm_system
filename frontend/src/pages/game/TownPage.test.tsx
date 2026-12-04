@@ -107,7 +107,8 @@ describe('TownPage', () => {
     const pop = await openPop(user, /^Почта «Заявки»/, 'Здание «Заявки»')
     // кто закреплён и цифра из CRM (не правится руками)
     expect(within(pop).getByText('Тимур')).toBeInTheDocument()
-    expect(within(pop).getByText(/считается из CRM/)).toBeInTheDocument()
+    // пояснение теперь в подсказке (05.12: «меньше текста»), на экране — короткое «из CRM»
+    expect(within(pop).getByTitle(/считается из CRM/)).toBeInTheDocument()
     await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Дать задачу' })) })
 
     const dlg = await screen.findByRole('dialog', { name: 'Закрепить за «Заявки»' })
