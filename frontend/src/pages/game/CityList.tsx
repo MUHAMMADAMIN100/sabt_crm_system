@@ -2,8 +2,10 @@
 // люди клана строками — имя (только имя) со статусом по «Сменам», кирпичи за неделю
 // (вклад в Цитадель) и коммуналка дома. Имя открывает окно над строкой (если страница
 // передала onHouse). На телефоне — строки без прокрутки вбок.
+// v3 (05.12.2026, п.8): в «Сейчас» — ещё и чем занят (задача в работе; себе и основателю — название).
 import PresenceDot from '@/components/game/PresenceDot'
 import type { CityView } from '@/types/game'
+import { activityOf, doingText } from './design/city/cityActivity'
 import { FOCUS, fmtN, plural } from './gameUi'
 
 const GRID = 'md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_90px_minmax(0,1.2fr)]'
@@ -37,7 +39,14 @@ export default function CityList({ city, onHouse }: {
                   <b className="block truncate font-semibold text-surface-900 dark:text-surface-50">{name}</b>
                 )}
               </span>
-              <PresenceDot presence={h.presence} word className="justify-self-end md:justify-self-start" />
+              <span className="flex min-w-0 flex-col items-end gap-0.5 justify-self-end md:items-start md:justify-self-stretch">
+                <PresenceDot presence={h.presence} word />
+                {(() => {
+                  const a = activityOf(h)
+                  const t = a.state === 'work' ? doingText(a) : null
+                  return t ? <span className="max-w-full truncate text-xs text-surface-500 dark:text-surface-400">{t}</span> : null
+                })()}
+              </span>
               <span className="text-xs text-surface-500 dark:text-surface-400 md:text-right md:text-[13px]">
                 <b className="tabular-nums" style={{ color: 'var(--g-brick)' }}>{fmtN(h.bricksWeek)}</b>{' '}
                 <span className="md:hidden">{plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')} за неделю</span>

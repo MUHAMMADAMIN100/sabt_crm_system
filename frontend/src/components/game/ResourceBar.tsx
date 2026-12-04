@@ -1,11 +1,11 @@
 /**
  * «Игра» (04.12.2026): полоса ресурсов клана — перенос HUD главного города из макета MainCity.dc.html:
- * строители (домики с молотком: занят / свободен) и три ресурса — золото (фонд «Студия»),
+ * строители (домики с молотком: занят / свободен) и три ресурса — золото (результаты бизнесов),
  * кирпичи (задачи в срок), кристаллы (выигранные сделки) — с полосой до следующего уровня Цитадели
  * и подсказкой «откуда берётся» при наведении/фокусе.
  *
- * Приватность (GAME_SPEC §7): сумму золота сервер присылает только основателю; у остальных
- * value = null — тогда показываем только проценты и «готово / не готово».
+ * v3 (05.12.2026, п.15): денег в игре нет — золото считается штуками (результаты бизнесов),
+ * числа видят все; если value = null (старый сервер) — только проценты и «готово / не готово».
  */
 import { memo } from 'react'
 import type { ResourceView } from '@/types/game'
@@ -77,11 +77,11 @@ export function resourceTexts(x: ResourceView, nextLevel?: number | null) {
   const pct = Math.max(0, Math.round(Number(x.pct) || 0))
   const done = pct >= 100
   const lvl = nextLevel ? ' к ур. ' + nextLevel : ''
-  const value = x.value == null ? pct + '%' : x.key === 'gold' ? fmtN(x.value) + ' с.' : fmtN(x.value)
+  const value = x.value == null ? pct + '%' : fmtN(x.value)
   let cap: string
   if (nextLevel === null) cap = 'Цитадель построена'
   else if (x.key === 'gold' && x.value == null) cap = (nextLevel ? 'к ур. ' + nextLevel + ' — ' : '') + (done ? 'готово' : 'не готово')
-  else if (x.need != null) cap = 'из ' + fmtN(x.need) + (x.key === 'gold' ? ' с.' : '') + (done ? ' · готово' : lvl)
+  else if (x.need != null) cap = 'из ' + fmtN(x.need) + (done ? ' · готово' : lvl)
   else cap = done ? 'готово' : ''
   const what = x.what ? x.what.charAt(0).toUpperCase() + x.what.slice(1) + (/[.!]$/.test(x.what) ? '' : '.') : ''
   return { value, cap, what, pct: Math.min(100, pct) }
@@ -151,7 +151,7 @@ function ResourceItem({ x, nextLevel, onOpen, compact }: {
   const raw = x.value != null ? x.value : Math.max(0, Number(x.pct) || 0)
   const shown = useCountUp(raw)
   const shownText = shown === raw ? t.value
-    : x.value == null ? Math.round(shown) + '%' : x.key === 'gold' ? fmtN(shown) + ' с.' : fmtN(shown)
+    : x.value == null ? Math.round(shown) + '%' : fmtN(shown)
   const aria = x.name + ': ' + t.value + (t.cap ? ', ' + t.cap : '') + (t.what ? '. Откуда: ' + x.what : '') + (onOpen ? '. Открыть Цитадель' : '')
   const inner = (
     <>

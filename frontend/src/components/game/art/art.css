@@ -19,6 +19,14 @@
 @keyframes ga-npc-act-soft{0%,100%{opacity:.35}50%{opacity:1}}
 .ga-npc-act-soft{animation:ga-npc-act-soft 1.6s ease-in-out infinite}
 
+/* v3 (05.12.2026, п.7): работает за столом — руки по очереди «печатают», тело кивает в такт.
+   Амплитуда больше «дыхания», чтобы движение было видно и на обычном Mac при масштабе карты ~0.7. */
+@keyframes ga-npc-nod{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}
+@keyframes ga-npc-type{0%,100%{transform:translateY(0)}50%{transform:translateY(-3.4px)}}
+.ga-npc-work{animation:ga-npc-nod .9s ease-in-out infinite}
+.ga-npc-work .ga-npc-hand-a,.ga-npc-work .ga-npc-hand-b{transform-box:fill-box;transform-origin:center;animation:ga-npc-type .3s ease-in-out infinite}
+.ga-npc-work .ga-npc-hand-b{animation-delay:-.15s !important}
+
 /* свет в окнах */
 @keyframes ga-win-flicker{0%,100%{opacity:1}45%{opacity:.82}50%{opacity:1}72%{opacity:.9}}
 .ga-win-flicker{animation:ga-win-flicker 4.5s ease-in-out infinite}
@@ -44,6 +52,7 @@
 
 @media (prefers-reduced-motion: reduce){
   .ga-npc-bob,.ga-npc-walk .ga-npc-leg-a,.ga-npc-walk .ga-npc-leg-b,.ga-npc-act,.ga-npc-act-soft,
+  .ga-npc-work,.ga-npc-work .ga-npc-hand-a,.ga-npc-work .ga-npc-hand-b,
   .ga-win-flicker,.ga-smoke,.ga-flag,.ga-crane,.ga-bld-glow,.ga-bld-float{animation:none}
   .ga-npc-act{opacity:1}
 }

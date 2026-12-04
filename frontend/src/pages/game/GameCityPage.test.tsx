@@ -10,10 +10,12 @@ import type { CityView } from '@/types/game'
 // основателю и только когда всё собрано. Лента клана — справа от карты (пустой нет вовсе),
 // вклад недели и битва месяца — в свёрнутом «Подробнее». Вывеска Цитадели и ресурсы открывают
 // окно Цитадели; Цитадель на карте — окошко над ней с «Подробнее». Формат «Список» — на месте карты.
-// Окно Цитадели и форма фонда грузятся лениво (lazy) — их ждём через findBy….
+// v3 (05.12.2026): денег нет ни у кого (золото — штуки), счёта фонда в игре нет; офис — кто на смене
+// сидит там с пузырём «чем занят», клик — окно человека; опрос /game/city/activity дополняет город.
+// Окно Цитадели грузится лениво (lazy) — его ждём через findBy….
 // В jsdom нет matchMedia — вид рисуется как на компьютере.
 const mocks = vi.hoisted(() => ({
-  city: vi.fn(), upgrade: vi.fn(), settings: vi.fn(),
+  city: vi.fn(), upgrade: vi.fn(), settings: vi.fn(), activity: vi.fn(),
   user: { id: 'u1', name: 'Мадина', role: 'smm_specialist', isActive: true } as any,
 }))
 
@@ -24,6 +26,11 @@ vi.mock('@/services/game.api', () => ({
     team: ['game', 'team'], world: ['game', 'world'], rules: ['game', 'rules'],
   },
   gameApi: { city: mocks.city, upgradeCitadel: mocks.upgrade, saveSettings: mocks.settings },
+}))
+
+vi.mock('./design/city/cityActivity', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./design/city/cityActivity')>()),
+  fetchCityActivity: mocks.activity,
 }))
 
 import GameCityPage from './GameCityPage'
@@ -38,22 +45,22 @@ function city(viewer: 'ceo' | 'employee', over: Partial<CityView['citadel']> = {
     clanName: 'Клан WeBrand',
     members: 9,
     resources: [
-      { key: 'gold', name: 'Золото', what: 'взносы в фонд', value: ceo ? 12000 : null, need: ceo ? 30000 : null, pct: 40, rateText: null },
+      { key: 'gold', name: 'Золото', what: 'результаты бизнесов', value: 12, need: 30, pct: 40, rateText: null },
       { key: 'bricks', name: 'Кирпичи', what: 'задачи в срок', value: 420, need: 600, pct: 70, rateText: '+40 в неделю' },
       { key: 'crystals', name: 'Кристаллы', what: 'выигранные сделки', value: 6, need: 8, pct: 75, rateText: null },
     ],
     citadel: {
       title: 'Своя студия', level: 2, name: 'Фундамент', nextLevel: 3, nextName: 'Стены',
       req: [
-        { key: 'gold', name: 'Золото', have: ceo ? 12000 : null, need: ceo ? 30000 : null, pct: 40, days: 60, etaText: 'через 2 мес.' },
+        { key: 'gold', name: 'Золото', have: 12, need: 30, pct: 40, days: 60, etaText: 'через 2 мес.' },
         { key: 'bricks', name: 'Кирпичи', have: 420, need: 600, pct: 70, days: 30, etaText: 'через 4 нед.' },
       ],
       ready: false, bottleneck: 'Золото', etaText: 'Цитадель ур. 3 — через 2 мес.', task: null, unlocks: 'третий строитель',
-      fund: ceo ? { accountName: 'Фонд «Студия»', saved: 12000, need: 30000, left: 18000, months: [{ ym: '2026-11', amount: 4000 }], etaPlan: null } : null,
+      fund: null,
       levels: [
         { level: 1, name: 'Котлован', need: { gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: '', done: true, current: false },
-        { level: 2, name: 'Фундамент', need: { gold: ceo ? 10000 : null, bricks: 300, crystals: 4 }, task: null, unlocks: 'вывеска', done: true, current: true },
-        { level: 3, name: 'Стены', need: { gold: ceo ? 30000 : null, bricks: 600, crystals: 8 }, task: null, unlocks: 'третий строитель', done: false, current: false },
+        { level: 2, name: 'Фундамент', need: { gold: 10, bricks: 300, crystals: 4 }, task: null, unlocks: 'вывеска', done: true, current: true },
+        { level: 3, name: 'Стены', need: { gold: 30, bricks: 600, crystals: 8 }, task: null, unlocks: 'третий строитель', done: false, current: false },
       ],
       configured: true,
       ...over,
@@ -65,13 +72,20 @@ function city(viewer: 'ceo' | 'employee', over: Partial<CityView['citadel']> = {
     ],
     donations: [{ userId: 'u1', name: 'Мадина', bricks: 7 }, { userId: 'u2', name: 'Тимур', bricks: 3 }],
     feed: [
-      { userId: null, name: 'Основатель', kind: 'gold', amount: 12000, text: 'взнос в фонд «Студия»', at: '2026-12-04T08:00:00Z' },
+      { userId: null, name: 'Namo', kind: 'gold', amount: 2, text: 'этап «Платящие клиенты» — план месяца', at: '2026-12-04T08:00:00Z' },
       { userId: 'u1', name: 'Мадина', kind: 'brick', amount: 1, text: 'отчёт клиенту в срок', at: '2026-12-04T09:00:00Z' },
     ],
     war: [{ townId: 'smm', name: 'WeBrand · СММ', color: '#2DD4BF', planPct: 62, stars: 1, nextText: 'до ★★ ещё 13%' }],
     warTotal: 1,
     warMax: 3,
   }
+}
+
+/** Активность «работает»: монтаж для Namo, задача видна себе и основателю. */
+const WORK = {
+  state: 'work' as const, place: 'office' as const, kind: 'edit' as const, kindLabel: 'Монтаж', townId: 'namo', townName: 'Namo',
+  color: '#FB7185', text: 'Монтаж · Namo', source: 'task' as const, since: '2026-12-04T09:05:00Z',
+  task: { id: 't1', title: 'Монтаж рилса про коллекцию', projectName: 'Namo' } as { id: string; title: string; projectName: string | null } | null,
 }
 
 /** Открыть свёрнутый блок «Подробнее» (<details>: вклад недели, битва месяца). */
@@ -99,6 +113,8 @@ describe('GameCityPage', () => {
     mocks.city.mockReset()
     mocks.upgrade.mockReset()
     mocks.settings.mockReset()
+    mocks.activity.mockReset()
+    mocks.activity.mockRejectedValue(new Error('нет опроса'))
     // формат «Город / Список» и вид карты запоминаются — каждый тест с чистого листа
     try { localStorage.clear() } catch { /* нет localStorage */ }
   })
@@ -136,15 +152,14 @@ describe('GameCityPage', () => {
     expect(screen.queryByRole('heading', { name: 'Лента клана' })).not.toBeInTheDocument()
   })
 
-  it('сотруднику — без сумм золота: только проценты', async () => {
+  it('денег нет ни у кого: золото — штуки, без «с.» и без счёта фонда', async () => {
     mocks.city.mockResolvedValue(city('employee'))
     renderPage()
     await screen.findByText('Клан WeBrand')
-    expect(screen.getByRole('button', { name: /^Золото: 40%/ })).toBeInTheDocument()
-    expect(screen.getByText('+ золото в фонд')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Золото: 12, из 30/ })).toBeInTheDocument()
+    expect(screen.getByText('+2 золота')).toBeInTheDocument()
     await openMore()
-    expect(screen.queryByText(/12\s000\s*с\./)).not.toBeInTheDocument()
-    expect(screen.queryByText(/30\s000\s*с\./)).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\d[\s\u00a0]?с\./)
     expect(screen.queryByRole('button', { name: 'Счёт фонда' })).not.toBeInTheDocument()
   })
 
@@ -160,14 +175,15 @@ describe('GameCityPage', () => {
     expect(screen.queryByText(/18\s000\s*с\./)).not.toBeInTheDocument()
   })
 
-  it('основатель видит суммы и улучшает, когда всё собрано (окно — с ресурса)', async () => {
+  it('основатель улучшает, когда всё собрано (окно — с ресурса); сумм нет и у него', async () => {
     const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('ceo', { ready: true }))
     mocks.upgrade.mockResolvedValue(city('ceo', { level: 3, name: 'Стены', nextLevel: 4, nextName: 'Башни', ready: false }))
     renderPage()
     await screen.findByText('Клан WeBrand')
-    expect(screen.getByRole('button', { name: /^Золото: 12\s000\s*с\./ })).toBeInTheDocument()
-    expect(screen.getAllByText(/\+12\s000\s*с\./).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: /^Золото: 12, из 30/ })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\d[\s\u00a0]?с\./)
+    expect(screen.queryByRole('button', { name: 'Счёт фонда' })).not.toBeInTheDocument()
     await act(async () => { await user.click(screen.getByRole('button', { name: /^Кирпичи:/ })) })
     const up = await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })
     expect(up).toBeEnabled()
@@ -205,22 +221,68 @@ describe('GameCityPage', () => {
     expect(screen.getByRole('list', { name: 'Люди клана' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: /^Карта главного города/ })).not.toBeInTheDocument()
     expect(screen.getByText('Клан WeBrand')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Золото: 40%/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Золото: 12, из 30/ })).toBeInTheDocument()
   })
 
-  it('основателю без фонда — золотая кнопка «Счёт фонда» у ресурсов открывает форму в окне', async () => {
-    const user = userEvent.setup()
-    mocks.city.mockResolvedValue(city('ceo', { configured: false, fund: null }))
-    mocks.settings.mockResolvedValue(city('ceo'))
+  it('офис: кто на смене — там, с пузырём «чем занят»; клик — окно с задачей и временем', async () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+      { x: 300, y: 300, left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100, toJSON: () => ({}) } as DOMRect,
+    )
+    try {
+      const user = userEvent.setup()
+      const data = city('employee')
+      data.houses[0] = { ...data.houses[0], activity: WORK }
+      mocks.city.mockResolvedValue(data)
+      renderPage()
+      // человечек в офисе — кнопка с тем, чем занят
+      const me = await screen.findByRole('button', { name: /^Вы: на смене\. Монтаж рилса про коллекцию/ })
+      expect(screen.getAllByRole('button', { name: /^Офис: 1 на смене/ }).length).toBeGreaterThan(0)
+      await act(async () => { await user.click(me) })
+      const pop = await screen.findByRole('dialog', { name: 'Вы' })
+      expect(pop).toHaveTextContent('В офисе')
+      expect(pop).toHaveTextContent('Монтаж рилса про коллекцию')
+      expect(pop).toHaveTextContent('Namo')
+      expect(screen.getByRole('link', { name: 'Открыть задачу' })).toHaveAttribute('href', '/tasks/t1')
+      // сотруднику — без «Дать задачу» и «Похвалить»
+      expect(screen.queryByRole('link', { name: 'Дать задачу' })).not.toBeInTheDocument()
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
+  it('основатель: в окне человека — «Дать задачу» и «Похвалить»; окно офиса — список на смене', async () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+      { x: 300, y: 300, left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100, toJSON: () => ({}) } as DOMRect,
+    )
+    try {
+      const user = userEvent.setup()
+      const data = city('ceo')
+      data.houses[0] = { ...data.houses[0], activity: WORK }
+      mocks.city.mockResolvedValue(data)
+      renderPage()
+      const madina = await screen.findByRole('button', { name: /^Мадина: на смене\./ })
+      await act(async () => { await user.click(madina) })
+      await screen.findByRole('dialog', { name: 'Мадина' })
+      expect(screen.getByRole('link', { name: 'Дать задачу' })).toHaveAttribute('href', '/employees/week?issue=1&assignee=u1')
+      expect(screen.getByRole('button', { name: 'Похвалить' })).toBeInTheDocument()
+      await act(async () => { await user.click(screen.getAllByRole('button', { name: /^Офис: 1 на смене/ })[0]) })
+      const office = await screen.findByRole('dialog', { name: 'Офис' })
+      expect(office).toHaveTextContent('Мадина')
+      expect(office).toHaveTextContent('Монтаж рилса про коллекцию')
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
+  it('опрос активности: пришёл на смену — в офисе, без названия чужой задачи', async () => {
+    mocks.city.mockResolvedValue(city('employee'))
+    mocks.activity.mockResolvedValue({
+      at: '2026-12-04T09:10:00Z',
+      people: [{ userId: 'u2', presence: 'working', activity: { ...WORK, task: null, since: null } }],
+    })
     renderPage()
-    const fundBtn = await screen.findByRole('button', { name: 'Счёт фонда' })
-    expect(fundBtn).toHaveAttribute('title', expect.stringContaining('Пока счёт не выбран'))
-    expect(screen.queryByLabelText('Счёт фонда', { selector: 'input' })).not.toBeInTheDocument()
-    await act(async () => { await user.click(fundBtn) })
-    const account = await screen.findByLabelText('Счёт фонда', { selector: 'input' }, { timeout: 3000 })
-    await act(async () => { await user.type(account, 'Фонд «Студия»') })
-    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить фонд' })) })
-    expect(mocks.settings).toHaveBeenCalledWith({ accountId: 'Фонд «Студия»' })
+    expect(await screen.findByRole('button', { name: /^Тимур: на смене\. Монтаж · Namo/ })).toBeInTheDocument()
+    expect(screen.queryByText(/Монтаж рилса/)).not.toBeInTheDocument()
   })
 
   it('ошибка загрузки — понятное сообщение', async () => {

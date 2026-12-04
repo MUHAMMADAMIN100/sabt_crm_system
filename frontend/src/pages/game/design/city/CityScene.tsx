@@ -10,31 +10,37 @@
  * (CityDesignView). Размер — deskSceneSize(число домов). Клики: дом → onPick('house'),
  * человечек → onPick('npc'), Цитадель → onPick('citadel'); вывеска Цитадели — onOpenCitadel().
  *
- * Статус по «Сменам» (presence): на работе — человечек у дома «работает», окна горят (если есть
- * свет — ИИ); перерыв — точка и ☕; дома / выходной — дом и человечек приглушены; отпуск —
- * ставни и чемодан. Подпись — только имя (владелец 04.12.2026: без должности).
+ * v3 (05.12.2026, п.7–8): главный город соединяет все города — кто на смене, тот в офисе слева от
+ * Цитадели (CityOffice: за столом «печатает», раз в полминуты проходится; перерыв — у кофе;
+ * встреча — в переговорной; съёмка — у машины «на выезде»), над ним пузырь «чем занят» по задаче
+ * в работе. Дома — человечка нет, над крышей «z z z»; отпуск — ставни и чемодан. Пришёл на смену
+ * при открытой странице — идёт от дома по кольцу в офис; ушёл — обратно домой (только если
+ * движение не выключено в системе). Подпись — только имя (владелец 04.12.2026: без должности).
  *
  * Плавность: React.memo, геометрия в useMemo; движение — классы gc-* (city.css), только
  * transform и opacity; ходоки идут transform-ключевыми кадрами по точкам пути.
  */
-import { memo, useId, useMemo, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import Building from '@/components/game/art/BuildingArt'
 import Citadel from '@/components/game/Citadel'
 import PresenceDot, { PRESENCE_META } from '@/components/game/PresenceDot'
-import { Salute, useRise } from '@/lib/game/gameMotion'
+import { Salute, prefersReducedMotion, useRise } from '@/lib/game/gameMotion'
+import { tip } from '@/lib/game/tips'
 import type { CityHouse, CityView, NpcLook } from '@/types/game'
 import {
   BRICK_PATHS, CASTLE_PATH, CX, CY, DISTRICTS, LAMPS, STAR_PATH, STUDIO, STUDIO_RING, TREES,
-  alpha, builderPath, deskGround, deskLayout, deskRoads, dia, houseArt, placeHouses, pointAt, r1,
-  roleIconPath, shiftDistrict, walkKeyframes, type Placed, type Pt,
+  alpha, builderPath, deskGround, deskLayout, deskRoads, dia, houseArt, officeRoad, officeTrip, pathLen,
+  placeHouses, pointAt, r1, roleIconPath, shiftDistrict, tripCss, walkKeyframes, type Placed, type Pt,
 } from './cityArt'
+import { activityOf, inOffice, spotOf, type Spot } from './cityActivity'
+import { FieldVan, Office, WK_H, WK_W, Zzz, useOfficePlaces, type OfficePlaces, type Worker } from './CityOffice'
 import { plural } from '../../gameUi'
 import './city.css'
 import '@/lib/game/motion.css'
 
-export type PickKind = 'house' | 'citadel' | 'npc'
+export type PickKind = 'house' | 'citadel' | 'npc' | 'office'
 export type PickFn = (kind: PickKind, id: string, el: HTMLElement) => void
 
 export interface CitySceneProps {
@@ -97,7 +103,20 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
     [data.war, L.dy],
   )
   const ground = useMemo(() => deskGround(L.h0), [L.h0])
-  const roads = useMemo(() => deskRoads(placed, districts.map((d) => d.p)), [placed, districts])
+  const roads = useMemo(() => deskRoads(placed, districts.map((d) => d.p)) + officeRoad(), [placed, districts])
+
+  // v3: кто где — офис, выезд, дом (по активности; без неё — по «Сменам»).
+  const people = useMemo(() => placed.map((p): Worker => {
+    const a = activityOf(p.h)
+    return { h: p.h, a, spot: spotOf(a) }
+  }), [placed])
+  const office = useMemo(() => people.filter((w) => inOffice(w.spot)), [people])
+  const field = useMemo(() => people.filter((w) => w.spot === 'field'), [people])
+  const spots = useMemo(() => new Map(people.map((w) => [w.h.userId, w.spot])), [people])
+  const meId = data.houses.find((h) => h.isMe)?.userId ?? null
+  const places = useOfficePlaces(office, meId)
+  const { trips, moving, done } = useTrips(placed, spots, places, uid)
+  const onShift = people.filter((w) => w.a.state === 'work' || w.a.state === 'break').length
 
   const studioAt = unlockLevel(c.levels, /квартал\s*«?студия/i)
   const studioOpen = studioAt != null && c.level >= studioAt
@@ -134,9 +153,10 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
       head: `Цитадель ур. ${c.level} → ${next}`,
       title: `«${c.name}» → «${c.nextName ?? ''}»`,
       pct: Math.min(100, avgPct),
+      // «узкое место» — кухня основателя (п.14); сотруднику — только когда
       sub: c.ready ? 'Всё собрано — можно улучшать!'
-        : worst && worst.days > 0 ? worst.etaText + (bn ? ' · узкое место: ' + bn : '')
-          : bn ? 'узкое место: ' + bn : c.etaText,
+        : worst && worst.days > 0 ? worst.etaText + (bn && isFounder ? ' · узкое место: ' + bn : '')
+          : bn && isFounder ? 'узкое место: ' + bn : c.etaText,
       ready: c.ready,
     }
     : { head: `Цитадель ур. ${c.level}`, title: `«${c.name}» — построена`, pct: 100, sub: `${c.title || 'Своя студия'} открыта`, ready: true }
@@ -146,8 +166,13 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
   type Ent = { z: number; key: string; node: JSX.Element }
   const ents: Ent[] = []
   placed.forEach((p, i) => ents.push({ z: p.Y, key: 'h' + p.h.userId, node: (
-    <HouseEnt key={'h' + p.h.userId} p={p} i={i} night={night} hl={!!highlight?.has(p.h.userId)} onPick={onPick} />
+    <HouseEnt key={'h' + p.h.userId} p={p} i={i} night={night} hl={!!highlight?.has(p.h.userId)} onPick={onPick}
+      spot={spots.get(p.h.userId) ?? 'sleep'} moving={moving.has(p.h.userId)} />
   ) }))
+  ents.push({ z: 268, key: 'office', node: (
+    <Office key="office" workers={office} places={places} onShift={onShift} night={night} uid={uid} away={moving} onPick={onPick} />
+  ) })
+  if (field.length) ents.push({ z: 560, key: 'field', node: <FieldVan key="field" workers={field} night={night} away={moving} onPick={onPick} /> })
   districts.forEach(({ w, p }) => p.bs.forEach((b, bi) => {
     const lit = w.planPct > 0
     ents.push({ z: b.y, key: `b${w.townId}${bi}`, node: (
@@ -269,8 +294,8 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
           const title = `${w.name}: план ${w.planPct}%${w.nextText ? ', ' + w.nextText : ''}`
           const st: CSSProperties = { left: p.sign[0], top: p.sign[1], zIndex: 300 }
           return isFounder
-            ? <Link key={w.townId} to={`/game/town/${w.townId}`} className="gc-dsign" title={title + '. Войти в город'} style={st}>{inner}</Link>
-            : <div key={w.townId} className="gc-dsign" title={title} style={st}>{inner}</div>
+            ? <Link key={w.townId} to={`/game/town/${w.townId}`} className="gc-dsign" {...tip([w.name, title.slice(w.name.length + 2) + '. Войти в город'])} style={st}>{inner}</Link>
+            : <div key={w.townId} className="gc-dsign" {...tip([w.name, title.slice(w.name.length + 2)])} style={st}>{inner}</div>
         })}
 
         <button type="button" className="gc-csign" onClick={onOpenCitadel}
@@ -298,6 +323,14 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
           <svg width="230" height="70" viewBox="0 0 230 70"><path d="M20 52 C0 52 2 30 22 32 C24 14 52 10 62 24 C72 4 110 4 118 26 C132 14 160 18 160 36 C182 30 196 50 176 54 Z" style={{ fill: 'var(--gc-cloud)' }} /></svg>
         </div>
 
+        {trips.map((t) => (
+          <div key={t.key} className={`gc-walker ${t.name}`} aria-hidden="true" onAnimationEnd={(e) => { if (e.target === e.currentTarget) done(t.key) }}
+            style={{ zIndex: 640, width: WK_W, height: WK_H, transform: `translate(${r1(t.rest[0] - WK_W / 2)}px, ${r1(t.rest[1] - WK_H)}px)` }}>
+            <style>{t.css}</style>
+            <Npc look={t.look} size={WK_H} walk label={t.label} />
+          </div>
+        ))}
+
         {levelUp && <Salute key={levelUp.key} x={CX} y={250} style={{ zIndex: 530 }} />}
       </div>
     </div>
@@ -317,13 +350,20 @@ export function LineIcon({ d, size = 14, w = 2.2, color }: { d: string; size?: n
 }
 
 /** Дом сотрудника на доске (div 96×80, «ноги» в (X, Y)) — как .mc-house макета. */
-const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick }: {
+const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving }: {
   p: Placed; i: number; night: boolean; hl: boolean; onPick: PickFn
+  /** v3: где человек сейчас — дома (sleep/home/vacation) или в офисе / на выезде. */
+  spot: Spot
+  /** Идёт из дома или домой — zzz подождут. */
+  moving: boolean
 }) {
   const h = p.h, u = h.util
   const vacation = h.presence === 'vacation'
   const home = h.presence === 'away' || h.presence === 'off'
   const working = h.presence === 'working'
+  // человечек у дома — только если он дома и не спит (работает из дома); спящих не видно — над крышей zzz
+  const atHome = spot === 'home'
+  const sleeping = spot === 'sleep'
   const light = u.ai === true, water = u.tg === true, garden = u.rest !== false
   const heat = u.shift === true && !vacation
   const art = useMemo(() => houseArt({ roof: h.look?.shirt, light, water, garden, away: vacation, night }), [h.look?.shirt, light, water, garden, vacation, night])
@@ -377,11 +417,12 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick }: {
       </span>
       <span className="gc-bricks" aria-hidden="true"><BrickIcon />{h.bricksWeek}</span>
       {hours > 0 && <span className="gc-hours" aria-hidden="true">{hours} ч</span>}
-      {!vacation && (
-        <span className="gc-npc" aria-hidden="true" style={{ opacity: home ? 0.5 : 1 }}>
-          <Npc look={h.look} size={34} act={working} delay={`${(i * 0.37).toFixed(2)}s`} label={h.name} />
+      {atHome && (
+        <span className="gc-npc" aria-hidden="true">
+          <Npc look={h.look} size={34} act work={working} delay={`${(i * 0.37).toFixed(2)}s`} label={h.name} />
         </span>
       )}
+      {sleeping && !moving && <Zzz style={{ left: 60, top: -6 }} />}
       {vacation && (
         <span aria-hidden="true" style={{ position: 'absolute', left: 26, top: 58, width: 22, height: 20, pointerEvents: 'none' }}>
           <svg width="22" height="20" viewBox="0 0 22 20">
@@ -393,10 +434,10 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick }: {
       )}
       <span className="gc-dot" aria-hidden="true" style={{ top: vacation ? 48 : 34 }}>
         <PresenceDot presence={h.presence} size={9} />
-        {h.presence === 'break' && <span className="gc-coffee">☕</span>}
       </span>
-      <button type="button" className="gc-hbtn" onClick={(e) => onPick('house', h.userId, e.currentTarget)} aria-label={aria} />
-      {!vacation && (
+      <button type="button" className="gc-hbtn" onClick={(e) => onPick('house', h.userId, e.currentTarget)} aria-label={aria}
+        {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot, h)])} />
+      {atHome && (
         <button type="button" className="gc-npcbtn" tabIndex={-1} aria-hidden="true"
           onClick={(e) => onPick('npc', h.userId, e.currentTarget)} />
       )}
@@ -404,3 +445,55 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick }: {
     </div>
   )
 })
+
+/** Одна строка подсказки дома: где человек сейчас и вклад недели. */
+function houseTipText(spot: Spot, h: CityHouse): string {
+  const where = spot === 'sleep' ? 'Дома, спит' : spot === 'vacation' ? 'Отдыхает' : spot === 'home' ? 'Работает из дома'
+    : spot === 'field' ? 'На выезде' : 'В офисе'
+  return `${where}. Вклад недели: ${h.bricksWeek} ${plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}.`
+}
+
+interface Trip { key: string; id: string; name: string; css: string; rest: Pt; look: NpcLook; label: string }
+
+/**
+ * Прогулки «дом → офис» и «офис → дом» (UX f3.2): данные обновились, и человек пришёл на смену
+ * или ушёл с неё, пока страница открыта, — один раз идёт по кольцу (6–8 с). На первом показе
+ * и при prefers-reduced-motion прогулок нет: все сразу на своих местах.
+ */
+function useTrips(placed: Placed[], spots: Map<string, Spot>, places: OfficePlaces, uid: string) {
+  const prev = useRef<Map<string, { spot: Spot; pq: [number, number] | null }> | null>(null)
+  const [trips, setTrips] = useState<Trip[]>([])
+  const seq = useRef(0)
+  const timers = useRef<number[]>([])
+  useEffect(() => () => { timers.current.forEach((t) => window.clearTimeout(t)) }, [])
+  useEffect(() => {
+    const cur = new Map<string, { spot: Spot; pq: [number, number] | null }>()
+    placed.forEach((p) => cur.set(p.h.userId, { spot: spots.get(p.h.userId) ?? 'sleep', pq: places.at.get(p.h.userId)?.pq ?? null }))
+    const old = prev.current
+    prev.current = cur
+    if (!old || prefersReducedMotion()) return
+    const add: Trip[] = []
+    placed.forEach((p) => {
+      const id = p.h.userId, o = old.get(id), c = cur.get(id)
+      if (!o || !c) return
+      const homeNow = c.spot === 'sleep' || c.spot === 'home'
+      const homeWas = o.spot === 'sleep' || o.spot === 'home'
+      let pts: Pt[] | null = null
+      const door: Pt = [p.X - 10, p.Y + 16]
+      if (homeWas && inOffice(c.spot) && c.pq) pts = officeTrip(door, c.pq[0], c.pq[1])
+      else if (inOffice(o.spot) && homeNow && o.pq) pts = officeTrip(door, o.pq[0], o.pq[1]).reverse()
+      if (!pts || add.length >= 6) return
+      const dur = Math.max(5, Math.min(9, Math.round(pathLen(pts) / 70)))
+      const name = `gc-trip-${uid}-${++seq.current}`
+      add.push({ key: name, id, name, css: tripCss(name, pts, WK_W / 2, WK_H, dur), rest: pts[pts.length - 1], look: p.h.look, label: p.h.name })
+    })
+    if (!add.length) return
+    setTrips((t) => [...t.filter((x) => !add.some((a) => a.id === x.id)), ...add].slice(-12))
+    // запасной выход: если конец анимации не пришёл (вкладка скрыта) — убрать через 10 с
+    const keys = add.map((a) => a.key)
+    timers.current.push(window.setTimeout(() => setTrips((t) => t.filter((x) => !keys.includes(x.key))), 10_000))
+  }, [placed, spots, places, uid])
+  const done = useCallback((key: string) => setTrips((t) => t.filter((x) => x.key !== key)), [])
+  const moving = useMemo(() => new Set(trips.map((t) => t.id)), [trips])
+  return { trips, moving, done }
+}

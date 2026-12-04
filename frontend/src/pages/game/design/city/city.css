@@ -258,3 +258,45 @@ html:not(.dark) .gc-mob{
   .gc-more > summary svg{transition:transform .2s}
 }
 @media (prefers-reduced-motion:reduce){.gc-more > summary svg{transition:none}}
+
+/* ===================== v3 (05.12.2026, п.7–8): офис, «чем занят», сон ===================== */
+/* Офис — нулевой слой на доске, всё внутри в координатах доски; z-index внутри — слои (CityOffice). */
+.gc-office{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}
+.gc-obtn{position:absolute;border:0;padding:0;margin:0;background:transparent;border-radius:14px;cursor:pointer;pointer-events:auto}
+.gc-ochip{position:absolute;transform:translate(-50%,-100%);height:24px;padding:0 9px 0 8px;border-radius:999px;border:1.5px solid var(--gc-line);background:var(--gc-label-bg);color:var(--gc-text);display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer;pointer-events:auto;box-shadow:0 4px 10px rgba(0,0,0,.2)}
+.gc-ochip i{flex:none;width:8px;height:8px;border-radius:50%}
+.gc-osign{position:absolute;transform:translate(-50%,-50%);height:18px;padding:0 7px;border-radius:6px;background:var(--gc-sign);border:1px solid var(--gc-line);color:var(--gc-text);display:inline-flex;align-items:center;font-size:11px;line-height:14px;font-weight:700;letter-spacing:.02em;white-space:nowrap;pointer-events:none}
+/* человечек офиса: ноги в точке места (transform), два рисунка — «сидит» и «идёт» */
+.gc-wk,.gc-bubw{position:absolute;left:0;top:0;width:23px;height:30px}
+.gc-wk-s,.gc-wk-w{position:absolute;left:0;top:0;pointer-events:none}
+.gc-wk-w{opacity:0}
+.gc-wk-cup{position:absolute;left:14px;top:-6px;font-size:11px;line-height:12px;pointer-events:none}
+.gc-wkbtn{position:absolute;left:-4px;top:-4px;width:31px;height:38px;border:0;padding:0;margin:0;background:transparent;border-radius:8px;cursor:pointer;pointer-events:auto}
+.gc-wkbtn:focus-visible{outline:2px solid var(--gc-ring);outline-offset:1px}
+/* пузырь «чем занят»: значок в цвете бизнеса; название — у себя, при наведении/фокусе или если людей мало */
+.gc-bubw{pointer-events:none}
+.gc-bub{position:absolute;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:4px;height:20px;box-sizing:border-box;padding:0 4px;border-radius:999px;background:rgba(18,22,29,.92);border:1.5px solid var(--gc-bc,#8DB0D2);color:#F3F5F8;font-size:11px;line-height:14px;font-weight:600;white-space:nowrap;cursor:pointer;pointer-events:auto;box-shadow:0 3px 8px rgba(0,0,0,.28);transition:opacity .2s}
+.gc-bub-t{display:none;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.gc-bub-on{padding:0 8px 0 5px}
+.gc-bub-on .gc-bub-t{display:inline}
+.gc-bub-me{border-color:var(--gc-gold);box-shadow:0 0 0 2px rgba(251,191,36,.25),0 3px 8px rgba(0,0,0,.28)}
+/* издалека (масштаб карты < 0.9) — только значки */
+.gc-far .gc-bub-t{display:none}
+.gc-far .gc-bub-on{padding:0 4px}
+.gc-far .gc-osign,.gc-far .gc-hlabel{opacity:.85}
+/* «z z z» над крышей — спит */
+.gc-zzz{position:absolute;display:flex;align-items:flex-end;gap:1px;pointer-events:none;color:var(--gc-accent-text);font-weight:800;line-height:1;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.gc-zzz i{display:inline-block;font-style:normal;font-size:11px}
+.gc-zzz i:nth-child(2){font-size:13px;margin-bottom:5px}
+.gc-zzz i:nth-child(3){font-size:16px;margin-bottom:11px}
+@keyframes gc-z{0%{opacity:0;transform:translate(0,6px) scale(.7)}25%{opacity:1}80%{opacity:.9}100%{opacity:0;transform:translate(7px,-12px) scale(1.15)}}
+@keyframes gc-lap{0%,100%{opacity:.25}50%{opacity:.6}}
+@media (prefers-reduced-motion:no-preference){
+  .gc-zzz i{opacity:0;animation:gc-z 3s ease-out infinite}
+  .gc-zzz i:nth-child(2){animation-delay:1s}
+  .gc-zzz i:nth-child(3){animation-delay:2s}
+  .gc-lap{animation:gc-lap 2.4s ease-in-out infinite}
+}
+/* телефон: пузырь без текста, офис мельче */
+.gc-mob .gc-bub{height:18px;padding:0 3px}
+.gc-mob .gc-bub-on{padding:0 7px 0 4px}

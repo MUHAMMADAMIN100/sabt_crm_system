@@ -7,8 +7,8 @@
  * Проще (владелец 04.12.2026): «Битва месяца» и вклад недели — в свёрнутом <details> «Подробнее»;
  * «Испытаний клана» в CityView нет — блока нет. Ленту клана, если она пустая, не показываем.
  *
- * Приватность (GAME_SPEC §7): сумма золота (фонд) приходит только основателю; у остальных
- * value = null — показываем проценты, а в ленте — «+ золото в фонд» без суммы.
+ * v3 (05.12.2026, п.15): денег в игре нет ни у кого. Золото — результаты бизнесов (одобренные
+ * заявки и этапы, дошедшие до плана месяца), штуки — числа видят все; в ленте — «+N золота».
  */
 import { memo, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -16,6 +16,7 @@ import Npc from '@/components/game/art/NpcArt'
 import { BuilderHut, RES_COLOR, RES_ICON, resourceTexts, type ResourceKey } from '@/components/game/ResourceBar'
 import { useRise } from '@/lib/game/gameMotion'
 import type { CityHouse, CityView, FeedItem, ResourceView } from '@/types/game'
+import { tip } from '@/lib/game/tips'
 import { Hint, fmtN, plural, whenText } from '../../gameUi'
 import { CASTLE_PATH, MICON } from './cityArt'
 import { LineIcon, StarsRow } from './CityScene'
@@ -36,7 +37,7 @@ export interface CityTopBarProps {
   data: CityView
   isFounder: boolean
   onOpenCitadel: () => void
-  /** Кнопка страницы справа от ресурсов (основателю — «Счёт фонда»). */
+  /** Кнопка страницы справа от ресурсов (необязательно; денег и счёта фонда в игре нет — п.15). */
   extra?: ReactNode
 }
 
@@ -57,16 +58,18 @@ function CityTopBar({ data, isFounder, onOpenCitadel, extra = null }: CityTopBar
         </div>
       </div>
       <span className="gc-grow" />
-      <div className="gc-builders" role="group" aria-label={b.text || `Строители: ${busy} из ${total} заняты`}
-        title={b.text || (data.viewer === 'ceo' ? 'Строители — приоритеты недели' : 'Строители — задачи в работе')}>
+      <div className="gc-builders" role="group" aria-label={b.text || `Строители: ${busy} из ${total} заняты`} {...tip('builders')}>
         <span className="gc-huts">
           {Array.from({ length: total }, (_, i) => (
             <BuilderHut key={i} busy={i < busy} title={i < busy ? 'Строитель занят' : 'Строитель свободен'} />
           ))}
         </span>
-        <span className="gc-b-txt">
-          <b>Строители {busy}/{total}</b>
-        </span>
+        {/* сотруднику — только домики (п.14: меньше цифр и терминов), подробности — в подсказке */}
+        {isFounder && (
+          <span className="gc-b-txt">
+            <b>Строители {busy}/{total}</b>
+          </span>
+        )}
       </div>
       <span className="gc-grow" />
       <ul className="gc-res-list" aria-label="Ресурсы клана">
@@ -84,9 +87,7 @@ export default memo(CityTopBar)
 function ResItem({ x, nextLevel, isFounder, onOpen }: { x: ResourceView; nextLevel: number | null; isFounder: boolean; onOpen: () => void }) {
   const t = resourceTexts(x, nextLevel)
   const rise = useRise(x.value)
-  const rate = x.key === 'gold' && x.value == null
-    ? 'Взносы раз в месяц. Суммы видит основатель.'
-    : x.rateText ? x.rateText + (x.key === 'bricks' ? '. Задача с опозданием — 0, без штрафа.' : '.') : ''
+  const rate = x.rateText ? x.rateText + (x.key === 'bricks' ? '. Задача с опозданием — 0, без штрафа.' : '.') : ''
   return (
     <li>
       <button type="button" className="gc-res" onClick={onOpen}
@@ -99,7 +100,7 @@ function ResItem({ x, nextLevel, isFounder, onOpen }: { x: ResourceView; nextLev
         </span>
         <span className="gc-tip" role="tooltip"><b>{x.name} — откуда берётся</b>{t.what}{rate && <span>{rate}</span>}</span>
       </button>
-      {rise && (x.key !== 'gold' || isFounder) && (
+      {rise && (
         <span key={rise.key} className="gc-respop" aria-hidden="true">+{fmtN(rise.delta)}</span>
       )}
     </li>
@@ -112,12 +113,12 @@ const panelHead = (id: string, title: string, note?: string) => (
   <div className="gc-ph"><h2 id={id}>{title}</h2>{note && <span>{note}</span>}</div>
 )
 
-/** Что показать в строке ленты рядом с именем. Сумму золота — только основателю. */
+/** Что показать в строке ленты рядом с именем (штуки; денег нет — п.15). */
 function feedAmount(f: FeedItem, isFounder: boolean): { text: string; color: string; zero?: boolean } | null {
   if (f.kind === 'late' || ((f.kind === 'brick' || f.kind === 'crystal') && !f.amount)) return { text: '0', color: '', zero: true }
   if (f.kind === 'brick') return { text: `+${fmtN(f.amount)} ${plural(f.amount, 'кирпич', 'кирпича', 'кирпичей')}`, color: '#E57A4E' }
   if (f.kind === 'crystal') return { text: `+${fmtN(f.amount)} ${plural(f.amount, 'кристалл', 'кристалла', 'кристаллов')}`, color: '#22D3EE' }
-  if (f.kind === 'gold') return { text: isFounder && f.amount ? `+${fmtN(f.amount)} с. золота` : '+ золото в фонд', color: 'var(--gc-gold-text)' }
+  if (f.kind === 'gold') return { text: f.amount ? `+${fmtN(f.amount)} золота` : '+ золото', color: 'var(--gc-gold-text)' }
   return null
 }
 
@@ -241,7 +242,7 @@ export const CityMoreDetails = memo(function CityMoreDetails({ data, mobile }: {
       <summary>
         <ChevronDown aria-hidden="true" size={16} />
         <span>Подробнее</span>
-        <small>{data.war.length ? `${data.warTotal} из ${data.warMax} ★` : ''}</small>
+        <small {...tip(['Битва месяца', 'Звёзды районов за план месяца: 50% — одна, 75% — две, 100% — три.'])}>{data.war.length ? `${data.warTotal} из ${data.warMax} ★` : ''}</small>
       </summary>
       {open && (
         <div className="gc-more-body">
@@ -275,9 +276,7 @@ export const MobileResourceChips = memo(function MobileResourceChips({ data, isF
   if (cur) {
     const what = cur.what ? cur.what.charAt(0).toUpperCase() + cur.what.slice(1) + '.' : ''
     let tail = ''
-    if (cur.key === 'gold') {
-      tail = isFounder && req?.have != null && req.need != null ? ` ${fmtN(req.have)} из ${fmtN(req.need)} с.` : ''
-    } else if (req?.have != null && req.need != null) {
+    if (req?.have != null && req.need != null) {
       tail = ` ${fmtN(req.have)} из ${fmtN(req.need)}${cur.rateText ? ', ' + cur.rateText : ''}${cur.key === 'bricks' ? '. С опозданием — 0.' : '.'}`
     }
     infoText = what + tail

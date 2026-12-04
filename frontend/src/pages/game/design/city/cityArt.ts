@@ -392,6 +392,219 @@ export function pointAt(pts: Pt[], f: number): Pt {
   return pts[pts.length - 1]
 }
 
+/** Длина ломаной. */
+export function pathLen(pts: Pt[]): number {
+  let s = 0
+  for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+  return s
+}
+
+/** Число 0…2³¹ из строки (сид по userId: у каждого свой ритм прогулок). */
+export function seedOf(s: string): number {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) }
+  return (h >>> 0) % 2147483647
+}
+
+/**
+ * Петля «работает за столом → прошёлся → вернулся» (v3, 05.12.2026, п.7): раз в period секунд
+ * человечек идёт по точкам pts (стол → … → цель), стоит там dwell секунд и возвращается.
+ * Три @keyframes с одним ритмом: путь (transform), «идёт» и «стоит» (opacity двух рисунков —
+ * ноги шагают только в пути). Правила анимации — внутри prefers-reduced-motion: no-preference,
+ * без них человечек просто сидит за столом. delay — отрицательная фаза (сид).
+ */
+export function strollCss(name: string, pts: Pt[], ax: number, ay: number, period: number, delay: number, speed = 34, dwell = 1.6): string {
+  const p = pts.filter((q, i) => i === 0 || Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > 0.5)
+  if (p.length < 2 || period <= 1) return ''
+  const L = [0]
+  for (let i = 1; i < p.length; i++) L.push(L[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]))
+  const len = L[L.length - 1]
+  const full = 2 * len / speed + dwell
+  const k = Math.min(1, (period * 0.6) / full)
+  const s = period - full * k
+  const T = (t: number) => Math.max(0, Math.min(100, Math.round(t / period * 10000) / 100))
+  const tr = (q: Pt) => '{transform:translate(' + r1(q[0] - ax) + 'px,' + r1(q[1] - ay) + 'px)}'
+  const out = s + (len / speed) * k, back = out + dwell * k
+  const fr: string[] = ['0%' + tr(p[0]), T(s) + '%' + tr(p[0])]
+  for (let i = 1; i < p.length; i++) fr.push(T(s + (L[i] / speed) * k) + '%' + tr(p[i]))
+  fr.push(T(back) + '%' + tr(p[p.length - 1]))
+  for (let i = p.length - 2; i >= 0; i--) fr.push(T(back + ((len - L[i]) / speed) * k) + '%' + tr(p[i]))
+  const E = (v: number) => (Math.round(v * 100) / 100 + 0.02).toFixed(2)
+  const on = (a: number, b: number) => '0%,' + T(s) + '%{opacity:' + b + '}' + E(T(s)) + '%,' + T(out) + '%{opacity:' + a + '}' +
+    E(T(out)) + '%,' + T(back) + '%{opacity:' + b + '}' + E(T(back)) + '%,99.97%{opacity:' + a + '}100%{opacity:' + b + '}'
+  const run = (n: string) => '.' + n + '{animation:' + n + ' ' + period + 's linear ' + delay + 's infinite}'
+  return '@keyframes ' + name + '{' + fr.join('') + '}' +
+    '@keyframes ' + name + '-w{' + on(1, 0) + '}@keyframes ' + name + '-s{' + on(0, 1) + '}' +
+    '@media (prefers-reduced-motion:no-preference){' + run(name) + run(name + '-w') + run(name + '-s') + '}'
+}
+
+/** Разовая прогулка по точкам (приход на смену / уход домой) за dur секунд; без движения — сразу на месте. */
+export function tripCss(name: string, pts: Pt[], ax: number, ay: number, dur: number): string {
+  const kf = walkKeyframes(name, pts, ax, ay)
+  if (!kf) return ''
+  return kf + '@media (prefers-reduced-motion:no-preference){.' + name + '{animation:' + name + ' ' + dur + 's linear 1 both}}'
+}
+
+// ─────────────────────────── Офис (v3, 05.12.2026, п.7–8) ───────────────────────────
+// Все, кто на смене, работают в офисе: здание слева от Цитадели — напротив участка «Студия»
+// («слева наш офис сейчас, справа своя студия в будущем»), перед ним терраса с двумя длинными
+// столами (до 10 мест), справа от входа — кофе-точка (перерыв), в левом проходе — круглый стол
+// «переговорной». Изометрия своя: (p, q) земли относительно центра здания, как сетка доски:
+// p — вправо-вниз (к Цитадели), q — влево-вниз (к зрителю), z — высота в px.
+
+export const OFFICE: Pt = [308, 196]
+export const oiso = (p: number, q: number, z = 0): Pt => [r1(OFFICE[0] + (p - q) * 0.64), r1(OFFICE[1] + (p + q) * 0.32 - z)]
+
+export const OFFICE_BOX = { p0: -46, p1: 46, q0: -56, q1: 56, h: 48 } as const
+export const OFFICE_TERRACE = { p0: 52, p1: 128, q0: -110, q1: 110 } as const
+/** Длинные столы: [0] — задний ряд (A), [1] — передний (B); по q от −TABLE_Q до TABLE_Q. */
+export const OFFICE_TABLES = [{ p0: 70, p1: 80 }, { p0: 106, p1: 116 }] as const
+export const TABLE_Q = 82
+/** Места (p, q): сначала передний ряд от середины к краям, потом задний; row — 0 задний, 1 передний. */
+export const OFFICE_SEATS: { p: number; q: number; row: 0 | 1 }[] = ([1, 0] as const).flatMap((row) =>
+  [0, 34, -34, 68, -68].map((q) => ({ p: row ? 98 : 62, q, row })))
+/** Уровень пузыря над местом (0…2): соседи по экрану — на разной высоте. */
+export const SEAT_LEVEL = [2, 1, 0, 0, 1]
+export const OFFICE_COFFEE: [number, number] = [58, -100]
+export const BREAK_SPOTS: [number, number][] = [[68, -94], [80, -102], [92, -94], [68, -106], [104, -102], [92, -108]]
+export const OFFICE_MEET: [number, number] = [92, 96]
+export const MEET_SPOTS: [number, number][] = [[80, 96], [104, 96], [92, 86], [92, 106], [116, 92], [70, 94]]
+export const OFFICE_DOOR: [number, number] = [48, -18]
+/** Угол террасы у дороги и точка кольца, куда выходит дорога офиса. */
+export const OFFICE_GATE: Pt = oiso(126, 108)
+export const OFFICE_RING: Pt = (() => {
+  const k = (OFFICE_GATE[0] - CX) / RING_RX
+  return [OFFICE_GATE[0], r1(CY - RING_RY * Math.sqrt(Math.max(0, 1 - k * k)))] as Pt
+})()
+/** «На выезде» (съёмка) — машина за кольцом у ворот. */
+export const FIELD: Pt = [306, 556]
+export const FIELD_SPOTS: Pt[] = [[282, 568], [332, 570], [306, 584]]
+/** Слой офиса на доске: выше Цитадели (её круглая кнопка заходит на террасу), рисунки не пересекаются. */
+export const OFFICE_Z = 460
+
+/** Дорога офиса (к кольцу) — добавляется к дорогам доски. */
+export const officeRoad = () => seg(OFFICE_GATE, OFFICE_RING)
+
+/** Путь внутри офиса от угла террасы к месту: в проход, по своему ряду; к кофе — вдоль переднего края. */
+function officeInside(p: number, q: number): Pt[] {
+  if (q <= -TABLE_Q) return [oiso(122, TABLE_Q + 12), oiso(122, q), oiso(p, q)]
+  if (q >= TABLE_Q) return [oiso(p, q)]
+  return [oiso(p, TABLE_Q + 14), oiso(p, q)]
+}
+
+/** Дуга кольца между двумя его точками — короткой стороной. */
+function ringBetween(a: Pt, b: Pt): Pt[] {
+  const a0 = angleOf(a)
+  let d = angleOf(b) - a0
+  while (d > 180) d -= 360
+  while (d < -180) d += 360
+  return ringArc(a0, a0 + d)
+}
+
+/** Приход на смену: от дома к кольцу, по кольцу к дороге офиса, по ней — к месту (p, q). */
+export function officeTrip(home: Pt, p: number, q: number): Pt[] {
+  const hr = ringPt(home[0], home[1])
+  return [home, hr, ...ringBetween(hr, OFFICE_RING), OFFICE_RING, OFFICE_GATE, ...officeInside(p, q)]
+}
+
+/**
+ * Прогулка от стола: задний ряд — по проходу у стены к двери офиса, передний — по проходу между
+ * столами к кофе-точке (и обратно). Проход — за спинами сидящих своего ряда (их рисунок не перекрывает).
+ */
+export function strollPath(p: number, q: number, row: 0 | 1): Pt[] {
+  return row === 0
+    ? [oiso(p, q), oiso(54, q), oiso(54, OFFICE_DOOR[1]), oiso(OFFICE_DOOR[0], OFFICE_DOOR[1])]
+    : [oiso(p, q), oiso(89, q), oiso(89, -TABLE_Q - 12), oiso(72, -TABLE_Q - 16)]
+}
+
+const polyD = (pts: Pt[]) => 'M' + pts.map((p) => r1(p[0]) + ' ' + r1(p[1])).join(' L') + ' Z'
+/** Грани коробки офиса: верх, левая (q1 — к зрителю влево) и правая (p1 — вправо). */
+export function obox(p0: number, p1: number, q0: number, q1: number, z0: number, z1: number) {
+  return {
+    top: polyD([oiso(p0, q0, z1), oiso(p1, q0, z1), oiso(p1, q1, z1), oiso(p0, q1, z1)]),
+    left: polyD([oiso(p0, q1, z0), oiso(p1, q1, z0), oiso(p1, q1, z1), oiso(p0, q1, z1)]),
+    right: polyD([oiso(p1, q0, z0), oiso(p1, q1, z0), oiso(p1, q1, z1), oiso(p1, q0, z1)]),
+  }
+}
+
+export interface OfficeArt {
+  /** Рамка svg (координаты доски). */
+  box: { x: number; y: number; w: number; h: number }
+  pad: string; tiles: string; shadow: string
+  wallL: string; wallR: string; roof: string; roofIn: string; ac: { top: string; left: string; right: string }
+  winL: string; mull: string; door: string; coffee: { top: string; left: string; right: string }; cup: Pt
+  c: Record<'pad' | 'tile' | 'wallL' | 'glass' | 'glassLit' | 'roof' | 'roofIn' | 'win' | 'winLit' | 'mull' | 'door' | 'acT' | 'acL' | 'acR' | 'cofT' | 'cofL' | 'cofR', string>
+}
+
+/** Здание офиса и терраса (без столов — они рисуются слоями между рядами людей). */
+export function officeArt(night: boolean): OfficeArt {
+  const B = OFFICE_BOX, T = OFFICE_TERRACE
+  const b = obox(B.p0, B.p1, B.q0, B.q1, 0, B.h)
+  const inset = obox(B.p0 + 5, B.p1 - 5, B.q0 + 5, B.q1 - 5, 0, B.h)
+  const tiles: string[] = []
+  for (let q = T.q0 + 24; q < T.q1; q += 24) tiles.push(seg(oiso(T.p0, q), oiso(T.p1, q)))
+  for (let p = T.p0 + 19; p < T.p1; p += 19) tiles.push(seg(oiso(p, T.q0), oiso(p, T.q1)))
+  const win: string[] = []
+  ;[[8, 20], [28, 40]].forEach(([z0, z1]) => {
+    for (let p = B.p0 + 8; p + 12 <= B.p1 - 6; p += 16) {
+      win.push(polyD([oiso(p, B.q1, z0), oiso(p + 12, B.q1, z0), oiso(p + 12, B.q1, z1), oiso(p, B.q1, z1)]))
+    }
+  })
+  const mull: string[] = [seg(oiso(B.p1, B.q0, 24), oiso(B.p1, B.q1, 24))]
+  for (let q = B.q0 + 14; q < B.q1; q += 14) if (q < -28 || q > -8) mull.push(seg(oiso(B.p1, q, 0), oiso(B.p1, q, B.h)))
+  const door = polyD([oiso(B.p1, -28, 0), oiso(B.p1, -8, 0), oiso(B.p1, -8, 21), oiso(B.p1, -28, 21)])
+  const cof = obox(OFFICE_COFFEE[0] - 4, OFFICE_COFFEE[0] + 4, OFFICE_COFFEE[1] - 5, OFFICE_COFFEE[1] + 5, 0, 15)
+  const c0 = oiso(T.p0, T.q0), c1 = oiso(T.p1, T.q0), c2 = oiso(T.p1, T.q1), c3 = oiso(T.p0, T.q1)
+  const x0 = oiso(B.p0, B.q1)[0] - 6, x1 = c1[0] + 6, y0 = oiso(B.p0, B.q0, B.h + 12)[1], y1 = c2[1] + 8
+  const sh = oiso(0, 0)
+  return {
+    box: { x: Math.floor(x0), y: Math.floor(y0), w: Math.ceil(x1 - x0), h: Math.ceil(y1 - y0) },
+    pad: polyD([c0, c1, c2, c3]), tiles: tiles.join(''),
+    shadow: `M${r1(sh[0] - 70)} ${r1(sh[1] + 6)} a70 30 0 1 0 140 0 a70 30 0 1 0 -140 0 Z`,
+    wallL: b.left, wallR: b.right, roof: b.top, roofIn: inset.top,
+    ac: obox(-30, -14, -40, -24, B.h, B.h + 8),
+    winL: win.join(' '), mull: mull.join(''), door, coffee: cof,
+    cup: oiso(OFFICE_COFFEE[0], OFFICE_COFFEE[1], 19),
+    c: night
+      ? { pad: '#2A3240', tile: 'rgba(255,255,255,.05)', wallL: '#3A4658', glass: '#22324A', glassLit: '#5E7FA8', roof: '#4B5568', roofIn: '#3A4352',
+        win: '#1E2836', winLit: '#FCD34D', mull: 'rgba(205,220,240,.55)', door: '#1A2230', acT: '#8F9AAA', acL: '#6B7585', acR: '#596271',
+        cofT: '#E5E7EB', cofL: '#B91C1C', cofR: '#7F1D1D' }
+      : { pad: '#E8E1D3', tile: 'rgba(60,50,30,.10)', wallL: '#D5DCE5', glass: '#9FB7CF', glassLit: '#CFE3F5', roof: '#8E99A8', roofIn: '#A7B0BD',
+        win: '#8597AC', winLit: '#FDE68A', mull: 'rgba(255,255,255,.75)', door: '#4B5568', acT: '#F3F4F6', acL: '#C9CED6', acR: '#AEB5BF',
+        cofT: '#F3F4F6', cofL: '#DC2626', cofR: '#991B1B' },
+  }
+}
+
+/** Длинный стол ряда: грани и ноутбуки на занятых местах (p, q места → ноутбук на столе перед ним). */
+export function officeTable(row: 0 | 1) {
+  const t = OFFICE_TABLES[row]
+  const top = obox(t.p0, t.p1, -TABLE_Q, TABLE_Q, 0, 9)
+  return { ...top, laptop: (q: number) => {
+    const base = obox(t.p0 + 1, t.p0 + 6, q - 6, q + 6, 9, 10)
+    const scr = polyD([oiso(t.p0 + 6, q - 6, 10), oiso(t.p0 + 6, q + 6, 10), oiso(t.p0 + 6, q + 6, 19), oiso(t.p0 + 6, q - 6, 19)])
+    return { base: base.top, scr, glow: oiso(t.p0 + 4, q, 14) }
+  } }
+}
+
+/** Круглый стол переговорной (эллипс верха, ножка). */
+export function officeMeetTable(): { top: string; leg: string } {
+  const c = oiso(OFFICE_MEET[0], OFFICE_MEET[1], 10), f = oiso(OFFICE_MEET[0], OFFICE_MEET[1])
+  const rx = 13, ry = 6.5
+  return {
+    top: `M${r1(c[0] - rx)} ${c[1]} a${rx} ${ry} 0 1 0 ${2 * rx} 0 a${rx} ${ry} 0 1 0 ${-2 * rx} 0 Z`,
+    leg: `M${r1(f[0] - 1.5)} ${f[1]} L${r1(f[0] - 1.5)} ${c[1]} L${r1(f[0] + 1.5)} ${c[1]} L${r1(f[0] + 1.5)} ${f[1]} Z`,
+  }
+}
+
+/** Значки «чем занят» (вид работы) — линии 24×24. */
+export const KIND_IC: Record<string, string> = {
+  edit: ROLE_IC.headphones, design: ROLE_IC.brush, smm: ROLE_IC.phone, shoot: ROLE_IC.camera,
+  sales: ROLE_IC.briefcase, dev: ROLE_IC.laptop, pm: ROLE_IC.clipboard, tasks: 'M5 12.5l4.5 4.5L19 7',
+  meeting: 'M8 11a3 3 0 1 0 0-6a3 3 0 1 0 0 6z M16 11a3 3 0 1 0 0-6a3 3 0 1 0 0 6z M2.5 20c0-3 2.4-5 5.5-5s5.5 2 5.5 5 M10.5 20c0-3 2.4-5 5.5-5s5.5 2 5.5 5',
+  coffee: 'M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z M16 10h1.5a2.5 2.5 0 0 1 0 5H16 M8.5 3.5v2.5 M12.5 3.5v2.5',
+  field: 'M2 7h12v9H2z M14 10h4l3 3v3h-7z M6.5 19.5a1.8 1.8 0 1 0 0-.01 M17 19.5a1.8 1.8 0 1 0 0-.01',
+}
+
 // ─────────────────────────── Телефон: камера и решётка домов ───────────────────────────
 
 /** Масштаб камеры телефона и центр Цитадели на экране макета (390×446). */
@@ -468,6 +681,34 @@ export function mobileRoute(h: Pt): Pt[] {
   if (tx !== h[0]) pts.push([tx, h[1]])
   if (ty !== h[1]) pts.push([tx, ty])
   return pts
+}
+
+/**
+ * Офис телефона (v3): на следующей свободной клетке решётки (после домов). Здание в глубине участка,
+ * впереди — 6 мест (2 ряда по 3), сбоку — кофе-точка. Всё в точках сцены (через L.Z / L.P).
+ */
+export function mobileOfficeArt(L: MobileLayout, g: Pt, night: boolean) {
+  const [gx, gy] = g
+  const face = (pts: [number, number, number][]) => 'M' + pts.map(([x, y, z]) => { const p = L.Z(x, y, z); return p[0] + ' ' + p[1] }).join(' L') + ' Z'
+  const x0 = gx - 62, x1 = gx - 16, y0 = gy - 56, y1 = gy + 56, H = 30
+  const winL: string[] = []
+  for (let x = x0 + 6; x + 8 <= x1 - 4; x += 13) winL.push(face([[x, y1, 7], [x + 8, y1, 7], [x + 8, y1, 15], [x, y1, 15]]), face([[x, y1, 19], [x + 8, y1, 19], [x + 8, y1, 26], [x, y1, 26]]))
+  const seats: Pt[] = [[gx + 22, gy], [gx + 22, gy + 50], [gx + 22, gy - 50], [gx + 58, gy], [gx + 58, gy + 50], [gx + 58, gy - 50]]
+  return {
+    pad: face([[gx - 62, gy - 62, 0], [gx + 62, gy - 62, 0], [gx + 62, gy + 62, 0], [gx - 62, gy + 62, 0]]),
+    wallL: face([[x0, y1, 0], [x1, y1, 0], [x1, y1, H], [x0, y1, H]]),
+    wallR: face([[x1, y0, 0], [x1, y1, 0], [x1, y1, H], [x1, y0, H]]),
+    roof: face([[x0, y0, H], [x1, y0, H], [x1, y1, H], [x0, y1, H]]),
+    door: face([[x1, gy - 30, 0], [x1, gy - 14, 0], [x1, gy - 14, 15], [x1, gy - 30, 15]]),
+    winL: winL.join(' '),
+    /** Ноги людей на местах (точки сцены). */
+    seats: seats.map((s) => { const p = L.P(s[0], s[1]); return [p.x, p.y] as Pt }),
+    coffee: (() => { const p = L.P(gx - 6, gy - 62); return [p.x, p.y] as Pt })(),
+    sign: L.Z(x1, gy - 22, H + 22),
+    c: night
+      ? { pad: '#2A3240', wallL: '#3A4658', glass: '#22324A', glassLit: '#5E7FA8', roof: '#4B5568', win: '#1E2836', winLit: '#FCD34D', door: '#1A2230' }
+      : { pad: '#E8E1D3', wallL: '#D5DCE5', glass: '#9FB7CF', glassLit: '#CFE3F5', roof: '#8E99A8', win: '#8597AC', winLit: '#FDE68A', door: '#4B5568' },
+  }
 }
 
 export interface MobileHouseOpts { floors: number; roof: string; light: boolean; water: boolean; heat: boolean; garden: boolean; night: boolean }

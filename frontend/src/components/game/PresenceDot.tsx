@@ -5,6 +5,7 @@
  * prefers-reduced-motion — без движения.
  */
 import type { CityHouse, CrmStatus } from '@/types/game'
+import { tip as tipAttrs } from '@/lib/game/tips'
 import '@/lib/game/motion.css'
 
 export type Presence = CityHouse['presence']
@@ -52,9 +53,11 @@ export default function PresenceDot({ presence, word = false, text, size = 8, cl
 }) {
   const m = PRESENCE_META[presence] ?? PRESENCE_META.away
   const tip = text ? `${m.word}: ${text}` : m.word
+  // v3: подсказка слоем GameTip (наведение, фокус, долгий тап) — «что это» по «Сменам»
+  const ta = text ? tipAttrs([m.word.charAt(0).toUpperCase() + m.word.slice(1), text]) : tipAttrs(`st.${presence}`)
   return (
     <span className={['inline-flex flex-none items-center gap-1.5 whitespace-nowrap', className].filter(Boolean).join(' ')}
-      title={tip} role="img" aria-label={`Статус: ${tip}`}>
+      {...ta} role="img" aria-label={`Статус: ${tip}`}>
       <span aria-hidden="true" className="relative inline-flex flex-none" style={{ width: size, height: size }}>
         {presence === 'working' && (
           <span className="g-presence-pulse absolute inset-0 rounded-full" style={{ background: m.color }} />

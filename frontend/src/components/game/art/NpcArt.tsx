@@ -8,7 +8,9 @@
  *
  * Движение — классы из ./art.css: ga-npc-bob (покачивание), ga-npc-walk (шаги),
  * ga-npc-act / ga-npc-act-soft («работа по роли»: вспышка камеры, сердечко на экране телефона,
- * нота у наушников, «…» у продажника, галочка на планшете, искорка без вещи в руках).
+ * нота у наушников, «…» у продажника, галочка на планшете, искорка без вещи в руках),
+ * ga-npc-work (v3, 05.12.2026, п.7: «кто на смене — работает»): руки по очереди «печатают»,
+ * тело чуть кивает в такт — заметно и на обычном Mac, не только «дыхание».
  *
  * Пропсы — надмножество components/game/Npc.tsx: им можно заменить старый Npc без правок у вызывающих.
  */
@@ -27,6 +29,8 @@ export interface NpcArtProps {
   walk?: boolean
   /** «Работа по роли» в руках. */
   act?: boolean
+  /** Работает за столом: руки «печатают», тело кивает в такт (v3). */
+  work?: boolean
   /** Задержка анимации: '0.37s' / '370ms' / число секунд. Шаги и работа идут сразу, с отрицательной фазой. */
   delay?: string | number
   /** aria-label; по умолчанию — look.name. */
@@ -156,7 +160,7 @@ export function npcArtVals(props: NpcArtProps) {
   const accKey: AccKey = ACC[L.acc] && L.acc !== 'none' ? L.acc : 'none'
   const ac = ACC[accKey]
   const size = props.size ?? 60
-  const bob = !!props.bob, walk = !!props.walk, act = !!props.act
+  const bob = !!props.bob, walk = !!props.walk, act = !!props.act, work = !!props.work
   // вещь в руках важнее галстука; без вещи галстук = продажник («…»), иначе — искорка
   const A = ACT[accKey !== 'none' ? accKey : (L.tie ? 'talk' : 'none')]
   // delay страницы → отрицательная фаза для шагов и работы: движение идёт сразу, без застывшего кадра при загрузке
@@ -169,7 +173,7 @@ export function npcArtVals(props: NpcArtProps) {
     w: Math.round(size * 40 / 52), h: size,
     // в макете — только look.name; запасное «Персонаж», как у старого Npc, чтобы у role="img" всегда было имя
     label: props.label ?? (L as { name?: string }).name ?? 'Персонаж',
-    rootClass: [bob ? 'ga-npc-bob' : '', walk ? 'ga-npc-walk' : ''].join(' ').trim(),
+    rootClass: [bob ? 'ga-npc-bob' : '', walk ? 'ga-npc-walk' : '', work && !walk ? 'ga-npc-work' : ''].join(' ').trim(),
     delay, phase,
     skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants || '#2B3445',
     hairBack: hs.back, hairFront: hs.front,
@@ -184,9 +188,9 @@ export function npcArtVals(props: NpcArtProps) {
 }
 
 function NpcArt(props: NpcArtProps) {
-  const { look, size, bob, walk, act, delay, label } = props
+  const { look, size, bob, walk, act, work, delay, label } = props
   // Персонажей на карте десятки: рисунок пересчитывается только при смене пропсов.
-  const v = useMemo(() => npcArtVals({ look, size, bob, walk, act, delay, label }), [look, size, bob, walk, act, delay, label])
+  const v = useMemo(() => npcArtVals({ look, size, bob, walk, act, work, delay, label }), [look, size, bob, walk, act, work, delay, label])
   const cls = [v.rootClass, props.className].filter(Boolean).join(' ') || undefined
   return (
     <svg
@@ -204,8 +208,8 @@ function NpcArt(props: NpcArtProps) {
       <rect className="ga-npc-leg-b" x="21.4" y="40" width="5.2" height="9" rx="2.3" fill={v.pants} style={{ animationDelay: v.phase }} />
       <path d="M9.4 42.5 Q9.4 28 20 28 Q30.6 28 30.6 42.5 Z" fill={v.shirt} />
       {v.tie !== O && <path d={v.tie} fill="#E11D48" />}
-      <circle cx="9.9" cy="37.4" r="2.6" fill={v.skin} />
-      <circle cx="30.1" cy="37.4" r="2.6" fill={v.skin} />
+      <circle className="ga-npc-hand-a" cx="9.9" cy="37.4" r="2.6" fill={v.skin} style={{ animationDelay: v.phase }} />
+      <circle className="ga-npc-hand-b" cx="30.1" cy="37.4" r="2.6" fill={v.skin} style={{ animationDelay: v.phase }} />
       <circle cx="20" cy="18" r="10.6" fill={v.skin} />
       <path d={v.hairFront} fill={v.hair} />
       <circle cx="16.2" cy="19.6" r="1.45" fill="#1B1F27" />
