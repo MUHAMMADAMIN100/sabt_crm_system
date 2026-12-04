@@ -5,8 +5,7 @@ import type { BuildingKind } from '@/types/game'
 
 /**
  * Монеты (владелец 05.12.2026): общая валюта всех ролей, их дают за работу в срок.
- * Тратятся двумя способами: магазин зданий для своего города и обмен на реальный бонус
- * по курсу основателя. Типы объявлены здесь, пока нет общего types/game-rewards.ts.
+ * Тратятся на награды и на здания для своего города. Обмена на деньги нет (п.15).
  */
 export type ShopItemKind = 'building' | 'decor'
 
@@ -19,31 +18,11 @@ export interface ShopItem {
   kind: ShopItemKind
 }
 
-/** Курс обмена: coinsPerUnit монет = unitSom сомони. null — обмен выключен. */
-export interface CoinRate {
-  coinsPerUnit: number
-  unitSom: number
-}
-
 export interface ShopView {
   buildings: ShopItem[]
   /** id купленных позиций. */
   owned: string[]
   balance: number
-  rate: CoinRate | null
-}
-
-export type CoinExchangeStatus = 'pending' | 'approved' | 'rejected'
-
-export interface CoinExchange {
-  id: string
-  userId: string
-  userName: string
-  coins: number
-  som: number
-  status: CoinExchangeStatus
-  createdAt: string
-  reason: string | null
 }
 
 export interface ShopCatalogBody {
@@ -53,20 +32,12 @@ export interface ShopCatalogBody {
 export const coinKeys = {
   all: ['game', 'coins'] as const,
   shop: ['game', 'coins', 'shop'] as const,
-  exchanges: ['game', 'coins', 'exchanges'] as const,
 }
 
 export const coinsApi = {
   shop: () => api.get<ShopView>('/game/shop').then(r => r.data),
   buy: (itemId: string) => api.post<ShopView>('/game/shop/buy', { itemId }).then(r => r.data),
   saveCatalog: (body: ShopCatalogBody) => api.put<ShopView>('/game/shop/catalog', body).then(r => r.data),
-  /** null — выключить обмен. */
-  saveRate: (rate: CoinRate | null) => api.put<ShopView>('/game/coins/rate', rate).then(r => r.data),
-  exchange: (coins: number) => api.post<CoinExchange>('/game/coins/exchange', { coins }).then(r => r.data),
-  exchanges: () => api.get<CoinExchange[]>('/game/coins/exchanges').then(r => r.data),
-  approve: (id: string) => api.post<CoinExchange>(`/game/coins/exchanges/${id}/approve`, {}).then(r => r.data),
-  reject: (id: string, reason?: string) =>
-    api.post<CoinExchange>(`/game/coins/exchanges/${id}/reject`, reason ? { reason } : {}).then(r => r.data),
 }
 
 /** Стили зданий и декора для каталога. art — рисунок BuildingArt (у декора свой SVG). */
@@ -105,11 +76,7 @@ export function useShop(enabled = true) {
   return useQuery({ queryKey: coinKeys.shop, queryFn: coinsApi.shop, staleTime: 30_000, enabled })
 }
 
-export function useCoinExchanges(enabled = true) {
-  return useQuery({ queryKey: coinKeys.exchanges, queryFn: coinsApi.exchanges, staleTime: 30_000, enabled })
-}
-
-/** После любой мутации монет: магазин, обмены и «мой город» (баланс). */
+/** После любой мутации монет: магазин и «мой город» (баланс). */
 export function useCoinsInvalidate() {
   const qc = useQueryClient()
   return () => Promise.all([

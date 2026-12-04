@@ -19,7 +19,6 @@ const shop = (over: Record<string, any> = {}) => ({
   ],
   owned: ['b3'],
   balance: 120,
-  rate: null,
   ...over,
 })
 

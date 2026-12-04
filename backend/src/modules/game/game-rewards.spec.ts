@@ -3,9 +3,7 @@ import {
   DEFAULT_REWARDS, buildCoinsView, claimBlock, claimView, coinBalance, coinsWord, goalOf, hasMoney, normalizeCatalog,
   rewardFeedItem, validateGrant, validateRewardCatalog,
 } from './game-rewards.logic';
-import {
-  DEFAULT_SHOP, SHOP_STYLES, exchangeBlock, normalizeRate, normalizeShop, somFor, validateRate, validateShopCatalog,
-} from './game-rewards.logic';
+import { DEFAULT_SHOP, SHOP_STYLES, earnedFromXp, normalizeShop, validateShopCatalog } from './game-rewards.logic';
 import { GAME_REWARDS_DDL, GAME_REWARD_NOTIFICATION_TYPES } from './game-rewards.ddl';
 import { NotificationType } from '../notifications/notification.entity';
 import type { RewardDef } from './game.types';
@@ -39,7 +37,7 @@ function make(opts: { xp?: Record<string, number>; level?: Record<string, number
   const claims: any[] = [];
   const events: any[] = [];
   const purchases: any[] = [];
-  const exchanges: any[] = [];
+  const peaks: Record<string, { start: string; coins: number }> = {};
   const calls = { bells: [] as any[], tg: [] as any[], changed: [] as string[], sql: [] as string[] };
   let seq = 0;
   const now = () => new Date().toISOString();
@@ -69,11 +67,9 @@ function make(opts: { xp?: Record<string, number>; level?: Record<string, number
         const sum = (list: any[], k: string) => list.reduce((s, c) => s + c[k], 0);
         return ids.map(uid => ({
           uid,
-          held: sum(claims.filter(c => c.userId === uid && c.status === 'pending'), 'price')
-            + sum(exchanges.filter(c => c.userId === uid && c.status === 'pending'), 'coins'),
+          held: sum(claims.filter(c => c.userId === uid && c.status === 'pending'), 'price'),
           spent: sum(claims.filter(c => c.userId === uid && c.status === 'approved'), 'price')
-            + sum(purchases.filter(c => c.userId === uid), 'price')
-            + sum(exchanges.filter(c => c.userId === uid && c.status === 'approved'), 'coins'),
+            + sum(purchases.filter(c => c.userId === uid), 'price'),
         }));
       }
       if (sql.includes('INSERT INTO game_purchases')) {
@@ -82,31 +78,14 @@ function make(opts: { xp?: Record<string, number>; level?: Record<string, number
         return [{ id: `p${purchases.length}` }];
       }
       if (sql.includes('FROM game_purchases')) return purchases.filter(x => x.userId === p[0]).map(x => ({ ...x }));
-      if (sql.includes('INSERT INTO game_coin_exchanges')) {
-        if (exchanges.some(x => x.userId === p[0] && x.status === 'pending')) throw Object.assign(new Error('dup'), { code: '23505' });
-        const x = {
-          id: `00000000-0000-4000-9000-00000000000${++seq}`, userId: p[0], coins: p[1], coinsPerUnit: p[2], unitSom: p[3], som: p[4],
-          status: 'pending', reason: null, decidedBy: null, decidedAt: null, createdAt: now(),
-        };
-        exchanges.push(x);
-        return [{ ...x }];
+      if (sql.includes('FROM game_coin_peaks')) {
+        return (p[0] as string[]).filter(id => peaks[id]?.start === p[1]).map(id => ({ uid: id, coins: peaks[id].coins }));
       }
-      if (sql.includes('UPDATE game_coin_exchanges SET status = $2')) {
-        const x = exchanges.find(e => e.id === p[0] && e.status === 'pending');
-        if (!x) return [[], 0];
-        Object.assign(x, { status: p[1], reason: p[2], decidedBy: p[3], decidedAt: now() });
-        return [[{ ...x }], 1];
-      }
-      if (sql.includes('SELECT status FROM game_coin_exchanges')) return exchanges.filter(e => e.id === p[0]).map(e => ({ status: e.status }));
-      if (sql.includes('FROM game_coin_exchanges x')) {
-        let list = [...exchanges];
-        if (sql.includes('x."userId"::text = $1')) list = list.filter(c => c.userId === p[0]);
-        if (sql.includes('x.status = $')) list = list.filter(c => c.status === 'pending');
-        return list.map(c => ({ ...c, userName: active.find(u => u.id === c.userId)?.name, decidedByName: active.find(u => u.id === c.decidedBy)?.name }));
-      }
-      if (sql.includes('FROM game_coin_exchanges')) {
-        const mine = exchanges.filter(e => e.userId === p[0]);
-        return [{ pending: mine.filter(e => e.status === 'pending').length, month: mine.filter(e => e.status !== 'rejected').length }];
+      if (sql.includes('INSERT INTO game_coin_peaks')) {
+        (p[0] as string[]).forEach((id, k) => {
+          if (peaks[id]?.start !== p[2] || peaks[id].coins < p[1][k]) peaks[id] = { start: p[2], coins: p[1][k] };
+        });
+        return [];
       }
       if (sql.includes('GROUP BY "rewardId"')) {
         const out: Record<string, number> = {};
@@ -169,7 +148,7 @@ function make(opts: { xp?: Record<string, number>; level?: Record<string, number
     me: async (u: any) => ({ me: person(u.id) } as any),
     team: async () => ({ people: [azam, farzod].map(u => person(u.id)) } as any),
   });
-  return { svc, settings, claims, events, calls, purchases, exchanges };
+  return { svc, settings, claims, events, calls, purchases, peaks };
 }
 
 const MONEY = /\d\s?(с\.|сомони)/;
@@ -187,6 +166,9 @@ describe('Награды — без денег', () => {
     const price = Object.fromEntries(list.map(r => [r.id, r.price]));
     expect(price).toEqual({ early2h: 30, pick_task: 25, hero_week: 40, one_on_one: 40, team_lunch: 60, day_off: 120, course: 100, decor: 15 });
     expect(list.find(r => r.id === 'day_off')!.stockMonth).toBe(1);
+    // Украшение пока ничего не ставит на дом — выключено и не становится первой целью новичка.
+    expect(list.find(r => r.id === 'decor')).toMatchObject({ active: false, stockMonth: 2 });
+    expect(goalOf(list, null, 0, 1)!.rewardId).toBe('pick_task');
   });
 
   it('каталог: деньги в названии и описании, повтор id, плохая цена и иконка — ошибка', () => {
@@ -230,6 +212,10 @@ describe('Монеты — правила', () => {
     expect(coinBalance({ xp: 255, granted: 5, held: 10, spent: 3 })).toBe(17);
     expect(coinBalance({ xp: 10, granted: 0, held: 30, spent: 0 })).toBe(0);
     expect(coinBalance({ xp: -50, granted: 0, held: 0, spent: 0 })).toBe(0);
+    // Опыт пересчитался вниз — заработанное из опыта не отнимается.
+    expect(earnedFromXp(120, 30)).toBe(30);
+    expect(earnedFromXp(450, 30)).toBe(45);
+    expect(coinBalance({ xp: 120, peak: 30, granted: 0, held: 0, spent: 10 })).toBe(20);
   });
 
   it('монета / монеты / монет', () => {
@@ -334,14 +320,14 @@ describe('GameRewardsService — поток заявки', () => {
   });
 
   it('непубличная награда в ленту не идёт; отказ возвращает монеты', async () => {
-    const { svc, events } = make({ xp: { u1: 450 } });
+    const { svc, events } = make({ xp: { u1: 700 } });
     const a = await svc.claim(azam as any, { rewardId: 'early2h' });
     await svc.approve(founder as any, a.id, {});
     expect(events).toHaveLength(0);
-    const b = await svc.claim(azam as any, { rewardId: 'decor' });
+    const b = await svc.claim(azam as any, { rewardId: 'pick_task' });
     const r = await svc.reject(founder as any, b.id, { reason: 'в другой раз' });
     expect(r).toMatchObject({ status: 'rejected', reason: 'в другой раз' });
-    expect((await svc.view(azam as any)).coins).toMatchObject({ balance: 15, held: 0 });
+    expect((await svc.view(azam as any)).coins).toMatchObject({ balance: 40, held: 0 });
     expect(await throws(() => svc.reject(founder as any, b.id, {}))).toBe(true);
   });
 
@@ -417,40 +403,12 @@ describe('Здания за монеты — правила', () => {
   });
 });
 
-describe('Обмен монет — правила', () => {
-  const rate = { coinsPerUnit: 100, unitSom: 20, perMonth: 1 };
-  const ctx = { rate, balance: 250, pending: false, usedMonth: 0, founder: false };
-
-  it('курс: пустой — выключен, иначе целые числа; по умолчанию 1 обмен в месяц', () => {
-    expect(validateRate({ coinsPerUnit: null, unitSom: null })).toBeNull();
-    expect(validateRate({})).toBeNull();
-    expect(validateRate({ coinsPerUnit: 100, unitSom: 20 })).toEqual(rate);
-    expect(() => validateRate({ coinsPerUnit: 100 })).toThrow();
-    expect(() => validateRate({ coinsPerUnit: 0, unitSom: 20 })).toThrow();
-    expect(() => validateRate({ coinsPerUnit: 100, unitSom: 20, perMonth: 99 })).toThrow();
-    expect(normalizeRate(undefined)).toBeNull();
-    expect(normalizeRate(null)).toBeNull();
-    expect(normalizeRate({ coinsPerUnit: 'x' })).toBeNull();
-    expect(somFor(200, rate)).toBe(40);
-  });
-
-  it('почему нельзя: выключен, кратность, ждёт, месяц, монеты, основатель', () => {
-    expect(exchangeBlock({ ...ctx, rate: null })).toBe('Обмен монет пока выключен');
-    expect(exchangeBlock(ctx, 150)).toMatch(/кратно 100/);
-    expect(exchangeBlock(ctx, 0)).toMatch(/кратно/);
-    expect(exchangeBlock(ctx, 200)).toBeNull();
-    expect(exchangeBlock(ctx, 300)).toBe('ещё 50 монет');
-    expect(exchangeBlock({ ...ctx, pending: true }, 100)).toMatch(/дождитесь/);
-    expect(exchangeBlock({ ...ctx, usedMonth: 1 }, 100)).toBe('уже меняли в этом месяце');
-    expect(exchangeBlock({ ...ctx, founder: true })).toMatch(/для команды/);
-  });
-});
-
 describe('GameRewardsService — здания за монеты', () => {
-  it('магазин: баланс, купленного нет, почему нельзя; курса нет — обмен выключен', async () => {
+  it('магазин: баланс, купленного нет, почему нельзя; ни курса, ни сумм денег', async () => {
     const { svc } = make({ xp: { u1: 1000 } });
     const v = await svc.shop(azam as any);
-    expect(v).toMatchObject({ balance: 100, owned: [], rate: null, exchangeWhy: 'Обмен монет пока выключен' });
+    expect(v).toMatchObject({ balance: 100, owned: [] });
+    expect(Object.keys(v).sort()).toEqual(['balance', 'buildings', 'owned']);
     expect(v.buildings.find(i => i.id === 'workshop')).toMatchObject({ canBuy: true, why: null, owned: false });
     expect(v.buildings.find(i => i.id === 'tower')).toMatchObject({ canBuy: false, why: 'ещё 200 монет' });
   });
@@ -488,75 +446,79 @@ describe('GameRewardsService — здания за монеты', () => {
   });
 });
 
-describe('GameRewardsService — обмен монет на бонус', () => {
-  const on = { coinRate: { coinsPerUnit: 100, unitSom: 20 } };
+describe('В игре нет денег (п.15)', () => {
+  const MONEY_ANY = /\d\s?(с\.|сомони)/;
 
-  it('курс задаёт только основатель; по умолчанию выключен; null — выключить', async () => {
-    const { svc, settings } = make({ xp: { u1: 3000 } });
-    expect(await throws(() => svc.exchange(azam as any, { coins: 100 }))).toBe(true);
-    expect(await throws(() => svc.setRate(azam as any, { coinsPerUnit: 100, unitSom: 20 }))).toBe(true);
-    expect((await svc.setRate(founder as any, { coinsPerUnit: 100, unitSom: 20 })).rate).toEqual({ coinsPerUnit: 100, unitSom: 20, perMonth: 1 });
-    expect((await svc.shop(azam as any)).rate).toEqual({ coinsPerUnit: 100, unitSom: 20, perMonth: 1 });
-    expect((await svc.setRate(founder as any, {})).rate).toBeNull(); // axios с null шлёт пустое тело
-    expect(settings.coinRate).toBeNull();
-    await svc.setRate(founder as any, { coinsPerUnit: 100, unitSom: 20 });
-    expect((await svc.setRate(founder as any, null)).rate).toBeNull();
-    expect((await svc.shop(azam as any)).rate).toBeNull();
+  it('магазин, награды и монеты — без сумм в сомони и без полей som / unitSom / rate', async () => {
+    const { svc } = make({ xp: { u1: 3000 }, settings: { coinRate: { coinsPerUnit: 100, unitSom: 20 } } });
+    await svc.claim(azam as any, { rewardId: 'team_lunch' });
+    await svc.buy(azam as any, { itemId: 'workshop' });
+    const json = JSON.stringify([
+      await svc.shop(azam as any), await svc.shop(founder as any),
+      await svc.view(azam as any), await svc.view(founder as any),
+      await svc.coinsFor('u1', { xp: 3000 }), await svc.pendingClaims(),
+    ]);
+    expect(MONEY_ANY.test(json)).toBe(false);
+    expect(/"(som|unitSom|rate|coinsPerUnit|exchangeWhy)"/.test(json)).toBe(false);
   });
 
-  it('заявка: кратно курсу, монеты замораживаются, основателю колокольчик и Telegram; вторая ждущая — нельзя', async () => {
-    const { svc, exchanges, calls } = make({ xp: { u1: 3000 }, settings: on });
-    expect(await throws(() => svc.exchange(azam as any, { coins: 150 }))).toBe(true);
-    expect(await throws(() => svc.exchange(azam as any, { coins: 400 }))).toBe(true); // 300 монет
-    const x = await svc.exchange(azam as any, { coins: 200 });
-    expect(x).toMatchObject({ status: 'pending', coins: 200, som: 40, userName: 'Азам' });
-    expect(calls.bells.map(b => [b.userId, b.type])).toEqual([['f1', 'game_reward']]);
-    expect(calls.bells[0].message).toContain('40 с.');
-    expect(calls.tg.map(t => t.id)).toEqual(['f1']);
-    expect((await svc.coinsFor('u1', { xp: 3000 }))).toMatchObject({ balance: 100, held: 200 });
-    expect((await svc.shop(azam as any)).exchangeWhy).toMatch(/дождитесь/);
-    expect(await throws(() => svc.exchange(azam as any, { coins: 100 }))).toBe(true);
-    expect(await throws(() => svc.exchange(founder as any, { coins: 100 }))).toBe(true);
-    expect(await throws(() => svc.exchange({ ...azam, impersonatorId: 'f1' } as any, { coins: 100 }))).toBe(true);
-    expect(exchanges).toHaveLength(1);
+  it('обмена монет нет: ни методов, ни роутов', () => {
+    for (const m of ['setRate', 'exchange', 'exchanges', 'approveExchange', 'rejectExchange']) {
+      expect(typeof (GameRewardsService.prototype as any)[m]).toBe('undefined');
+    }
+    expect(GAME_REWARDS_DDL.some(sql => /game_coin_exchanges|som\b|unitSom/.test(sql))).toBe(false);
+  });
+});
+
+describe('Монеты не пропадают при пересчёте опыта', () => {
+  it('опыт упал после траты — баланс не уходит в ноль, новые монеты не «съедаются»', async () => {
+    const { svc, peaks } = make({ xp: { u1: 600 } });
+    expect((await svc.coinsFor('u1', { xp: 600 })).balance).toBe(60);
+    expect(peaks.u1).toMatchObject({ coins: 60 });
+    await svc.claim(azam as any, { rewardId: 'early2h' }); // 30 заморожено
+    // Задачу переоткрыли — опыт 600 → 300: монеты из опыта остаются 60.
+    expect((await svc.coinsFor('u1', { xp: 300 }))).toMatchObject({ balance: 30, held: 30 });
+    expect((await svc.balances({ u1: 300 })).u1).toBe(30);
+    // Опыт снова растёт выше памяти — монеты растут.
+    expect((await svc.coinsFor('u1', { xp: 700 })).balance).toBe(40);
+    expect(peaks.u1.coins).toBe(70);
   });
 
-  it('отказ возвращает монеты, отклонённый не считается в лимит месяца', async () => {
-    const { svc, calls } = make({ xp: { u1: 3000 }, settings: on });
-    const x = await svc.exchange(azam as any, { coins: 200 });
-    expect(await throws(() => svc.rejectExchange(azam as any, x.id, {}))).toBe(true);
-    const r = await svc.rejectExchange(founder as any, x.id, { reason: 'в следующем месяце' });
-    expect(r).toMatchObject({ status: 'rejected', reason: 'в следующем месяце', decidedByName: 'Сабит' });
-    expect(calls.bells.filter(b => b.userId === 'u1').map(b => b.type)).toEqual(['game_reward_decided']);
-    expect((await svc.coinsFor('u1', { xp: 3000 }))).toMatchObject({ balance: 300, held: 0 });
-    expect(await throws(() => svc.rejectExchange(founder as any, x.id, {}))).toBe(true);
-    expect(await throws(() => svc.exchange(azam as any, { coins: 100 }))).toBe(false);
+  it('новый сезон — память с нуля', async () => {
+    const { svc, settings } = make();
+    await svc.coinsFor('u1', { xp: 900 });
+    settings.start = { startDate: '2027-01-01' };
+    expect((await svc.coinsFor('u1', { xp: 100 })).balance).toBe(10);
+  });
+});
+
+describe('Подключение к ядру игры', () => {
+  it('после init ядро получает крючок: монеты для /game/me, балансы команды, заявки, награды в правилах', async () => {
+    const { svc } = make({ xp: { u1: 450 } });
+    let hook: any = null;
+    const core = { registerRewards: (h: any) => { hook = h; }, me: async () => ({}), team: async () => ({}) };
+    (svc as any).moduleRef = { get: () => core };
+    await svc.onModuleInit();
+    expect(hook).not.toBeNull();
+    const coins = await hook.coins('u1', 450, 120);
+    expect(coins).toMatchObject({ balance: 45, held: 0, earnedWeek: 12 });
+    expect(coins.goal).toMatchObject({ rewardId: 'team_lunch', left: 15 });
+    expect(await hook.balances([{ userId: 'u1', xp: 450, weekXp: 0 }, { userId: 'u2', xp: 95, weekXp: 0 }])).toEqual({ u1: 45, u2: 9 });
+    await svc.claim(azam as any, { rewardId: 'early2h' });
+    expect((await hook.pendingClaims()).map((c: any) => [c.userName, c.rewardId])).toEqual([['Азам', 'early2h']]);
+    const rules = await hook.catalog();
+    expect(rules.length).toBe(7);
+    expect(rules.some((r: any) => r.id === 'decor')).toBe(false);
   });
 
-  it('подтверждение списывает, сотруднику «Бонус X с. будет выплачен»; лимит — 1 обмен в месяц', async () => {
-    const { svc, calls } = make({ xp: { u1: 3000 }, settings: on });
-    const x = await svc.exchange(azam as any, { coins: 200 });
-    expect(await throws(() => svc.approveExchange(azam as any, x.id))).toBe(true);
-    expect((await svc.approveExchange(founder as any, x.id)).status).toBe('approved');
-    expect(calls.bells.find(b => b.userId === 'u1')?.message).toContain('Бонус 40 с. будет выплачен');
-    expect((await svc.coinsFor('u1', { xp: 3000 }))).toMatchObject({ balance: 100, held: 0 });
-    expect(await throws(() => svc.approveExchange(founder as any, x.id))).toBe(true);
-    expect(await throws(() => svc.exchange(azam as any, { coins: 100 }))).toBe(true);
-    expect((await svc.shop(azam as any)).exchangeWhy).toBe('уже меняли в этом месяце');
-  });
-
-  it('приватность: заявки видит сам и основатель; ни ленты, ни «Финансов», ни зарплаты', async () => {
-    const { svc, events, calls } = make({ xp: { u1: 3000, u2: 3000 }, settings: on });
-    const x = await svc.exchange(azam as any, { coins: 200 });
-    expect(await svc.exchanges(farzod as any)).toEqual([]);
-    expect((await svc.exchanges(azam as any)).map(e => e.id)).toEqual([x.id]);
-    expect((await svc.exchanges(founder as any)).map(e => [e.userId, e.som])).toEqual([['u1', 40]]);
-    await svc.approveExchange(founder as any, x.id);
-    expect((await svc.exchanges(founder as any)).map(e => [e.userId, e.status])).toEqual([['u1', 'approved']]); // и история
-    expect(await svc.exchanges(farzod as any)).toEqual([]);
-    expect(events).toHaveLength(0);
-    expect(calls.sql.some(q => /transactions|salar|finance/i.test(q))).toBe(false);
-    const team = JSON.stringify([await svc.pendingClaims(), await svc.view(farzod as any)]);
-    expect(team.includes(x.id) || team.includes('"som"')).toBe(false);
+  it('уровень для «с N-го уровня» и цели — по опыту, как в ядре', async () => {
+    const { svc } = make({ settings: { rewards: [def({ id: 'big', price: 50, minLevel: 3 }), def({ id: 'small', price: 20 })] } });
+    let hook: any = null;
+    (svc as any).moduleRef = { get: () => ({ registerRewards: (h: any) => { hook = h; }, me: async () => ({}), team: async () => ({}) }) };
+    await svc.onModuleInit();
+    // 100 опыта = 2-й уровень: «big» с 3-го ещё недоступна — цель «small».
+    expect((await hook.coins('u2', 100, 0)).goal).toMatchObject({ rewardId: 'small', left: 10 });
+    // 300 опыта = 3-й уровень, 30 монет: «small» по карману, цель — «big».
+    expect((await hook.coins('u2', 300, 0)).goal).toMatchObject({ rewardId: 'big', left: 20 });
   });
 });

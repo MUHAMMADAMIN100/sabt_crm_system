@@ -1,4 +1,4 @@
-/* Монеты (05.12.2026): магазин зданий и обмен. Только transform и opacity; при reduced-motion всё стоит. */
+/* Монеты (05.12.2026): магазин зданий. Только transform и opacity; при reduced-motion всё стоит. */
 
 .cn-stage { position: relative; display: flex; align-items: flex-end; justify-content: center; }
 
@@ -36,7 +36,7 @@
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1.25); }
 }
 
-/* Баланс подпрыгивает после покупки или обмена. */
+/* Баланс подпрыгивает после покупки. */
 .cn-pop { display: inline-flex; animation: cn-pop 480ms cubic-bezier(.34, 1.56, .64, 1) both; }
 @keyframes cn-pop {
   0%   { transform: scale(.8); opacity: .5; }

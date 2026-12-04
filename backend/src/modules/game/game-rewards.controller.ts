@@ -4,8 +4,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { NoImpersonation } from '../auth/impersonation';
 import { GAME_NO_IMPERSONATION, GameFounderGuard, GameMemberGuard } from './game-access';
 import {
-  CoinExchangeDto, CoinExchangeRejectDto, CoinGrantDto, CoinRateDto, RewardCatalogDto, RewardClaimDto, RewardDecisionDto,
-  RewardGoalDto, ShopBuyDto, ShopCatalogDto,
+  CoinGrantDto, RewardCatalogDto, RewardClaimDto, RewardDecisionDto, RewardGoalDto, ShopBuyDto, ShopCatalogDto,
 } from './game-rewards.dto';
 import { GameRewardsService } from './game-rewards.service';
 
@@ -14,7 +13,7 @@ import { GameRewardsService } from './game-rewards.service';
  * JwtAuthGuard и охрана доступа — на каждом методе (правило CLAUDE.md §5); изменения под
  * «Войти как» запрещены (@NoImpersonation). Решения по заявкам, каталог и бонус —
  * только основателю (GameFounderGuard); сервис проверяет ещё раз.
- * 05.12.2026: здания за монеты (shop) и обмен монет на бонус по курсу основателя (coins/*).
+ * 05.12.2026: здания за монеты (shop). Обмена монет на деньги нет и не будет (п.15).
  */
 @ApiTags('Game')
 @ApiBearerAuth()
@@ -81,7 +80,7 @@ export class GameRewardsController {
 
   // ─── Здания за монеты ───
 
-  /** Каталог зданий, купленное, баланс; курс обмена — только себе. */
+  /** Каталог зданий, купленное, баланс. */
   @Get('shop')
   @UseGuards(JwtAuthGuard, GameMemberGuard)
   shop(@Request() req: any) {
@@ -100,42 +99,5 @@ export class GameRewardsController {
   @NoImpersonation(GAME_NO_IMPERSONATION)
   saveShop(@Body() body: ShopCatalogDto, @Request() req: any) {
     return this.service.saveShop(req.user, body.buildings);
-  }
-
-  // ─── Обмен монет на бонус ───
-
-  @Put('coins/rate')
-  @UseGuards(JwtAuthGuard, GameFounderGuard)
-  @NoImpersonation(GAME_NO_IMPERSONATION)
-  setRate(@Body() body: CoinRateDto, @Request() req: any) {
-    return this.service.setRate(req.user, body);
-  }
-
-  @Post('coins/exchange')
-  @UseGuards(JwtAuthGuard, GameMemberGuard)
-  @NoImpersonation(GAME_NO_IMPERSONATION)
-  exchange(@Body() body: CoinExchangeDto, @Request() req: any) {
-    return this.service.exchange(req.user, body);
-  }
-
-  /** Свои заявки обмена; основателю — все (ожидающие первыми). */
-  @Get('coins/exchanges')
-  @UseGuards(JwtAuthGuard, GameMemberGuard)
-  exchanges(@Request() req: any) {
-    return this.service.exchanges(req.user);
-  }
-
-  @Post('coins/exchanges/:id/approve')
-  @UseGuards(JwtAuthGuard, GameFounderGuard)
-  @NoImpersonation(GAME_NO_IMPERSONATION)
-  approveExchange(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
-    return this.service.approveExchange(req.user, id);
-  }
-
-  @Post('coins/exchanges/:id/reject')
-  @UseGuards(JwtAuthGuard, GameFounderGuard)
-  @NoImpersonation(GAME_NO_IMPERSONATION)
-  rejectExchange(@Param('id', ParseUUIDPipe) id: string, @Body() body: CoinExchangeRejectDto, @Request() req: any) {
-    return this.service.rejectExchange(req.user, id, body);
   }
 }

@@ -4,24 +4,23 @@
  * вид заявки и строка ленты. База и уведомления — game-rewards.service.ts.
  *
  * Правила (LOGIC.md §5):
- *  - заработано = floor(опыт сезона / 10) + бонусы монетами от основателя;
+ *  - заработано = floor(опыт сезона / 10) + бонусы монетами от основателя; опыт пересчитывается
+ *    из CRM и может упасть — монеты из опыта не отнимаются (память game_coin_peaks);
  *  - balance = заработано − held (заявки ждут) − потрачено (вручено), не меньше 0;
  *  - цена — только в монетах; суммы денег в названии, описании, причинах сервер не пускает;
- *  - монеты и награды не пишут ничего в «Финансы», зарплату, KPI и «Смены».
+ *  - монеты и награды не пишут ничего в «Финансы», зарплату, KPI и «Смены»;
+ *  - обмена монет на деньги нет (п.15).
  */
 import { firstName } from './game.logic';
 import type { CoinsView, FeedItem, RewardClaim, RewardDef, RewardIcon } from './game.types';
-import type {
-  CoinExchange, CoinExchangeStatus, CoinRate, OwnedBuilding, ShopDecorStyle, ShopItem, ShopStyle,
-} from './game-rewards.types';
+import type { OwnedBuilding, ShopDecorStyle, ShopItem, ShopStyle } from './game-rewards.types';
 
 export const REWARD_ICONS: RewardIcon[] = [
   'sun', 'clock', 'lunch', 'book', 'pick', 'crown', 'chat', 'gift', 'star', 'home', 'cup', 'medal',
 ];
 
-/** Ключи game_settings: каталог (RewardDef[]), цели-копилки ({ userId: rewardId }),
- *  магазин зданий (ShopItem[]) и курс обмена монет (CoinRate | нет записи — выключен). */
-export const REWARD_SETTING_KEYS = { catalog: 'rewards', goals: 'reward_goals', shop: 'shop', coinRate: 'coinRate' } as const;
+/** Ключи game_settings: каталог (RewardDef[]), цели-копилки ({ userId: rewardId }), магазин зданий (ShopItem[]). */
+export const REWARD_SETTING_KEYS = { catalog: 'rewards', goals: 'reward_goals', shop: 'shop' } as const;
 
 /** События game_events (kind — varchar, без миграции): бонус монетами и вручённая награда. */
 export const REWARD_EVENT_KINDS = { coins: 'coins', reward: 'reward' } as const;
@@ -35,7 +34,9 @@ export const MY_CLAIMS_DAYS = 60;
 
 export const NO_MONEY_TEXT = 'В игре нет денег — только призы без сумм';
 
-/** Каталог по умолчанию (владелец 05.12.2026): только неденежные призы, цена в монетах. */
+/** Каталог по умолчанию (владелец 05.12.2026): только неденежные призы, цена в монетах.
+ *  «Редкое украшение» выключено: вручение пока ничего не ставит на дом — декор покупается
+ *  в магазине зданий сразу, без заявки. Основатель может включить, когда украшение заработает. */
 export const DEFAULT_REWARDS: RewardDef[] = [
   { id: 'early2h', name: 'Уйти на 2 часа раньше', icon: 'clock', price: 30, note: 'День согласуйте с основателем', active: true, stockMonth: 2, minLevel: null, public: false, order: 1 },
   { id: 'pick_task', name: 'Выбрать задачу на неделю', icon: 'pick', price: 25, note: 'Сами выбираете, чем заняться', active: true, stockMonth: 1, minLevel: null, public: false, order: 2 },
@@ -44,7 +45,7 @@ export const DEFAULT_REWARDS: RewardDef[] = [
   { id: 'team_lunch', name: 'Обед с командой', icon: 'lunch', price: 60, note: 'Общий обед всей командой', active: true, stockMonth: 1, minLevel: null, public: true, order: 5 },
   { id: 'day_off', name: 'Выходной день', icon: 'sun', price: 120, note: 'Дату согласуйте, оформляет основатель', active: true, stockMonth: 1, minLevel: null, public: true, order: 6 },
   { id: 'course', name: 'Курс или книга на выбор', icon: 'book', price: 100, note: 'Для роста в работе', active: true, stockMonth: 1, minLevel: null, public: true, order: 7 },
-  { id: 'decor', name: 'Редкое украшение дома', icon: 'star', price: 15, note: 'Украшение для вашего дома в городе', active: true, stockMonth: null, minLevel: null, public: false, order: 8 },
+  { id: 'decor', name: 'Редкое украшение дома', icon: 'star', price: 15, note: 'Украшение для вашего дома в городе', active: false, stockMonth: 2, minLevel: null, public: false, order: 8 },
 ];
 
 // ─── Без денег ──────────────────────────────────────────────────────────
@@ -183,8 +184,13 @@ export function coinsFromXp(xp: number): number {
   return Math.floor(Math.max(0, Number(xp) || 0) / 10);
 }
 
-export function coinBalance(i: { xp: number; granted: number; held: number; spent: number }): number {
-  const earned = coinsFromXp(i.xp) + Math.max(0, i.granted || 0);
+/** Монеты из опыта, которые уже не отнять: опыт упал после пересчёта — остаётся заработанное (peak). */
+export function earnedFromXp(xp: number, peak?: number | null): number {
+  return Math.max(coinsFromXp(xp), Math.max(0, Math.floor(Number(peak) || 0)));
+}
+
+export function coinBalance(i: { xp: number; granted: number; held: number; spent: number; peak?: number | null }): number {
+  const earned = earnedFromXp(i.xp, i.peak) + Math.max(0, i.granted || 0);
   return Math.max(0, earned - Math.max(0, i.held || 0) - Math.max(0, i.spent || 0));
 }
 
@@ -247,6 +253,8 @@ export interface CoinGrantRow {
 
 export interface CoinsInput {
   xp: number;
+  /** Уже заработано из опыта в этом сезоне (game_coin_peaks); опыт ниже — монеты не отнимаются. */
+  peak?: number | null;
   weekXp: number;
   level: number | null;
   grants: CoinGrantRow[];
@@ -262,7 +270,7 @@ export interface CoinsInput {
 
 export function buildCoinsView(i: CoinsInput): CoinsView {
   const granted = i.grants.reduce((s, g) => s + Math.max(0, g.coins || 0), 0);
-  const balance = coinBalance({ xp: i.xp, granted, held: i.held, spent: i.spent });
+  const balance = coinBalance({ xp: i.xp, granted, held: i.held, spent: i.spent, peak: i.peak });
   const grantedWeek = i.grants.filter(g => g.day >= i.weekStart).reduce((s, g) => s + Math.max(0, g.coins || 0), 0);
   const recent: CoinIncome[] = [
     ...i.grants.map(g => ({ text: g.reason ? `бонус: ${g.reason.slice(0, 60)}` : 'бонус от основателя', delta: g.coins, at: g.at })),
@@ -449,93 +457,4 @@ export interface PurchaseRow {
 export function ownedView(row: PurchaseRow): OwnedBuilding {
   const styleKey = (SHOP_STYLES.includes(row.style as ShopStyle) ? row.style : row.kind === 'decor' ? 'tree' : 'office') as ShopStyle;
   return { itemId: row.itemId, name: row.name, kind: shopKindOf(styleKey), styleKey, boughtAt: isoOf(row.createdAt) || new Date(0).toISOString() };
-}
-
-// ─── Обмен монет на бонус по курсу основателя ─────────────────────────────
-
-export const MAX_EXCHANGE_UNITS = 100;
-export const MAX_EXCHANGES_PER_MONTH = 10;
-
-/** Тело PUT /game/coins/rate. coinsPerUnit и unitSom пустые — обмен выключен (null). */
-export function validateRate(body: { coinsPerUnit?: unknown; unitSom?: unknown; perMonth?: unknown } | null | undefined): CoinRate | null {
-  const c = body?.coinsPerUnit;
-  const u = body?.unitSom;
-  if ((c === null || c === undefined) && (u === null || u === undefined)) return null;
-  if (!isInt(c, 1, 10_000)) throw new Error('Монет за единицу — целое число от 1 до 10 000');
-  if (!isInt(u, 1, 100_000)) throw new Error('Сомони за единицу — целое число от 1 до 100 000');
-  const p = body?.perMonth ?? 1;
-  if (!isInt(p, 1, MAX_EXCHANGES_PER_MONTH)) throw new Error(`Обменов в месяц — от 1 до ${MAX_EXCHANGES_PER_MONTH}`);
-  return { coinsPerUnit: c as number, unitSom: u as number, perMonth: p as number };
-}
-
-/** Сохранённый курс; битый или нет записи — обмен выключен. */
-export function normalizeRate(stored: unknown): CoinRate | null {
-  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
-  try {
-    return validateRate(stored as Record<string, unknown>);
-  } catch {
-    return null;
-  }
-}
-
-export interface ExchangeContext {
-  rate: CoinRate | null;
-  balance: number;
-  /** Есть ли ожидающая заявка обмена. */
-  pending: boolean;
-  /** Обменов в этом месяце (ждут + подтверждены). */
-  usedMonth: number;
-  founder: boolean;
-}
-
-/** Почему нельзя обменять coins монет (без coins — хотя бы coinsPerUnit); null — можно. */
-export function exchangeBlock(c: ExchangeContext, coins?: number): string | null {
-  if (c.founder) return 'Обмен — для команды';
-  if (!c.rate) return 'Обмен монет пока выключен';
-  if (c.pending) return 'уже есть заявка — дождитесь решения';
-  if (c.usedMonth >= c.rate.perMonth) {
-    return c.rate.perMonth === 1 ? 'уже меняли в этом месяце' : `в этом месяце — не больше ${c.rate.perMonth} обменов`;
-  }
-  const want = coins ?? c.rate.coinsPerUnit;
-  if (!Number.isInteger(want) || want < c.rate.coinsPerUnit || want % c.rate.coinsPerUnit !== 0) {
-    return `меняется кратно ${c.rate.coinsPerUnit} ${coinsWord(c.rate.coinsPerUnit)}`;
-  }
-  if (want > c.rate.coinsPerUnit * MAX_EXCHANGE_UNITS) return 'слишком много за один раз';
-  if (c.balance < want) {
-    const left = want - c.balance;
-    return `ещё ${left} ${coinsWord(left)}`;
-  }
-  return null;
-}
-
-/** Сколько сомони за coins монет по курсу (coins кратно coinsPerUnit). */
-export const somFor = (coins: number, rate: CoinRate): number => Math.floor(coins / rate.coinsPerUnit) * rate.unitSom;
-
-export interface CoinExchangeRow {
-  id: string;
-  userId: string;
-  coins: number;
-  som: number;
-  status: CoinExchangeStatus;
-  reason: string | null;
-  decidedBy: string | null;
-  decidedAt: string | Date | null;
-  createdAt: string | Date | null;
-  userName?: string | null;
-  decidedByName?: string | null;
-}
-
-export function exchangeView(row: CoinExchangeRow, names?: Map<string, string>): CoinExchange {
-  return {
-    id: row.id,
-    userId: row.userId,
-    userName: names?.get(row.userId) || firstName(row.userName) || 'Сотрудник',
-    coins: Number(row.coins) || 0,
-    som: Number(row.som) || 0,
-    status: row.status,
-    reason: row.reason ?? null,
-    createdAt: isoOf(row.createdAt) || new Date(0).toISOString(),
-    decidedAt: isoOf(row.decidedAt),
-    decidedByName: row.decidedBy ? names?.get(row.decidedBy) || firstName(row.decidedByName) || 'Основатель' : null,
-  };
 }

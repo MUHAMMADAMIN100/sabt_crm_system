@@ -7,8 +7,8 @@ import { GAME_REWARDS_DDL, GAME_REWARD_NOTIFICATION_TYPES } from '../../modules/
  *
  * game_reward_claims — заявки сотрудников на награды за игровые монеты; решает основатель.
  * game_purchases — здания и декор за монеты в своём городе (05.12.2026, уникально на человека
- * и позицию); game_coin_exchanges — обмен монет на бонус по курсу основателя (не больше одной
- * ожидающей заявки у человека). Обе — из GAME_REWARDS_DDL.
+ * и позицию); game_coin_peaks — заработанные из опыта монеты сезона (не пропадают, если опыт
+ * пересчитался вниз). Обе — из GAME_REWARDS_DDL. Обмена монет на деньги нет (п.15).
  * Плюс типы уведомлений game_reward (основателю) и game_reward_decided (сотруднику).
  *
  * Схема — IF NOT EXISTS, ту же выполняет GameRewardsService.onModuleInit. В «Финансы»,

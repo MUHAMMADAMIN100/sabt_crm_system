@@ -65,29 +65,3 @@ export class ShopCatalogDto {
   @IsArray() @ArrayMaxSize(40)
   buildings: unknown[];
 }
-
-export class CoinRateDto {
-  @ApiPropertyOptional({ description: 'Монет за единицу; null вместе с unitSom — выключить обмен', nullable: true })
-  @IsOptional() @IsInt() @Min(1) @Max(10_000)
-  coinsPerUnit?: number | null;
-
-  @ApiPropertyOptional({ description: 'Сомони за единицу', nullable: true })
-  @IsOptional() @IsInt() @Min(1) @Max(100_000)
-  unitSom?: number | null;
-
-  @ApiPropertyOptional({ description: 'Обменов в месяц, по умолчанию 1' })
-  @IsOptional() @IsInt() @Min(1) @Max(10)
-  perMonth?: number;
-}
-
-export class CoinExchangeDto {
-  @ApiProperty({ description: 'Монет, кратно coinsPerUnit' })
-  @IsInt() @Min(1) @Max(1_000_000)
-  coins: number;
-}
-
-export class CoinExchangeRejectDto {
-  @ApiPropertyOptional({ description: 'Причина отказа' })
-  @IsOptional() @IsString() @MaxLength(200)
-  reason?: string;
-}
