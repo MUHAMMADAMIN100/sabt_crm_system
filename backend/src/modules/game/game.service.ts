@@ -276,8 +276,13 @@ export class GameService implements OnModuleInit {
       // 04.12.2026, владелец: Namo, Sabt, Samad — заново, простыми примерами, команда —
       // наши люди по ролям. Один раз (startupsV2At); дальше карту правит только основатель.
       if (!marks.startupsV2At) {
-        towns = restartStartups(towns, (await this.data.activeUsers()) || []);
-        await saveOnce('startupsV2At', 'startups restart');
+        // Список людей не прочитался (сбой базы) — не трогаем: иначе команда навсегда пустая.
+        // Шаг повторится при следующем сбросе кэша.
+        const users = await this.data.activeUsers();
+        if (users) {
+          towns = restartStartups(towns, users);
+          await saveOnce('startupsV2At', 'startups restart');
+        }
       }
       const start = s[GAME_SETTING_KEYS.start];
       return {
