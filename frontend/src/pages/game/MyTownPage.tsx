@@ -8,7 +8,8 @@
 // Страница отвечает за данные (gameApi.me, свежие 60 с), сундук (gameApi.openChest) и маленькое
 // окно над объектом карты: дом-проект (сделано, стадия, части, этапы сделки, «Открыть в CRM»),
 // сам человек (смена, энергия с подсказками, главный ход, «Вернуть серию»), свой дом (коммуналка
-// и как включить). Полный экран и формат «Город / Список» — обёртка GameStage (на телефоне только
+// и как включить), здание бизнес-стройки (ProjectBuildPop: «Сообщить о результате», мои заявки,
+// цифра мэра). Мэру — значок «Заявки N» в шапке (RequestsInbox). Полный экран и формат «Город / Список» — обёртка GameStage (на телефоне только
 // «Город»: список проектов и так под мини-картой). Разделы игры — подменю «Игры» в боковом меню,
 // на телефоне — вкладки сверху.
 import { useCallback, useMemo } from 'react'
@@ -25,16 +26,21 @@ import { gameApi, gameKeys } from '@/services/game.api'
 import type { EnergyView, GamePerson, House, MyGameView } from '@/types/game'
 import MyTownDesignView from './design/me/MyTownDesignView'
 import {
-  STAGE_RU, firstName, houseColorAt, isSales, mainQuest, questTime, salesFloors, shiftView, taskLink, type PickKind,
+  STAGE_RU, findBuild, firstName, houseColorAt, isSales, mainQuest, questTime, salesFloors, shiftView, taskLink, type PickKind,
 } from './design/me/meLogic'
 import { useIsPhone } from './design/me/meUi'
 import MyTownList from './MyTownList'
+import ProjectBuildPop from './ProjectBuildPop'
+import { RequestsButton } from './RequestsInbox'
 import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, UTIL_META, UtilIcon, errorText, plural, utilItems } from './gameUi'
 import './game.css'
 import '@/lib/game/motion.css'
 
 export default function MyTownPage() {
   const q = useQuery({ queryKey: gameKeys.me, queryFn: gameApi.me, staleTime: 60_000, placeholderData: keepPreviousData })
+  // «Заявки» — мэру бизнеса (и основателю, если он сюда зашёл): ждут решения «сделали результат».
+  const toReview = q.data?.requests?.toReview ?? []
+  const mayor = (q.data?.projects ?? []).some(p => p.isMayor)
   return (
     <div className="game-root mx-auto flex w-full max-w-7xl flex-col gap-4">
       <header className="flex flex-col gap-2">
@@ -43,8 +49,9 @@ export default function MyTownPage() {
           <h1 className="page-title">Мой город</h1>
           {/* На компьютере Цитадель — на карте, без ссылки; путь в главный город — здесь
               (на телефоне — кнопка «Главный город» над мини-картой и вкладки сверху). */}
+          {(mayor || toReview.length > 0) && <RequestsButton requests={toReview} showEmpty className="ml-auto" />}
           <GameLink to="/game/city"
-            className={`ml-auto hidden min-h-[36px] items-center gap-1.5 rounded-lg text-sm font-semibold text-primary-600 underline-offset-2 hover:underline dark:text-primary-300 lg:inline-flex ${FOCUS}`}>
+            className={`${mayor || toReview.length > 0 ? '' : 'ml-auto '}hidden min-h-[36px] items-center gap-1.5 rounded-lg text-sm font-semibold text-primary-600 underline-offset-2 hover:underline dark:text-primary-300 lg:inline-flex ${FOCUS}`}>
             <Castle aria-hidden="true" className="h-4 w-4" />В главный город
           </GameLink>
         </div>
@@ -99,7 +106,7 @@ function MyBody({ data }: { data: MyGameView }) {
           onOpenChest={openChest} chestPending={chestPending} listView={list} />
       </GameStage>
       <GamePopover anchor={pop?.el ?? null} onClose={close} className="game-root" label={popLabel(sel, data)}
-        width={sel?.kind === 'house' ? 296 : 280}>
+        width={sel?.kind === 'house' || sel?.kind === 'build' ? 296 : 280}>
         {sel && <PopBody sel={sel} data={data} />}
       </GamePopover>
     </>
@@ -110,6 +117,10 @@ function popLabel(sel: Picked | null, data: MyGameView): string {
   if (!sel) return 'Мой город'
   if (sel.kind === 'home') return 'Мой дом: коммуналка'
   if (sel.kind === 'npc') return `${firstName(data.me.name)}: смена, энергия и главный ход`
+  if (sel.kind === 'build') {
+    const f = findBuild(data, sel.id)
+    return f ? `${f.town.name}: «${f.b.name}»` : 'Бизнес-стройка'
+  }
   const h = data.houses.find(x => x.id === sel.id)
   return h ? `${isSales(h) ? 'Сделка' : 'Проект'} «${h.name}»` : 'Проект'
 }
@@ -117,6 +128,10 @@ function popLabel(sel: Picked | null, data: MyGameView): string {
 function PopBody({ sel, data }: { sel: Picked; data: MyGameView }) {
   if (sel.kind === 'home') return <HomePop me={data.me} />
   if (sel.kind === 'npc') return <NpcPop data={data} />
+  if (sel.kind === 'build') {
+    const f = findBuild(data, sel.id)
+    return f ? <ProjectBuildPop town={f.town} b={f.b} mine={data.requests?.mine ?? []} /> : null
+  }
   const i = data.houses.findIndex(h => h.id === sel.id)
   if (i < 0) return null
   return <HousePop house={data.houses[i]} color={houseColorAt(i)} norms={data.norms} />
@@ -216,6 +231,9 @@ export function energyTip(reason: string): string {
   return ''
 }
 
+/** Пояснение к энергии — подсказкой при наведении (05.12.2026: текстов-объяснений в игре нет). */
+const ENERGY_HINT = 'Видите вы и основатель. Энергия — не оценка, а сигнал распределить нагрузку; на зарплату и KPI не влияет'
+
 const ENERGY_HEAD: Record<EnergyView['level'], string> = {
   high: 'сил хватает — держите темп',
   mid: 'держите неделю ровной',
@@ -244,7 +262,7 @@ function NpcPop({ data }: { data: MyGameView }) {
         </span>
       )}
       {e && (
-        <section aria-label={`Ваша энергия ${e.value}%`} className="flex flex-col gap-1 border-t border-surface-700 pt-2">
+        <section aria-label={`Ваша энергия ${e.value}%`} title={ENERGY_HINT} className="flex flex-col gap-1 border-t border-surface-700 pt-2">
           <span className="flex items-center gap-2 text-[13px] font-semibold">
             <span className="min-w-0 flex-1">Энергия {e.value}% <span className="font-normal text-surface-300">— {ENERGY_HEAD[e.level]}</span></span>
             <EnergyBattery value={e.value} level={e.level} size={12} />
@@ -253,13 +271,12 @@ function NpcPop({ data }: { data: MyGameView }) {
             <ul className="flex flex-col gap-1">
               {e.reasons.map(r => {
                 const tip = energyTip(r)
-                return <li key={r} className="text-xs text-surface-100">{r}{tip ? ` — ${tip}` : ''}</li>
+                return <li key={r} title={tip || undefined} aria-label={tip ? `${r} — ${tip}` : undefined} className="text-xs text-surface-100">{r}</li>
               })}
             </ul>
           ) : (
-            <p className="text-xs text-surface-100">Нагрузка в норме. Отпуск и ровная неделя заряжают батарейку.</p>
+            <p title="Отпуск и ровная неделя заряжают батарейку" className="text-xs text-surface-100">Нагрузка в норме</p>
           )}
-          <p className="text-xs text-surface-400">Видите вы и основатель. Энергия — не оценка, а сигнал распределить нагрузку; на зарплату и KPI не влияет.</p>
         </section>
       )}
       <section aria-label="Главный ход" className="flex flex-col gap-1 border-t border-surface-700 pt-2">
@@ -273,7 +290,7 @@ function NpcPop({ data }: { data: MyGameView }) {
             </Link>
           </>
         ) : (
-          <span className="text-xs text-surface-300">Все квесты дня сделаны — хорошего вечера!</span>
+          <span className="text-xs text-surface-300">Квестов нет</span>
         )}
       </section>
       {restore && (!main || main.taskId !== restore.taskId) && (
@@ -304,16 +321,15 @@ function HomePop({ me }: { me: GamePerson }) {
           const m = UTIL_META[i.key]
           const off = i.state === false
           return (
-            <li key={i.key} className="flex flex-col gap-0.5">
+            <li key={i.key} title={off ? m.fix : undefined} className="flex flex-col gap-0.5">
               <span className="flex items-center gap-1.5 text-[13px] text-surface-100">
                 <UtilIcon k={i.key} size={16} color={i.state ? undefined : 'rgb(var(--surf-400))'} />
                 {i.text}
                 {i.state === true && <Check aria-label="есть" className="ml-auto h-4 w-4 flex-none text-[color:var(--g-ok)]" />}
               </span>
-              {off && (
+              {off && m.link && (
                 <span className="pl-[22px] text-xs text-[color:var(--g-gold-text)]">
-                  {m.fix}{' '}
-                  {m.link && <Link to={m.link.to} className={`font-semibold underline underline-offset-2 ${FOCUS}`}>{m.link.label}</Link>}
+                  <Link to={m.link.to} title={m.fix} aria-label={`${m.link.label}. ${m.fix}`} className={`font-semibold underline underline-offset-2 ${FOCUS}`}>{m.link.label}</Link>
                 </span>
               )}
             </li>

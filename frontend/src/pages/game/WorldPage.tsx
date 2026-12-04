@@ -30,6 +30,7 @@ import type { GameAssignBody } from '@/services/game.api'
 import type { AssignDraft } from './town/AssignDialog'
 import { WorldList, WorldSchema } from './WorldViews'
 import { GameTabs, More, errorText } from './gameUi'
+import { RequestsButton } from './RequestsInbox'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeCeo } from '@/lib/permissions'
 import { gameApi, gameKeys } from '@/services/game.api'
@@ -345,6 +346,8 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
     <div className="gm mx-auto flex w-full max-w-7xl flex-col gap-4">
       <header className="flex flex-col gap-3">
         <GameTabs />
+        {/* Заявки «сделали результат» — основателю (05.12.2026); без заявок значка нет. */}
+        <RequestsButton requests={world.requests ?? []} className="self-end" />
         {(format !== 'city' || staff.length > 0) && <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
           {/* В «Городе» заголовок «Мои бизнесы» — в верхней полосе вида (как в макете), здесь не дублируем. */}
           {format !== 'city' && (

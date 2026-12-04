@@ -375,3 +375,9 @@ export function miniLayout(inp: MiniInput): MiniLayout {
     pools, sprites, plates,
   }
 }
+
+/** Свой дом по уровню игрока (05.12.2026): фундамент (ур. 1) и верх стен без крыши (ур. 2) — в геометрии miniHomeArt. */
+export const MINI_HOME_STAGE = (() => {
+  const f = box(7, 29, 5, 23, 0, 2.5)
+  return { fL: f.L, fR: f.R, fT: f.T, top: box(8, 28, 6, 22, 0, 15).T }
+})()

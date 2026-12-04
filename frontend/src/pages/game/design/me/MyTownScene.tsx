@@ -20,10 +20,10 @@ import Building from '@/components/game/art/BuildingArt'
 import type { BuildingKind, House, MyGameView, QuestTask } from '@/types/game'
 import ProjectHouse, { projectHouseArt } from '../../ProjectHouse'
 import { OY, SCENE_H, SCENE_W, citadelArt, groundGeo, layoutTown, walkerRoute } from './meArt'
-import { MINI_H, MINI_W, miniHomeArt, miniLayout } from './meMiniArt'
+import { MINI_H, MINI_HOME_STAGE, MINI_W, miniHomeArt, miniLayout } from './meMiniArt'
 import {
   DECO_NAMES, STAGE_RU, firstName, houseAria, houseColorAt, houseOfQuest, housePill, isDarkTheme, isSales, mainQuest,
-  plural, questTime, salesFloors, stateColor, taskLink, type PickFn, type PickKind,
+  homeStage, plural, questTime, salesFloors, stateColor, taskLink, type PickFn, type PickKind,
 } from './meLogic'
 import { ICON, IC } from './meUi'
 import '@/lib/game/motion.css'
@@ -200,7 +200,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
   const homeOn = isSel('home', 'home')
   const offs = (['ai', 'tg', 'shift', 'rest'] as const).filter((k) => U[k] === false)
   const allOn = offs.length === 0
-  const homeAria = 'Мой дом: ' + [
+  const homeAria = `Мой дом, уровень ${me.level.level}: ` + [
     U.ai == null ? 'свет: не сегодня' : U.ai ? 'свет — ИИ-помощник подключён' : 'свет — окна тёмные',
     U.tg == null ? 'вода: не сегодня' : U.tg ? 'вода — Telegram привязан' : 'вода — колодец пересох',
     U.shift == null ? 'тепло: не сегодня' : U.shift ? 'тепло — смена сегодня открыта' : 'тепло — труба холодная',
@@ -208,7 +208,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
   ].join(', ')
   ents.push({
     key: hm.x + hm.y, id: 'home', node: (
-      <HomeEnt x={hm.X - 70} y={hm.Y - 92} roof={me.look.shirt || '#60A5FA'} light={light} water={water} heat={heat} garden={garden}
+      <HomeEnt x={hm.X - 70} y={hm.Y - 92} level={me.level.level} roof={me.look.shirt || '#60A5FA'} light={light} water={water} heat={heat} garden={garden}
         hours={!garden && U.weekHours ? U.weekHours : null} summary={allOn ? 'всё подключено' : U.summary} allOn={allOn}
         on={homeOn} aria={homeAria} onPick={onPick} />
     ),
@@ -246,7 +246,8 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
   const fx = lay.fx
   const built = data.decorations.length > 0 || data.chestOpened
   const decoName = data.decorations.length ? (DECO_NAMES[data.decorations[0]] ?? data.decorations[0]) : 'Фонтан'
-  ents.push({ key: fx.x + fx.y, id: 'fx', node: <FxEnt x={fx.X - 60} y={fx.Y - 58} built={built} label={built ? `${decoName} — из сундука` : 'Место для украшения'} /> })
+  // До первой награды места под украшение нет: пустая площадь без заглушек (сезон с нуля, 05.12.2026).
+  if (built) ents.push({ key: fx.x + fx.y, id: 'fx', node: <FxEnt x={fx.X - 60} y={fx.Y - 58} label={decoName} /> })
 
   lay.trees.forEach((t, i) => {
     ents.push({
@@ -487,11 +488,13 @@ function DoneSite({ x, y, color, light, q }: { x: number; y: number; color: stri
 }
 
 /** Свой дом с «коммуналкой» (коробка 160×120): окна, дым из трубы, колодец, сад. */
-function HomeEnt({ x, y, roof, light, water, heat, garden, hours, summary, allOn, on, aria, onPick }: {
-  x: number; y: number; roof: string; light: boolean; water: boolean; heat: boolean; garden: boolean; hours: number | null
+function HomeEnt({ x, y, level, roof, light, water, heat, garden, hours, summary, allOn, on, aria, onPick }: {
+  x: number; y: number; level: number; roof: string; light: boolean; water: boolean; heat: boolean; garden: boolean; hours: number | null
   summary: string; allOn: boolean; on: boolean; aria: string; onPick: PickFn
 }) {
   const pick = (e: MouseEvent<HTMLElement>) => onPick('home', 'home', objEl(e))
+  // Дом растёт с уровнем игрока: 1 — фундамент, 2 — стены без крыши, 3+ — дом, 5+ — флаг на крыше.
+  const stage = homeStage(level)
   return (
     <div data-gm-obj="" style={abs(x, y, 160, 120)}>
       <span aria-hidden="true" style={abs(4, 50, 150, 80, { borderRadius: '50%', background: 'radial-gradient(closest-side, var(--gm-warm), transparent)', opacity: light ? 0.4 : 0 })} />
@@ -503,15 +506,33 @@ function HomeEnt({ x, y, roof, light, water, heat, garden, hours, summary, allOn
         {garden
           ? <path d="M29 92 a1.8 1.8 0 1 1 0.1 0 Z M41 88 a1.8 1.8 0 1 1 0.1 0 Z M50 94 a1.8 1.8 0 1 1 0.1 0 Z M35 99 a1.6 1.6 0 1 1 0.1 0 Z" style={{ fill: '#F9A8D4' }} />
           : <path d="M27 100 l-2 -8 M33 98 l1 -9 M41 101 l2 -8 M47 99 l3 -7 M52 102 l1 -6" style={{ fill: 'none', stroke: 'var(--gm-dry-2)', strokeWidth: 1.6, strokeLinecap: 'round' }} />}
-        <polygon points="48,86 74,99 74,75 48,62" style={{ fill: 'var(--gm-house-l)' }} />
-        <polygon points="74,99 100,86 100,62 74,75" style={{ fill: 'var(--gm-house-r)' }} />
-        <path className={light ? 'win-flicker' : undefined} d="M53 82.5 L60 86 L60 77 L53 73.5 Z M64 88 L70 91 L70 82 L64 79 Z M90 85 L96 82 L96 74 L90 77 Z" style={{ fill: light ? 'var(--gm-win-on)' : 'var(--gm-win-off)' }} />
-        <polygon points="80,96 86,93 86,81 80,84" style={{ fill: '#3A2E24' }} />
-        <polygon points="44,64 74,79 74,34" fill={roof} />
-        <polygon points="74,79 104,64 74,34" fill={roof} />
-        <polygon points="74,79 104,64 74,34" style={{ fill: '#000000', opacity: 0.26 }} />
-        <polygon points="88,55 94,52 94,40 88,43" style={{ fill: 'var(--gm-house-r)' }} />
-        {heat && (
+        {stage === 1 ? (
+          <>
+            <polygon points="44,88 74,103 74,98 44,83" style={{ fill: 'var(--gm-stone)' }} />
+            <polygon points="74,103 104,88 104,83 74,98" style={{ fill: 'var(--gm-stone-d)' }} />
+            <polygon points="44,83 74,98 104,83 74,68" style={{ fill: 'var(--gm-stone-t)' }} />
+          </>
+        ) : (
+          <>
+            <polygon points="48,86 74,99 74,75 48,62" style={{ fill: 'var(--gm-house-l)' }} />
+            <polygon points="74,99 100,86 100,62 74,75" style={{ fill: 'var(--gm-house-r)' }} />
+            <path className={light ? 'win-flicker' : undefined} d="M53 82.5 L60 86 L60 77 L53 73.5 Z M64 88 L70 91 L70 82 L64 79 Z M90 85 L96 82 L96 74 L90 77 Z" style={{ fill: light ? 'var(--gm-win-on)' : 'var(--gm-win-off)' }} />
+            <polygon points="80,96 86,93 86,81 80,84" style={{ fill: '#3A2E24' }} />
+          </>
+        )}
+        {stage === 2 && <polygon points="48,62 74,75 100,62 74,49" style={{ fill: 'var(--gm-stone-t)' }} />}
+        {stage === 3 && (
+          <>
+            <polygon points="44,64 74,79 74,34" fill={roof} />
+            <polygon points="74,79 104,64 74,34" fill={roof} />
+            <polygon points="74,79 104,64 74,34" style={{ fill: '#000000', opacity: 0.26 }} />
+            <polygon points="88,55 94,52 94,40 88,43" style={{ fill: 'var(--gm-house-r)' }} />
+          </>
+        )}
+        {stage === 3 && level >= 5 && (
+          <path d="M74 35 V16 M74 16 L86 20 L74 24 Z" style={{ fill: roof, stroke: 'var(--gm-lamp-post)', strokeWidth: 1.4, strokeLinejoin: 'round' }} />
+        )}
+        {stage === 3 && heat && (
           <>
             <path className="smoke" d="M91 36 a4 4 0 1 1 0.1 0 Z" style={{ fill: 'var(--gm-smoke)' }} />
             <path className="smoke smoke-2" d="M93 34 a4.5 4.5 0 1 1 0.1 0 Z" style={{ fill: 'var(--gm-smoke)' }} />
@@ -540,12 +561,11 @@ function HomeEnt({ x, y, roof, light, water, heat, garden, hours, summary, allOn
   )
 }
 
-/** Место для украшения из сундука: пустой участок или фонтан. */
-function FxEnt({ x, y, built, label }: { x: number; y: number; built: boolean; label: string }) {
+/** Украшение из сундука (фонтан). До первой награды его нет совсем. */
+function FxEnt({ x, y, label }: { x: number; y: number; label: string }) {
   return (
     <div style={abs(x, y, 120, 80)}>
-      {built ? (
-        <svg role="img" aria-label={label} width="120" height="80" viewBox="0 0 120 80" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
+      <svg role="img" aria-label={label} width="120" height="80" viewBox="0 0 120 80" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
           <ellipse cx="60" cy="64" rx="54" ry="18" style={{ fill: 'var(--gm-tree-shadow)' }} />
           <path d="M12 56 A48 21 0 0 0 108 56 V63 A48 21 0 0 1 12 63 Z" style={{ fill: 'var(--gm-stone-d)' }} />
           <ellipse cx="60" cy="56" rx="48" ry="21" style={{ fill: 'var(--gm-stone)' }} />
@@ -559,15 +579,9 @@ function FxEnt({ x, y, built, label }: { x: number; y: number; built: boolean; l
           <path className="water" d="M60 24 V6 M60 8 Q50 8 46 22 M60 8 Q70 8 74 22 M58 14 Q46 20 44 28 M62 14 Q74 20 76 28" style={{ fill: 'none', stroke: '#BFDBFE', strokeWidth: 2, strokeLinecap: 'round' }} />
           <path d="M22 50 a2 2 0 1 1 0.1 0 Z M98 50 a2 2 0 1 1 0.1 0 Z M34 66 a2 2 0 1 1 0.1 0 Z M86 66 a2 2 0 1 1 0.1 0 Z" style={{ fill: '#F9A8D4' }} />
         </svg>
-      ) : (
-        <svg aria-hidden="true" width="120" height="80" viewBox="0 0 120 80" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
-          <ellipse cx="60" cy="56" rx="46" ry="20" style={{ fill: 'var(--gm-zone-bg)', stroke: 'var(--gm-muted)', strokeWidth: 1.5, strokeDasharray: '5 5' }} />
-          <path d="M60 44 v10 M55 49 h10" style={{ fill: 'none', stroke: 'var(--gm-muted)', strokeWidth: 2, strokeLinecap: 'round' }} />
-        </svg>
-      )}
       <span aria-hidden="true" style={{
         position: 'absolute', left: '50%', top: 80, transform: 'translateX(-50%)', height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--gm-plaque)',
-        border: '1px solid var(--gm-line)', color: built ? 'var(--gm-text)' : 'var(--gm-muted)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
+        border: '1px solid var(--gm-line)', color: 'var(--gm-text)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
       }}>{label}</span>
     </div>
   )
@@ -754,23 +768,42 @@ export const MyTownMiniScene = memo(MiniScene)
 /** Рисунок своего дома для карточки «Коммуналка» (телефон, 84×84). */
 export const MiniHome = memo(function MiniHome({ data }: { data: MyGameView }) {
   const a = miniHomeArt(data.me.util, isDarkTheme())
+  // Дом растёт с уровнем игрока: 1 — фундамент, 2 — стены без крыши, 3+ — дом (как на компьютере).
+  const st = homeStage(data.me.level.level)
+  const S = MINI_HOME_STAGE
   return (
     <svg aria-hidden="true" width="96" height="96" viewBox="0 0 120 120" style={{ position: 'absolute', left: -6, top: -14, overflow: 'visible' }}>
       <path d={a.plot} style={{ fill: 'var(--gm-ground-2)', stroke: 'var(--gm-zone-line)', strokeWidth: 1.3, strokeDasharray: '4 3' }} />
       <path d={a.garden} style={{ fill: a.gFill }} />
       <path d={a.tufts} style={{ fill: 'none', stroke: a.tuft, strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }} />
       <path d={a.flowers} style={{ fill: 'var(--gm-flower)' }} />
-      <path d={a.roofB} style={{ fill: 'var(--gm-roof-home-2)' }} />
-      <path d={a.wL} style={{ fill: 'var(--gm-wall-l)' }} />
-      <path d={a.wR} style={{ fill: 'var(--gm-wall-r)' }} />
-      <path d={a.win} style={{ fill: 'none', stroke: '#FCD34D', strokeWidth: 4, strokeLinejoin: 'round', opacity: a.haloOp }} />
-      <path d={a.win} className={a.winCls || undefined} style={{ fill: a.winFill }} />
-      <path d={a.door} style={{ fill: '#6B4A2E' }} />
-      <path d={a.chimL} style={{ fill: 'var(--gm-stone-l)' }} />
-      <path d={a.chimR} style={{ fill: 'var(--gm-stone-r)' }} />
-      <path d={a.chimT} style={{ fill: 'var(--gm-stone-t)' }} />
-      <path d={a.roofA} style={{ fill: 'var(--gm-roof-home)' }} />
-      {a.sr > 0 && (
+      {st === 1 && (
+        <>
+          <path d={S.fL} style={{ fill: 'var(--gm-stone-l)' }} />
+          <path d={S.fR} style={{ fill: 'var(--gm-stone-r)' }} />
+          <path d={S.fT} style={{ fill: 'var(--gm-stone-t)' }} />
+        </>
+      )}
+      {st === 3 && <path d={a.roofB} style={{ fill: 'var(--gm-roof-home-2)' }} />}
+      {st >= 2 && (
+        <>
+          <path d={a.wL} style={{ fill: 'var(--gm-wall-l)' }} />
+          <path d={a.wR} style={{ fill: 'var(--gm-wall-r)' }} />
+          <path d={a.win} style={{ fill: 'none', stroke: '#FCD34D', strokeWidth: 4, strokeLinejoin: 'round', opacity: a.haloOp }} />
+          <path d={a.win} className={a.winCls || undefined} style={{ fill: a.winFill }} />
+          <path d={a.door} style={{ fill: '#6B4A2E' }} />
+        </>
+      )}
+      {st === 2 && <path d={S.top} style={{ fill: 'var(--gm-stone-t)' }} />}
+      {st === 3 && (
+        <>
+          <path d={a.chimL} style={{ fill: 'var(--gm-stone-l)' }} />
+          <path d={a.chimR} style={{ fill: 'var(--gm-stone-r)' }} />
+          <path d={a.chimT} style={{ fill: 'var(--gm-stone-t)' }} />
+          <path d={a.roofA} style={{ fill: 'var(--gm-roof-home)' }} />
+        </>
+      )}
+      {st === 3 && a.sr > 0 && (
         <>
           <circle className="smoke" cx={a.sx} cy={a.sy} r={a.sr} style={{ fill: 'var(--gm-smoke)' }} />
           <circle className="smoke smoke-2" cx={a.sx} cy={a.sy} r={a.sr} style={{ fill: 'var(--gm-smoke)' }} />

@@ -3,12 +3,29 @@
  * (renderVals → чистые функции). Все числа — из MyGameView (контракт types/game.ts);
  * то, чего в контракте нет (часы задач, «Командный квест», цели-здания), не выдумываем.
  */
-import type { GamePerson, House, MyGameView, QuestTask } from '@/types/game'
+import type { GamePerson, House, MyGameView, MyProjectTown, QuestTask } from '@/types/game'
 import { plural } from '../../gameUi'
 
-/** Что нажали на карте: дом-проект, персонаж, свой дом. */
-export type PickKind = 'house' | 'npc' | 'home'
+/** Что нажали на карте: дом-проект, персонаж, свой дом, здание бизнес-стройки ('build', id — buildKey). */
+export type PickKind = 'house' | 'npc' | 'home' | 'build'
 export type PickFn = (kind: PickKind, id: string, el: HTMLElement) => void
+
+/** id здания бизнес-стройки для окошка: «бизнес:здание». */
+export const buildKey = (townId: string, buildingId: string) => `${townId}:${buildingId}`
+
+/** Найти здание бизнес-стройки по buildKey. */
+export function findBuild(data: MyGameView, key: string): { town: MyProjectTown; b: MyProjectTown['buildings'][number] } | null {
+  for (const town of data.projects ?? []) {
+    for (const b of town.buildings) if (buildKey(town.townId, b.id) === key) return { town, b }
+  }
+  return null
+}
+
+/** Свой дом растёт с уровнем игрока (05.12.2026, сезон с нуля): 1 — фундамент, 2 — стены, 3+ — дом с крышей, 5+ — флаг. */
+export function homeStage(level: number): 1 | 2 | 3 {
+  const L = Math.trunc(Number(level) || 1)
+  return L <= 1 ? 1 : L === 2 ? 2 : 3
+}
 
 /** Цвета домов-проектов (PAL макета телефона; первые шесть — COLORS макета компьютера). */
 export const HOUSE_PAL = ['#2DD4BF', '#FB7185', '#60A5FA', '#A78BFA', '#FBBF24', '#4ADE80', '#F472B6', '#38BDF8']
@@ -169,9 +186,10 @@ export function streakView(data: MyGameView) {
   const need30 = s30 ? parseInt(s30.rule, 10) || 30 : 30
   const left30 = Math.max(0, need30 - me.streak)
   const award = s30 ? s30.name : 'Месяц без просрочек'
-  if (restoreOpen(data) && data.restore) return { title: 'Серия на паузе', text: 'Так бывает. ' + data.restore.text + '.', lit: false, restoreId: data.restore.taskId }
-  if (me.streak > 0) return { title: 'Серия ' + days(me.streak) + ' без просрочек', text: 'Лучшая — ' + me.bestStreak + '. До награды «' + award + '» ещё ' + days(left30) + '.', lit: true, restoreId: null }
-  return { title: 'Серия начнётся с первой задачи в срок', text: 'Каждые 5 дней без просрочек — бонус к опыту.', lit: false, restoreId: null }
+  // На экране — название и цифры; пояснение — в hint (title и aria-label), владелец 05.12.2026.
+  if (restoreOpen(data) && data.restore) return { title: 'Серия на паузе', text: '', hint: data.restore.text, lit: false, restoreId: data.restore.taskId }
+  if (me.streak > 0) return { title: 'Серия ' + days(me.streak), text: 'Лучшая — ' + me.bestStreak, hint: 'Дней без просрочек. До награды «' + award + '» ещё ' + days(left30), lit: true, restoreId: null }
+  return { title: 'Серия 0', text: '', hint: 'Серия начнётся с первой задачи в срок. Каждые 5 дней без просрочек — бонус к опыту', lit: false, restoreId: null }
 }
 
 /** «до звания «Мастер контента» — ещё 2 уровня» / «у вас высшее звание». */

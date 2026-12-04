@@ -148,6 +148,9 @@ export function lateNote(crm: CrmStatus | null): string {
   return s.charAt(0).toUpperCase() + s.slice(1) + '.'
 }
 
+/** Пояснение к зарплате — подсказкой при наведении (05.12.2026). */
+export const SALARY_HINT = 'Игра зарплату не меняет — цифры из «Финансов» и KPI, штрафы решает основатель'
+
 export const salaryMonth = (s: SalaryView) => monthLabel(s.ym, true).replace(/\s\d{4}$/, '')
 
 /** Кнопка-ссылка «Сделано» → задача в CRM. */
@@ -308,6 +311,9 @@ export function MoreDetails({ data, extra, showUtil = true }: { data: MyGameView
 // Правая колонка (компьютер)
 // =====================================================================================
 
+/** Пояснение к пустым квестам — подсказкой, на экране только «Квестов нет» (05.12.2026). */
+export const NO_QUESTS_HINT = 'На сегодня квестов нет: ни просрочек, ни дедлайнов. Хороший день, чтобы взять новую задачу'
+
 function Panel({ data, onOpenChest, chestPending }: { data: MyGameView; onOpenChest: () => void; chestPending: boolean }) {
   const me = data.me
   const quests = data.quests
@@ -326,7 +332,7 @@ function Panel({ data, onOpenChest, chestPending }: { data: MyGameView; onOpenCh
           <span style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>{doneQ} из {quests.length}</span>
         </div>
         {quests.length === 0 && (
-          <p style={{ margin: 0, fontSize: 13, lineHeight: '18px', color: 'var(--gm-muted)' }}>На сегодня квестов нет: ни просрочек, ни дедлайнов. Хороший день, чтобы взять новую задачу.</p>
+          <p title={NO_QUESTS_HINT} style={{ margin: 0, fontSize: 13, lineHeight: '18px', color: 'var(--gm-muted)' }}>Квестов нет</p>
         )}
         {quests.map((q) => {
           const H0 = houseOfQuest(q, data.houses)
@@ -371,17 +377,17 @@ function Panel({ data, onOpenChest, chestPending }: { data: MyGameView; onOpenCh
         })}
         <UtilQuest me={me} />
         {quests.length > 0 && (
-          <div role="status" style={{
+          <div role="status" title={data.chestOpened ? 'Опыт и украшение — в вашем городе' : `Закройте все квесты дня — +${data.questBonus} опыта и украшение для города`} style={{
             display: 'flex', gap: 10, alignItems: 'center', padding: '8px 12px 8px 8px', borderRadius: 14,
             border: `1.5px solid ${data.chestOpened || data.chestAvailable ? 'var(--gm-gold)' : 'var(--gm-gold-line)'}`, background: data.chestOpened ? 'var(--gm-gold-soft)' : 'var(--gm-card)',
           }}>
             <ChestDesk open={data.chestOpened} />
             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
               <b style={{ fontSize: 13, lineHeight: '17px', fontWeight: 700 }}>
-                {data.chestOpened ? 'Сундук открыт!' : data.chestAvailable ? 'Все квесты сделаны — сундук ваш' : `Все ${quests.length} — +${data.questBonus} и украшение для города`}
+                {data.chestOpened ? 'Сундук открыт!' : `Сундук дня · +${data.questBonus}`}
               </b>
               <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>
-                {data.chestOpened ? 'опыт и украшение в вашем городе' : `сделано ${doneQ} из ${quests.length}`}
+                {data.chestOpened ? `+${data.questBonus} опыта` : `сделано ${doneQ} из ${quests.length}`}
               </span>
             </span>
             {data.chestAvailable && !data.chestOpened ? (
@@ -398,19 +404,19 @@ function Panel({ data, onOpenChest, chestPending }: { data: MyGameView; onOpenCh
         )}
       </section>
 
-      <section aria-label="Серия" style={{ ...card, display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px 10px 10px' }}>
+      <section aria-label={`${sk.title}. ${sk.hint}`} title={sk.hint} style={{ ...card, display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px 10px 10px' }}>
         <span aria-hidden="true" style={tile(sk.lit ? 'var(--gm-flame-soft)' : 'var(--gm-card-2)', sk.lit ? 'var(--gm-flame)' : 'var(--gm-muted)', 36)}><Ico d={ICON.flame} size={20} fill="currentColor" stroke="none" /></span>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <b style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: '18px', fontWeight: 700 }}>{sk.title}</b>
             {sk.restoreId && (
-              <Link to={taskLink(sk.restoreId)} style={{
+              <Link to={taskLink(sk.restoreId)} aria-label={`Показать задачу: ${sk.hint}`} style={{
                 flex: 'none', height: 26, padding: '0 10px', borderRadius: 8, border: '1px solid var(--gm-line)', color: 'var(--gm-accent-text)', display: 'inline-flex',
                 alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
               }}><Ico d={ICON.pin} size={12} sw={2.4} />Показать</Link>
             )}
           </span>
-          <span style={{ fontSize: 12, lineHeight: '17px' }}>{sk.text}</span>
+          {sk.text && <span style={{ fontSize: 12, lineHeight: '17px' }}>{sk.text}</span>}
         </div>
       </section>
 
@@ -426,7 +432,7 @@ function SalaryDesk({ s, crm }: { s: SalaryView; crm: CrmStatus | null }) {
   const v = (n: number) => (hidden ? '• • •' : money(n))
   const rows: [string, number][] = [['Оклад', s.salary], ['Бонусы', s.bonus], ['Штрафы', s.fine], ['Аванс', s.advance]]
   return (
-    <section aria-labelledby="gm-sal-h" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px' }}>
+    <section aria-labelledby="gm-sal-h" title={SALARY_HINT} style={{ ...card, display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <Ico d={ICON.wallet} size={16} sw={2.2} style={{ color: 'var(--gm-ok)' }} />
         <h2 id="gm-sal-h" style={{ margin: 0, flex: 1, fontSize: 14, lineHeight: '18px', fontWeight: 700 }}>Моя зарплата за {salaryMonth(s)}</h2>
@@ -451,8 +457,8 @@ function SalaryDesk({ s, crm }: { s: SalaryView; crm: CrmStatus | null }) {
           </span>
         ))}
       </div>
-      <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>
-        {lateNote(crm)} {crm?.lateNotice ? 'Вы предупредили об опоздании заранее. ' : ''}Игра зарплату не меняет — штрафы решает основатель в «Финансах».
+      <span title={crm?.lateNotice ? 'Вы предупредили об опоздании заранее' : undefined} style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>
+        {lateNote(crm)}
       </span>
     </section>
   )

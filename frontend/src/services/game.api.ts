@@ -1,6 +1,6 @@
 import api from '@/lib/api'
 import type {
-  CeoTownView, CityView, GameWorldConfig, MyGameView, RulesView, TeamView, WorldView,
+  CeoTownView, CityView, FactRequest, GameWorldConfig, MyGameView, RulesView, TeamView, WorldView,
 } from '@/types/game'
 
 /**
@@ -33,6 +33,21 @@ export interface GameSettingsBody {
   startDate?: string
 }
 
+/** Заявка «сделали результат» (05.12.2026): delta — на сколько вырос результат, у дома-продукта 1. */
+export interface GameRequestBody {
+  townId: string
+  buildingId: string
+  delta: number
+  note: string
+}
+
+/** Мэр или основатель сам вписывает цифру «сделано». */
+export interface GameFactBody {
+  townId: string
+  buildingId: string
+  fact: number
+}
+
 export const gameApi = {
   me: () => api.get<MyGameView>('/game/me').then(r => r.data),
   city: () => api.get<CityView>('/game/city').then(r => r.data),
@@ -46,4 +61,10 @@ export const gameApi = {
   saveSettings: (body: GameSettingsBody) => api.put<CityView>('/game/settings', body).then(r => r.data),
   praise: (userId: string, text: string) => api.post<{ ok: true }>('/game/praise', { userId, text }).then(r => r.data),
   openChest: () => api.post<MyGameView>('/game/chest/open', {}).then(r => r.data),
+  // Заявки «сделали результат» и цифра мэра (05.12.2026). После них страница обновляет me и world.
+  createRequest: (body: GameRequestBody) => api.post<FactRequest>('/game/requests', body).then(r => r.data),
+  approveRequest: (id: string) => api.post<FactRequest>(`/game/requests/${id}/approve`, {}).then(r => r.data),
+  rejectRequest: (id: string, reason?: string) =>
+    api.post<FactRequest>(`/game/requests/${id}/reject`, reason ? { reason } : {}).then(r => r.data),
+  setFact: (body: GameFactBody) => api.post<{ ok: true }>('/game/fact', body).then(r => r.data),
 }

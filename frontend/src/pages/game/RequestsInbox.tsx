@@ -1,0 +1,130 @@
+// «Заявки» (05.12.2026, решения владельца): сотрудник сам цифры не меняет — оставляет заявку
+// «сделали», мэр бизнеса (PM Самад) или основатель подтверждает, и здание растёт.
+// RequestsInbox — список заявок: кто, что, сколько, заметка, «Подтвердить» / «Отклонить» (с причиной).
+// RequestsButton — значок «Заявки N» с окном над ним: у мэра в «Моём городе», у основателя на «Бизнесах».
+// Окно рисуется вне страницы (GamePopover), поэтому цвета — --g-* из game.css и surface-* Tailwind.
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
+import { Check, Inbox, X } from 'lucide-react'
+import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
+import { gameApi, gameKeys } from '@/services/game.api'
+import type { FactRequest } from '@/types/game'
+import { FOCUS, errorText } from './gameUi'
+import './game.css'
+
+/** «+3 рилса», у дома-продукта — «+1 улучш.» (единицу присылает сервер). */
+export function requestAmount(r: Pick<FactRequest, 'delta' | 'unit'>): string {
+  const d = Math.round(Number(r.delta) * 100) / 100
+  return `${d > 0 ? '+' : ''}${d}${r.unit ? ' ' + r.unit : ''}`
+}
+
+const dateRu = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+}
+
+/** После решения по заявке — обновить «Мой город» и «Бизнесы». */
+function useRefreshGame() {
+  const qc = useQueryClient()
+  return () => {
+    qc.invalidateQueries({ queryKey: gameKeys.me })
+    qc.invalidateQueries({ queryKey: gameKeys.world })
+  }
+}
+
+export default function RequestsInbox({ requests }: { requests: FactRequest[] }) {
+  const refresh = useRefreshGame()
+  const [rejecting, setRejecting] = useState<string | null>(null)
+  const [reason, setReason] = useState('')
+
+  const approve = useMutation({
+    mutationFn: (id: string) => gameApi.approveRequest(id),
+    onSuccess: () => { toast.success('Подтверждено'); refresh() },
+    onError: (e: unknown) => toast.error(errorText(e, 'Не удалось подтвердить заявку')),
+  })
+  const reject = useMutation({
+    mutationFn: (v: { id: string; reason: string }) => gameApi.rejectRequest(v.id, v.reason.trim() || undefined),
+    onSuccess: () => { toast.success('Отклонено'); setRejecting(null); setReason(''); refresh() },
+    onError: (e: unknown) => toast.error(errorText(e, 'Не удалось отклонить заявку')),
+  })
+  const busy = (id: string) => (approve.isPending && approve.variables === id) || (reject.isPending && reject.variables?.id === id)
+
+  if (!requests.length) return <p className="m-0 text-[13px] text-surface-300">Заявок нет</p>
+  return (
+    <ul aria-label="Заявки" className="m-0 flex max-h-[60vh] list-none flex-col gap-2 overflow-y-auto p-0">
+      {requests.map(r => {
+        const amount = requestAmount(r)
+        const rej = rejecting === r.id
+        return (
+          <li key={r.id} className="flex flex-col gap-1 rounded-lg border border-surface-700 p-2">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <b className="min-w-0 truncate text-[13px] font-semibold">{r.userName}</b>
+              <span className="ml-auto flex-none text-xs text-surface-400">{dateRu(r.createdAt)}</span>
+            </span>
+            <span className="flex min-w-0 items-baseline gap-2 text-xs text-surface-300">
+              <span className="min-w-0 truncate" title={`${r.townName} · ${r.buildingName}`}>{r.townName} · {r.buildingName}</span>
+              <b className="ml-auto flex-none text-[13px] text-[color:var(--g-ok)]">{amount}</b>
+            </span>
+            {r.note && <span className="line-clamp-3 break-words text-xs text-surface-100" title={r.note}>«{r.note}»</span>}
+            {rej ? (
+              <form className="flex flex-col gap-1.5" onSubmit={e => { e.preventDefault(); reject.mutate({ id: r.id, reason }) }}>
+                <input value={reason} onChange={e => setReason(e.target.value)} maxLength={200} autoFocus
+                  placeholder="Причина" aria-label={`Причина отказа: ${r.userName}, ${r.buildingName}`}
+                  className={`input h-9 text-[13px] ${FOCUS}`} />
+                <span className="flex gap-1.5">
+                  <button type="submit" disabled={busy(r.id)} aria-busy={busy(r.id)}
+                    className={`btn-danger min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>Отклонить</button>
+                  <button type="button" onClick={() => { setRejecting(null); setReason('') }}
+                    className={`btn-secondary min-h-[36px] px-3 text-[13px] ${FOCUS}`}>Отмена</button>
+                </span>
+              </form>
+            ) : (
+              <span className="flex gap-1.5">
+                <button type="button" onClick={() => approve.mutate(r.id)} disabled={busy(r.id)} aria-busy={busy(r.id)}
+                  aria-label={`Подтвердить: ${r.userName}, ${r.buildingName} ${amount}`}
+                  className={`btn-primary min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>
+                  <Check aria-hidden="true" className="h-4 w-4" />Подтвердить
+                </button>
+                <button type="button" onClick={() => { setRejecting(r.id); setReason('') }} disabled={busy(r.id)}
+                  aria-label={`Отклонить: ${r.userName}, ${r.buildingName} ${amount}`}
+                  className={`btn-secondary min-h-[36px] px-3 text-[13px] ${FOCUS}`}>
+                  <X aria-hidden="true" className="h-4 w-4" />Отклонить
+                </button>
+              </span>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/**
+ * Значок «Заявки N» с окном над ним. Без заявок и без showEmpty — ничего не рисует
+ * (основателю на «Бизнесах» значок нужен, только когда есть что решать).
+ */
+export function RequestsButton({ requests, showEmpty = false, className = '' }: {
+  requests: FactRequest[]
+  showEmpty?: boolean
+  className?: string
+}) {
+  const { pop, close, toggle } = useGamePopover<true>()
+  const n = requests.length
+  if (!n && !showEmpty) return null
+  return (
+    <>
+      <button type="button" onClick={e => toggle(e.currentTarget, true)} aria-expanded={!!pop}
+        aria-label={n ? `Заявки: ${n} ждут решения` : 'Заявки: нет новых'} title="Заявки «сделали результат» — подтвердите или отклоните"
+        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-surface-300 px-2.5 text-sm font-semibold dark:border-surface-600 ${FOCUS} ${className}`}>
+        <Inbox aria-hidden="true" className="h-4 w-4" />Заявки
+        <span aria-hidden="true" className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-xs font-bold ${n ? 'bg-amber-400 text-surface-900' : 'bg-surface-200 text-surface-600 dark:bg-surface-700 dark:text-surface-300'}`}>
+          {n > 99 ? '99+' : n}
+        </span>
+      </button>
+      <GamePopover anchor={pop?.el ?? null} onClose={close} className="game-root" label="Заявки" width={320}>
+        <RequestsInbox requests={requests} />
+      </GamePopover>
+    </>
+  )
+}

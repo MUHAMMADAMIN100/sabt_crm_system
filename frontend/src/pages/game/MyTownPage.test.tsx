@@ -3,14 +3,15 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MyGameView } from '@/types/game'
+import type { FactRequest, MyGameView, MyProjectTown } from '@/types/game'
 
 // «Игра» · мой город (04.12.2026): вид по макету (design/me). Рендер, квесты ведут на задачу
 // в CRM, своя зарплата — только если сервер её прислал, сундук (мутация — у страницы),
-// формат «Список», окно над домом и над персонажем (энергия с подсказкой).
+// формат «Список», окно над домом и над персонажем (энергия с подсказкой), бизнес-стройки
+// (заявка «сделали результат», цифра мэра) и «Заявки» мэра (05.12.2026).
 // В jsdom нет matchMedia — рисуется вид для компьютера.
 const mocks = vi.hoisted(() => ({
-  me: vi.fn(), chest: vi.fn(),
+  me: vi.fn(), chest: vi.fn(), createRequest: vi.fn(), approve: vi.fn(), reject: vi.fn(), setFact: vi.fn(),
   user: { id: 'u1', name: 'Мадина', role: 'smm_specialist', isActive: true } as any,
 }))
 
@@ -21,7 +22,10 @@ vi.mock('@/services/game.api', () => ({
     all: ['game'], me: ['game', 'me'], city: ['game', 'city'], ceo: ['game', 'ceo'],
     team: ['game', 'team'], world: ['game', 'world'], rules: ['game', 'rules'],
   },
-  gameApi: { me: mocks.me, openChest: mocks.chest },
+  gameApi: {
+    me: mocks.me, openChest: mocks.chest, createRequest: mocks.createRequest,
+    approveRequest: mocks.approve, rejectRequest: mocks.reject, setFact: mocks.setFact,
+  },
 }))
 
 import MyTownPage, { energyTip } from './MyTownPage'
@@ -69,9 +73,30 @@ function view(over: Partial<MyGameView> = {}, meOver: Partial<MyGameView['me']> 
     bricksWeek: 7,
     citadelPct: 48,
     norms: null,
+    projects: [],
+    requests: { mine: [], toReview: [] },
     ...over,
   }
 }
+
+
+/** Бизнес-стройка Namo: «База лиц» (цифра) и «Сайт» (дом-продукт, пока пустой участок). */
+function namo(over: Partial<MyProjectTown> = {}): MyProjectTown {
+  return {
+    townId: 'namo', name: 'Namo', color: '#A78BFA', stage: 'mvp', isMayor: false, mayorName: 'Самад',
+    buildings: [
+      { id: 'b1', type: 'archive', name: 'База лиц', unit: 'анкет', fact: 12, plan: 100, mode: 'count', source: 'manual' },
+      { id: 'b2', type: 'studio', name: 'Сайт', unit: 'улучш.', fact: 0, plan: 5, mode: 'level', source: 'manual' },
+    ],
+    ...over,
+  }
+}
+
+const request = (over: Partial<FactRequest> = {}): FactRequest => ({
+  id: 'r1', townId: 'namo', townName: 'Namo', buildingId: 'b1', buildingName: 'База лиц', unit: 'анкет',
+  userId: 'u2', userName: 'Алишер', delta: 5, note: 'залили из кастинга', status: 'pending',
+  createdAt: '2026-12-05T09:00:00Z', decidedAt: null, decidedByName: null, reason: null, ...over,
+})
 
 const renderPage = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -94,8 +119,7 @@ function giveObjectsSize() {
 describe('MyTownPage', () => {
   let rect: ReturnType<typeof giveObjectsSize> | null = null
   beforeEach(() => {
-    mocks.me.mockReset()
-    mocks.chest.mockReset()
+    for (const m of [mocks.me, mocks.chest, mocks.createRequest, mocks.approve, mocks.reject, mocks.setFact]) m.mockReset()
     try { localStorage.clear() } catch { /* нет хранилища */ }
   })
   afterEach(() => {
@@ -182,10 +206,106 @@ describe('MyTownPage', () => {
     rect = giveObjectsSize()
     act(() => { fireEvent.click(npc) })
     const dlg = await screen.findByRole('dialog', { name: 'Мадина: смена, энергия и главный ход' })
-    expect(within(dlg).getByText(/9 задач на неделю при норме 5 — попросите руководителя сдвинуть сроки/)).toBeInTheDocument()
+    // Подсказка — не текстом на экране, а при наведении (title) и для экранного диктора (aria-label).
+    const reason = within(dlg).getByText('9 задач на неделю при норме 5')
+    expect(reason).toHaveAttribute('title', expect.stringMatching(/попросите руководителя сдвинуть сроки/))
+    expect(within(dlg).queryByText(/Энергия — не оценка/)).not.toBeInTheDocument()
     expect(within(dlg).getByRole('link', { name: /Сделано: открыть задачу «Отчёт клиенту за ноябрь»/ })).toHaveAttribute('href', '/tasks/t1')
     expect(energyTip('52 ч за неделю')).toMatch(/отдохните/)
     expect(energyTip('что-то другое')).toBe('')
+  })
+
+  it('бизнес-стройки: пустой участок, «N из M», заявка «сделали результат» уходит мэру', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view({ projects: [namo()], requests: { mine: [request({ userId: 'u1', userName: 'Мадина', status: 'rejected', reason: 'нет ссылки' })], toReview: [] } }))
+    mocks.createRequest.mockResolvedValue(request({ userId: 'u1' }))
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Бизнес-стройки' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Сайт: 0 из 5 улучш\., пустой участок/ })).toBeInTheDocument()
+    const base = screen.getByRole('button', { name: /^База лиц: 12 из 100 анкет, уровень/ })
+    // У сотрудника значка «Заявки» нет — решает мэр.
+    expect(screen.queryByRole('button', { name: /^Заявки/ })).not.toBeInTheDocument()
+    rect = giveObjectsSize()
+    act(() => { fireEvent.click(base) })
+    const dlg = await screen.findByRole('dialog', { name: 'Namo: «База лиц»' })
+    expect(within(dlg).getByText('отклонено')).toBeInTheDocument()
+    // Сотрудник цифру не меняет: «−1 / +1» только у мэра.
+    expect(within(dlg).queryByRole('button', { name: 'Плюс один' })).not.toBeInTheDocument()
+    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Сообщить о результате' })) })
+    const amount = within(dlg).getByRole('textbox', { name: /Сколько сделали/ })
+    await act(async () => { await user.clear(amount) })
+    await act(async () => { await user.type(amount, '7') })
+    await act(async () => { await user.type(within(dlg).getByRole('textbox', { name: /Заметка/ }), 'анкеты с кастинга') })
+    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Отправить' })) })
+    expect(mocks.createRequest).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b1', delta: 7, note: 'анкеты с кастинга' })
+  })
+
+  it('дом-продукт: «Улучшение готово» без числа', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view({ projects: [namo()] }))
+    mocks.createRequest.mockResolvedValue(request({ buildingId: 'b2', delta: 1 }))
+    renderPage()
+    const site = await screen.findByRole('button', { name: /^Сайт: 0 из 5/ })
+    rect = giveObjectsSize()
+    act(() => { fireEvent.click(site) })
+    const dlg = await screen.findByRole('dialog', { name: 'Namo: «Сайт»' })
+    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Сообщить о результате' })) })
+    expect(within(dlg).getByText('Улучшение готово')).toBeInTheDocument()
+    expect(within(dlg).queryByRole('textbox', { name: /Сколько сделали/ })).not.toBeInTheDocument()
+    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Отправить' })) })
+    expect(mocks.createRequest).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b2', delta: 1, note: '' })
+  })
+
+  it('мэр: «Заявки N» — подтвердить; в окне здания своя цифра +1', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view({ projects: [namo({ isMayor: true, mayorName: 'Мадина' })], requests: { mine: [], toReview: [request()] } }))
+    mocks.approve.mockResolvedValue(request({ status: 'approved' }))
+    mocks.setFact.mockResolvedValue({ ok: true })
+    renderPage()
+    const inbox = await screen.findByRole('button', { name: 'Заявки: 1 ждут решения' })
+    rect = giveObjectsSize()
+    act(() => { fireEvent.click(inbox) })
+    const list = await screen.findByRole('dialog', { name: 'Заявки' })
+    expect(within(list).getByText('Алишер')).toBeInTheDocument()
+    expect(within(list).getByText('+5 анкет')).toBeInTheDocument()
+    await act(async () => { await user.click(within(list).getByRole('button', { name: /^Подтвердить: Алишер/ })) })
+    expect(mocks.approve).toHaveBeenCalledWith('r1')
+
+    act(() => { fireEvent.click(screen.getByRole('button', { name: /^База лиц: 12 из 100/ })) })
+    const dlg = await screen.findByRole('dialog', { name: 'Namo: «База лиц»' })
+    expect(within(dlg).queryByRole('button', { name: 'Сообщить о результате' })).not.toBeInTheDocument()
+    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Плюс один' })) })
+    expect(mocks.setFact).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b1', fact: 13 })
+  })
+
+  it('мэр отклоняет заявку с причиной', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view({ projects: [namo({ isMayor: true })], requests: { mine: [], toReview: [request()] } }))
+    mocks.reject.mockResolvedValue(request({ status: 'rejected' }))
+    renderPage()
+    const inbox = await screen.findByRole('button', { name: 'Заявки: 1 ждут решения' })
+    rect = giveObjectsSize()
+    act(() => { fireEvent.click(inbox) })
+    const list = await screen.findByRole('dialog', { name: 'Заявки' })
+    await act(async () => { await user.click(within(list).getByRole('button', { name: /^Отклонить: Алишер/ })) })
+    await act(async () => { await user.type(within(list).getByRole('textbox', { name: /Причина отказа/ }), 'нет ссылки') })
+    await act(async () => { await user.click(within(list).getByRole('button', { name: 'Отклонить' })) })
+    expect(mocks.reject).toHaveBeenCalledWith('r1', 'нет ссылки')
+  })
+
+  it('сезон с нуля: уровень 1 — без украшений и без заглушек', async () => {
+    mocks.me.mockResolvedValue(view({ quests: [], decorations: [], chestOpened: false }, {
+      level: { level: 1, from: 0, to: 100, into: 0, need: 100, pct: 0, title: 'Новичок', nextTitle: 'Стажёр', levelsToNextTitle: 2 },
+      streak: 0, bestStreak: 0,
+    }))
+    renderPage()
+    expect(await screen.findByText('Новичок, ур. 1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Мой дом, уровень 1/ })).toBeInTheDocument()
+    expect(screen.queryByText('Место для украшения')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Сундук/)).not.toBeInTheDocument()
+    expect(screen.getByText('Квестов нет')).toHaveAttribute('title', expect.stringMatching(/ни просрочек/))
+    // Нет бизнес-строек — нет и зоны.
+    expect(screen.queryByRole('heading', { name: 'Бизнес-стройки' })).not.toBeInTheDocument()
   })
 
   it('ошибка загрузки — понятное сообщение', async () => {

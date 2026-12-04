@@ -18,7 +18,8 @@ import { money } from '@/pages/finance/finlib'
 import type { CrmStatus, House, MyGameView, SalaryView } from '@/types/game'
 import { UTIL_META, useFitScale } from '../../gameUi'
 import { MINI_H, MINI_W, MiniHome, MyTownMiniScene, miniHomeGlow } from './MyTownScene'
-import { DoneLink, MoreDetails, UtilQuest, lateNote, salaryMonth, useHiddenMoney } from './MyTownPanel'
+import ProjectBuilds from './ProjectBuilds'
+import { DoneLink, MoreDetails, NO_QUESTS_HINT, SALARY_HINT, UtilQuest, lateNote, salaryMonth, useHiddenMoney } from './MyTownPanel'
 import {
   days, expectedPct, firstName, houseColorAt, houseOfQuest, housesSummary, isSales, mainQuest, monthIn, plural, questTime,
   restoreOpen, salesFloors, UTIL_ORDER, type PickFn, type PickKind,
@@ -111,6 +112,7 @@ function MyTownMobile({ data, onPick, selected, onOpenChest, chestPending = fals
         {crm && <Today crm={crm} />}
         <MainMove data={data} />
         <TownSection data={data} onPick={onPick} selected={selected} />
+        <ProjectBuilds data={data} onPick={onPick} selected={selected} phone />
         <Projects data={data} onPick={onPick} />
         <Quests data={data} mainId={main ? main.taskId : null} restoreId={restore ? restore.taskId : null} onOpenChest={onOpenChest} chestPending={chestPending} />
         {me.salary && <SalaryMob s={me.salary} crm={crm} />}
@@ -157,7 +159,7 @@ function MainMove({ data }: { data: MyGameView }) {
   const mode = rq ? 'restore' : next ? 'next' : 'none'
   const icon = mode === 'restore' ? IC.flame : mode === 'next' ? IC.target : IC.check
   const a = mode === 'restore' ? '' : mode === 'next' ? 'Главный ход. ' : 'Все квесты дня закрыты. '
-  const b = mode === 'restore' ? restore!.text : mode === 'next' ? `Дальше — «${q!.title}»` : (data.chestOpened ? 'Сундук открыт — в городе новое украшение. Хорошего вечера!' : 'Хорошего вечера!')
+  const b = mode === 'restore' ? restore!.text : mode === 'next' ? `Дальше — «${q!.title}»` : 'Хорошего вечера!'
   const note = mode === 'restore' ? 'Без штрафа. Так можно раз в неделю' : q ? (q.fromFounder ? 'Указ основателя · ' : '') + questTime(q) + ' · +' + q.xp + ' опыта' : ''
   return (
     <section aria-label={mode === 'restore' ? 'Вернуть серию' : mode === 'next' ? 'Главный ход' : 'Квесты дня закрыты'}
@@ -259,8 +261,7 @@ function TownSection({ data, onPick, selected }: Pick<MyTownMobileProps, 'data' 
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', borderRadius: 12, background: 'var(--gm-new-bg)' }}>
             <Ico d={IC.leaf} size={18} stroke="var(--gm-new)" style={{ marginTop: 1 }} />
             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <span style={{ fontSize: 14, lineHeight: '19px', fontWeight: 600 }}>Сад завял: {u.weekHours ? u.weekHours + ' ч за неделю' : UTIL_META.rest.off}. Отдохните — сад зацветёт.</span>
-              <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>Сад цветёт, когда в неделе не больше 45 ч. За переработку опыт не начисляется — берегите себя.</span>
+              <span title="Сад цветёт, когда в неделе не больше 45 ч. За переработку опыт не начисляется — берегите себя" style={{ fontSize: 14, lineHeight: '19px', fontWeight: 600 }}>Сад завял: {u.weekHours ? u.weekHours + ' ч за неделю' : UTIL_META.rest.off}</span>
             </span>
           </div>
         ) : first ? (
@@ -297,12 +298,10 @@ function Projects({ data, onPick }: { data: MyGameView; onPick: PickFn }) {
   return (
     <section aria-labelledby="gm-pr-h" style={{ ...cardM, padding: '12px 12px 4px', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <h2 id="gm-pr-h" style={{ margin: 0, flex: 1, fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{sales ? 'Мои сделки' : 'Мои проекты'}</h2>
+        <h2 id="gm-pr-h" title={sales ? 'Дом — это сделка: этажи — этапы от заявки до оплаты' : 'Дом строится заново каждый месяц по плану. Черта на полосе — сколько нужно к сегодня'}
+          style={{ margin: 0, flex: 1, fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{sales ? 'Мои сделки' : 'Мои проекты'}</h2>
         <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>{housesSummary(houses)}</span>
       </div>
-      <span style={{ marginTop: 2, fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>
-        {sales ? 'Дом — это сделка: этажи — этапы от заявки до оплаты.' : 'Дом строится заново каждый месяц по плану. Черта на полосе — сколько нужно к сегодня.'}
-      </span>
       <ul style={{ margin: '4px 0 0', padding: 0, listStyle: 'none' }}>
         {rows.map(({ h, i }, k) => {
           const sf = salesFloors(h)
@@ -370,7 +369,7 @@ function Quests({ data, mainId, restoreId, onOpenChest, chestPending }: {
         </span>
       </div>
       {quests.length === 0 && (
-        <p style={{ margin: 0, fontSize: 13, lineHeight: '18px', color: 'var(--gm-muted)' }}>На сегодня квестов нет: ни просрочек, ни дедлайнов. Хороший день, чтобы взять новую задачу.</p>
+        <p title={NO_QUESTS_HINT} style={{ margin: 0, fontSize: 13, lineHeight: '18px', color: 'var(--gm-muted)' }}>Квестов нет</p>
       )}
       {quests.map((t) => {
         const done = t.done, isMain = !done && t.taskId === mainId
@@ -424,7 +423,7 @@ function Quests({ data, mainId, restoreId, onOpenChest, chestPending }: {
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
             <b style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700, color: chestOpen ? 'var(--gm-gold-text)' : 'var(--gm-text)' }}>{chestOpen ? 'Сундук открыт!' : 'Сундук дня'}</b>
             <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gm-muted)' }}>
-              {chestOpen ? `Новое украшение для города. +${data.questBonus} опыта` : `Закройте все ${quests.length} ${plural(quests.length, 'квест', 'квеста', 'квестов')} — +${data.questBonus} опыта и украшение для города`}
+              {chestOpen ? `+${data.questBonus} опыта` : `${doneN} из ${quests.length} · +${data.questBonus}`}
             </span>
             <span aria-hidden="true" style={{ display: 'flex', gap: 4, marginTop: 2 }}>
               {quests.map((q) => <i key={q.taskId} style={{ flex: 1, height: 5, borderRadius: 3, background: chestOpen || q.done ? 'var(--gm-gold)' : 'var(--gm-track)' }} />)}
@@ -449,7 +448,7 @@ function SalaryMob({ s, crm }: { s: SalaryView; crm: CrmStatus | null }) {
   const v = (n: number) => (hidden ? '• • •' : money(n))
   const kpi = crm?.kpiPct ?? null
   return (
-    <section aria-labelledby="gm-sal-h" style={{ ...cardM, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <section aria-labelledby="gm-sal-h" title={SALARY_HINT} style={{ ...cardM, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <h2 id="gm-sal-h" style={{ margin: 0, fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>Моя зарплата за {salaryMonth(s)}</h2>
@@ -477,10 +476,9 @@ function SalaryMob({ s, crm }: { s: SalaryView; crm: CrmStatus | null }) {
         </div>
       )}
       <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>
-        {hidden ? 'Суммы скрыты — нажмите «Показать».' : `Оклад ${money(s.salary)} · бонусы ${money(s.bonus)} · штрафы ${money(s.fine)} · аванс ${money(s.advance)}`}
+        {hidden ? '• • •' : `Оклад ${money(s.salary)} · бонусы ${money(s.bonus)} · штрафы ${money(s.fine)} · аванс ${money(s.advance)}`}
       </span>
       <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>{lateNote(crm)}</span>
-      <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>Игра не меняет зарплату — цифры из «Финансов» и KPI.</span>
     </section>
   )
 }
@@ -491,15 +489,14 @@ function CitadelCard({ data }: { data: MyGameView }) {
   const pct = Math.max(0, Math.min(100, data.citadelPct))
   const b = data.bricksWeek
   return (
-    <section aria-label="Цитадель — общая цель" style={{ display: 'flex', gap: 12, alignItems: 'center', padding: 12, borderRadius: 18, border: '1px solid var(--gm-scroll-line)', background: 'var(--gm-scroll-bg)' }}>
+    <section aria-label="Цитадель — общая цель: своя студия" title="Наша общая цель — своя студия" style={{ display: 'flex', gap: 12, alignItems: 'center', padding: 12, borderRadius: 18, border: '1px solid var(--gm-scroll-line)', background: 'var(--gm-scroll-bg)' }}>
       <span aria-hidden="true" style={{ flex: 'none', width: 48, height: 48, borderRadius: 14, background: 'var(--gm-card)', color: 'var(--gm-gold-text)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Ico d={IC.castle} size={28} sw={1.8} />
       </span>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <span style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600, color: 'var(--gm-muted)' }}>Наша общая цель — своя студия</span>
         <b style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>Строим студию: готово {pct}%</b>
         <GBar pct={pct} color="var(--gm-gold)" height={6} radius={3} label={`Цитадель: готово ${pct}%`} />
-        <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>Ваш вклад за неделю: {b} {plural(b, 'кирпич', 'кирпича', 'кирпичей')} — задачи, закрытые в срок</span>
+        <span title="Кирпичи — задачи, закрытые в срок" style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>Мой вклад за неделю: {b} {plural(b, 'кирпич', 'кирпича', 'кирпичей')}</span>
       </span>
     </section>
   )
