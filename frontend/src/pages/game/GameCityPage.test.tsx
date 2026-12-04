@@ -145,7 +145,7 @@ describe('GameCityPage', () => {
     await openMore()
     expect(screen.queryByText(/12\s000\s*с\./)).not.toBeInTheDocument()
     expect(screen.queryByText(/30\s000\s*с\./)).not.toBeInTheDocument()
-    expect(screen.queryByText('Выберите счёт фонда')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Счёт фонда' })).not.toBeInTheDocument()
   })
 
   it('сотруднику «Улучшить» недоступно даже при готовности (окно — с вывески Цитадели)', async () => {
@@ -208,13 +208,16 @@ describe('GameCityPage', () => {
     expect(screen.getByRole('button', { name: /^Золото: 40%/ })).toBeInTheDocument()
   })
 
-  it('основателю без фонда — подсказка выбрать счёт', async () => {
+  it('основателю без фонда — золотая кнопка «Счёт фонда» у ресурсов открывает форму в окне', async () => {
     const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('ceo', { configured: false, fund: null }))
     mocks.settings.mockResolvedValue(city('ceo'))
     renderPage()
-    expect(await screen.findByRole('heading', { name: 'Выберите счёт фонда' })).toBeInTheDocument()
-    const account = await screen.findByLabelText(/Счёт фонда/, {}, { timeout: 3000 })
+    const fundBtn = await screen.findByRole('button', { name: 'Счёт фонда' })
+    expect(fundBtn).toHaveAttribute('title', expect.stringContaining('Пока счёт не выбран'))
+    expect(screen.queryByLabelText('Счёт фонда', { selector: 'input' })).not.toBeInTheDocument()
+    await act(async () => { await user.click(fundBtn) })
+    const account = await screen.findByLabelText('Счёт фонда', { selector: 'input' }, { timeout: 3000 })
     await act(async () => { await user.type(account, 'Фонд «Студия»') })
     await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить фонд' })) })
     expect(mocks.settings).toHaveBeenCalledWith({ accountId: 'Фонд «Студия»' })

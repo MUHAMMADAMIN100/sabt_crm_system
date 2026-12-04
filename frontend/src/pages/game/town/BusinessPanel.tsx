@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import Npc from '@/components/game/Npc'
+import { Hint } from '../gameUi'
 import { projectsApi } from '@/services/api.service'
 import type { Town, WorldView } from '@/types/game'
 
@@ -68,21 +69,24 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
 
       <section aria-labelledby={id('att')} className="flex flex-col gap-2">
         <div className="flex items-baseline gap-2">
-          <label id={id('att')} htmlFor={id('att-range')} className="flex-1 text-sm font-semibold">Целевая доля моего внимания</label>
+          <label id={id('att')} htmlFor={id('att-range')} className="inline-flex flex-1 items-center gap-1.5 text-sm font-semibold">
+            Моё внимание <Hint text="Целевая доля. Внимание — ваши задачи, проверки и решения по проектам бизнеса за неделю." />
+          </label>
           <output htmlFor={id('att-range')} className="text-lg font-bold tabular-nums text-[var(--gold-text)]">{target}%</output>
         </div>
         <input id={id('att-range')} type="range" min={0} max={100} step={5} value={target}
           aria-valuetext={`${target}% внимания`}
           onChange={e => onPatch({ attentionTarget: Number(e.target.value) })}
           className="h-11 w-full accent-[var(--gold)] lg:h-6" />
-        <p className="m-0 text-xs leading-4" style={{ color: Math.abs(sum - 100) > 10 ? 'var(--gold-text)' : 'var(--muted)' }}>
-          Сумма по всем бизнесам — {sum}%{Math.abs(sum - 100) > 10 ? ' (лучше около 100%)' : ''}. Внимание — ваши задачи, проверки и решения по проектам бизнеса за неделю.
+        <p className="m-0 text-xs leading-4" title="Сумма по всем бизнесам, лучше около 100%" style={{ color: Math.abs(sum - 100) > 10 ? 'var(--gold-text)' : 'var(--muted)' }}>
+          Всего {sum}%
         </p>
       </section>
 
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
         <legend className="mb-2 flex w-full items-baseline gap-2 p-0 text-sm font-semibold">
           Команда проекта <span className="text-xs font-normal text-[var(--muted)]">{team.length ? `выбрано ${team.length}` : 'по задачам'}</span>
+          <Hint text="Наши же люди. Пусто — команда считается по задачам." />
         </legend>
         {people.length === 0 ? (
           <p className="m-0 text-xs text-[var(--muted)]">Людей пока нет.</p>
@@ -101,11 +105,12 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
             })}
           </div>
         )}
-        <p className="m-0 text-xs leading-4 text-[var(--muted)]">Наши же люди. Пусто — команда считается по задачам.</p>
       </fieldset>
 
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-        <legend className="mb-2 p-0 text-sm font-semibold">Направления клиентов</legend>
+        <legend className="mb-2 flex items-center gap-1.5 p-0 text-sm font-semibold">
+          Направления клиентов <Hint text="Заявки, сделки и выручка этого направления из «Продаж» и «Финансов» считаются делами бизнеса." />
+        </legend>
         <div className="flex flex-wrap gap-2">
           {DIRS.map(d => {
             const on = crm.directions.includes(d.value)
@@ -118,7 +123,6 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
             )
           })}
         </div>
-        <p className="m-0 text-xs leading-4 text-[var(--muted)]">Заявки, сделки и выручка этого направления из «Продаж» и «Финансов» считаются делами бизнеса.</p>
       </fieldset>
 
       <fieldset className="m-0 flex min-h-0 flex-col gap-2 border-0 p-0">
@@ -147,7 +151,7 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
             ))}
           </ul>
         )}
-        {missing > 0 && <p className="m-0 text-xs text-[var(--gold-text)]">{missing} из выбранных проектов нет в списке (в архиве или удалены).</p>}
+        {missing > 0 && <p className="m-0 text-xs text-[var(--gold-text)]" title="В архиве или удалены">Нет в списке: {missing}</p>}
       </fieldset>
     </aside>
   )

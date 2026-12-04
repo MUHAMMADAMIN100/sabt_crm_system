@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { gameApi, gameKeys, type GameSettingsBody } from '@/services/game.api'
-import { errorText } from './gameUi'
+import { Hint, errorText } from './gameUi'
 
 export default function FundSettingsForm({ accountName, need, onSaved }: {
   accountName?: string | null
@@ -48,8 +48,8 @@ export default function FundSettingsForm({ accountName, need, onSaved }: {
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-3" aria-describedby={err ? `${id}-err` : undefined}>
       <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-acc`} className="text-sm font-medium text-surface-700 dark:text-surface-200">
-          Счёт фонда — id или название из «Финансов»
+        <label htmlFor={`${id}-acc`} className="inline-flex items-center gap-1.5 text-sm font-medium text-surface-700 dark:text-surface-200">
+          Счёт фонда <Hint text="id или название счёта из «Финансов»" />
         </label>
         <input
           id={`${id}-acc`}
@@ -76,8 +76,8 @@ export default function FundSettingsForm({ accountName, need, onSaved }: {
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label htmlFor={`${id}-start`} className="text-sm font-medium text-surface-700 dark:text-surface-200">
-            Начало игры
+          <label htmlFor={`${id}-start`} className="inline-flex items-center gap-1.5 text-sm font-medium text-surface-700 dark:text-surface-200">
+            Начало игры <Hint text="С какого дня считать кирпичи. По умолчанию 1 октября 2026." />
           </label>
           <input id={`${id}-start`} type="date" className="input min-h-[44px]" value={start} onChange={e => setStart(e.target.value)} />
         </div>
@@ -87,7 +87,6 @@ export default function FundSettingsForm({ accountName, need, onSaved }: {
         <button type="submit" className="btn-primary min-h-[44px]" disabled={save.isPending}>
           {save.isPending ? 'Сохраняем…' : 'Сохранить фонд'}
         </button>
-        <span className="text-xs text-surface-500 dark:text-surface-400">Начало игры — с какого дня считать кирпичи. По умолчанию 1 октября 2026.</span>
       </div>
     </form>
   )

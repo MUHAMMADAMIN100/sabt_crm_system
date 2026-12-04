@@ -11,7 +11,7 @@ import { num, sourceLabel } from './townLib'
 
 const DELAY = 600
 
-export default function QuickFact({ b, pct, saving = false, onSave, compact = false }: {
+export default function QuickFact({ b, pct, saving = false, onSave }: {
   b: Pick<TownBuilding, 'id' | 'name' | 'fact' | 'plan' | 'unit' | 'source'>
   /** Процент плана (считает compute). */
   pct: number
@@ -64,7 +64,7 @@ export default function QuickFact({ b, pct, saving = false, onSave, compact = fa
           <span className="text-[13px] text-[var(--muted)]">Сделано <b className="text-lg font-bold tabular-nums text-[var(--text)]">{fact}</b> из {plan} {b.unit}</span>
           <span className="ml-auto text-xs font-semibold text-[var(--muted)]">{pct}%</span>
         </div>
-        <span className="text-xs leading-4 text-[var(--muted)]">{compact ? 'считается из CRM' : `Цифра: ${sourceLabel(b.source)} — считается из CRM`}</span>
+        <span className="text-xs leading-4 text-[var(--muted)]" title={`Цифра: ${sourceLabel(b.source)} — считается из CRM`}>из CRM</span>
       </div>
     )
   }
@@ -92,7 +92,7 @@ export default function QuickFact({ b, pct, saving = false, onSave, compact = fa
         <span className="ml-auto text-xs font-semibold text-[var(--muted)]">{pct}%</span>
       </div>
       <span role="status" className="text-xs leading-4 text-[var(--muted)]">
-        {saving ? 'Сохраняю…' : dirty ? 'Сохранится через секунду' : compact ? 'вписывает основатель' : 'Цифру вписывает основатель — сохраняется сразу'}
+        {saving ? 'Сохраняю…' : dirty ? 'Сохранится через секунду' : 'вписывает основатель'}
       </span>
     </div>
   )

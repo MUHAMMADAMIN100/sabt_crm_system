@@ -24,8 +24,8 @@ import PresenceDot, { presenceSummary } from '@/components/game/PresenceDot'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import type { CityHouse, CityView } from '@/types/game'
-import { UTIL_META, fmtN, plural, type UtilKey } from '../../gameUi'
-import { MICON, UCOL, UIC } from './cityArt'
+import { Hint, UTIL_META, fmtN, plural, type UtilKey } from '../../gameUi'
+import { MICON, UIC } from './cityArt'
 import CityScene, { LineIcon, deskSceneSize, type PickFn } from './CityScene'
 import MobileCityScene, { mobileSceneSize } from './MobileCityScene'
 import CityTopBar, { CityMoreDetails, FeedPanel, MobileResourceChips } from './CityTopBar'
@@ -41,6 +41,8 @@ export interface CityDesignViewProps {
   onOpenCitadel: () => void
   /** Формат «Список»: показать это вместо карты (полоса клана, «Подробнее» и лента остаются). */
   listView?: ReactNode
+  /** Кнопка страницы рядом с ресурсами (основателю — «Счёт фонда»). */
+  hudExtra?: ReactNode
 }
 
 /** Тёмная тема CRM (класс dark на <html>) — ночные цвета рисунков. */
@@ -64,18 +66,19 @@ export default function CityDesignView(props: CityDesignViewProps) {
 
 // ─────────────────────────── Компьютер (MainCity) ───────────────────────────
 
-const LEGEND: [UtilKey, string][] = [['ai', 'свет — ИИ'], ['tg', 'вода — Telegram'], ['shift', 'дым — смена открыта'], ['rest', 'сад — без переработок']]
+const LEGEND = 'Свет — ИИ, вода — Telegram, дым — смена открыта, сад — без переработок'
 
-const DesktopView = memo(function DesktopView({ data, isFounder, onPick, onOpenCitadel, night, listView = null }: CityDesignViewProps & { night: boolean }) {
+const DesktopView = memo(function DesktopView({ data, isFounder, onPick, onOpenCitadel, night, listView = null, hudExtra = null }: CityDesignViewProps & { night: boolean }) {
   const [hlOn, setHlOn] = useState(false)
   const noLight = useMemo(() => data.houses.filter((h) => h.util.ai === false), [data.houses])
   const highlight = useMemo(() => (isFounder && hlOn ? new Set(noLight.map((h) => h.userId)) : null), [isFounder, hlOn, noLight])
   const nl = noLight.length
+  const meOff = data.houses.find((h) => h.isMe)?.util.ai === false
   const bricks = data.houses.reduce((a, h) => a + (h.bricksWeek || 0), 0)
 
   return (
     <div className="gc-root gc-desk">
-      <CityTopBar data={data} isFounder={isFounder} onOpenCitadel={onOpenCitadel} />
+      <CityTopBar data={data} isFounder={isFounder} onOpenCitadel={onOpenCitadel} extra={hudExtra} />
       <CityMoreDetails data={data} />
       <div className="gc-body">
         <section className="gc-mapwrap" aria-label="Главный город">
@@ -83,35 +86,27 @@ const DesktopView = memo(function DesktopView({ data, isFounder, onPick, onOpenC
             <>
               <DeskMap data={data} night={night} isFounder={isFounder} highlight={highlight} onPick={onPick} onOpenCitadel={onOpenCitadel} />
 
-              <div className="gc-card gc-intro">
+              <div className="gc-card gc-intro" title={isFounder ? 'Общий город клана — его видят все. В центре Цитадель «Своя студия».' : 'Общий город клана. Ваши задачи в срок — кирпичи в стены Цитадели.'}>
                 <p className="gc-h1">Главный город</p>
-                <p className="gc-sub">
-                  {isFounder ? 'Общий город клана — его видят все. В центре Цитадель «Своя студия».' : 'Общий город клана. Ваши задачи в срок — кирпичи в стены Цитадели.'}
-                </p>
               </div>
 
               <div className="gc-card gc-tipcard" style={{ borderColor: isFounder ? 'var(--gc-gold-line)' : 'var(--gc-line)' }}>
-                <span className="gc-kicker" style={{ color: 'var(--gc-gold-text)' }}><LineIcon d={UIC.ai} size={14} w={2.4} />{isFounder ? 'Главный ход' : 'Ваш дом в городе'}</span>
-                <b style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>
-                  {isFounder
-                    ? (nl ? `${nl} ${plural(nl, 'дом', 'дома', 'домов')} без света — подключите ИИ` : 'Во всех домах горит свет')
-                    : 'Свет в окнах = ИИ-помощник'}
-                </b>
-                <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>
-                  {isFounder
-                    ? (nl ? noLight.map((h) => (h.isMe ? 'вы' : h.name)).join(', ') : 'ИИ-помощник подключён у всей команды')
-                    : 'Подключите — дом загорится для всего клана.'}
+                <span className="gc-kicker" style={{ color: 'var(--gc-gold-text)' }}>
+                  <LineIcon d={UIC.ai} size={14} w={2.4} />{isFounder ? 'Главный ход' : 'Ваш дом'}
+                  <Hint text={LEGEND} style={{ marginLeft: 'auto', color: 'var(--gc-muted)' }} />
                 </span>
+                <b style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }} title="Свет в окнах — ИИ-помощник. Подключите — дом загорится для всего клана.">
+                  {isFounder
+                    ? (nl ? `${nl} ${plural(nl, 'дом', 'дома', 'домов')} без света` : 'Свет во всех домах')
+                    : (meOff ? 'Нет света — подключите ИИ' : 'Свет горит')}
+                </b>
                 {isFounder && nl > 0 && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <button type="button" className="gc-btn" onClick={() => setHlOn((v) => !v)} aria-pressed={hlOn}
-                      style={{ background: 'var(--gc-accent)', color: '#FFFFFF' }}>{hlOn ? 'Скрыть' : 'Показать дома'}</button>
-                    <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>дом загорится, когда подключат</span>
-                  </div>
+                  <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>{noLight.map((h) => (h.isMe ? 'вы' : h.name)).join(', ')}</span>
                 )}
-                <ul className="gc-legend" aria-label="Что видно у домов">
-                  {LEGEND.map(([k, t]) => <li key={k}><LineIcon d={UIC[k]} size={14} w={2.4} color={UCOL[k]} />{t}</li>)}
-                </ul>
+                {isFounder && nl > 0 && (
+                  <button type="button" className="gc-btn" onClick={() => setHlOn((v) => !v)} aria-pressed={hlOn} title="Дом загорится, когда подключат ИИ"
+                    style={{ alignSelf: 'flex-start', background: 'var(--gc-accent)', color: '#FFFFFF' }}>{hlOn ? 'Скрыть' : 'Показать дома'}</button>
+                )}
                 {data.houses.length > 0 && (
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>
                     <PresenceDot presence="working" size={8} />{presenceSummary(data.houses)}
@@ -151,8 +146,8 @@ function DeskMap({ data, night, isFounder, highlight, onPick, onOpenCitadel }: {
       </div>
       <PanZoomControls api={pz} />
       {!data.houses.length && (
-        <p className="gc-note" style={{ position: 'absolute', left: 0, right: 0, bottom: 64, textAlign: 'center', fontSize: 14 }}>
-          Домов пока нет — они появятся, когда команда начнёт работать в CRM.
+        <p className="gc-note" title="Дома появятся, когда команда начнёт работать в CRM" style={{ position: 'absolute', left: 0, right: 0, bottom: 64, textAlign: 'center', fontSize: 14 }}>
+          Домов пока нет
         </p>
       )}
     </div>
@@ -170,7 +165,7 @@ const RES_LINE: Record<'gold' | 'bricks' | 'crystals', { icon: string; color: st
   crystals: { icon: MICON.crystal, color: 'var(--gc-crystal)' },
 }
 
-const MobileView = memo(function MobileView({ data, isFounder, onPick, onOpenCitadel, night, listView = null }: CityDesignViewProps & { night: boolean }) {
+const MobileView = memo(function MobileView({ data, isFounder, onPick, onOpenCitadel, night, listView = null, hudExtra = null }: CityDesignViewProps & { night: boolean }) {
   const me = data.houses.find((h) => h.isMe) ?? null
   return (
     <div className="gc-root gc-mob">
@@ -179,6 +174,7 @@ const MobileView = memo(function MobileView({ data, isFounder, onPick, onOpenCit
         : <MobileMap data={data} isFounder={isFounder} night={night} onPick={onPick} />}
       <div className="gc-sheet">
         <span aria-hidden="true" style={{ alignSelf: 'center', width: 40, height: 5, borderRadius: 3, background: 'var(--gc-line)' }} />
+        {hudExtra}
         <CitadelCard data={data} isFounder={isFounder} onOpenCitadel={onOpenCitadel} />
         {me && <MyContribution house={me} />}
         {me && <MyHouse house={me} />}
@@ -284,12 +280,9 @@ function CitadelCard({ data, isFounder, onOpenCitadel }: { data: CityView; isFou
           <span aria-hidden="true" style={{ flex: 'none', width: 30, height: 30, borderRadius: '50%', background: 'var(--gc-late)', color: 'var(--gc-late-ink)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <LineIcon d={MICON.hourglass} size={16} w={2.2} />
           </span>
-          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span style={{ fontSize: 14, lineHeight: '19px' }}><b style={{ fontWeight: 700 }}>Узкое место:</b> {(c.bottleneck || '').toLowerCase()} — {RES_NEED[bottle.key]}</span>
-            <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gc-muted)' }}>
-              {bottle.name}{res(bottle.key)?.what ? ' — ' + res(bottle.key)!.what : ''}{res(bottle.key)?.rateText ? ', сейчас ' + res(bottle.key)!.rateText : ''}.
-              {' '}Цитадель ур. {next} {bottle.days > 0 ? bottle.etaText : '— ' + bottle.etaText}.
-            </span>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: '19px' }}
+            title={`${RES_NEED[bottle.key]}. ${bottle.name}${res(bottle.key)?.what ? ' — ' + res(bottle.key)!.what : ''}${res(bottle.key)?.rateText ? ', сейчас ' + res(bottle.key)!.rateText : ''}.`}>
+            <b style={{ fontWeight: 700 }}>Узкое место:</b> {(c.bottleneck || '').toLowerCase()}
           </span>
         </div>
       )}
@@ -301,10 +294,10 @@ function CitadelCard({ data, isFounder, onOpenCitadel }: { data: CityView; isFou
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600, color: 'var(--gc-gold-text)' }}>Что откроется на ур. {next}</span>
             <span style={{ fontSize: 14, lineHeight: '19px', fontWeight: 600 }}>
-              {bm ? `${isFounder ? 'У сотрудников станет' : 'У вас станет'} ${bNext} ${plural(bNext, 'строитель', 'строителя', 'строителей')} вместо ${bNow}` : unl[0]}
+              {bm ? `${bNext} ${plural(bNext, 'строитель', 'строителя', 'строителей')} вместо ${bNow}` : unl[0]}
             </span>
             {bm && (
-              <span role="img" aria-label={`Строители: сейчас ${bNow}, станет ${bNext}`} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span role="img" aria-label={`Строители: сейчас ${bNow}, станет ${bNext}`} title={`До ${bNext} задач в работе одновременно`} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 {Array.from({ length: Math.min(8, bNext) }, (_, i) => {
                   const isNew = i >= bNow
                   return (
@@ -313,7 +306,6 @@ function CitadelCard({ data, isFounder, onOpenCitadel }: { data: CityView; isFou
                     </span>
                   )
                 })}
-                <span style={{ minWidth: 0, fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>до {bNext} задач в работе одновременно</span>
               </span>
             )}
             {more.length > 0 && <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>Ещё: {more.map(lc).join(', ')}</span>}
@@ -332,13 +324,13 @@ function CitadelCard({ data, isFounder, onOpenCitadel }: { data: CityView; isFou
 function MyContribution({ house }: { house: CityHouse }) {
   const n = Math.max(0, house.bricksWeek || 0)
   return (
-    <section aria-labelledby="gc-mine-h" style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 16, border: '1px solid var(--gc-line)', background: 'var(--gc-card-2)' }}>
+    <section aria-labelledby="gc-mine-h" title="Кирпич — задача, закрытая в срок. С опозданием — 0: так честно для всех." style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 16, border: '1px solid var(--gc-line)', background: 'var(--gc-card-2)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <h3 id="gc-mine-h" style={{ margin: 0, flex: 1, fontSize: 15, lineHeight: '20px', fontWeight: 600 }}>Ваш вклад</h3>
         <span style={{ flex: 'none', fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>эта неделя</span>
       </div>
       <p style={{ margin: 0, fontSize: 15, lineHeight: '21px' }}>
-        На этой неделе вы принесли <b style={{ fontWeight: 700, color: 'var(--gc-brick-text)' }}>{fmtN(n)} {plural(n, 'кирпич', 'кирпича', 'кирпичей')}</b>
+        <b style={{ fontWeight: 700, color: 'var(--gc-brick-text)' }}>{fmtN(n)} {plural(n, 'кирпич', 'кирпича', 'кирпичей')}</b>
       </p>
       {n > 0 && (
         <div aria-hidden="true" style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
@@ -347,7 +339,6 @@ function MyContribution({ house }: { house: CityHouse }) {
           ))}
         </div>
       )}
-      <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gc-muted)' }}>Кирпич — задача, закрытая в срок. С опозданием — 0: так честно для всех.</span>
     </section>
   )
 }
@@ -389,16 +380,14 @@ function MyHouse({ house }: { house: CityHouse }) {
           <span aria-hidden="true" style={{ flex: 'none', width: 30, height: 30, borderRadius: '50%', background: 'var(--gc-track)', color: 'var(--gc-leaf)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <LineIcon d={MUK[fix].icon} size={16} w={2.2} />
           </span>
-          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <b style={{ fontSize: 14, lineHeight: '19px', fontWeight: 600 }}>{fix === 'rest' ? 'Отдохните — сад зацветёт' : UTIL_META[fix].fix}</b>
-            <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gc-muted)' }}>
-              {fix === 'rest'
-                ? `За неделю ${hours ?? 'больше 45'} ч — больше 45. Опыт за переработки не начисляется: сад зацветёт, когда неделя будет до 45 ч.`
-                : UTIL_META[fix].src}
-              {fix !== 'rest' && UTIL_META[fix].link && (
-                <> <Link to={UTIL_META[fix].link!.to} style={{ fontWeight: 600, color: 'var(--gc-accent-text)', textDecoration: 'underline', textUnderlineOffset: 2 }}>{UTIL_META[fix].link!.label}</Link></>
-              )}
-            </span>
+          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}
+            title={fix === 'rest'
+              ? `За неделю ${hours ?? 'больше 45'} ч — больше 45. Опыт за переработки не начисляется: сад зацветёт, когда неделя будет до 45 ч.`
+              : UTIL_META[fix].src}>
+            <b style={{ fontSize: 14, lineHeight: '19px', fontWeight: 600 }}>{fix === 'rest' ? 'Отдохните' : UTIL_META[fix].fix}</b>
+            {fix !== 'rest' && UTIL_META[fix].link && (
+              <Link to={UTIL_META[fix].link!.to} style={{ alignSelf: 'flex-start', fontSize: 13, lineHeight: '18px', fontWeight: 600, color: 'var(--gc-accent-text)', textDecoration: 'underline', textUnderlineOffset: 2 }}>{UTIL_META[fix].link!.label}</Link>
+            )}
           </span>
         </div>
       )}

@@ -118,7 +118,7 @@ describe('TeamTownsPage', () => {
     expect(details).not.toHaveAttribute('open')
     expect(within(details!).getByText('Подробнее')).toBeInTheDocument()
     expect(within(details!).getByText('Аванс')).toBeInTheDocument()
-    expect(within(details!).getByText(/Видите только вы и Мадина/)).toBeInTheDocument()
+    expect(within(details!).getByTitle(/Видите только вы и Мадина/)).toBeInTheDocument()
   })
 
   it('окно над человеком: «Похвалить» отправляет текст через gameApi.praise; есть 1:1 и «Дать задачу»', async () => {
@@ -148,7 +148,7 @@ describe('TeamTownsPage', () => {
     const card = await screen.findByRole('listitem', { name: 'Далер' })
     expect(within(card).getByRole('img', { name: 'Энергия 18%' })).toBeInTheDocument()
     expect(within(card).getAllByText(/7 задач на неделю при норме 5/).length).toBeGreaterThan(0)
-    expect(within(card).getByText('Совет: передайте 2 задачи')).toBeInTheDocument()
+    expect(within(card).getByTitle('Совет: передайте 2 задачи')).toBeInTheDocument()
     expect(within(card).getByText('Работает в 3 бизнесах')).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Команда сейчас' })).toHaveTextContent(/на нуле\s*Далер/)
 

@@ -117,7 +117,7 @@ export const IdleButton = memo(function IdleButton({ frees, onFree }: { frees: T
       <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
         <b style={{ fontSize: 14, lineHeight: '18px', fontWeight: 600, whiteSpace: 'nowrap' }}>Свободные рабочие: {frees.length}</b>
         <span className="gt-ell" style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>
-          {none ? 'все заняты' : frees.map(f => f.name).join(', ') + ' — найти дело'}
+          {none ? 'все заняты' : frees.map(f => f.name).join(', ')}
         </span>
       </span>
     </button>
@@ -169,15 +169,14 @@ function Details({ hud, portfolio, team }: { hud: HudModel; portfolio?: Portfoli
 /** Карточка городка внизу по центру: ратуша, название, цель, подсказка; второстепенное — в «Подробнее». */
 export const TownCard = memo(function TownCard({ hud, portfolio }: { hud: HudModel; portfolio?: PortfolioTown | null }) {
   return (
-    <section aria-label={'Городок ' + hud.name} className="gt-hud gt-card" style={{ padding: 12, borderRadius: 18, boxShadow: '0 18px 44px rgba(0,0,0,.42)' }}>
+    <section aria-label={'Городок ' + hud.name} title="Нажмите на здание или человека — над ним откроется окошко с прогрессом и командами" className="gt-hud gt-card" style={{ padding: 12, borderRadius: 18, boxShadow: '0 18px 44px rgba(0,0,0,.42)' }}>
       <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
         <span aria-hidden="true" style={{ flex: 'none', width: 92, height: 92, borderRadius: 14, border: '1px solid var(--gt-line)', backgroundColor: 'var(--gt-ground)', backgroundImage: 'radial-gradient(ellipse 80% 70% at 50% 60%, var(--gt-ground-2), transparent)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', overflow: 'hidden' }}>
           <Building kind="hall" color="#FBBF24" level={3} lit night size={72} label={hud.name} />
         </span>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <h2 className="gt-ell" style={{ margin: 0, fontSize: 17, lineHeight: '22px', fontWeight: 600 }}>{hud.name}</h2>
-          <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-text)' }}>{hud.goal || 'Цель месяца пока не задана'}</span>
-          <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-muted)' }}>Нажмите на здание или человека — над ним откроется окошко с прогрессом и командами.</span>
+          <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-text)' }}>{hud.goal || 'Цель не задана'}</span>
           <Details hud={hud} portfolio={portfolio} />
         </div>
       </div>
@@ -227,11 +226,6 @@ export const MiniMap = memo(function MiniMap({ m, compact, frameRef, onDot }: {
             style={{ position: 'absolute', left: ox + d.x * k - 6, top: oy + d.y * k - 6, width: 12, height: 12, padding: 0, borderRadius: '50%', background: color(d.state), border: '2px solid ' + (d.late ? 'var(--gt-late)' : 'rgba(0,0,0,.35)'), cursor: 'pointer' }} />
         ))}
       </div>
-      <div aria-hidden="true" style={{ display: 'flex', gap: 10, fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><i style={{ width: 8, height: 8, borderRadius: '50%', background: '#FBBF24', display: 'inline-block' }} />готово</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><i style={{ width: 8, height: 8, borderRadius: '50%', background: '#2DD4BF', display: 'inline-block' }} />растёт</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><i style={{ width: 8, height: 8, borderRadius: '50%', background: '#94A3B8', display: 'inline-block' }} />стоит</span>
-      </div>
     </div>
   )
 })
@@ -240,14 +234,13 @@ export const MiniMap = memo(function MiniMap({ m, compact, frameRef, onDot }: {
 /** «Команда» под картой: человек, статус по «Сменам», загрузка, когда освободится, по каким бизнесам. */
 export const TeamStrip = memo(function TeamStrip({ hud, onPick }: { hud: HudModel; onPick: PickFn }) {
   return (
-    <section aria-label="Команда" style={{ flex: 'none', display: 'flex', gap: 14, alignItems: 'stretch', padding: '8px 14px 10px', borderTop: '1px solid var(--gt-line)', background: 'var(--gt-bg)' }}>
+    <section aria-label="Команда" title="Нажмите на человека — откроется окошко" style={{ flex: 'none', display: 'flex', gap: 14, alignItems: 'stretch', padding: '8px 14px 10px', borderTop: '1px solid var(--gt-line)', background: 'var(--gt-bg)' }}>
       <div style={{ flex: 'none', width: 150, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5 }}>
         <h2 style={{ margin: 0, fontSize: 15, lineHeight: '20px', fontWeight: 600 }}>Команда</h2>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>
           <span>свободны <b style={{ color: 'var(--gt-ok)' }}>{hud.frees.length}</b></span>
           <span>с просрочкой <b style={{ color: 'var(--gt-late)' }}>{hud.teamLate}</b></span>
         </span>
-        <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>Нажмите на человека — откроется окошко</span>
       </div>
       <div className="gt-thin" style={{ flex: 1, minWidth: 0, overflowX: 'auto', display: 'flex', gap: 8, padding: 2 }}>
         {hud.team.map((m, i) => (
@@ -305,7 +298,7 @@ export const MobileSheet = memo(function MobileSheet({ hud, portfolio, onRun, on
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
           <h2 className="gt-ell" style={{ margin: 0, fontSize: 18, lineHeight: '24px', fontWeight: 600 }}>{hud.name}</h2>
           <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-muted)' }}>
-            <b style={{ color: 'var(--gt-gold-text)', fontWeight: 600 }}>{hud.goalHead}:</b> {hud.goalText || 'пока не задана'}
+            <b style={{ color: 'var(--gt-gold-text)', fontWeight: 600 }}>{hud.goalHead}:</b> {hud.goalText || 'не задана'}
           </span>
         </div>
       </div>

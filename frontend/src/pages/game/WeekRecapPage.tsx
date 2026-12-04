@@ -31,6 +31,7 @@ import {
   Bar, CountNumber, FOCUS, FounderGate, GAME_QUERY, GOLD_TEXT, GameError, GameSkeleton, IndexRing, MUTED, PraiseDialog, ZoneWord,
   byGender, sharesPct, zoneOf, type PraiseTarget,
 } from './founderKit'
+import { Hint } from './gameUi'
 
 type Patch = Omit<CeoCheckinBody, 'weekStart'>
 
@@ -376,7 +377,7 @@ function Recap({ week, queryKey }: { week: CeoWeekView; queryKey: readonly unkno
 
       {week.isFuture && (
         <p role="status" className="card text-sm text-surface-700 dark:text-surface-200">
-          Эта неделя ещё не началась — итоги подводятся в её конце. <Link to="/game/week" className={clsx('font-semibold underline underline-offset-2', FOCUS)}>Текущая неделя</Link>
+          Неделя ещё не началась. <Link to="/game/week" className={clsx('font-semibold underline underline-offset-2', FOCUS)}>Текущая неделя</Link>
         </p>
       )}
 
@@ -440,9 +441,9 @@ function Recap({ week, queryKey }: { week: CeoWeekView; queryKey: readonly unkno
                 className="input min-h-[64px] resize-y py-2 text-base sm:text-sm" />
             </div>
           </Field>
-          <Link to={`/ceo?checkin=1${week.weekStart ? `&week=${week.weekStart}` : ''}`}
+          <Link to={`/ceo?checkin=1${week.weekStart ? `&week=${week.weekStart}` : ''}`} title="Обучение, ментор и цифры из CRM"
             className={clsx('inline-flex min-h-[44px] items-center gap-1 self-start text-[13px] font-semibold text-surface-700 underline-offset-2 hover:underline lg:min-h-[32px] dark:text-surface-200', FOCUS)}>
-            Обучение, ментор и цифры из CRM — в полном чек-ине<ArrowRight size={13} aria-hidden="true" />
+            Полный чек-ин<ArrowRight size={13} aria-hidden="true" />
           </Link>
         </Panel>
 
@@ -494,22 +495,22 @@ function Recap({ week, queryKey }: { week: CeoWeekView; queryKey: readonly unkno
               <button id={id.close} type="button" disabled
                 className="flex min-h-[56px] w-full flex-col items-center justify-center rounded-xl border border-green-500/60 bg-green-50 px-4 text-green-800 dark:bg-green-400/10 dark:text-green-300">
                 <b className="text-base">Неделя закрыта</b>
-                <span className="text-xs">Недель подряд с итогами: {week.streak}</span>
+                <span className="text-xs">Серия итогов: {week.streak}</span>
               </button>
-              <p className={clsx('text-center text-xs', MUTED)}>
-                Отправлено {sentLabel(week.submittedAt, week.weekStart) ? `в ${sentLabel(week.submittedAt, week.weekStart)}` : ''}. Правки сохраняются сами; индексы — по нормам той недели.
+              <p className={clsx('text-center text-xs', MUTED)} title="Правки сохраняются сами; индексы — по нормам той недели">
+                Отправлено {sentLabel(week.submittedAt, week.weekStart) ? `в ${sentLabel(week.submittedAt, week.weekStart)}` : ''}
               </p>
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
               <button id={id.close} type="button" onClick={closeWeek} disabled={closing || week.isFuture}
+                title="Отправка фиксирует цифры, индексы и нормы этой недели. Черновик сохраняется сам."
                 className={clsx('flex min-h-[56px] w-full flex-col items-center justify-center rounded-xl bg-amber-400 px-4 text-amber-950 hover:bg-amber-300 disabled:opacity-60', FOCUS)}>
                 <b className="inline-flex items-center gap-2 text-base">
                   {closing && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}Закрыть неделю
                 </b>
                 <span className="text-xs">+{pendingGain} опыта · серия станет {week.streak + 1}</span>
               </button>
-              <p className={clsx('text-center text-xs', MUTED)}>Отправка фиксирует цифры, индексы и нормы этой недели. Черновик сохраняется сам.</p>
             </div>
           )}
         </section>
@@ -535,7 +536,6 @@ function Recap({ week, queryKey }: { week: CeoWeekView; queryKey: readonly unkno
                 <Bar pct={game.me.level.pct} color="#FBBF24" />
               </div>
             )}
-            <p className={clsx('text-xs', MUTED)}>Опыт — это звания и украшения города. Зарплату и KPI игра не меняет.</p>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <button type="button" onClick={() => setClosedInfo(null)} className={clsx('btn-secondary min-h-[44px]', FOCUS)}>Посмотреть итоги</button>
               <Link to="/game/ceo" className={clsx('btn-primary min-h-[44px]', FOCUS)}>
@@ -572,7 +572,7 @@ function Banner({ week, game, todayLabel, steps }: {
         <div className="flex flex-wrap gap-1.5 text-xs">
           <span className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-white/10 px-2.5"><CalendarDays size={13} aria-hidden="true" />Сегодня {todayLabel}</span>
           <span className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-amber-400/20 px-2.5 text-amber-200">
-            <Flame size={13} aria-hidden="true" />Недель подряд с итогами: {week.streak}{submitted ? '' : ` → станет ${week.streak + 1}`}
+            <Flame size={13} aria-hidden="true" />Серия итогов: {week.streak}{submitted ? '' : ` → ${week.streak + 1}`}
           </span>
           <span className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-white/10 px-2.5"><Clock size={13} aria-hidden="true" />5–10 минут</span>
         </div>
@@ -754,7 +754,7 @@ function Gauge({ title, index }: { title: string; index: CeoIndexResult }) {
           </li>
         ))}
       </ul>
-      {index.lowData && <p className={clsx('text-xs', MUTED)}>Мало данных: заполнено меньше половины баллов индекса.</p>}
+      {index.lowData && <p className={clsx('text-xs', MUTED)} title="Заполнено меньше половины баллов индекса">Мало данных</p>}
     </div>
   )
 }
@@ -772,18 +772,18 @@ function MainMove({ week, energy, form, planFilled, submitted, pendingGain }: {
   let target: string | null
   let btn: string
   if (!form.win.trim() || !form.lesson.trim()) {
-    text = `Запишите победу и урок недели${refl ? ` — до +${num(refl.weight, 0)} к индексу развития` : ''}`
+    text = `Запишите победу и урок${refl ? ` · до +${num(refl.weight, 0)}` : ''}`
     target = form.win.trim() ? id.lesson : id.win; btn = 'Записать'
   } else if (energy == null) {
-    text = 'Отметьте энергию за неделю — это часть индекса развития'; target = id.energy; btn = 'Отметить'
+    text = 'Отметьте энергию'; target = id.energy; btn = 'Отметить'
   } else if (parseNum(form.strategyHours) == null) {
-    text = `Впишите часы на стратегию — +${CEO_XP.strategyHour} опыта за час`; target = id.hours; btn = 'Вписать'
+    text = `Часы на стратегию · +${CEO_XP.strategyHour} за час`; target = id.hours; btn = 'Вписать'
   } else if (planFilled < 3) {
-    text = `Наметьте три хода следующей недели — сейчас ${planFilled} из 3`; target = id.slot(Math.min(planFilled, 2)); btn = 'Наметить'
+    text = `Три хода следующей недели · ${planFilled} из 3`; target = id.slot(Math.min(planFilled, 2)); btn = 'Наметить'
   } else if (!submitted) {
-    text = `Закройте неделю — +${pendingGain} опыта и серия итогов ${week.streak + 1}`; target = id.close; btn = 'К закрытию'
+    text = `Закройте неделю · +${pendingGain}`; target = id.close; btn = 'К закрытию'
   } else {
-    text = 'Неделя закрыта. Главные ходы недели сделаны.'; target = null; btn = ''
+    text = 'Неделя закрыта'; target = null; btn = ''
   }
   return (
     <div role="note" aria-label="Главный ход" className="flex flex-col gap-2 rounded-xl border border-amber-400/60 bg-amber-50 p-3 sm:flex-row sm:items-center dark:bg-amber-400/10">
@@ -884,7 +884,7 @@ function XpBlock({ week, hours, game, gameLoading, submitted }: {
       ) : gameLoading ? (
         <div className="h-12 animate-pulse rounded-xl bg-surface-100 motion-reduce:animate-none dark:bg-surface-800" />
       ) : null}
-      <p className={clsx('text-xs', MUTED)}>Опыт — это звания и украшения города. Зарплату и KPI игра не меняет.</p>
+      <Hint text="Опыт — это звания и украшения города. Зарплату и KPI игра не меняет." className={MUTED} />
     </>
   )
 }
@@ -904,8 +904,7 @@ function PortfolioShell({ id: hid, title, sub, loading, error, onRetry, empty, c
   return (
     <section aria-labelledby={hid} className="card flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <h2 id={hid} className="text-base font-semibold text-surface-900 dark:text-surface-50">{title}</h2>
-        <span className={clsx('text-xs', MUTED)}>{sub}</span>
+        <h2 id={hid} title={sub} className="text-base font-semibold text-surface-900 dark:text-surface-50">{title}</h2>
         <Link to="/game/world" className={clsx('ml-auto inline-flex min-h-[44px] items-center gap-1 text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
           <Globe2 size={14} aria-hidden="true" />Все проекты
         </Link>
@@ -915,7 +914,7 @@ function PortfolioShell({ id: hid, title, sub, loading, error, onRetry, empty, c
         : error
           ? <GameError error={error} fallback="Не удалось загрузить портфель." onRetry={onRetry} />
           : empty
-            ? <p className={clsx('text-sm', MUTED)}>Бизнесы ещё не настроены — заведите их на карте «Все проекты».</p>
+            ? <p className={clsx('text-sm', MUTED)} title="Заведите их на карте «Все проекты»">Бизнесов нет</p>
             : children}
     </section>
   )
@@ -938,7 +937,7 @@ function AttentionBlock({ portfolio, loading, error, onRetry }: {
       {missed.length > 0 && (
         <p role="note" className="flex items-start gap-1.5 rounded-xl border border-orange-400/60 bg-orange-50 p-2.5 text-[13px] text-orange-900 dark:bg-orange-400/10 dark:text-orange-200">
           <Eye size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
-          Без вашего внимания на этой неделе: {missed.map(t => t.name).join(', ')}
+          Без внимания: {missed.map(t => t.name).join(', ')}
         </p>
       )}
       <ul className="flex flex-col gap-2.5">
@@ -965,14 +964,14 @@ function AttentionBlock({ portfolio, loading, error, onRetry }: {
               </span>
               <span className={clsx('text-xs', none ? 'font-semibold text-orange-800 dark:text-orange-200' : MUTED)}>
                 {none
-                  ? (days != null ? `${days} ${pluralRu(days, 'день', 'дня', 'дней')} без вашего внимания` : 'на этой неделе без вашего внимания')
+                  ? (days != null ? `${days} ${pluralRu(days, 'день', 'дня', 'дней')} без внимания` : 'без внимания')
                   : t.attention.text}
               </span>
             </li>
           )
         })}
       </ul>
-      <p className={clsx('text-xs', MUTED)}>Внимание — ваши действия в CRM: задача 3 очка, встреча 3, приоритет недели 5, комментарий 1.</p>
+      <Hint text="Внимание — ваши действия в CRM: задача 3 очка, встреча 3, приоритет недели 5, комментарий 1." className={MUTED} />
     </PortfolioShell>
   )
 }
@@ -1052,17 +1051,17 @@ function TeamWeek({ team, loading, error, onRetry, onPraise }: {
       U.noLight.length ? `без света (нет ИИ): ${U.noLight.join(', ')}` : null,
       U.noWater.length ? `без воды (нет Telegram): ${U.noWater.join(', ')}` : null,
       U.noGarden.length ? `переработки: ${U.noGarden.join(', ')}` : null,
-    ].filter(Boolean).join(' · ') || 'Во всех домах свет, вода и сад в порядке'
+    ].filter(Boolean).join(' · ') || 'Всё в порядке'
     const upN = people.filter(p => p.trend === 'up').length
     return (
       <>
-        <p className={clsx('text-xs', MUTED)}>
-          Каждый — к себе прошлому, без рейтинга · растут {upN} из {people.length}
+        <p className={clsx('text-xs', MUTED)} title="Каждый — к себе прошлому, без рейтинга">
+          Растут {upN} из {people.length}
         </p>
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="flex flex-col gap-2">
             <h3 className="text-[13px] font-semibold text-surface-700 dark:text-surface-200">Выросли к себе</h3>
-            {grew.length === 0 ? <p className={clsx('text-sm', MUTED)}>Пока никто не обогнал свою прошлую неделю.</p> : (
+            {grew.length === 0 ? <p className={clsx('text-sm', MUTED)}>Пока никто</p> : (
               <ul className="grid gap-2 sm:grid-cols-3">
                 {grew.map((p, k) => (
                   <li key={p.id} className="flex flex-col gap-2 rounded-xl border border-surface-200 p-2.5 dark:border-surface-700">
@@ -1120,7 +1119,7 @@ function TeamWeek({ team, loading, error, onRetry, onPraise }: {
                 {vac.map(p => <span key={p.id} className="rounded-md bg-white px-1.5 leading-6 text-surface-800 dark:bg-surface-800 dark:text-surface-100">{p.name}</span>)}
               </>
             )}
-            <span className={clsx('ml-auto', MUTED)}>решение по штрафу — в «Активности»; игра не штрафует</span>
+            <Hint text="Решение по штрафу — в «Активности»; игра не штрафует" className={clsx('ml-auto', MUTED)} />
           </div>
           {team.energy && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1164,7 +1163,8 @@ function NextMoves({ week, plan }: { week: CeoWeekView; plan: ReturnType<typeof 
   return (
     <section aria-labelledby="wr-next-h" className="card flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline gap-2">
-        <h2 id="wr-next-h" className="flex-1 text-base font-semibold text-surface-900 dark:text-surface-50">Ходы следующей недели</h2>
+        <h2 id="wr-next-h" className="flex-1 text-base font-semibold text-surface-900 dark:text-surface-50"
+          title="Три главных дела — они станут приоритетами (строителями) следующей недели">Ходы следующей недели</h2>
         <span className={clsx('text-xs tabular-nums', MUTED)}>{weekRangeLabel(plan.nextWs, week.today)} · {plan.filled} из 3</span>
       </div>
       {plan.nq.isPending ? (
@@ -1173,7 +1173,6 @@ function NextMoves({ week, plan }: { week: CeoWeekView; plan: ReturnType<typeof 
         <GameError error={plan.nq.error} fallback="Не удалось загрузить план следующей недели." onRetry={() => plan.nq.refetch()} />
       ) : (
         <>
-          <p className={clsx('text-xs', MUTED)}>Три главных дела — они станут приоритетами (строителями) следующей недели.</p>
           <ol className="flex flex-col gap-2">
             {plan.view.map((t, i) => (
               <li key={i} className="flex items-center gap-2">
@@ -1256,10 +1255,10 @@ function CitadelWeek({ game, loading, error, onRetry }: { game: CeoTownView | un
               ))}
             </ul>
           )}
-          <p className={clsx('text-xs', MUTED)}>
-            {c.ready ? 'Требования выполнены — Цитадель можно улучшить в главном городе.' : c.bottleneck ? `Узкое место — ${c.bottleneck.toLowerCase()}. ${c.etaText}` : c.etaText}
+          <p className={clsx('text-xs', MUTED)} title={c.ready ? 'Улучшить можно в главном городе' : c.etaText || undefined}>
+            {c.ready ? 'Можно улучшать' : c.bottleneck ? `Узкое место: ${c.bottleneck.toLowerCase()}` : c.etaText}
           </p>
-          {!c.configured && <p className="text-xs text-amber-700 dark:text-amber-400">Счёт фонда не выбран — выберите его в настройках игры.</p>}
+          {!c.configured && <p className="text-xs text-amber-700 dark:text-amber-400" title="Выберите его в главном городе">Счёт фонда не выбран</p>}
           <Link to="/game/city" className={clsx('inline-flex min-h-[44px] items-center gap-1 self-start text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
             Открыть главный город<ArrowRight size={13} aria-hidden="true" />
           </Link>

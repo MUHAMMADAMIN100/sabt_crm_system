@@ -11,7 +11,8 @@
 //   вклад недели, коммуналка; Цитадель — короткая сводка и «Подробнее»;
 // - большое окно Цитадели (CitadelDialog): что нужно, все уровни, «Улучшить» — только основатель,
 //   когда всё собрано;
-// - выбор счёта фонда (FundSettingsForm) — основателю, пока фонд не выбран.
+// - счёт фонда (FundSettingsForm) — маленькая кнопка «Счёт фонда» у ресурсов, только основателю;
+//   пока счёт не выбран, она золотая (05.12.2026: большая форма наверху занимала пол-экрана).
 // Суммы золота сервер присылает только основателю — у остальных там null, вид показывает проценты.
 // Полный экран и формат «Город / Список» — обёртка GameStage; «Список» (CityList) встаёт в виде
 // на место карты. Pan/zoom — только свой у вида. Разделы игры — подменю «Игры» в боковом меню,
@@ -23,7 +24,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Castle } from 'lucide-react'
+import { Castle, Wallet } from 'lucide-react'
+import { Modal } from '@/components/ui'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
@@ -106,29 +108,29 @@ function CityBody({ city }: { city: CityView }) {
     () => (format === 'list' ? <CityList city={city} onHouse={onHouse} /> : null),
     [format, city, onHouse],
   )
+  const [fundOpen, setFundOpen] = useState(false)
+  const closeFund = useCallback(() => setFundOpen(false), [])
+  const fundBtn = useMemo(() => (isCeo ? (
+    <button type="button" onClick={() => setFundOpen(true)} onPointerEnter={() => { loadFundForm().catch(() => undefined) }}
+      title={c.configured
+        ? 'Золото Цитадели — баланс этого счёта в «Финансах»'
+        : 'Золото Цитадели — баланс счёта «Фонд «Студия»» в «Финансах». Пока счёт не выбран, золото у всех 0%.'}
+      className={`inline-flex min-h-[44px] flex-none items-center gap-1.5 rounded-xl px-3 text-[13px] font-semibold lg:min-h-[36px] ${FOCUS}`}
+      style={c.configured
+        ? { border: '1px solid var(--gc-line)', background: 'transparent', color: 'var(--gc-muted)' }
+        : { border: '1px solid var(--gc-gold-line)', background: 'var(--gc-gold-bg)', color: 'var(--gc-gold-text)' }}>
+      <Wallet aria-hidden="true" size={16} />Счёт фонда
+    </button>
+  ) : null), [isCeo, c.configured])
   const popLabel = sel?.kind === 'citadel'
     ? `Цитадель «${c.title || 'Своя студия'}»`
     : house ? (house.isMe ? 'Ваш дом' : `Дом: ${house.name}`) : 'Дом'
 
   return (
     <>
-      {isCeo && !c.configured && (
-        <section aria-labelledby="g-fund-h" className="card flex flex-col gap-3" style={{ borderColor: 'var(--g-gold-line)' }}>
-          <div className="flex flex-col gap-1">
-            <h2 id="g-fund-h" className="text-base font-semibold text-surface-900 dark:text-surface-50">Выберите счёт фонда</h2>
-            <p className="text-sm text-surface-500 dark:text-surface-400">
-              Золото Цитадели — это баланс счёта «Фонд «Студия»» в «Финансах». Пока счёт не выбран, золото у всех 0%.
-            </p>
-          </div>
-          <Suspense fallback={<div role="status" aria-label="Загружаем форму фонда" className="skeleton h-[200px]" />}>
-            <FundSettingsForm />
-          </Suspense>
-        </section>
-      )}
-
       <div className="min-w-0" onPointerEnter={warmDlg}>
         <GameStage title="Главный город" formats={FORMATS} format={format} onFormat={setFormat}>
-          <CityDesignView data={city} isFounder={isCeo} onPick={onPick} onOpenCitadel={openDlg} listView={list} />
+          <CityDesignView data={city} isFounder={isCeo} onPick={onPick} onOpenCitadel={openDlg} listView={list} hudExtra={fundBtn} />
         </GameStage>
       </div>
 
@@ -137,6 +139,16 @@ function CityBody({ city }: { city: CityView }) {
           ? <CitadelPop citadel={c} onMore={citadelMore} onWarm={warmDlg} />
           : house && <HousePop house={house} isCeo={isCeo} />}
       </GamePopover>
+
+      {isCeo && (
+        <Modal open={fundOpen} onClose={closeFund} title="Счёт фонда">
+          {fundOpen && (
+            <Suspense fallback={<div role="status" aria-label="Загружаем форму фонда" className="skeleton h-[200px]" />}>
+              <FundSettingsForm accountName={c.fund?.accountName} need={c.fund?.need} onSaved={closeFund} />
+            </Suspense>
+          )}
+        </Modal>
+      )}
 
       {dlgUsed && (
         <Suspense fallback={null}>
@@ -165,7 +177,7 @@ function CitadelPop({ citadel: c, onMore, onWarm }: { citadel: CitadelView; onMo
         </div>
       )}
       <span className="text-[13px] text-surface-300">
-        {!next ? `${c.title || 'Своя студия'} открыта.` : c.ready ? 'Всё собрано — можно улучшать!' : c.etaText}
+        {!next ? 'Открыта' : c.ready ? 'Всё собрано' : c.etaText}
       </span>
       <button type="button" onClick={onMore} onPointerEnter={onWarm} onFocus={onWarm}
         className={`inline-flex min-h-[44px] items-center self-start rounded text-[13px] font-semibold text-primary-300 underline underline-offset-2 lg:min-h-[32px] ${FOCUS}`}>
@@ -188,10 +200,10 @@ function HousePop({ house: h, isCeo }: { house: CityHouse; isCeo: boolean }) {
         <PresenceDot presence={h.presence} word />
       </div>
       <span className="text-[13px] text-surface-300">
-        Вклад недели: <b className="text-surface-50">{h.bricksWeek}</b> {plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}
+        <b className="text-surface-50">{h.bricksWeek}</b> {plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')} за неделю
       </span>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{ color: off.length ? 'var(--g-late)' : 'var(--g-ok)' }}>
-        {off.length ? off.map(i => <span key={i.key} className="inline-flex items-center gap-1"><UtilIcon k={i.key} size={13} color="var(--g-late)" />{i.name.toLowerCase()}: нет</span>) : 'Коммуналка: всё подключено'}
+        {off.length ? off.map(i => <span key={i.key} className="inline-flex items-center gap-1"><UtilIcon k={i.key} size={13} color="var(--g-late)" />{i.name.toLowerCase()}: нет</span>) : 'Всё подключено'}
       </span>
       {isCeo && !h.isMe && (
         <Link to="/game/team" className={`self-start text-[13px] font-semibold text-primary-300 underline underline-offset-2 ${FOCUS}`}>Подробнее</Link>

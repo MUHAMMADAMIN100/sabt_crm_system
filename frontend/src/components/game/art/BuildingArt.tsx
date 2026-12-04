@@ -51,6 +51,8 @@ export interface BuildingArtProps {
   // ---- то, что макет рисует вокруг здания на страницах (по умолчанию выключено) ----
   /** Участок-плита под зданием (Buildings.dc.html). */
   lot?: boolean
+  /** Пустой участок: только плита, без здания (бизнес строится с нуля, ещё нет результата). Включает lot. */
+  empty?: boolean
   /** Тёплое пятно света на земле (в Town — у зданий, где работают: warm={lit}). Днём не видно, как в макете. */
   warm?: boolean
   /** Золотое свечение «построено» (CeoTown). */
@@ -701,7 +703,7 @@ function BuildingArt(props: BuildingArtProps) {
   return (
     <svg
       role="img"
-      aria-label={v.label}
+      aria-label={props.empty ? (props.label ?? 'Пустой участок') : v.label}
       width={v.size}
       height={v.size}
       viewBox="0 0 120 120"
@@ -727,7 +729,7 @@ function BuildingArt(props: BuildingArtProps) {
       )}
 
       {/* участок-плита (Buildings.dc.html) */}
-      {props.lot && (
+      {(props.lot || props.empty) && (
         <g>
           <path d="M11 96 L60 120.5 L60 124.5 L11 100 Z" fill={lot.l} />
           <path d="M60 120.5 L109 96 L109 100 L60 124.5 Z" fill={lot.r} />
@@ -755,7 +757,8 @@ function BuildingArt(props: BuildingArtProps) {
       {/* тёплое пятно света (Town / CeoTown: 220×110 от −44,51) */}
       {warm && <ellipse cx="60" cy={106 * PX} rx={110 * PX} ry={55 * PX} fill={`url(#${warmId})`} />}
 
-      {/* ---- само здание (Building.dc.html) ---- */}
+      {/* ---- само здание (Building.dc.html); у пустого участка его нет ---- */}
+      {!props.empty && (<>
       {v.ready && (
         <g className="ga-bld-glow">
           <circle cx={v.glowX} cy={v.glowY} r={v.glowR1} fill="#FBBF24" opacity="0.1" />
@@ -832,6 +835,7 @@ function BuildingArt(props: BuildingArtProps) {
           </g>
         </g>
       )}
+      </>)}
     </svg>
   )
 }

@@ -125,13 +125,10 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
       label: `Стройка: ${p.title}`,
       body: (
         <PopShell icon={<Hammer size={16} aria-hidden="true" />} chip={p.done ? 'построено' : 'строится'} tone={p.done ? 'gold' : 'ok'} title={p.title}
-          sub={p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'Приоритет недели · строитель занят'}>
-          <p className="m-0 text-[13px] text-surface-200">
-            {p.done ? 'Приоритет выполнен — стройка закончена.' : 'Отметить выполнение и поменять приоритет — в кабинете CEO.'}
-          </p>
-          <Gain text={p.done ? `+${XP.priority} опыта получено` : `+${XP.priority} опыта, когда приоритет выполнен`} />
-          <Link to="/ceo?tab=week" className={BTN_MAIN}>Открыть в кабинете CEO<ArrowRight size={15} aria-hidden="true" /></Link>
-          {p.taskId && <Link to={`/tasks/${p.taskId}`} className={BTN_SEC}>Открыть задачу приоритета</Link>}
+          sub={p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'Приоритет недели'}>
+          <Gain text={p.done ? `+${XP.priority} опыта получено` : `+${XP.priority} опыта`} />
+          <Link to="/ceo?tab=week" className={BTN_MAIN} title="Отметить выполнение и поменять приоритет — в кабинете CEO">Кабинет CEO<ArrowRight size={15} aria-hidden="true" /></Link>
+          {p.taskId && <Link to={`/tasks/${p.taskId}`} className={BTN_SEC}>Задача приоритета</Link>}
         </PopShell>
       ),
     }
@@ -145,11 +142,9 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
       body: (
         <PopShell icon={<Flame size={16} aria-hidden="true" />} chip={`пожар${prio ? ` · ${prio}` : ''}`} tone="fire" title={f.title}
           sub={f.fromName ? `от ${f.fromName} · висит на вас` : 'висит на вас'}>
-          <p className="m-0 text-[13px] text-surface-200">
-            Потушить — значит передать. Откройте задачу в CRM и назначьте исполнителя: пожар перестанет висеть на вас.
-          </p>
-          <Gain text={`+${XP.delegated} опыта за делегирование · индекс руководителя растёт`} />
-          <Link to={`/tasks/${f.taskId}`} className={BTN_MAIN} aria-label={`Делегировать: открыть задачу «${f.title}» и назначить исполнителя`}>
+          <Gain text={`+${XP.delegated} опыта`} />
+          <Link to={`/tasks/${f.taskId}`} className={BTN_MAIN} aria-label={`Делегировать: открыть задачу «${f.title}» и назначить исполнителя`}
+            title="Потушить — значит передать: назначьте исполнителя, и пожар перестанет висеть на вас. Индекс руководителя растёт.">
             <Flame size={16} aria-hidden="true" />Делегировать
           </Link>
         </PopShell>
@@ -168,17 +163,14 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
       body: (
         <PopShell icon={<Flag size={16} aria-hidden="true" />} chip={w.submitted ? 'итоги подведены' : w.isCheckinDay ? 'день итогов' : 'неделя идёт'}
           tone={w.submitted ? 'ok' : 'gold'} title={`Неделя ${w.label}`}
-          sub={`Недель подряд с итогами: ${w.streak}`}>
-          <p className="m-0 text-[13px] text-surface-200">
-            {noPlan ? 'Плана недели нет. Составьте его: три приоритета — три стройки города.'
-              : w.submitted ? 'Итоги недели подведены. Опыт и индексы уже посчитаны.'
-                : `Подведите итоги недели — +${XP.recap} опыта и серия итогов ${w.streak + 1}.`}
-          </p>
+          sub={`Серия итогов: ${w.streak}`}>
+          {noPlan && <p className="m-0 text-[13px] text-surface-200" title="Три приоритета — три стройки города">Плана недели нет</p>}
+          {!noPlan && !w.submitted && <Gain text={`+${XP.recap} опыта`} />}
           <Link to="/game/week" {...prefetch(ceoKeys.week('current'), () => ceoApi.week())} className={noPlan ? BTN_SEC : BTN_MAIN}>
             Итоги недели<ArrowRight size={15} aria-hidden="true" />
           </Link>
           <Link to="/ceo?tab=week" className={noPlan ? BTN_MAIN : BTN_SEC}>
-            <CalendarDays size={15} aria-hidden="true" />{noPlan ? 'Составить план' : 'План недели — кабинет CEO'}
+            <CalendarDays size={15} aria-hidden="true" />{noPlan ? 'Составить план' : 'План недели'}
           </Link>
         </PopShell>
       ),
@@ -190,11 +182,9 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
       label: 'Академия: обучение',
       body: (
         <PopShell icon={<BookOpen size={16} aria-hidden="true" />} chip="обучение" tone="plain" title="Академия"
-          sub={lp ? `Часы обучения: ${lp.text}` : 'Часы обучения — в итогах недели'}>
-          <p className="m-0 text-[13px] text-surface-200">
-            Час обучения поднимает индекс развития. Отметьте его в итогах недели.
-          </p>
-          <Link to="/game/week" {...prefetch(ceoKeys.week('current'), () => ceoApi.week())} className={BTN_MAIN}>
+          sub={lp ? `Часы обучения: ${lp.text}` : 'Часы обучения'}>
+          <Link to="/game/week" {...prefetch(ceoKeys.week('current'), () => ceoApi.week())} className={BTN_MAIN}
+            title="Час обучения поднимает индекс развития">
             Отметить в итогах недели<ArrowRight size={15} aria-hidden="true" />
           </Link>
         </PopShell>
@@ -224,10 +214,10 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
               ))}
             </ul>
           )}
-          <p className="m-0 text-[13px] text-surface-200">
-            {c.ready ? 'Требования выполнены — улучшить можно в главном городе.' : c.bottleneck ? `Узкое место — ${c.bottleneck.toLowerCase()}. ${c.etaText}` : c.etaText}
+          <p className="m-0 text-[13px] text-surface-200" title={c.ready ? 'Улучшить можно в главном городе' : c.etaText || undefined}>
+            {c.ready ? 'Можно улучшать' : c.bottleneck ? `Узкое место: ${c.bottleneck.toLowerCase()}` : c.etaText}
           </p>
-          <Link to="/game/city" className={BTN_MAIN}><Castle size={16} aria-hidden="true" />Открыть главный город</Link>
+          <Link to="/game/city" className={BTN_MAIN}><Castle size={16} aria-hidden="true" />Главный город</Link>
         </PopShell>
       ),
     }
@@ -239,11 +229,9 @@ function OneOnOnePop({ o, prefetch }: { o: CeoTownView['oneOnOnes'][number]; pre
   return (
     <PopShell icon={<MessageCircle size={16} aria-hidden="true" />} chip={o.held ? 'проведена' : 'встреча 1:1'} tone={o.held ? 'ok' : 'gold'} title={o.name}
       sub={whenLabel(o.at) || 'на этой неделе'}>
-      <p className="m-0 text-[13px] text-surface-200">
-        {o.held ? 'Встреча прошла. Итоги и договорённости — в задаче-встрече.' : 'Встреча один на один из календаря CRM. Детали и повестка — в задаче-встрече.'}
-      </p>
-      <Gain text={o.held ? `+${XP.oneOnOne} опыта получено` : `+${XP.oneOnOne} опыта, когда встреча пройдёт`} />
-      <Link to={`/tasks/${o.taskId}`} className={o.held ? BTN_SEC : BTN_MAIN}>
+      <Gain text={o.held ? `+${XP.oneOnOne} опыта получено` : `+${XP.oneOnOne} опыта`} />
+      <Link to={`/tasks/${o.taskId}`} className={o.held ? BTN_SEC : BTN_MAIN}
+        title={o.held ? 'Итоги и договорённости — в задаче-встрече' : 'Встреча из календаря CRM. Детали и повестка — в задаче-встрече'}>
         <MessageCircle size={16} aria-hidden="true" />{o.held ? 'Открыть встречу' : 'Провести 1:1'}
       </Link>
       <div className="grid grid-cols-2 gap-1.5">
@@ -335,7 +323,7 @@ function PortfolioMoves({ prefetch }: { prefetch: Prefetch }) {
           ? <div aria-busy="true" aria-label="Загрузка" className="h-14 animate-pulse rounded-xl bg-surface-100 motion-reduce:animate-none dark:bg-surface-700" />
           : <GameError error={q.error} fallback="Не удалось загрузить портфель." onRetry={() => q.refetch()} />
       ) : (w.moves ?? []).length === 0 ? (
-        <p className="text-sm text-green-700 dark:text-green-400">По всем проектам всё движется — срочных ходов нет.</p>
+        <p className="text-sm text-green-700 dark:text-green-400">Срочных ходов нет</p>
       ) : (
         <ol className="grid gap-2 md:grid-cols-3">
           {(w.moves ?? []).slice(0, 3).map((m, i) => {

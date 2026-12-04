@@ -86,10 +86,8 @@ export function CapitalSign({ d, selected, onSelect, onOpen, placed }: SignProps
           <span role="img" aria-label={cit.buildAria} className="gw-bar"><span style={{ width: `${cit.buildPct}%`, background: 'var(--gold)' }} /></span>
           <span className="gw-mini">{cit.etaText}</span>
         </div>
-      ) : (
-        <span className="gw-mini">Сколько накоплено — в главном городе</span>
-      )}
-      <button type="button" className="gw-link" onClick={() => onOpen(CAPITAL_ID)}>
+      ) : null}
+      <button type="button" className="gw-link" onClick={() => onOpen(CAPITAL_ID)} title="Сколько накоплено — в главном городе">
         Главный город
         <svg aria-hidden="true" width={12} height={12} viewBox="0 0 24 24" style={strokeIcon('currentColor', 2.6)}><path d={ICON.chevron} /></svg>
       </button>
@@ -241,8 +239,10 @@ function BuildingEl({ s }: { s: BuildingSprite }) {
     <div className="gw-sprite" style={{ left: s.left, top: s.top, width: s.size, height: s.size }}>
       {/* тёмное здание — нет людей (легенда макета), без ярлыка над ним */}
       <span aria-hidden="true" className={x.state === 'idle' ? 'gw-idle' : undefined} style={{ display: 'block' }}>
-        <Building kind={x.b.type} color={x.b.color} level={x.b.level} lit={x.lit} late={x.lateN > 0} ready={x.state === 'ready'}
-          smoke={s.smoke} night size={s.size} label={s.aria} />
+        {s.empty
+          ? <Building kind={x.b.type} color={x.b.color} empty night size={s.size} label={s.aria} />
+          : <Building kind={x.b.type} color={x.b.color} level={s.level} lit={x.lit} late={x.lateN > 0} ready={x.state === 'ready'}
+            smoke={s.smoke} night size={s.size} label={s.aria} />}
       </span>
       <button type="button" className="gw-bhit" data-gw-kind="building" data-gw-id={s.key} data-gw-sel={s.selectId} data-gw-open={s.townId}
         aria-label={`${s.aria}. Подробнее`} title={s.aria} />

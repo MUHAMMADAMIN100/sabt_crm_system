@@ -44,6 +44,7 @@ const world: WorldView = {
     { id: 'u2', name: 'Тимур', role: 'developer', roleLabel: 'Разработчик', gender: 'm', look, presence: 'break', statusText: null },
   ],
   startupPath: ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые деньги', 'Рост'],
+  requests: [],
   towns: [{
     id: 'smm', brand: 'WeBrand', name: 'WeBrand · СММ', kind: 'agency', stage: 'Бизнес',
     sub: 'Маркетинговое агентство', color: '#2DD4BF', goal: 'Цель декабря: 8 новых договоров',
@@ -57,6 +58,7 @@ const world: WorldView = {
     crm: { projectIds: [], directions: ['smm'] },
     attentionTarget: 50,
     team: [],
+    mayorId: null,
     jobs: [
       { id: 't1', npc: 'u2', b: 'a', title: 'Ответить на заявки', amount: 4, unit: 'h', units: 6, late: false, deadline: null },
     ],

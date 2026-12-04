@@ -4,7 +4,7 @@
 // Только для pages/game.
 import { useEffect, useId, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useLocation } from 'react-router-dom'
-import { ChevronDown, RefreshCw } from 'lucide-react'
+import { ChevronDown, HelpCircle, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
 import GameLink from '@/lib/game/GameLink'
 import { GAME_SUBNAV, gameLinkActive, gameLinkVisible } from '@/lib/game/gameNav'
@@ -207,14 +207,22 @@ export function GameSkeleton({ label }: { label: string }) {
   )
 }
 
+/** Значок «?» с описанием при наведении (владелец 05.12.2026: пояснений на экране нет — только в подсказках). */
+export function Hint({ text, size = 14, className, style }: { text: string; size?: number; className?: string; style?: CSSProperties }) {
+  return (
+    <span role="img" aria-label={text} title={text} tabIndex={0}
+      className={`inline-flex flex-none cursor-help items-center opacity-60 hover:opacity-100 ${FOCUS} ${className ?? ''}`} style={style}>
+      <HelpCircle aria-hidden="true" size={size} />
+    </span>
+  )
+}
+
 /** Ошибка загрузки — с понятным действием. */
 export function GameError({ onRetry, retrying }: { onRetry: () => void; retrying?: boolean }) {
   return (
-    <section role="alert" className="card mx-auto flex max-w-md flex-col items-center gap-2 px-4 py-10 text-center">
+    <section role="alert" className="card mx-auto flex max-w-md flex-col items-center gap-2 px-4 py-10 text-center"
+      title="Проверьте связь и попробуйте ещё раз. Данные CRM от этого не пострадали.">
       <h2 className="font-semibold text-surface-900 dark:text-surface-50">Не удалось загрузить игру</h2>
-      <p className="text-sm text-surface-500 dark:text-surface-400">
-        Проверьте связь и попробуйте ещё раз. Данные CRM от этого не пострадали.
-      </p>
       <button type="button" onClick={onRetry} disabled={retrying} className="btn-secondary mt-2 min-h-[44px]">
         <RefreshCw aria-hidden="true" className={retrying ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
         Обновить

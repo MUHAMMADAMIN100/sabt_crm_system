@@ -10,13 +10,13 @@
  * Приватность (GAME_SPEC §7): сумма золота (фонд) приходит только основателю; у остальных
  * value = null — показываем проценты, а в ленте — «+ золото в фонд» без суммы.
  */
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import Npc from '@/components/game/art/NpcArt'
 import { BuilderHut, RES_COLOR, RES_ICON, resourceTexts, type ResourceKey } from '@/components/game/ResourceBar'
 import { useRise } from '@/lib/game/gameMotion'
 import type { CityHouse, CityView, FeedItem, ResourceView } from '@/types/game'
-import { fmtN, plural, whenText } from '../../gameUi'
+import { Hint, fmtN, plural, whenText } from '../../gameUi'
 import { CASTLE_PATH, MICON } from './cityArt'
 import { LineIcon, StarsRow } from './CityScene'
 import './city.css'
@@ -36,9 +36,11 @@ export interface CityTopBarProps {
   data: CityView
   isFounder: boolean
   onOpenCitadel: () => void
+  /** Кнопка страницы справа от ресурсов (основателю — «Счёт фонда»). */
+  extra?: ReactNode
 }
 
-function CityTopBar({ data, isFounder, onOpenCitadel }: CityTopBarProps) {
+function CityTopBar({ data, isFounder, onOpenCitadel, extra = null }: CityTopBarProps) {
   const b = data.builders
   const total = Math.max(0, Math.round(b.total || 0))
   const busy = Math.max(0, Math.round(b.busy || 0))
@@ -55,7 +57,8 @@ function CityTopBar({ data, isFounder, onOpenCitadel }: CityTopBarProps) {
         </div>
       </div>
       <span className="gc-grow" />
-      <div className="gc-builders" role="group" aria-label={b.text || `Строители: ${busy} из ${total} заняты`} title={b.text || undefined}>
+      <div className="gc-builders" role="group" aria-label={b.text || `Строители: ${busy} из ${total} заняты`}
+        title={b.text || (data.viewer === 'ceo' ? 'Строители — приоритеты недели' : 'Строители — задачи в работе')}>
         <span className="gc-huts">
           {Array.from({ length: total }, (_, i) => (
             <BuilderHut key={i} busy={i < busy} title={i < busy ? 'Строитель занят' : 'Строитель свободен'} />
@@ -63,7 +66,6 @@ function CityTopBar({ data, isFounder, onOpenCitadel }: CityTopBarProps) {
         </span>
         <span className="gc-b-txt">
           <b>Строители {busy}/{total}</b>
-          <span>{data.viewer === 'ceo' ? 'приоритеты недели' : 'задачи в работе'}</span>
         </span>
       </div>
       <span className="gc-grow" />
@@ -72,6 +74,7 @@ function CityTopBar({ data, isFounder, onOpenCitadel }: CityTopBarProps) {
           <ResItem key={x.key} x={x} nextLevel={data.citadel.nextLevel} isFounder={isFounder} onOpen={onOpenCitadel} />
         ))}
       </ul>
+      {extra}
     </header>
   )
 }
@@ -125,7 +128,7 @@ export const FeedPanel = memo(function FeedPanel({ data, isFounder, limit = 5 }:
   if (!items.length) return null
   return (
     <section className="gc-panel" aria-labelledby="gc-feed-h">
-      {panelHead('gc-feed-h', 'Лента клана', 'кто что принёс')}
+      {panelHead('gc-feed-h', 'Лента клана')}
       <ul className="gc-feed">
         {items.map((f, i) => {
           const h: CityHouse | undefined = f.userId ? byId.get(f.userId) : undefined
@@ -160,10 +163,10 @@ function DonationsPanel({ data }: { data: CityView }) {
   const sum = data.donations.reduce((a, d) => a + d.bricks, 0)
   return (
     <section className="gc-panel" aria-labelledby="gc-don-h">
-      {panelHead('gc-don-h', 'Вклад недели', `${fmtN(sum)} ${plural(sum, 'кирпич', 'кирпича', 'кирпичей')}`)}
+      <div className="gc-ph"><h2 id="gc-don-h">Вклад недели</h2><span>{fmtN(sum)} {plural(sum, 'кирпич', 'кирпича', 'кирпичей')}</span><Hint text="Кирпич — задача, закрытая в срок. С опозданием — 0, без штрафа." /></div>
       <div className="gc-pb">
         {data.donations.length === 0
-          ? <span className="gc-note">На этой неделе кирпичей ещё нет.</span>
+          ? <span className="gc-note">Пока нет</span>
           : (
             <ul className="gc-don">
               {data.donations.map((d) => {
@@ -183,7 +186,6 @@ function DonationsPanel({ data }: { data: CityView }) {
               })}
             </ul>
           )}
-        <span className="gc-note">Кирпич — задача, закрытая в срок. С опозданием — 0, без штрафа.</span>
       </div>
     </section>
   )
@@ -191,12 +193,10 @@ function DonationsPanel({ data }: { data: CityView }) {
 
 /** «Битва месяца»: районы, план и звёзды (компьютер — строки макета, телефон — карточки MobileCity). */
 function WarPanel({ data, mobile }: { data: CityView; mobile?: boolean }) {
-  const rule = '★ — план 50%, ★★ — 75%, ★★★ — 100%.'
   return (
     <section className="gc-panel" aria-labelledby="gc-war-h">
-      {panelHead('gc-war-h', 'Битва месяца', `${data.warTotal} из ${data.warMax} ★`)}
+      <div className="gc-ph"><h2 id="gc-war-h">Битва месяца</h2><span>{data.warTotal} из {data.warMax} ★</span><Hint text="Звезда за план района: 50% — одна, 75% — две, 100% — три." /></div>
       <div className="gc-pb">
-        {data.war.length === 0 && <span className="gc-note">Районы появятся, когда основатель настроит бизнесы.</span>}
         {data.war.map((w) => {
           const aria = `${w.stars} ${plural(w.stars, 'звезда', 'звезды', 'звёзд')} из 3`
           if (!mobile) {
@@ -228,7 +228,6 @@ function WarPanel({ data, mobile }: { data: CityView; mobile?: boolean }) {
             </div>
           )
         })}
-        <span className="gc-note">{mobile ? 'Звезда за план района: 50% — одна, 75% — две, 100% — три.' : rule}</span>
       </div>
     </section>
   )
@@ -242,7 +241,7 @@ export const CityMoreDetails = memo(function CityMoreDetails({ data, mobile }: {
       <summary>
         <ChevronDown aria-hidden="true" size={16} />
         <span>Подробнее</span>
-        <small>{data.war.length ? `битва месяца · ${data.warTotal} из ${data.warMax} ★, вклад недели` : 'вклад недели'}</small>
+        <small>{data.war.length ? `${data.warTotal} из ${data.warMax} ★` : ''}</small>
       </summary>
       {open && (
         <div className="gc-more-body">
@@ -277,7 +276,7 @@ export const MobileResourceChips = memo(function MobileResourceChips({ data, isF
     const what = cur.what ? cur.what.charAt(0).toUpperCase() + cur.what.slice(1) + '.' : ''
     let tail = ''
     if (cur.key === 'gold') {
-      tail = isFounder && req?.have != null && req.need != null ? ` ${fmtN(req.have)} из ${fmtN(req.need)} с.` : ' Суммы видит основатель, вам — проценты.'
+      tail = isFounder && req?.have != null && req.need != null ? ` ${fmtN(req.have)} из ${fmtN(req.need)} с.` : ''
     } else if (req?.have != null && req.need != null) {
       tail = ` ${fmtN(req.have)} из ${fmtN(req.need)}${cur.rateText ? ', ' + cur.rateText : ''}${cur.key === 'bricks' ? '. С опозданием — 0.' : '.'}`
     }

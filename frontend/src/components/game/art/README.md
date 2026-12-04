@@ -5,7 +5,7 @@
 | Новый | Заменяет | Что в пропсах |
 |---|---|---|
 | `NpcArt.tsx` | `../Npc.tsx` | Те же пропсы, плюс `style`. Подписей не рисует: имя ставит страница (только имя, без должности). |
-| `BuildingArt.tsx` | `../Building.tsx` | Те же пропсы и `BUILDING_NAMES`. Новые пропсы по умолчанию выключены: `lot` (участок), `warm` (тёплое пятно, в Town `warm={lit}`), `goldGlow` («построено», CeoTown), `crane` (кран рядом, Town и MobileTown), `scaffold` (леса и кран поверх, CeoTown), `craneDelay`, `thick` (толстые линии крана; по умолчанию при размере меньше 100 px), `style`. |
+| `BuildingArt.tsx` | `../Building.tsx` | Те же пропсы и `BUILDING_NAMES`. Новые пропсы по умолчанию выключены: `lot` (участок), `empty` (пустой участок без здания — бизнес с нуля, 05.12.2026), `warm` (тёплое пятно, в Town `warm={lit}`), `goldGlow` («построено», CeoTown), `crane` (кран рядом, Town и MobileTown), `scaffold` (леса и кран поверх, CeoTown), `craneDelay`, `thick` (толстые линии крана; по умолчанию при размере меньше 100 px), `style`. |
 | `art.css` | анимации спрайтов из `lib/game/motion.css` | Те же ключевые кадры с префиксом `ga-`, только transform и opacity, при `prefers-reduced-motion` всё стоит. |
 
 - Заменить можно одной строкой импорта: `import Npc from '@/components/game/art/NpcArt'`, `import Building, { BUILDING_NAMES } from '@/components/game/art/BuildingArt'`.

@@ -117,12 +117,12 @@ type FilterKey = TeamFilter
 /** Допустимые значения ?show= для useUrlState. */
 export const TEAM_FILTER_KEYS: readonly TeamFilter[] = FILTERS.map(f => f.key)
 const EMPTY: Record<FilterKey, string> = {
-  all: 'В команде пока никого нет.',
-  lowEnergy: 'Ни у кого энергия не на нуле — хороший знак.',
-  over: 'Никто не перегружен.',
-  free: 'Свободных нет — у всех есть задачи.',
-  help: 'Просрочек ни у кого нет — помогать сейчас некому.',
-  lateToday: 'Сегодня никто не опоздал.',
+  all: 'Никого нет',
+  lowEnergy: 'Энергия у всех в норме',
+  over: 'Никто не перегружен',
+  free: 'Свободных нет',
+  help: 'Просрочек нет',
+  lateToday: 'Никто не опоздал',
 }
 
 // ─── остров-городок: одна изометрия на все карточки (ромб 156×76, обрыв 5 px) — из макета ───
@@ -220,9 +220,8 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter }: TeamDesignVie
       </svg>
 
       <header className="gtm-head">
-        <div className="gtm-title">
+        <div className="gtm-title" title="Энергия, кто где по «Сменам», кто свободен и кто перегружен">
           <h1>Команда</h1>
-          <p>Энергия, кто где по «Сменам», кто свободен и кто перегружен</p>
         </div>
         <ul className="gtm-sum" aria-label="Команда сейчас">
           {head.hasEnergy && (
@@ -459,7 +458,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
         </div>
 
         {e && (
-          <div className="gtm-energy" data-level={e.level}>
+          <div className="gtm-energy" data-level={e.level} title={e.advice ? `Совет: ${e.advice}` : undefined}>
             <span className="gtm-energy-top">
               <EnergyBattery value={e.value} level={e.level} size={12} />
               <b style={{ color: ENERGY_COLOR[e.level]?.text }}>Энергия — {ENERGY_COLOR[e.level]?.word ?? 'средне'}</b>
@@ -467,7 +466,6 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
             {e.reasons.length > 0 && (
               <span className="gtm-line"><span className="gtm-txt" style={{ color: 'var(--gtm-muted)' }} title={e.reasons.join(' · ')}>{cap(e.reasons.join(' · '))}</span></span>
             )}
-            {e.level === 'low' && e.advice && <span className="gtm-advice">Совет: {e.advice}</span>}
           </div>
         )}
 
@@ -513,7 +511,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
             {p.salary && (
               <>
                 <span className="gtm-line" style={{ fontWeight: 600 }}><Ico d={ICON.wallet} size={13} style={{ stroke: 'var(--gtm-muted)' }} />Зарплата · {monthWord(p.salary.ym)}</span>
-                <dl className="gtm-sal">
+                <dl className="gtm-sal" title={`Видите только вы и ${p.name}. Цифры — из «Финансов», игра зарплату не меняет.`}>
                   <dt>Оклад</dt><dd>{money(p.salary.salary)}</dd>
                   <dt>Бонус</dt><dd>{money(p.salary.bonus)}</dd>
                   <dt>Штрафы</dt><dd style={{ color: p.salary.fine ? 'var(--gtm-late)' : undefined }}>{money(p.salary.fine)}</dd>
@@ -521,7 +519,6 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
                   <dt>Выплачено</dt><dd>{money(p.salary.paid)}</dd>
                   <dt style={{ color: 'var(--gtm-text)', fontWeight: 600 }}>К выплате</dt><dd style={{ fontWeight: 700, color: 'var(--gtm-gold-text)' }}>{money(p.salary.toPay)}</dd>
                 </dl>
-                <p className="gtm-note">Видите только вы и {p.name}. Цифры — из «Финансов», игра зарплату не меняет.</p>
               </>
             )}
             {lateBits && <span className="gtm-line" style={{ color: 'var(--gtm-muted)' }}><Ico d={ICON.cal} size={13} /><span className="gtm-txt" title={lateBits}>{lateBits}</span></span>}
@@ -531,9 +528,6 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
               <UtilItem on={u.shift} d={ICON.heat} label="Тепло" what="смена открыта" />
               <UtilItem on={u.rest} d={ICON.leaf} label="Сад" what="без переработок" />
             </ul>
-            {e && e.reasons.length > 0 && (
-              <p className="gtm-note">Энергия {e.value}%: {e.reasons.join(', ')}.{e.advice ? ` Совет: ${e.advice}.` : ''}</p>
-            )}
             {items.length > 0 && (
               <ul className="gtm-legend" aria-label="Бизнесы за неделю">
                 {items.map((a, i) => (
@@ -598,7 +592,7 @@ function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: P
       moves.push({
         key: `energy:${p.id}`, group: 'energy', prio: low ? (i === 0 ? 0 : 2 + i) : 30 + i, person: p,
         text: `энергия ${e.value}% — ${e.advice ?? why}`,
-        main: low ? { title: `Энергия на нуле: ${p.name}, ${e.value}%`, text: cap(e.advice ? `${why}. Совет: ${e.advice}` : why), gain: 'Снимете лишнее — батарейка зарядится, просрочек станет меньше', btn: 'Разгрузить', d: ICON.layers } : undefined,
+        main: low ? { title: `Энергия на нуле: ${p.name}, ${e.value}%`, text: cap(why), gain: (e.advice ? `Совет: ${e.advice}. ` : '') + 'Снимете лишнее — батарейка зарядится, просрочек станет меньше', btn: 'Разгрузить', d: ICON.layers } : undefined,
       })
     })
 
@@ -621,7 +615,7 @@ function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: P
     const w = byG(p.gender, 'свободен', 'свободна')
     moves.push({
       key: `load:${p.id}`, group: 'load', prio: 1, person: p, text: `${w} — задач нет`,
-      main: { title: `Дайте задачу: ${p.name}`, text: `${cap(w)}, открытых задач нет.`, gain: 'Город оживёт, а перегруженным станет легче', btn: 'Дать задачу', d: ICON.person },
+      main: { title: `Дайте задачу: ${p.name}`, text: cap(w), gain: 'Город оживёт, а перегруженным станет легче', btn: 'Дать задачу', d: ICON.person },
     })
   })
 
@@ -657,7 +651,7 @@ function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: P
     const n = U.noLight.length
     moves.push({
       key: 'util:light', group: 'util', prio: 2, icon: { d: ICON.bulb, color: 'var(--gtm-gold-text)', bg: 'var(--gtm-lvl-bg)' },
-      text: `${n} ${plural(n, 'дом', 'дома', 'домов')} без света — нет ИИ-помощника: ${U.noLight.join(', ')}`,
+      text: `Без ИИ: ${U.noLight.join(', ')}`,
       link: { to: '/employee-access', label: 'Дать доступ к ИИ' },
       main: { title: `Включите свет в ${n} ${plural(n, 'доме', 'домах', 'домах')}`, text: `Нет ИИ-помощника: ${U.noLight.join(', ')}`, gain: 'Начнут пользоваться ИИ — дом загорится', btn: 'Дать доступ к ИИ', d: ICON.bulb },
     })
@@ -665,13 +659,13 @@ function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: P
   if (U?.noWater?.length) {
     moves.push({
       key: 'util:water', group: 'util', prio: 10, icon: { d: ICON.drop, color: 'var(--gtm-work)', bg: 'var(--gtm-work-soft)' },
-      text: `Без воды: ${U.noWater.join(', ')} — не привязан Telegram к боту CRM`, link: { to: '/employees', label: 'Сотрудники' },
+      text: `Без Telegram: ${U.noWater.join(', ')}`, link: { to: '/employees', label: 'Сотрудники' },
     })
   }
   if (U?.noGarden?.length) {
     moves.push({
       key: 'util:garden', group: 'util', prio: 11, icon: { d: ICON.leaf, color: 'var(--gtm-ok)', bg: 'var(--gtm-ok-soft)' },
-      text: `Переработки больше 45 ч за неделю: ${U.noGarden.join(', ')} — разгрузить`, link: { to: '/tasks', label: 'Задачи' },
+      text: `Больше 45 ч за неделю: ${U.noGarden.join(', ')}`, link: { to: '/tasks', label: 'Задачи' },
     })
   }
   return moves
@@ -702,12 +696,9 @@ function Moves({ data, isFree, isLow, onPick }: {
                 <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gtm-muted)' }}>{main.main.text}</span>
               </span>
             </div>
-            <span style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 12, lineHeight: '16px', fontWeight: 600 }}>
-              <Ico d={ICON.up} size={14} w={2.6} style={{ stroke: 'var(--gtm-ok)', marginTop: 1 }} />{main.main.gain}
-            </span>
             {main.person
-              ? <button type="button" className="gtm-cta" onClick={ev => open(main, ev.currentTarget)}><Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}</button>
-              : main.link && <Link to={main.link.to} className="gtm-cta"><Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}</Link>}
+              ? <button type="button" className="gtm-cta" title={main.main.gain} onClick={ev => open(main, ev.currentTarget)}><Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}</button>
+              : main.link && <Link to={main.link.to} className="gtm-cta" title={main.main.gain}><Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}</Link>}
           </div>
         ) : (
           <p className="gtm-alldone">Все главные ходы недели сделаны</p>
@@ -778,7 +769,7 @@ function TeamMore({ data }: { data: TeamView }) {
   ]
   return (
     <details className="gtm-more">
-      <summary>Подробнее <small>неделя команды, рост к себе, Цитадель</small><Ico d={ICON.chevDown} size={16} className="gtm-chev" /></summary>
+      <summary>Подробнее <Ico d={ICON.chevDown} size={16} className="gtm-chev" /></summary>
       <div className="gtm-more-body">
         <section className="gtm-panel" aria-labelledby="gtm-week-h">
           <div className="gtm-ph"><h2 id="gtm-week-h">Команда за неделю</h2></div>
@@ -795,7 +786,7 @@ function TeamMore({ data }: { data: TeamView }) {
 
         {growth.length > 0 && (
           <section className="gtm-panel" aria-labelledby="gtm-grow-h">
-            <div className="gtm-ph"><h2 id="gtm-grow-h">Рост недели — к себе</h2><span>к своей прошлой неделе</span></div>
+            <div className="gtm-ph"><h2 id="gtm-grow-h" title="К своей прошлой неделе">Рост недели</h2></div>
             <ul className="gtm-grow">
               {growth.map((p, k) => (
                 <li key={p.id} aria-label={`${p.name}: +${p.weekXp - p.lastWeekXp} опыта к своей прошлой неделе (${p.weekXp} против ${p.lastWeekXp})`}>

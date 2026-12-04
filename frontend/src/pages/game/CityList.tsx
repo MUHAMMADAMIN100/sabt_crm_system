@@ -14,7 +14,7 @@ export default function CityList({ city, onHouse }: {
 }) {
   const houses = city.houses
   if (!houses.length) {
-    return <p className="card text-sm text-surface-500 dark:text-surface-400">Домов пока нет — они появятся, когда команда начнёт работать в CRM.</p>
+    return <p className="card text-sm text-surface-500 dark:text-surface-400">Домов пока нет</p>
   }
   return (
     <div className="overflow-hidden rounded-xl border border-surface-200 bg-surface-50 dark:border-surface-700 dark:bg-surface-800">

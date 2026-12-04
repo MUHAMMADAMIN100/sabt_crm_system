@@ -280,8 +280,8 @@ export function buildHud({ town: T, tc: CT, R, people, startupPath }: HudInput):
   if (T.kind === 'startup' && idleList.length) {
     const tgt = bestFor(fw0, idleList)!
     move = {
-      text: T.name + ' стоит без людей — закрепите кого-то или наймите',
-      sub: 'Без людей ' + idleList.length + ' из ' + bs.length + ' зданий' + (fw0 ? '. Начать с «' + tgt.b.name + '»' : ''),
+      text: T.name + ' без людей',
+      sub: idleList.length + ' из ' + bs.length + ' пусто',
       btn: fw0 ? 'Закрепить ' + accusative(fw0.name) : 'Показать «' + tgt.b.name + '»',
       tone: 'gold', npc: fw0 ? { look: fw0.look, name: fw0.name } : null,
       action: fw0 ? 'assign' : 'show', buildingId: tgt.b.id, userId: fw0?.id ?? null,
@@ -289,14 +289,14 @@ export function buildHud({ town: T, tc: CT, R, people, startupPath }: HudInput):
   } else if (fw0 && needList.length) {
     const nx = bestFor(fw0, needList)!
     move = {
-      text: (isF(fw0.id) ? 'Свободна ' : 'Свободен ') + fw0.name + ' — в «' + nx.b.name + '» ' + (nx.state === 'idle' ? 'нет людей' : 'не хватает рук'),
+      text: (isF(fw0.id) ? 'Свободна ' : 'Свободен ') + fw0.name,
       sub: '', btn: 'Закрепить за «' + nx.b.name + '»', tone: 'tip', npc: { look: fw0.look, name: fw0.name },
       action: 'assign', buildingId: nx.b.id, userId: fw0.id,
     }
   } else if (readyList.length) {
     const rx = readyList[0]
     move = {
-      text: '«' + rx.b.name + '» можно улучшить', sub: 'План выполнен: ' + fmtNum(rx.b.fact) + ' из ' + fmtNum(rx.b.plan) + ' ' + rx.b.unit,
+      text: '«' + rx.b.name + '» можно улучшить', sub: fmtNum(rx.b.fact) + ' из ' + fmtNum(rx.b.plan) + ' ' + rx.b.unit,
       btn: 'Улучшить', tone: 'gold', npc: null, action: 'upgrade', buildingId: rx.b.id, userId: null,
     }
   }
@@ -309,7 +309,7 @@ export function buildHud({ town: T, tc: CT, R, people, startupPath }: HudInput):
     goalText: ci > 0 ? goal.slice(ci + 1).trim() : goal,
     res,
     next: nxt ? { id: nxt.id, name: nxt.name, text: nxt.text, day: nxt.day } : null,
-    nextEmpty: CT.idle ? 'пока нет — нужны люди' : 'пока нет',
+    nextEmpty: CT.idle ? 'нужны люди' : 'пока нет',
     path, move, frees, team,
     teamLate: team.filter(r => r.late).length,
     counts: {

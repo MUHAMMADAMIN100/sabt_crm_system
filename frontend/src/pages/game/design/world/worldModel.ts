@@ -14,7 +14,7 @@
  *  - люди без задач на зданиях стоят у своего бизнеса (команда бизнеса), а не исчезают.
  */
 import type { CitadelView, CityView, WarItem, WorldView } from '@/types/game'
-import { compute, type BuildingCalc, type ComputeResult, type TownCalc, type WorkerCalc } from '@/lib/game/compute'
+import { buildingLook, compute, type BuildingCalc, type ComputeResult, type TownCalc, type WorkerCalc } from '@/lib/game/compute'
 import { PRESENCE_META } from '@/components/game/PresenceDot'
 
 export const SCENE_W = 900
@@ -186,6 +186,10 @@ export interface BuildingSprite {
   size: number
   depth: number
   smoke: boolean
+  /** Бизнес строится с нуля (не агентство): результата нет — только участок. */
+  empty: boolean
+  /** Уровень рисунка (buildingLook). */
+  level: number
   aria: string
 }
 export interface NpcSprite {
@@ -595,10 +599,12 @@ export function buildWorld(data: WorldView, city: CityView | null, now?: Date): 
       const ps = pos.get(k)
       if (!ps) return
       const size = ps.size
+      const look = buildingLook(x.b, T.t.kind !== 'agency')
       spritesBy.get(I.key)!.push({
         t: 'b', key: k, townId: tid, selectId: tid, x, size, depth: ps.u + ps.v,
-        left: r1(ps.X - size / 2), top: r1(ps.Y - size * 0.8), smoke: smokeAt.has(k),
-        aria: `${label(tid)} — ${x.b.name}: ${x.etaText}${x.lateN ? ', просрочено ' + x.lateN : ''}`,
+        left: r1(ps.X - size / 2), top: r1(ps.Y - size * 0.8), smoke: !look.empty && smokeAt.has(k),
+        empty: look.empty, level: look.level,
+        aria: `${label(tid)} — ${x.b.name}: ${look.empty ? 'пустой участок' : x.etaText}${x.lateN ? ', просрочено ' + x.lateN : ''}`,
       })
       if (!I.capital && T.next && T.next.id === x.b.id) {
         timers.push({ key: k, x: r1(ps.X), y: r1(ps.Y - size * 0.8 - 24), text: T.next.text, title: `${x.b.name} улучшится через ${T.next.text}, ${T.next.day}` })

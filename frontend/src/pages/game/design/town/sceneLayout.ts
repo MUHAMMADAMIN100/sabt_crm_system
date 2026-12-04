@@ -11,7 +11,7 @@
 // - под человеком только имя (без должности) и точка статуса по «Сменам».
 // Кран у ближайших строек, тёплое пятно и (на телефоне) участок рисует сам спрайт BuildingArt.
 import { BUILDING_HALF, TOWN_H, TOWN_W, groundGeometry, iso, nearRoad, townDistricts, townRoads, unIso, type GroundGeometry } from '@/lib/game/iso'
-import type { BuildingCalc, BuildingJob, BuildingState, ComputeResult, QueuedJob, TownCalc } from '@/lib/game/compute'
+import { buildingLook, type BuildingCalc, type BuildingJob, type BuildingState, type ComputeResult, type QueuedJob, type TownCalc } from '@/lib/game/compute'
 import type { Presence } from '@/components/game/PresenceDot'
 import type { BuildingKind, Job, NpcLook } from '@/types/game'
 import { ICON, PRESENCE_WORD, fmtNum, kindName, num, townBuildings, type DesignTown, type TownPerson } from './townModel'
@@ -141,6 +141,10 @@ export interface SceneBuilding {
   kind: BuildingKind
   color: string
   level: number
+  /** Бизнес строится с нуля (не агентство), результата ещё нет — только участок с табличкой. */
+  empty: boolean
+  /** Дом-продукт (mode 'level'): под табличкой «ур. N» вместо «N из M». */
+  byLevel: boolean
   state: BuildingState
   lit: boolean
   late: boolean
@@ -610,26 +614,29 @@ export function layoutScene({ town: T, tc: CT, R, people, compact }: LayoutInput
   const buildings: SceneBuilding[] = []
   const npcs: SceneNpc[] = []
   list.forEach((x, bi) => {
-    const b = x.b, c = centers.get(b.id)!, st = statusOf(x), lvl = num(b.level) || 1
+    const b = x.b, c = centers.get(b.id)!, st = statusOf(x)
+    const look = buildingLook({ fact: num(b.fact), plan: num(b.plan), level: num(b.level), mode: b.mode }, T.kind !== 'agency')
+    const lvl = look.empty ? 0 : look.level, byLevel = b.mode === 'level'
     const lab = placedLabels.get(b.id)!
     const fact = fmtNum(b.fact), plan = fmtNum(b.plan)
+    const nums = byLevel ? 'ур. ' + lvl : fact + ' из ' + plan
     const badge = x.state === 'ready'
-      ? { text: fact + ' из ' + plan, extra: '', icon: ICON.up, bg: 'var(--gt-gold)', fg: 'var(--gt-gold-ink)', line: 'var(--gt-gold)' }
+      ? { text: nums, extra: '', icon: ICON.up, bg: 'var(--gt-gold)', fg: 'var(--gt-gold-ink)', line: 'var(--gt-gold)' }
       : x.state === 'eta'
-        ? { text: fact + ' из ' + plan, extra: x.etaShort, icon: ICON.up, bg: 'var(--gt-plate)', fg: 'var(--gt-text)', line: 'var(--gt-line)' }
+        ? { text: nums, extra: x.etaShort, icon: ICON.up, bg: 'var(--gt-plate)', fg: 'var(--gt-text)', line: 'var(--gt-line)' }
         : x.state === 'short'
-          ? { text: fact + ' из ' + plan, extra: 'нужны люди', icon: ICON.people, bg: 'var(--gt-plate)', fg: 'var(--gt-text)', line: 'var(--gt-line)' }
-          : { text: fact + ' из ' + plan, extra: '', icon: ICON.people, bg: 'var(--gt-plate)', fg: 'var(--gt-muted)', line: 'var(--gt-line)' }
+          ? { text: nums, extra: 'нужны люди', icon: ICON.people, bg: 'var(--gt-plate)', fg: 'var(--gt-text)', line: 'var(--gt-line)' }
+          : { text: nums, extra: '', icon: ICON.people, bg: 'var(--gt-plate)', fg: 'var(--gt-muted)', line: 'var(--gt-line)' }
     const names: string[] = []
     x.jobs.forEach(j => { const m = person.get(j.job.npc); if (m && !names.includes(m.name)) names.push(m.name) })
     const sb: SceneBuilding = {
       id: b.id, depth: b.x + b.y + 132,
       left: r1(c.x - 66 * s), top: r1(c.y - 106 * s), size: BS, cx: c.x, cy: c.y,
-      kind: b.type, color: b.color, level: lvl, state: x.state,
+      kind: b.type, color: b.color, level: lvl, empty: look.empty, byLevel, state: x.state,
       lit: x.lit, late: x.lateN > 0, lateN: x.lateN, ready: x.state === 'ready', idle: x.state === 'idle',
-      smoke: smokeOn.has(b.id), crane: craneOn.has(b.id), craneDelay: -Math.round(((bi * 1.7) % 6) * 10) / 10,
+      smoke: !look.empty && smokeOn.has(b.id), crane: !look.empty && craneOn.has(b.id), craneDelay: -Math.round(((bi * 1.7) % 6) * 10) / 10,
       name: b.name, unit: b.unit, fact, plan, pct: x.pct, status: st, badge,
-      aria: kindName(b.type) + ' «' + b.name + '», ур. ' + lvl + ', ' + fact + ' из ' + plan + ' ' + b.unit
+      aria: kindName(b.type) + ' «' + b.name + '», ' + (look.empty ? 'пустой участок' : 'ур. ' + lvl) + (byLevel ? '' : ', ' + fact + ' из ' + plan + ' ' + b.unit)
         + (st ? ', ' + st.text + (st.sub ? ', ' + st.sub : '') : x.state === 'idle' ? ', никто не работает' : '')
         + (x.lateN ? ', просрочено ' + x.lateN : '') + (names.length ? '. Работают: ' + names.join(', ') : ''),
       label: lab,

@@ -14,7 +14,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CityView, WorldView } from '@/types/game'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
-import WorldScene, { CapitalSign, DistrictSign, IslandSign, UpArrow, type PickKind } from './WorldScene'
+import WorldScene, { CapitalSign, DistrictSign, IslandSign, type PickKind } from './WorldScene'
+import { Hint } from '../../gameUi'
 import WorldTopBar from './WorldTopBar'
 import SelectedBusinessPanel from './SelectedBusinessPanel'
 import { CAPITAL_ID, SCENE_H, SCENE_W, buildWorld, normalizeSelection } from './worldModel'
@@ -49,6 +50,8 @@ function baseScale(w: number, h: number): number {
 }
 /** Мельче этого (от макета) имена под людьми не читаются. */
 const FAR = 0.62
+
+const MAP_HINT = 'Свет и дым — там сейчас работают. Тёмное здание — нет людей. Пустой участок — результата ещё нет. Стрелка — скоро улучшится. «!» — просрочено. Мост и паром — человек в нескольких бизнесах. Двойной щелчок по острову — войти.'
 
 export default function WorldDesignView({ data, city = null, selectedTownId, onSelectTown, onPick, onOpenTown, className }: WorldDesignViewProps) {
   const model = useMemo(() => buildWorld(data, city), [data, city])
@@ -113,17 +116,7 @@ export default function WorldDesignView({ data, city = null, selectedTownId, onS
               </div>
             </div>
             <PanZoomControls api={pz} />
-          </div>
-          <div className="gw-legend" role="note" aria-label="Как читать карту">
-            <span><i aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: '#FDE68A', boxShadow: '0 0 8px rgba(251,191,36,.7)', display: 'inline-block' }} />Свет и дым — там сейчас работают</span>
-            <span><i aria-hidden="true" style={{ width: 16, height: 12, borderRadius: 3, border: '1px dashed var(--vac-line)', display: 'inline-block' }} />Тёмное здание — нет людей</span>
-            <span><UpArrow size={13} w={3} />Скоро улучшится</span>
-            <span>
-              <i aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 4, background: 'var(--late)', color: 'var(--late-ink)', fontSize: 12, fontStyle: 'normal', fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>!</i>
-              Просрочено
-            </span>
-            <span><i aria-hidden="true" style={{ width: 22, height: 7, borderRadius: 2, background: 'repeating-linear-gradient(90deg, var(--bridge) 0 3px, transparent 3px 6px)', display: 'inline-block' }} />Мост и паром — человек в нескольких бизнесах</span>
-            <span>Двойной щелчок по острову — войти</span>
+            <Hint size={16} text={MAP_HINT} style={{ position: 'absolute', left: 12, bottom: 12, zIndex: 3, padding: 6, borderRadius: 10, background: 'var(--panel)', color: 'var(--muted)' }} />
           </div>
         </section>
 

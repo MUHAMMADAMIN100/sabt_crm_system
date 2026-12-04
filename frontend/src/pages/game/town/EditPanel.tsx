@@ -11,6 +11,7 @@ import {
   BUILDING_COLORS, BUILDING_KINDS, DIRECTION_OPTIONS, SOURCE_OPTIONS, kindInfo, num, sourceNeedsDirection,
 } from './townLib'
 import { radioKeyDown, rovingTab } from './townUi'
+import { Hint } from '../gameUi'
 
 interface Props {
   town: Town
@@ -87,8 +88,9 @@ export default function EditPanel({ town, b, saved, onPatch, onSource, onMove, o
           </div>
         </div>
         {!manual && (
-          <p id={ids('fact-note')} className="m-0 text-xs leading-4 text-[var(--muted)]">
-            {fromCrmChanged ? 'из CRM — пересчитается после сохранения' : 'из CRM — меняется само, вписывать не нужно'}
+          <p id={ids('fact-note')} className="m-0 text-xs leading-4 text-[var(--muted)]"
+            title={fromCrmChanged ? 'Пересчитается после сохранения' : 'Меняется само, вписывать не нужно'}>
+            из CRM
           </p>
         )}
         <label className="flex flex-col gap-1.5 text-xs text-[var(--muted)]" htmlFor={ids('unit')}>
@@ -154,7 +156,7 @@ export default function EditPanel({ town, b, saved, onPatch, onSource, onMove, o
       <section aria-label="Место и дороги" className="flex flex-col gap-2.5">
         <h3 className="m-0 text-sm font-semibold">Место и дороги</h3>
         <div className="flex items-center gap-2">
-          <span className="flex-1 text-xs leading-4 text-[var(--muted)]">Перетащите здание на карте или сдвиньте кнопками</span>
+          <span className="flex-1 text-[var(--muted)]"><Hint text="Перетащите здание на карте или сдвиньте кнопками" /></span>
           <div role="group" aria-label="Сдвинуть здание" className="grid grid-cols-4 gap-1">
             {([
               ['Сдвинуть влево', -16, 0, ArrowLeft], ['Сдвинуть вверх', 0, -16, ArrowUp],
@@ -195,8 +197,8 @@ export default function EditPanel({ town, b, saved, onPatch, onSource, onMove, o
           </button>
         ) : (
           <div role="alert" className="flex flex-col gap-2 rounded-xl border border-[var(--late)] p-3">
-            <p className="m-0 text-[13px] leading-[18px]">
-              Снести «{b.name}»? Дороги к нему исчезнут. Задачи, закреплённые за зданием, останутся в CRM.
+            <p className="m-0 text-[13px] leading-[18px]" title="Дороги к нему исчезнут. Задачи, закреплённые за зданием, останутся в CRM.">
+              Снести «{b.name}»? Задачи останутся в CRM.
             </p>
             <div className="flex gap-2">
               <button type="button" onClick={() => setConfirmRemove(false)} className="h-11 flex-1 rounded-lg border border-[var(--line)] text-[13px] lg:h-9">Не сносить</button>

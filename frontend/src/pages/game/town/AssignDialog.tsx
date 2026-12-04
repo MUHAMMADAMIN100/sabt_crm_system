@@ -55,15 +55,15 @@ export default function AssignDialog({ draft, world, towns, calc, busy, onChange
   const who = calc.workers.find(w => w.id === draft.userId) ?? null
   const set = (p: Partial<AssignDraft>) => onChange({ ...draft, ...p })
 
-  const nowText = !cur ? '' : cur.state === 'ready' ? 'Сейчас: план выполнен, можно улучшить'
-    : cur.state === 'eta' ? `Сейчас: улучшится через ${cur.etaShort} — ${cur.etaDay}`
-      : cur.state === 'short' ? `Сейчас: после работ ${cur.after} из ${num(b?.plan)}`
-        : 'Сейчас: здесь никто не работает'
+  const nowText = !cur ? '' : cur.state === 'ready' ? 'Сейчас: можно улучшить'
+    : cur.state === 'eta' ? `Сейчас: через ${cur.etaShort} — ${cur.etaDay}`
+      : cur.state === 'short' ? `Сейчас: ${cur.after} из ${num(b?.plan)}`
+        : 'Сейчас: никто не работает'
 
   // Живой прогноз: добавляем будущую задачу в очередь человека и считаем заново.
   const forecast = useMemo(() => {
-    if (!who) return { text: 'Выберите, кто будет делать', tone: 'muted' as const, load: '' }
-    if (!(num(draft.amount) > 0)) return { text: 'Впишите, сколько это займёт', tone: 'muted' as const, load: '' }
+    if (!who) return { text: 'Выберите сотрудника', tone: 'muted' as const, load: '' }
+    if (!(num(draft.amount) > 0)) return { text: 'Впишите время', tone: 'muted' as const, load: '' }
     const future: Job = {
       id: '__new', npc: who.id, b: draft.buildingId, title: draft.title, amount: num(draft.amount),
       unit: draft.unit, units: num(draft.units), late: false, deadline: null,
@@ -72,10 +72,10 @@ export default function AssignDialog({ draft, world, towns, calc, busy, onChange
     const R2 = calcWorld(world.team, t2)
     const nb = R2.towns[ti]?.buildings.find(x => x.b.id === draft.buildingId)
     const w2 = R2.workers.find(w => w.id === who.id)
-    const load = w2 ? `У ${genitive(who.name)} очередь станет ${R2.fmt(w2.hours)} — освободится ${w2.freeDay}` : ''
+    const load = w2 ? `Очередь ${genitive(who.name)}: ${R2.fmt(w2.hours)}, до ${w2.freeDay}` : ''
     if (nb?.state === 'eta') return { text: `Здание улучшится через ${nb.etaShort} — ${nb.etaDay}`, tone: 'ok' as const, load }
     if (nb?.state === 'ready') return { text: 'Здание уже можно улучшить', tone: 'gold' as const, load }
-    if (nb) return { text: `После работ будет ${nb.after} из ${num(nb.b.plan)} — не хватит ещё ${nb.missing}`, tone: 'text' as const, load }
+    if (nb) return { text: `Будет ${nb.after} из ${num(nb.b.plan)}, не хватит ${nb.missing}`, tone: 'text' as const, load }
     return { text: '', tone: 'muted' as const, load }
   }, [who, draft, towns, world.team, ti])
 
@@ -99,8 +99,6 @@ export default function AssignDialog({ draft, world, towns, calc, busy, onChange
   return (
     <Modal open onClose={onClose} title={`Закрепить за «${b?.name ?? ''}»`} size="lg" closeOnBackdropClick={false}>
       <div className="gm flex flex-col gap-4">
-        <p className="m-0 text-[13px] text-[var(--muted)]">Кто делает, сколько это займёт и что даст зданию</p>
-
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-2 p-0 text-xs text-[var(--muted)]">Сотрудник</legend>
           <div role="radiogroup" aria-label="Сотрудник" className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
@@ -173,12 +171,11 @@ export default function AssignDialog({ draft, world, towns, calc, busy, onChange
           </span>
         </div>
 
-        <p className="m-0 text-xs leading-4 text-[var(--muted)]">{deadlineHint}</p>
         {tried && missing && <p role="alert" className="m-0 text-[13px] font-semibold text-[var(--late)]">{missing}</p>}
 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-11 rounded-[10px] border border-[var(--line)] px-4 text-sm font-medium">Отмена</button>
-          <button type="button" onClick={save} aria-disabled={!body || busy}
+          <button type="button" onClick={save} aria-disabled={!body || busy} title={deadlineHint}
             className="h-11 rounded-[10px] bg-[var(--accent)] px-5 text-sm font-semibold text-white"
             style={{ opacity: body && !busy ? 1 : 0.55 }}>
             {busy ? 'Закрепляю…' : 'Закрепить'}

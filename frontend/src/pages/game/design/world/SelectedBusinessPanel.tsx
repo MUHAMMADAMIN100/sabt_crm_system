@@ -28,7 +28,8 @@ const ICON = {
   go: 'M5 12h14 M13 6l6 6-6 6',
   chevron: 'M9 6l6 6-6 6',
 }
-const KIND_LONG = { agency: 'Агентство', marketplace: 'Маркетплейс — бренды и лица', startup: 'Стартап — прогресс измеряется стадиями' } as const
+const KIND_LONG = { agency: 'Агентство', marketplace: 'Маркетплейс', startup: 'Стартап' } as const
+const KIND_TIP = { agency: '', marketplace: 'Бренды и лица', startup: 'Прогресс измеряется стадиями' } as const
 const RES_COLOR = { gold: 'var(--gold-text)', bricks: 'var(--brick)', crystals: 'var(--crystal)' } as const
 
 function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: SelectedBusinessPanelProps) {
@@ -39,9 +40,8 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
 
   if (!Ts.length) {
     return (
-      <section className="gw-panel" aria-labelledby="gw-card-title">
+      <section className="gw-panel" aria-labelledby="gw-card-title" title="Нажмите на остров или карточку бизнеса на карте">
         <div className="gw-ph"><h2 id="gw-card-title">Выбранный бизнес</h2></div>
-        <div className="gw-pb"><p className="gw-mini" style={{ margin: 0 }}>Нажмите на остров или карточку бизнеса на карте.</p></div>
       </section>
     )
   }
@@ -61,13 +61,13 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
   Ts.forEach(T => T.buildings.forEach(x => { if (x.state === 'idle') idleNames.push((isCap ? model.label(T.t.id) + ' · ' : '') + x.b.name) }))
 
   // кто помогает острову: люди с задачами в нём; нет — команда бизнеса без задач
-  let helpers = 'Своих людей пока нет'
+  let helpers = 'Людей нет'
   if (!isCap) {
     const parts = ppl.map(p => `${p.short} — ${p.towns.find(z => z.id === t0.id)?.text ?? ''}`)
     const fromCap = ppl.length > 0 && ppl.every(p => capIds.some(c => p.towns.some(z => z.id === c) || (model.teamIds.get(c) ?? []).includes(p.id)))
     const team = (model.teamIds.get(t0.id) ?? []).map(id => model.byPerson.get(id)).filter(Boolean).map(p => firstName(p!.name))
-    if (parts.length) helpers = (fromCap ? 'Сейчас помогают из столицы: ' : 'Сейчас помогают: ') + parts.join(', ')
-    else if (team.length) helpers = `В команде: ${team.join(', ')} — задач на зданиях пока нет`
+    if (parts.length) helpers = (fromCap ? 'Из столицы: ' : 'Помогают: ') + parts.join(', ')
+    else if (team.length) helpers = `В команде: ${team.join(', ')}`
   }
 
   const war = model.war.filter(w => tids.includes(w.townId))
@@ -99,18 +99,18 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
                 {isCap ? 'столица' : t0.stage || 'бизнес'}
               </span>
             </span>
-            <span className="gw-mini">
-              {isCap ? `Столица: районы ${capIds.map(model.label).join(' и ')}${cit ? ', Цитадель' : ''}` : KIND_LONG[t0.kind] ?? ''}
+            <span className="gw-mini" title={isCap ? undefined : KIND_TIP[t0.kind] || undefined}>
+              {isCap ? `Районы ${capIds.map(model.label).join(' и ')}` : KIND_LONG[t0.kind] ?? ''}
             </span>
             <span style={{ fontSize: 13, lineHeight: '18px' }}>
-              {isCap ? `${(t0.sub || '').split(':')[0].trim() || 'Основной бизнес'} — вся команда здесь` : t0.sub}
+              {isCap ? (t0.sub || '').split(':')[0].trim() || 'Основной бизнес' : t0.sub}
             </span>
           </span>
         </div>
 
         {path && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="gw-mini">Путь стартапа — сейчас: <b style={{ color: 'var(--text)', fontWeight: 600 }}>{path.now}</b>, шаг {path.step}</span>
+            <span className="gw-mini">Путь: <b style={{ color: 'var(--text)', fontWeight: 600 }}>{path.now}</b> · {path.step}</span>
             <ol className="gw-steps" aria-label={path.aria}>
               {path.steps.map(ps => (
                 <li key={ps.name} className="gw-step" aria-current={ps.now ? 'step' : undefined} style={{
@@ -172,10 +172,10 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
               <CitadelIcon />Цитадель «{cit.title}»
               <span className="gw-mini" style={{ marginLeft: 'auto' }}>ур. {cit.level}{cit.nextLevel ? ` → ${cit.nextLevel}` : ''}</span>
             </span>
-            <span className="gw-mini">
+            <span className="gw-mini" title={cit.nextLevel ? 'Процент — по самому медленному ресурсу' : undefined}>
               {cit.nextLevel
-                ? `Сейчас «${cit.name}». Стройка ур. ${cit.nextLevel}${cit.nextName ? ` «${cit.nextName}»` : ''} — ${model.buildPct}% по самому медленному ресурсу.`
-                : `Сейчас «${cit.name}». Все уровни построены.`}
+                ? `«${cit.name}» → «${cit.nextName ?? ''}» · ${model.buildPct}%`
+                : `«${cit.name}» · построена`}
             </span>
             {cit.req.map(q => {
               const money = q.key === 'gold'
@@ -240,7 +240,7 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
           <span>
             <span style={{ color: 'var(--muted)' }}>Ближайшее улучшение: </span>
             <b style={{ fontWeight: 600 }}>{next ? next.name + (isCap ? ` (${model.label(next.tid)})` : '') : 'пока нет'}</b>{' '}
-            <span style={{ color: 'var(--muted)' }}>{next ? `— через ${next.text}, ${next.day}` : '— работы не хватит до плана, нужны люди'}</span>
+            <span style={{ color: 'var(--muted)' }}>{next ? `— через ${next.text}, ${next.day}` : '— нужны люди'}</span>
           </span>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

@@ -131,6 +131,8 @@ export function toConfig(towns: (Town & { jobs?: unknown })[]): GameWorldConfig 
         plan: num(b.plan), fact: num(b.fact), level: Math.max(1, Math.min(5, Math.round(num(b.level)) || 1)),
         x: Math.round(b.x), y: Math.round(b.y),
         source: b.source.direction ? { type: b.source.type, direction: b.source.direction } : { type: b.source.type },
+        // дом-продукт (05.12.2026): без поля — обычная цифра «из плана»
+        ...(b.mode === 'level' ? { mode: 'level' as const } : {}),
       })),
       roads: t.roads.map(r => [r[0], r[1]] as [string, string]),
       crm: {
@@ -140,6 +142,8 @@ export function toConfig(towns: (Town & { jobs?: unknown })[]): GameWorldConfig 
       attentionTarget: Math.max(0, Math.min(100, Math.round(num(t.attentionTarget)))),
       // команда бизнеса (04.12.2026): старый черновик без поля — пустая (считается по задачам)
       team: Array.from(new Set((t.team ?? []).filter(id => typeof id === 'string' && id))),
+      // мэр бизнеса (05.12.2026): в старом черновике поля нет — только основатель
+      mayorId: typeof t.mayorId === 'string' && t.mayorId ? t.mayorId : null,
     })),
   }
 }

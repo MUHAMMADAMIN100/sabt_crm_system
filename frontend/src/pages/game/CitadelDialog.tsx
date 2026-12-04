@@ -17,7 +17,7 @@ import { gameApi, gameKeys } from '@/services/game.api'
 import { money, monthLabel } from '@/pages/finance/finlib'
 import { CountUp } from '@/lib/game/gameMotion'
 import type { CitadelView } from '@/types/game'
-import { Bar, FOCUS, RES_COLOR, ResourceIcon, citadelPct, errorText, fmtN, plural } from './gameUi'
+import { Bar, FOCUS, Hint, RES_COLOR, ResourceIcon, citadelPct, errorText, fmtN, plural } from './gameUi'
 
 // Средний процент требований — в gameUi (его берут карта и карточка без загрузки окна).
 export { citadelPct }
@@ -30,6 +30,7 @@ function neckKey(c: CitadelView): 'gold' | 'bricks' | 'crystals' | null {
   const q = c.req.find(r => r.name === c.bottleneck)
   return q ? q.key : null
 }
+const NECK_SHORT: Record<'gold' | 'bricks' | 'crystals', string> = { gold: 'золото', bricks: 'кирпичи', crystals: 'кристаллы' }
 const NECK: Record<'gold' | 'bricks' | 'crystals', string> = {
   gold: 'золото — нужны взносы в фонд',
   bricks: 'кирпичи — закрывайте задачи в срок',
@@ -81,9 +82,9 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
     const n = q.need - q.have
     return `${fmtN(n)} ${q.key === 'bricks' ? plural(n, 'кирпич', 'кирпича', 'кирпичей') : plural(n, 'кристалл', 'кристалла', 'кристаллов')}`
   })
-  const upNote = !next ? '' : canUp ? 'Всем в клане придёт сообщение'
-    : !isCeo ? (c.ready ? 'Всё собрано — улучшает основатель' : 'Улучшает основатель, когда всё собрано')
-    : lacking.length ? `Ещё нужно: ${lacking.join(', ')}` : 'Ещё не всё собрано'
+  const upNote = !next || canUp ? ''
+    : !isCeo ? 'Улучшает основатель'
+    : lacking.length ? `Нужно: ${lacking.join(', ')}` : 'Не всё собрано'
 
   return (
     <dialog
@@ -102,8 +103,9 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div className="flex items-start gap-2">
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-xs font-semibold text-[color:var(--g-gold-text)]">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--g-gold-text)]">
                     Цитадель «{c.title}» · сейчас ур. {c.level} «{c.name}»
+                    {next && <Hint text={`Общая цель компании — ${c.title.toLowerCase()}. Золото — взносы в фонд, кирпичи — задачи в срок, кристаллы — выигранные сделки.${isCeo ? '' : ' Суммы фонда видит основатель.'}`} />}
                   </span>
                   <h2 id="g-cit-title" className="text-xl font-bold leading-tight sm:text-2xl">
                     {next ? `Улучшение до ур. ${next} «${c.nextName}»` : 'Цитадель построена'}
@@ -114,11 +116,6 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
                   <X aria-hidden="true" className="h-5 w-5" />
                 </button>
               </div>
-              <p className="text-sm text-surface-500 dark:text-surface-400">
-                {next
-                  ? `Общая цель компании — ${c.title.toLowerCase()}. Золото — взносы в фонд, кирпичи — задачи в срок, кристаллы — выигранные сделки.${isCeo ? '' : ' Суммы фонда видит основатель.'}`
-                  : 'Своя студия открыта. Спасибо всему клану!'}
-              </p>
               {next && (
                 <>
                   <div className="flex items-center gap-3">
@@ -174,10 +171,9 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
 
               {next && !c.ready && c.bottleneck && (
                 <div className="flex flex-col gap-1.5 rounded-2xl border-[1.5px] p-3" style={{ borderColor: 'var(--g-late-line)', background: 'var(--g-late-soft)' }}>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[color:var(--g-late)]">
-                    <AlertTriangle aria-hidden="true" className="h-4 w-4" />Что тормозит
-                  </span>
-                  <b className="text-[15px] font-bold">Узкое место: {nk ? NECK[nk] : c.bottleneck.toLowerCase()}</b>
+                  <b className="inline-flex items-center gap-1.5 text-[15px] font-bold" title={nk ? NECK[nk] : undefined}>
+                    <AlertTriangle aria-hidden="true" className="h-4 w-4 text-[color:var(--g-late)]" />Узкое место: {nk ? NECK_SHORT[nk] : c.bottleneck.toLowerCase()}
+                  </b>
                 </div>
               )}
 
@@ -193,7 +189,7 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
 
               {c.unlocks && (
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-xs text-surface-500 dark:text-surface-400">Что откроется всем на ур. {next ?? c.level}</span>
+                  <span className="text-xs text-surface-500 dark:text-surface-400">Откроется на ур. {next ?? c.level}</span>
                   <ul className="flex flex-wrap gap-1.5">
                     {c.unlocks.split(', ').map(t => (
                       <li key={t} className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-semibold"
@@ -207,8 +203,8 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
                 <section aria-labelledby="g-cit-fund" className="flex flex-col gap-1.5 rounded-xl border p-3" style={{ borderColor: 'var(--g-gold-line)' }}>
                   <h3 id="g-cit-fund" className="text-sm font-semibold">Фонд: «{c.fund.accountName}»</h3>
                   <p className="text-sm">
-                    Накоплено <b className="tabular-nums">{money(c.fund.saved)}</b> из <b className="tabular-nums">{money(c.fund.need)}</b>,
-                    осталось <b className="tabular-nums">{money(c.fund.left)}</b>.
+                    <b className="tabular-nums">{money(c.fund.saved)}</b> из <b className="tabular-nums">{money(c.fund.need)}</b>
+                    {' · '}осталось <b className="tabular-nums">{money(c.fund.left)}</b>
                   </p>
                   {c.fund.months.length > 0 && (
                     <ul aria-label="Взносы по месяцам" className="flex flex-wrap gap-1.5">
@@ -229,7 +225,8 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
                     type="button"
                     onClick={() => upgrade.mutate()}
                     disabled={!canUp || upgrade.isPending}
-                    aria-describedby="g-cit-upnote"
+                    aria-describedby={upNote ? 'g-cit-upnote' : undefined}
+                    title={canUp ? 'Всем в клане придёт сообщение' : undefined}
                     className={`inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 text-[15px] font-semibold disabled:cursor-not-allowed ${FOCUS}`}
                     style={canUp
                       ? { background: 'var(--g-gold)', color: 'var(--g-gold-ink)' }
@@ -297,7 +294,7 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
                             </span>
                           )}
                         </b>
-                        <span>{needText}{nd.gold == null && l.level > 1 ? ' и золото — сумму видит основатель' : ''}</span>
+                        <span>{needText}{nd.gold == null && l.level > 1 ? ' и золото' : ''}</span>
                         {l.unlocks && <span className="text-surface-800 dark:text-surface-100">{l.unlocks}</span>}
                       </span>
                     </li>

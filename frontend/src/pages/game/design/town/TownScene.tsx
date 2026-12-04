@@ -108,9 +108,11 @@ function BuildingSprite({ b, s, compact, onPick }: { b: SceneBuilding; s: number
   return (
     <div className="gt-abs" style={{ left: b.left, top: b.top, width: b.size, height: b.size }}>
       <span aria-hidden="true" className="gt-abs" style={{ left: 0, top: 0 }}>
-        <Building kind={b.kind} color={b.color} level={b.level} lit={b.lit} late={b.late} ready={b.ready} smoke={b.smoke}
-          crane={b.crane} craneDelay={b.craneDelay} thick={compact} lot={compact} warm={b.lit}
-          night size={b.size} label={b.name} className={b.idle ? 'gt-idle' : undefined} />
+        {b.empty
+          ? <Building kind={b.kind} color={b.color} empty night size={b.size} label={b.name} />
+          : <Building kind={b.kind} color={b.color} level={b.level} lit={b.lit} late={b.late} ready={b.ready} smoke={b.smoke}
+            crane={b.crane} craneDelay={b.craneDelay} thick={compact} lot={compact} warm={b.lit}
+            night size={b.size} label={b.name} className={b.idle ? 'gt-idle' : undefined} />}
       </span>
       <button type="button" className="gt-hit" data-gt-b={b.id} aria-label={b.aria}
         style={{ left: 16 * s, top: 8 * s, width: 100 * s, height: 122 * s }}
@@ -192,8 +194,10 @@ function Plaque({ b, onOpen }: { b: SceneBuilding; onOpen: (id: string, el: HTML
   return (
     <div aria-hidden="true" className="gt-plq" onClick={(e: MouseEvent<HTMLDivElement>) => onOpen(b.id, e.currentTarget)}
       style={{ left: L.x, top: L.y, height: L.h, borderColor: b.ready ? 'var(--gt-gold-line)' : 'transparent' }}>
-      <span className="gt-plq-r1"><span className="gt-lvl">ур. {b.level}</span><b className="gt-plq-name gt-ell">{b.name}</b></span>
-      <span className="gt-plq-num gt-ell"><b className="gt-nums">{b.fact}</b> из {b.plan} {b.unit}</span>
+      <span className="gt-plq-r1">{!b.empty && !b.byLevel && <span className="gt-lvl">ур. {b.level}</span>}<b className="gt-plq-name gt-ell">{b.name}</b></span>
+      {b.byLevel
+        ? <span className="gt-plq-num gt-ell">ур. <b className="gt-nums">{b.level}</b></span>
+        : <span className="gt-plq-num gt-ell"><b className="gt-nums">{b.fact}</b> из {b.plan} {b.unit}</span>}
       {L.level < 2 && <span className="gt-bar"><i style={{ width: b.pct + '%', background: b.color }} /></span>}
       {L.level === 0 && b.status && (
         <span className="gt-plq-st gt-ell" style={{ padding: b.status.pad, background: b.status.bg, color: b.status.color }}>{b.status.text}</span>

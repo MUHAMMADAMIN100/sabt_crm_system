@@ -385,7 +385,7 @@ export default function TownSchema({ tc, team, onCard, selected = null }: {
         </div>
       </div>
       {L.nodes.length <= 1 && (
-        <p className="absolute inset-x-0 bottom-3 m-0 text-center text-sm text-[var(--muted)]">Этапов пока нет — постройте здания на карте «Город».</p>
+        <p className="absolute inset-x-0 bottom-3 m-0 text-center text-sm text-[var(--muted)]" title="Постройте здания на карте «Город»">Этапов пока нет</p>
       )}
       <PanZoomControls api={pz} />
     </div>
