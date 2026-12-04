@@ -2,11 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NpcLook, WorldView } from '@/types/game'
 
-// «Город бизнеса» (04.12.2026): окно «Закрепить» создаёт задачу через
-// POST /game/assign, а «сделано» у зданий с цифрой из CRM не правится руками.
+// «Город бизнеса» (04.12.2026): обычный просмотр — новый вид (design/town), нажатие на здание или
+// человека — окно над ним; «Дать задачу» → окно «Закрепить» создаёт задачу через POST /game/assign.
+// «Изменить карту» — прежняя карта с инструментами; «сделано» у зданий с цифрой из CRM не правится руками.
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
   world: vi.fn(), saveWorld: vi.fn(), assign: vi.fn(), city: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: v
 
 import TownPage from './TownPage'
 import { assignBody } from './town/AssignDialog'
+import { useTownDraft } from './town/draftStore'
 
 const look: NpcLook = { skin: '#E0AC83', hair: '#2F3A4A', hairStyle: 'short', shirt: '#2DD4BF', acc: 'camera' }
 
@@ -71,21 +73,40 @@ const renderPage = (path = '/game/town/smm') => render(
   </QueryClientProvider>,
 )
 
+// Окно над объектом (GamePopover) закрывается, если объект «пропал с экрана» (нулевой размер, как
+// всегда в jsdom) — в тестах у всех элементов есть место на экране.
+const onScreen = { x: 200, y: 300, left: 200, top: 300, right: 240, bottom: 340, width: 40, height: 40, toJSON: () => ({}) } as DOMRect
+
+type User = ReturnType<typeof userEvent.setup>
+/** Нажать на объект и дождаться окна над ним. */
+async function openPop(user: User, button: RegExp, dialog: string) {
+  const el = await screen.findByRole('button', { name: button })
+  await act(async () => { await user.click(el) })
+  return screen.findByRole('dialog', { name: dialog })
+}
+
 describe('TownPage', () => {
+  let restoreRect = () => {}
   beforeEach(() => {
     mocks.user = { id: 'f1', name: 'Владелец', role: 'founder', isActive: true }
     mocks.world.mockReset().mockResolvedValue(world)
     mocks.assign.mockReset().mockResolvedValue(world)
     mocks.saveWorld.mockReset().mockResolvedValue(world)
     mocks.city.mockReset().mockResolvedValue(null)
+    useTownDraft.setState({ draft: null })
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(onScreen)
+    restoreRect = () => rect.mockRestore()
   })
+  afterEach(() => { restoreRect() })
 
-  it('окно «Закрепить» отправляет на сервер задачу с человеком, временем и единицами плана', async () => {
+  it('окно над зданием: «Дать задачу» → «Закрепить» отправляет задачу с человеком, временем и единицами плана', async () => {
     const user = userEvent.setup()
     renderPage()
-    // по умолчанию выбрано ближайшее улучшение — «Заявки»
-    expect(await screen.findByRole('heading', { level: 2, name: 'Заявки' })).toBeInTheDocument()
-    await act(async () => { await user.click(within(screen.getByRole('group', { name: 'Команды' })).getByRole('button', { name: 'Закрепить' })) })
+    const pop = await openPop(user, /^Почта «Заявки»/, 'Здание «Заявки»')
+    // кто закреплён и цифра из CRM (не правится руками)
+    expect(within(pop).getByText('Тимур')).toBeInTheDocument()
+    expect(within(pop).getByText(/считается из CRM/)).toBeInTheDocument()
+    await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Дать задачу' })) })
 
     const dlg = await screen.findByRole('dialog', { name: 'Закрепить за «Заявки»' })
     await act(async () => { await user.click(within(dlg).getByRole('radio', { name: /^Мадина/ })) })
@@ -111,22 +132,45 @@ describe('TownPage', () => {
   it('без человека или времени «Закрепить» ничего не отправляет', async () => {
     const user = userEvent.setup()
     renderPage()
-    await screen.findByRole('heading', { level: 2, name: 'Заявки' })
-    await act(async () => { await user.click(within(screen.getByRole('group', { name: 'Команды' })).getByRole('button', { name: 'Закрепить' })) })
+    const pop = await openPop(user, /^Почта «Заявки»/, 'Здание «Заявки»')
+    await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Дать задачу' })) })
     const dlg = await screen.findByRole('dialog', { name: 'Закрепить за «Заявки»' })
     await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Закрепить' })) })
     expect(mocks.assign).not.toHaveBeenCalled()
     expect(within(dlg).getByRole('alert')).toHaveTextContent('Выберите сотрудника')
   })
 
-  it('у здания с цифрой из выручки «Сделано» только для чтения, у ручного — правится', async () => {
+  it('окно над человеком: имя, статус, задача и энергия; свободному — «Дать задачу» туда, где нет людей', async () => {
     const user = userEvent.setup()
     renderPage()
-    await screen.findByRole('heading', { level: 2, name: 'Заявки' })
+    const pop = await openPop(user, /^Тимур \(перерыв\)/, 'Тимур: Ответить на заявки')
+    expect(within(pop).getByText('Тимур')).toBeInTheDocument()
+    expect(within(pop).getByText(/Ответить на заявки/)).toBeInTheDocument()
+    expect(within(pop).getByText(/энергия 64%/)).toBeInTheDocument()
+    // только имя — без должности
+    expect(within(pop).queryByText(/Разработчик/)).not.toBeInTheDocument()
 
-    await act(async () => { await user.click(screen.getByRole('button', { name: /^Банк «Оплата»/ })) })
-    expect(screen.getByRole('heading', { level: 2, name: 'Оплата' })).toBeInTheDocument()
-    await act(async () => { await user.click(within(screen.getByRole('group', { name: 'Команды' })).getByRole('button', { name: 'Настроить' })) })
+    const free = await openPop(user, /^Мадина, на работе/, 'Мадина')
+    expect(within(free).getByText('Задач нет — можно дать задачу')).toBeInTheDocument()
+    await act(async () => { await user.click(within(free).getByRole('button', { name: 'Дать задачу в «Договоры»' })) })
+    const dlg = await screen.findByRole('dialog', { name: 'Закрепить за «Договоры»' })
+    expect(within(dlg).getByRole('radio', { name: /^Мадина/ })).toBeChecked()
+  })
+
+  it('«Изменить карту» — прежняя карта с инструментами; «Сделано» из выручки только для чтения; после «Сохранить» — снова новый вид', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: /^Почта «Заявки»/ })
+    expect(screen.queryByRole('toolbar', { name: 'Инструменты' })).not.toBeInTheDocument()
+
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Изменить карту' })) })
+    const tools = screen.getByRole('toolbar', { name: 'Инструменты' })
+    for (const name of ['Выбрать', 'Построить', 'Дорога']) expect(within(tools).getByRole('button', { name })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Готово' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Настройки бизнеса' })).toBeInTheDocument()
+
+    const pop = await openPop(user, /^Банк «Оплата»/, 'Здание «Оплата»')
+    await act(async () => { await user.click(within(within(pop).getByRole('group', { name: 'Правка здания' })).getByRole('button', { name: 'Настроить' })) })
     // редактор грузится по требованию (lazy) — ждём его
     let panel = await screen.findByRole('complementary', { name: 'Настройка здания' })
     const fact = within(panel).getByLabelText('Сделано')
@@ -135,10 +179,16 @@ describe('TownPage', () => {
     expect(within(panel).getByLabelText('Откуда цифра')).toHaveValue('revenue')
     expect(within(panel).getByText(/из CRM/)).toBeInTheDocument()
 
-    await act(async () => { await user.click(screen.getByRole('button', { name: /^Офис «Договоры»/ })) })
-    await screen.findByRole('heading', { level: 2, name: 'Договоры' })
+    // другое здание — настройка переключается на него
+    await openPop(user, /^Офис «Договоры»/, 'Здание «Договоры»')
     panel = await screen.findByRole('complementary', { name: 'Настройка здания' })
-    expect(within(panel).getByLabelText('Сделано')).not.toHaveAttribute('readonly')
+    await waitFor(() => expect(within(panel).getByLabelText('Сделано')).not.toHaveAttribute('readonly'))
+
+    await act(async () => { await user.click(within(panel).getByRole('button', { name: 'Сдвинуть вправо' })) })
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить изменения' })) })
+    await waitFor(() => expect(mocks.saveWorld).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Инструменты' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Изменить карту' })).toBeInTheDocument()
   })
 
   it('не основателю город не показывается', async () => {

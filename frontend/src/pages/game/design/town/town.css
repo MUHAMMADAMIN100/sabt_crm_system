@@ -1,0 +1,208 @@
+/* «Игра» → «Город бизнеса» (04.12.2026): перенос макетов Town.dc.html (компьютер) и
+   MobileTown.dc.html (телефон). Цвета, шрифт и размеры — как в макете, тёмная тема .t-dark
+   (в CRM она всегда). Переменные и классы — с префиксом gt-, чтобы не задеть остальную CRM.
+   Движение — только transform и opacity; при «уменьшить движение» всё стоит.
+   Рисунки зданий и людей (Building, Npc) приносят свои классы из lib/game/motion.css. */
+
+.gt {
+  --gt-bg: #191C22; --gt-card: #22262E; --gt-card-2: #2A2F38; --gt-line: #3E4553; --gt-text: #F3F5F8;
+  --gt-muted: #9AA5B3; --gt-accent: #467098; --gt-accent-text: #BAD0E6; --gt-ring: #8DB0D2;
+  --gt-late: #FB923C; --gt-late-ink: #1F1206; --gt-work: #7DB3F0; --gt-ok: #4ADE80;
+  --gt-track: rgba(255,255,255,.08); --gt-bubble: #F3F5F8; --gt-bubble-ink: #161E28; --gt-shade: rgba(8,10,14,.6);
+  --gt-ground: #18202B; --gt-ground-2: #1C2533; --gt-tile: rgba(255,255,255,.035); --gt-road: #2B3342;
+  --gt-road-line: #4B5568; --gt-tree: #1F3B2E; --gt-tree-top: #2E5A45; --gt-water: #121A26;
+  --gt-gold: #FBBF24; --gt-gold-ink: #1F1503;
+  --gt-curb: #222A37; --gt-slab-l: #0F151E; --gt-slab-r: #0C1219; --gt-plaque: rgba(30,34,41,.94);
+  --gt-hud: rgba(28,32,39,.96); --gt-strip: #1E222A; --gt-warm: rgba(255,184,92,.22);
+  --gt-lamp: rgba(253,214,140,.30); --gt-lamp-head: #FDE68A; --gt-lamp-post: #4B5568; --gt-sign: rgba(37,43,53,.95);
+  --gt-trunk: #3A2E24; --gt-tree-shadow: rgba(0,0,0,.38); --gt-water-rim: #243044;
+  --gt-dz1: rgba(96,165,250,.06); --gt-dz2: rgba(45,212,191,.06); --gt-dz3: rgba(74,222,128,.055); --gt-dz4: rgba(251,191,36,.05);
+  --gt-dz-line: rgba(255,255,255,.10); --gt-gold-soft: rgba(251,191,36,.16); --gt-gold-text: #FCD34D;
+  --gt-gold-line: rgba(251,191,36,.55); --gt-ok-soft: rgba(74,222,128,.12); --gt-tip-bg: rgba(125,179,240,.10);
+  --gt-tip-line: rgba(125,179,240,.42); --gt-sea-hi: rgba(70,112,152,.16); --gt-cloud: rgba(196,210,232,.075);
+  --gt-cloud-shade: rgba(4,8,14,.16); --gt-crane: #D9A23A; --gt-crane-2: #8A6A2A; --gt-pole: #5B6578;
+  --gt-tag: rgba(24,28,35,.9); --gt-tag-line: rgba(255,255,255,.08); --gt-pop: #FCD34D; --gt-pop-ink: #1F1503;
+  --gt-shadow: rgba(0,0,0,.35); --gt-edge-hi: rgba(255,255,255,.07); --gt-plate: rgba(15,19,26,.88);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  color: var(--gt-text);
+  -webkit-font-smoothing: antialiased;
+}
+/* телефон: свои оттенки из MobileTown (плашки, затемнение по краям, лист снизу) */
+.gt.gt-m {
+  --gt-gold-text: #FBBF24; --gt-hud: rgba(24,29,37,.92); --gt-curb: #20272F; --gt-tag: rgba(15,19,26,.9);
+  --gt-tip-bg: rgba(70,112,152,.16); --gt-tip-line: rgba(141,176,210,.4);
+  --gt-void: #0D1219; --gt-wave: rgba(125,160,200,.05); --gt-plate: rgba(15,19,26,.88); --gt-scrim: rgba(11,15,21,.95);
+  --gt-vignette: rgba(4,6,10,.55); --gt-pool: rgba(251,191,36,.2); --gt-ring-soft: rgba(141,176,210,.24);
+  --gt-sheet-shadow: rgba(0,0,0,.5); --gt-dot-eta: #2DD4BF; --gt-dot-idle: #8792A2;
+}
+.gt *, .gt *::before, .gt *::after { box-sizing: border-box; }
+.gt button, .gt a, .gt summary { font-family: inherit; color: inherit; }
+.gt a { text-decoration: none; }
+.gt button { -webkit-tap-highlight-color: transparent; }
+.gt button:disabled { cursor: default; }
+.gt :is(button, a, summary, [tabindex]):focus-visible { outline: 2px solid var(--gt-ring); outline-offset: 2px; }
+.gt .gt-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.gt .gt-ico { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.gt .gt-nums { font-variant-numeric: tabular-nums; }
+.gt .gt-ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt .gt-noscroll { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.gt .gt-noscroll::-webkit-scrollbar { display: none; }
+.gt .gt-thin { scrollbar-width: thin; }
+
+/* ===== Сцена: фиксированный размер, один слой; двигает и масштабирует её usePanZoom снаружи ===== */
+.gt-scene { position: relative; contain: layout style; user-select: none; -webkit-user-select: none; }
+.gt-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.gt-abs { position: absolute; display: block; pointer-events: none; }
+.gt-hit {
+  position: absolute; display: block; margin: 0; padding: 0; border: 0; border-radius: 18px;
+  background: transparent; cursor: pointer; pointer-events: auto; touch-action: manipulation;
+}
+.gt-scene[data-edit] .gt-hit { cursor: grab; }
+/* пустое здание — без людей: тёмное, без подписи «нет людей» (рисунок статичный — фильтр один раз) */
+.gt-idle { filter: brightness(.5) saturate(.35); }
+
+/* табличка здания (компьютер) */
+.gt-plq {
+  position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 6px 9px 7px; width: 156px;
+  border-radius: 10px; background: var(--gt-plaque); border: 1.5px solid transparent;
+  box-shadow: 0 6px 16px rgba(0,0,0,.25); pointer-events: auto; cursor: pointer; text-align: left; color: var(--gt-text);
+}
+.gt-plq-r1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; }
+.gt-lvl {
+  flex: none; height: 18px; padding: 0 6px; border-radius: 6px; background: var(--gt-card-2);
+  display: inline-flex; align-items: center; font-size: 12px; font-weight: 700; color: var(--gt-text);
+}
+.gt-plq-name { font-size: 13px; line-height: 17px; font-weight: 600; }
+.gt-plq-num { font-size: 12px; line-height: 16px; height: 16px; color: var(--gt-muted); }
+.gt-plq-num b { color: var(--gt-text); font-weight: 700; }
+.gt-bar { display: block; flex: none; height: 5px; border-radius: 3px; background: var(--gt-track); overflow: hidden; }
+.gt-bar > i { display: block; height: 100%; border-radius: 3px; transform-origin: left center; }
+.gt-plq-st { align-self: flex-start; max-width: 100%; height: 17px; font-size: 12px; line-height: 17px; font-weight: 600; border-radius: 999px; }
+.gt-plq-sub { display: inline-flex; align-items: center; gap: 5px; height: 16px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--gt-accent-text); }
+.gt-late-tag {
+  position: absolute; right: -10px; top: -12px; height: 22px; padding: 0 8px; border-radius: 999px;
+  background: var(--gt-late); color: var(--gt-late-ink); display: inline-flex; align-items: center;
+  font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+/* значок здания (телефон): «34 из 40» */
+.gt-badge {
+  position: absolute; transform: translateX(-50%); height: 20px; padding: 0 7px 0 6px; border-radius: 999px;
+  border: 1px solid var(--gt-line); display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 8px var(--gt-shadow);
+  pointer-events: auto; cursor: pointer;
+}
+/* вывеска квартала */
+.gt-sign {
+  position: absolute; transform: translate(-50%, -50%); height: 26px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--gt-line); background: var(--gt-sign); display: inline-flex; align-items: center;
+  font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--gt-muted);
+  white-space: nowrap; box-shadow: 0 4px 10px rgba(0,0,0,.18);
+}
+.gt-m .gt-sign {
+  height: auto; padding: 2px 8px; border: 0; border-radius: 6px; background: var(--gt-plate);
+  flex-direction: column; letter-spacing: 0; text-transform: none; line-height: 16px; box-shadow: none;
+}
+/* табличка ратуши */
+.gt-hallplq {
+  position: absolute; width: 212px; padding: 8px 11px; border-radius: 11px; background: var(--gt-plaque);
+  border: 1px solid var(--gt-gold-line); box-shadow: 0 6px 16px rgba(0,0,0,.25);
+  display: flex; flex-direction: column; gap: 2px; pointer-events: auto; cursor: pointer; text-align: left;
+}
+.gt-hallplq-h {
+  display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase; color: var(--gt-gold-text);
+}
+
+/* человек у здания: пузырь «через сколько», имя с точкой статуса, подсказка при наведении */
+.gt-pin {
+  position: absolute; display: block; margin: 0; padding: 0; border: 0; background: transparent;
+  cursor: pointer; pointer-events: auto; touch-action: manipulation;
+}
+.gt-pin:hover, .gt-pin:focus-visible { z-index: 6; }
+.gt-bubble {
+  position: absolute; left: 50%; top: 0; transform: translateX(-50%); height: 21px; padding: 0 7px; border-radius: 999px;
+  display: inline-flex; align-items: center; font-size: 12px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(0,0,0,.28);
+}
+.gt-m .gt-bubble { height: 18px; padding: 0 6px; }
+.gt-tag {
+  position: absolute; left: 50%; transform: translateX(-50%); height: 18px; padding: 0 6px; border-radius: 6px;
+  border: 1px solid var(--gt-tag-line); background: var(--gt-tag); display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; line-height: 16px; font-weight: 600; color: var(--gt-text); white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,.22);
+}
+.gt-tip {
+  position: absolute; left: 50%; bottom: calc(100% + 2px); width: max-content; max-width: 240px; padding: 7px 10px;
+  border-radius: 10px; border: 1px solid var(--gt-line); background: var(--gt-hud); box-shadow: 0 10px 24px rgba(0,0,0,.35);
+  display: flex; flex-direction: column; gap: 2px; text-align: left; white-space: normal; pointer-events: none;
+  opacity: 0; visibility: hidden; transform: translate(-50%, 4px);
+  transition: opacity .16s cubic-bezier(.16,1,.3,1), transform .16s cubic-bezier(.16,1,.3,1), visibility .16s;
+}
+.gt-tip b { font-size: 13px; line-height: 17px; font-weight: 600; color: var(--gt-text); }
+.gt-tip span { font-size: 12px; line-height: 16px; color: var(--gt-muted); }
+.gt-pin:hover .gt-tip, .gt-pin:focus-visible .gt-tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+
+/* идущие по дороге: туда-обратно по прямому участку, только transform */
+.gt-walker {
+  position: absolute; left: 0; top: 0; margin: 0; padding: 0; border: 0; background: transparent;
+  cursor: pointer; pointer-events: auto; transform: translate(var(--gt-rx), var(--gt-ry));
+}
+.gt-walker:hover, .gt-walker:focus-visible { animation-play-state: paused; z-index: 6; }
+
+.gt-clouds { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+.gt-cloud { position: absolute; left: 0; width: 100%; height: 1px; }
+.gt-cloud > span { position: absolute; border-radius: 50%; }
+
+/* ===== Окно карты и панели поверх неё ===== */
+.gt-map { position: relative; overflow: hidden; container-type: inline-size; }
+.gt-vp { position: absolute; inset: 0; overflow: hidden; outline: none; }
+.gt-hud {
+  position: absolute; z-index: 5; border: 1px solid var(--gt-line); background: var(--gt-hud);
+  box-shadow: 0 12px 30px rgba(0,0,0,.32);
+}
+.gt-card { left: 220px; bottom: 12px; width: min(630px, calc(100% - 232px - 278px)); }
+.gt-mini { right: 12px; bottom: 12px; }
+@container (max-width: 1120px) {
+  .gt-mini { display: none; }
+  .gt-card { width: min(630px, calc(100% - 232px)); }
+}
+@container (max-width: 860px) {
+  .gt-card { display: none; }
+}
+.gt-tool {
+  width: 68px; border: 0; border-radius: 8px; background: transparent; color: var(--gt-text);
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.gt-tool:hover { background: var(--gt-card-2); }
+.gt details > summary { list-style: none; cursor: pointer; }
+.gt details > summary::-webkit-details-marker { display: none; }
+.gt details > summary .gt-chev { transition: transform .16s cubic-bezier(.16,1,.3,1); }
+.gt details[open] > summary .gt-chev { transform: rotate(180deg); }
+.gt-teamcard {
+  flex: none; width: 190px; display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px 8px 6px;
+  border-radius: 14px; border: 1.5px solid var(--gt-line); background: var(--gt-card); color: var(--gt-text);
+  text-align: left; cursor: pointer;
+}
+.gt-teamcard:hover { border-color: var(--gt-ring); }
+
+/* ===== Движение: только transform и opacity, всё внутри no-preference ===== */
+@keyframes gt-walk { from { transform: translate(var(--gt-ax), var(--gt-ay)); } to { transform: translate(var(--gt-bx), var(--gt-by)); } }
+@keyframes gt-cloud { from { transform: translateX(-12%); } to { transform: translateX(112%); } }
+@keyframes gt-crane { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(10deg); } }
+@keyframes gt-halo { 0%, 100% { opacity: .45; transform: scale(1); } 50% { opacity: .85; transform: scale(1.12); } }
+@keyframes gt-flag { 0%, 100% { transform: skewY(0deg) scaleX(1); } 50% { transform: skewY(-6deg) scaleX(.92); } }
+@keyframes gt-pulse { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .gt-walker { animation: gt-walk var(--gt-dur, 10s) linear infinite alternate; will-change: transform; }
+  .gt-cloud { animation: gt-cloud 90s linear infinite; will-change: transform; }
+  .gt-cloud.gt-cloud-2 { animation-duration: 130s; animation-delay: -40s; }
+  .gt-crane-jib { transform-box: view-box; transform-origin: 26px 20px; animation: gt-crane 6s ease-in-out infinite; }
+  .gt-halo { animation: gt-halo 3s ease-in-out infinite; }
+  .gt-flag-cloth { transform-box: fill-box; transform-origin: left center; animation: gt-flag 1.8s ease-in-out infinite; }
+  .gt-pulse { animation: gt-pulse 1.8s ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gt-tip, .gt details > summary .gt-chev { transition: none; }
+}
+/* карта вне экрана или вкладка скрыта — всё стоит (usePauseWhenHidden) */
+.gt .game-paused * { animation-play-state: paused !important; }
