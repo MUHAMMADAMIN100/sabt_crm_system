@@ -1,0 +1,172 @@
+/* «Игра» · «Мой город» сотрудника — перенос один в один из макетов EmployeeTown.dc.html (компьютер)
+   и MobileEmployee.dc.html (телефон), 04.12.2026.
+   Цвета — токены макета с префиксом --gm- (t-dark — основные: тема CRM всегда тёмная; t-light —
+   на случай светлой). Общий набор движения «Городок» (smoke, water, crane, win-flicker, walker…) —
+   в lib/game/motion.css; здесь только свои движения экрана, все с префиксом gm-.
+   Анимируются только transform и opacity; при prefers-reduced-motion всё стоит в конечном виде.
+   Без filter: drop-shadow — свечения нарисованы прозрачными кругами. */
+
+/* ---------- токены: компьютер (EmployeeTown, t-dark) ---------- */
+.gm-root {
+  --gm-bg: #191C22; --gm-card: #22262E; --gm-card-2: #2A2F38; --gm-line: #3E4553; --gm-text: #F3F5F8; --gm-muted: #9AA5B3;
+  --gm-accent: #467098; --gm-accent-text: #BAD0E6; --gm-ring: #8DB0D2; --gm-late: #FB923C; --gm-late-ink: #1F1206;
+  --gm-work: #7DB3F0; --gm-ok: #4ADE80; --gm-track: rgba(255,255,255,.08); --gm-zone-bg: rgba(255,255,255,.018);
+  --gm-bubble: #F3F5F8; --gm-bubble-ink: #161E28;
+  --gm-ground: #18202B; --gm-ground-2: #1C2533; --gm-tile: rgba(255,255,255,.035); --gm-road: #2B3342; --gm-road-line: #4B5568;
+  --gm-tree: #1F3B2E; --gm-tree-top: #2E5A45; --gm-water: #121A26; --gm-gold: #FBBF24; --gm-gold-ink: #1F1503;
+  --gm-curb: #222A37; --gm-slab-l: #0F151E; --gm-plaque: rgba(30,34,41,.94); --gm-hud: rgba(28,32,39,.96); --gm-strip: #1E222A;
+  --gm-warm: rgba(255,184,92,.22); --gm-sel-fill: rgba(141,176,210,.16); --gm-lamp: rgba(253,214,140,.30); --gm-lamp-head: #FDE68A;
+  --gm-lamp-post: #4B5568; --gm-trunk: #3A2E24; --gm-tree-shadow: rgba(0,0,0,.38); --gm-water-rim: #243044;
+  --gm-gold-soft: rgba(251,191,36,.16); --gm-gold-text: #FCD34D; --gm-gold-line: rgba(251,191,36,.55); --gm-gold-btn-ink: #1F1503;
+  --gm-ok-soft: rgba(74,222,128,.12); --gm-tip-bg: rgba(125,179,240,.10); --gm-sea-hi: rgba(70,112,152,.16);
+  --gm-plot: #2E2820; --gm-plot-edge: #6B5A42; --gm-pit: #16120E; --gm-scaf: #B08A55; --gm-stone: #4B5563; --gm-stone-d: #374151;
+  --gm-stone-t: #6B7280; --gm-lot: #253244; --gm-house-l: #5B6576; --gm-house-r: #454E5D; --gm-win-off: #1A212C; --gm-win-on: #FCD34D;
+  --gm-ghost: rgba(203,213,225,.42); --gm-smoke: rgba(203,213,225,.6); --gm-fx-water: #3B82F6; --gm-leaf: #22C55E; --gm-leaf-dark: #1F3B1A;
+  --gm-dry: #8B7355; --gm-dry-2: #A3906F; --gm-soil: #3A2E22; --gm-flame: #FB923C; --gm-flame-soft: rgba(251,146,60,.16);
+  --gm-cit-stone: #5A6680; --gm-cit-stone-d: #424C62; --gm-cit-top: #7A879F; --gm-cloud: rgba(226,232,240,.07);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  color: var(--gm-text);
+}
+html:not(.dark) .gm-root {
+  --gm-bg: #F3F5F8; --gm-card: #FFFFFF; --gm-card-2: #F3F5F8; --gm-line: #E2E7ED; --gm-text: #161E28; --gm-muted: #536070;
+  --gm-accent: #1E4263; --gm-accent-text: #1E4263; --gm-ring: #345A7C; --gm-late: #C2410C; --gm-late-ink: #FFFFFF;
+  --gm-work: #1D4ED8; --gm-ok: #15803D; --gm-track: #E2E7ED; --gm-zone-bg: rgba(30,66,99,.025);
+  --gm-bubble: #161E28; --gm-bubble-ink: #FFFFFF;
+  --gm-ground: #DDE7D3; --gm-ground-2: #D3DFC8; --gm-tile: rgba(0,0,0,.04); --gm-road: #C7CDD5; --gm-road-line: #FFFFFF;
+  --gm-tree: #5E9A5A; --gm-tree-top: #7DB878; --gm-water: #CFE3F0; --gm-gold: #D97706; --gm-gold-ink: #FFFFFF;
+  --gm-curb: #EEF2E8; --gm-slab-l: #C3D1B5; --gm-plaque: rgba(255,255,255,.96); --gm-hud: rgba(255,255,255,.97); --gm-strip: #FFFFFF;
+  --gm-warm: rgba(255,220,150,0); --gm-sel-fill: rgba(52,90,124,.12); --gm-lamp: rgba(253,214,140,0); --gm-lamp-head: #A3ACB8;
+  --gm-lamp-post: #9AA3AE; --gm-trunk: #8A6A4A; --gm-tree-shadow: rgba(40,60,30,.2); --gm-water-rim: #B9D3E4;
+  --gm-gold-soft: #FEF3C7; --gm-gold-text: #92400E; --gm-gold-line: #F59E0B; --gm-gold-btn-ink: #1F1503;
+  --gm-ok-soft: #F0FDF4; --gm-tip-bg: #EFF6FF; --gm-sea-hi: rgba(255,255,255,.35);
+  --gm-plot: #D8C6A2; --gm-plot-edge: #A88E62; --gm-pit: #B39A72; --gm-scaf: #9A6B35; --gm-stone: #CBD5E1; --gm-stone-d: #94A3B8;
+  --gm-stone-t: #E2E8F0; --gm-lot: #C9D6BC; --gm-house-l: #F5EFE4; --gm-house-r: #E2D6C2; --gm-win-off: #94A3B8; --gm-win-on: #F59E0B;
+  --gm-ghost: rgba(30,66,99,.38); --gm-smoke: rgba(100,116,139,.5); --gm-leaf: #16A34A; --gm-leaf-dark: #4D7C0F;
+  --gm-dry: #A16207; --gm-dry-2: #B8975A; --gm-soil: #8A6A45; --gm-flame: #C2410C; --gm-flame-soft: #FFEDD5;
+  --gm-cit-stone: #B8C2D0; --gm-cit-stone-d: #94A3B8; --gm-cit-top: #DCE3EC; --gm-cloud: rgba(255,255,255,.55);
+}
+
+/* ---------- токены: телефон (MobileEmployee, t-dark) — поверх общих ---------- */
+.gm-root.gm-mob {
+  --gm-bg: #171B22; --gm-sky: #1B2130; --gm-accent-soft: rgba(70,112,152,.22); --gm-ring-soft: rgba(141,176,210,.24);
+  --gm-late-bg: rgba(251,146,60,.09); --gm-late-line: rgba(251,146,60,.5); --gm-ok-bg: rgba(74,222,128,.14);
+  --gm-curb: #20272F; --gm-void: #0D1219; --gm-wave: rgba(125,160,200,.05); --gm-cliff: #0B0F15; --gm-edge-hi: rgba(255,255,255,.07);
+  --gm-zone-line: rgba(154,165,179,.3); --gm-pole: #5B6578; --gm-lamp: #FDE68A; --gm-lamp-glow: rgba(253,230,138,.5); --gm-pool: rgba(251,191,36,.2);
+  --gm-vignette: rgba(4,6,10,.55); --gm-hud: rgba(24,29,37,.92); --gm-plate: rgba(15,19,26,.9); --gm-shadow: rgba(0,0,0,.35);
+  --gm-sheet-shadow: rgba(0,0,0,.5); --gm-gold-text: #FBBF24; --gm-scroll-bg: rgba(251,191,36,.08); --gm-scroll-line: rgba(251,191,36,.5);
+  --gm-scroll-ink: #FBBF24; --gm-xp-a: #F59E0B; --gm-xp-b: #FDE68A; --gm-risk: #93A9C9; --gm-risk-text: #B4C6DE; --gm-risk-bg: rgba(147,169,201,.14);
+  --gm-new: #4ADE80; --gm-new-bg: rgba(74,222,128,.14); --gm-pit: #2A221C; --gm-pit-l: #4A3A2D; --gm-pit-r: #3C2F25; --gm-dirt: #5A4636;
+  --gm-stone-l: #D6CEBF; --gm-stone-r: #A2998A; --gm-stone-t: #E2DBCE; --gm-wall-l: #C9C1B2; --gm-wall-r: #A89E8B; --gm-site-top: #7C7668;
+  --gm-wood: #C8954A; --gm-crane: #FBBF24; --gm-crane-dark: #2A2F3A; --gm-ghost: rgba(226,232,240,.42); --gm-ghost-fill: rgba(226,232,240,.05);
+  --gm-win: #FCD34D; --gm-win-off: #2A3140; --gm-water-hi: #5CC3F0; --gm-smoke: rgba(203,213,225,.55); --gm-garden-on: #2F6B3E;
+  --gm-garden-off: #6B5F3A; --gm-tuft-on: #6FCF7F; --gm-tuft-off: #B89B5E; --gm-flower: #F9A8D4; --gm-roof-home: #D9734A;
+  --gm-roof-home-2: #A8532F; --gm-chest-a: #B06A35; --gm-chest-b: #8A4E24; --gm-chest-c: #5E3417; --gm-band: #E0A82E;
+}
+html:not(.dark) .gm-root.gm-mob {
+  --gm-bg: #F3F5F8; --gm-sky: #EAF0F6; --gm-accent-soft: rgba(30,66,99,.1); --gm-ring-soft: rgba(52,90,124,.18);
+  --gm-late-bg: #FFF4EC; --gm-late-line: #F3B58C; --gm-ok-bg: #E5F5EA;
+  --gm-curb: #B4BCC7; --gm-void: #CFE3F0; --gm-wave: rgba(255,255,255,.35); --gm-cliff: #B7C7A6; --gm-edge-hi: rgba(255,255,255,.6);
+  --gm-zone-line: rgba(83,96,112,.35); --gm-pole: #8A96A6; --gm-lamp: #E2E8F0; --gm-lamp-glow: rgba(0,0,0,0); --gm-pool: rgba(251,191,36,0);
+  --gm-vignette: rgba(0,0,0,0); --gm-hud: rgba(255,255,255,.95); --gm-plate: rgba(255,255,255,.95); --gm-shadow: rgba(17,24,33,.16);
+  --gm-sheet-shadow: rgba(17,24,33,.18); --gm-gold-text: #B45309; --gm-scroll-bg: #FFF8E5; --gm-scroll-line: #E5B94E;
+  --gm-scroll-ink: #92400E; --gm-xp-a: #D97706; --gm-xp-b: #F59E0B; --gm-risk: #5B7FA8; --gm-risk-text: #3D5F86; --gm-risk-bg: #EAF0F7;
+  --gm-new: #15803D; --gm-new-bg: #E5F5EA; --gm-pit: #7A6248; --gm-pit-l: #A48765; --gm-pit-r: #8F7556; --gm-dirt: #A88B68;
+  --gm-stone-l: #F4EEE3; --gm-stone-r: #D3C8B3; --gm-stone-t: #FFFCF4; --gm-wall-l: #EFE7D8; --gm-wall-r: #D9CFBC; --gm-site-top: #B9B1A1;
+  --gm-wood: #A8742F; --gm-crane: #D97706; --gm-crane-dark: #4B5263; --gm-ghost: rgba(30,66,99,.4); --gm-ghost-fill: rgba(30,66,99,.05);
+  --gm-win: #F6D673; --gm-win-off: #8FA3B8; --gm-water-hi: #7DD3FC; --gm-smoke: rgba(100,116,139,.45); --gm-garden-on: #7DB878;
+  --gm-garden-off: #C9B98A; --gm-tuft-on: #2F7A3E; --gm-tuft-off: #8C7440; --gm-flower: #DB2777; --gm-band: #D99A1E;
+}
+
+/* ---------- общие мелочи ---------- */
+.gm-root a { color: inherit; text-decoration: none; }
+.gm-root button { font-family: inherit; }
+.gm-root button:focus-visible, .gm-root a:focus-visible, .gm-root summary:focus-visible { outline: 2px solid var(--gm-ring); outline-offset: 2px; }
+.gm-clamp1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gm-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gm-tnum { font-variant-numeric: tabular-nums; }
+/* Прозрачная кнопка-объект на карте, видимый фокус. */
+.gm-hit { position: absolute; border: 0; padding: 0; margin: 0; background: transparent; cursor: pointer; pointer-events: auto; }
+.gm-hit:focus-visible { outline: 3px solid var(--gm-ring); outline-offset: 2px; }
+
+/* Окно карты: море вокруг (как в макете), слой двигает usePanZoom. */
+.gm-map {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  contain: layout paint;
+  background-color: var(--gm-water);
+  background-image: radial-gradient(ellipse 60% 40% at 80% 6%, var(--gm-sea-hi), transparent 70%);
+}
+.gm-scene { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.gm-mini-map {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  contain: layout paint;
+  background-color: var(--gm-void);
+  background-image: repeating-linear-gradient(153.4deg, var(--gm-wave) 0 1px, transparent 1px 15px);
+}
+
+/* Полоса прогресса: заливка сдвигается transform (не шириной). */
+.gm-bar { position: relative; display: block; overflow: hidden; background: var(--gm-track); }
+.gm-bar > i { position: absolute; inset: 0; display: block; border-radius: inherit; }
+
+/* «Подробнее» — родной <details>, по умолчанию свёрнут. */
+.gm-details > summary { list-style: none; cursor: pointer; }
+.gm-details > summary::-webkit-details-marker { display: none; }
+.gm-details > summary .gm-chev { transition: transform .2s ease; }
+.gm-details[open] > summary .gm-chev { transform: rotate(180deg); }
+
+/* ---------- свои движения экрана (только transform / opacity) ---------- */
+@keyframes gm-sel-pulse { 0%, 100% { opacity: .7 } 50% { opacity: 1 } }
+/* Персонаж идёт от дома-проекта к стройке (три отрезка), работает там и возвращается.
+   Точки пути — переменные --gm-x0…--gm-y3 у самого элемента (translate, без offset-path). */
+@keyframes gm-route {
+  0% { transform: translate(var(--gm-x0), var(--gm-y0)) }
+  18% { transform: translate(var(--gm-x1), var(--gm-y1)) }
+  36% { transform: translate(var(--gm-x2), var(--gm-y2)) }
+  55%, 100% { transform: translate(var(--gm-x3), var(--gm-y3)) }
+}
+@keyframes gm-walking { 0%, 53% { opacity: 1 } 57%, 100% { opacity: 0 } }
+@keyframes gm-working { 0%, 53% { opacity: 0 } 57%, 100% { opacity: 1 } }
+/* Телефон: ходит туда-обратно по дорожке у своей стройки. */
+@keyframes gm-pace {
+  0%, 100% { transform: translate(var(--gm-ax), var(--gm-ay)) }
+  50% { transform: translate(var(--gm-bx), var(--gm-by)) }
+}
+@keyframes gm-chest-open { 0% { transform: scale(.82) rotate(-7deg) } 45% { transform: scale(1.14) rotate(3deg) } 100% { transform: scale(1) rotate(0) } }
+@keyframes gm-twinkle { 0%, 100% { opacity: .25 } 50% { opacity: 1 } }
+@keyframes gm-appear { 0% { opacity: 0; transform: translateY(10px) scale(.5) } 100% { opacity: 1; transform: none } }
+@keyframes gm-pop-up { 0% { opacity: 0; transform: translateY(8px) scale(.9) } 15% { opacity: 1; transform: translateY(0) scale(1) } 80% { opacity: 1 } 100% { opacity: 0; transform: translateY(-18px) } }
+
+/* По умолчанию (и при «уменьшить движение») — конечный вид: персонаж у стройки и работает. */
+.gm-route { transform: translate(var(--gm-x3), var(--gm-y3)); }
+.gm-walking { opacity: 0; }
+.gm-working { opacity: 1; }
+.gm-pace { transform: translate(var(--gm-ax), var(--gm-ay)); }
+.gm-pop { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .gm-sel-pulse { animation: gm-sel-pulse 1.8s ease-in-out infinite; }
+  .gm-route { animation: gm-route 18s ease-in-out infinite alternate; will-change: transform; }
+  .gm-walking { animation: gm-walking 18s linear infinite alternate; }
+  .gm-working { animation: gm-working 18s linear infinite alternate; }
+  .gm-pace { animation: gm-pace 10s ease-in-out infinite; will-change: transform; }
+  .gm-chest-open { animation: gm-chest-open .75s cubic-bezier(.3,1.4,.5,1) both; transform-origin: 50% 85%; }
+  .gm-twinkle { animation: gm-twinkle 1.4s ease-in-out 4; }
+  .gm-appear { animation: gm-appear .7s cubic-bezier(.3,1.4,.5,1) both; transform-origin: 50% 100%; }
+  .gm-pop { animation: gm-pop-up 1.6s ease-out forwards; }
+  .gm-bar > i { transition: transform .6s cubic-bezier(.16,1,.3,1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gm-pop { display: none; }
+}
+
+/* ---------- раскладка компьютера: карта + правая колонка 392 px (уже 1100 px — колонка под картой) ---------- */
+.gm-desk-body { display: flex; align-items: stretch; }
+.gm-desk-map { flex: 1 1 0; min-width: 0; }
+.gm-desk-aside { flex: 0 0 392px; min-width: 0; border-left: 1px solid var(--gm-line); }
+@media (max-width: 1099px) {
+  .gm-desk-body { flex-direction: column; }
+  .gm-desk-aside { flex: none; border-left: 0; border-top: 1px solid var(--gm-line); }
+}
