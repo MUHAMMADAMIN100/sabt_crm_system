@@ -1,0 +1,52 @@
+/* «Личное развитие» (05.12.2026): дома-цели. Только transform и opacity; при reduced-motion всё стоит. */
+
+.gl-house { position: relative; display: inline-flex; align-items: flex-end; justify-content: center; }
+
+/* Дом подрастает после отметки «Сделал сегодня». */
+.gl-grow { transform-origin: 50% 90%; animation: gl-grow 620ms cubic-bezier(.34, 1.56, .64, 1) both; }
+@keyframes gl-grow {
+  0%   { transform: scale(.9) translateY(4px); }
+  55%  { transform: scale(1.08) translateY(-3px); }
+  100% { transform: scale(1) translateY(0); }
+}
+
+/* «+5 опыта» летит вверх и тает. */
+.gl-xp {
+  position: absolute; left: 50%; top: 18%;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; white-space: nowrap; pointer-events: none;
+  color: #1F1503; background: #FBBF24;
+  opacity: 0; transform: translate(-50%, 0);
+  animation: gl-xp 1100ms ease-out both;
+}
+@keyframes gl-xp {
+  0%   { opacity: 0; transform: translate(-50%, 8px) scale(.8); }
+  20%  { opacity: 1; transform: translate(-50%, 0) scale(1.05); }
+  70%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -46px) scale(1); }
+}
+
+/* Огонёк серии подпрыгивает после отметки. */
+.gl-pop { animation: gl-pop 520ms cubic-bezier(.34, 1.56, .64, 1) both; }
+@keyframes gl-pop {
+  0%   { transform: scale(.6); opacity: .4; }
+  60%  { transform: scale(1.25); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+/* Крупная кнопка отметки: отклик на нажатие. */
+.gl-check { transition: transform 120ms ease, opacity 120ms ease; }
+.gl-check:active:not(:disabled) { transform: scale(.97); }
+
+/* Пунктирный участок «ждёт одобрения»: часы тихо покачиваются. */
+.gl-wait { animation: gl-wait 2.4s ease-in-out infinite; transform-origin: 50% 50%; }
+@keyframes gl-wait {
+  0%, 100% { transform: rotate(-6deg); }
+  50%      { transform: rotate(6deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gl-grow, .gl-pop, .gl-wait { animation: none; }
+  .gl-xp { animation: none; opacity: 0; }
+  .gl-check { transition: none; }
+}
