@@ -33,7 +33,7 @@ const J = (id: string, npc: string, b: string, title: string, amount: number | s
   ({ id, npc, b, title, amount: amount as number, unit, units, late, deadline: null })
 const town = (id: string, name: string, kind: TownWithJobs['kind'], color: string, districts: [string, number, number][],
   buildings: TownBuilding[], roads: [string, string][], jobs: Job[]): TownWithJobs =>
-  ({ id, brand: name.split(' ')[0], name, kind, stage: 'Бизнес', sub: '', color, goal: '', hall: { x: 110, y: 450 }, districts, buildings, roads, jobs, crm: { projectIds: [], directions: [] }, attentionTarget: 0, team: [] })
+  ({ id, brand: name.split(' ')[0], name, kind, stage: 'Бизнес', sub: '', color, goal: '', hall: { x: 110, y: 450 }, districts, buildings, roads, jobs, crm: { projectIds: [], directions: [] }, attentionTarget: 0, team: [], mayorId: null })
 
 const towns: TownWithJobs[] = [
   town('smm', 'WeBrand · СММ', 'agency', '#2DD4BF', [['Квартал продаж', 90, 28], ['Производство', 600, 24], ['Клиенты и деньги', 520, 410]], [
