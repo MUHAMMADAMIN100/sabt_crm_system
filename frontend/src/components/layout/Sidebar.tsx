@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useNavItems } from './navItems'
-import { GAME_SUBNAV, gameLinkVisible } from '@/lib/game/gameNav'
+import { GAME_SUBNAV, gameLinkActive, gameLinkVisible } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 
 /** Подпункты раздела «Финансы» (Fin System · WebRand). */
@@ -43,6 +43,8 @@ interface SubNavItem {
   roles?: string[]
   /** Своё правило видимости (подменю «Игры»: экраны основателя или «Мой город»). */
   show?: (user: ReturnType<typeof useAuthStore.getState>['user']) => boolean
+  /** Активен и на этих путях (город бизнеса /game/town/:id → «Бизнесы»). */
+  activeOn?: (pathname: string) => boolean
 }
 
 /** Подпункты раздела «СММ». */
@@ -81,6 +83,7 @@ const EMPLOYEES_SUBNAV: SubNavItem[] = [
  *  на телефоне и вкладками на страницах игры (lib/game/gameNav). */
 const GAME_SECTION: SubNavItem[] = GAME_SUBNAV.map(l => ({
   to: l.to, label: l.label, icon: l.icon, exact: true, show: user => gameLinkVisible(l, user),
+  activeOn: l.activePrefix ? (p: string) => gameLinkActive(l, p) : undefined,
 }))
 
 /** Раскрывающиеся разделы с подпунктами: путь пункта меню → его подменю.
@@ -348,7 +351,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                             className={({ isActive }) =>
                               clsx(
                                 'group/smm flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-[13px] font-medium transition-colors',
-                                isActive
+                                isActive || sub.activeOn?.(location.pathname)
                                   ? 'bg-primary-500/90 text-white'
                                   : 'text-[rgb(var(--sidebar-fg-dim))] hover:bg-surface-50/5 hover:text-[rgb(var(--sidebar-fg))]',
                               )
@@ -357,7 +360,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                             {({ isActive }) => <>
                               <span className={clsx(
                                 'grid h-7 w-7 shrink-0 place-items-center rounded-[9px] border transition-colors',
-                                isActive
+                                isActive || sub.activeOn?.(location.pathname)
                                   ? 'border-white/15 bg-white/[.15]'
                                   : 'border-white/[.06] bg-white/[.035] group-hover/smm:border-white/10 group-hover/smm:bg-white/[.07]',
                               )}>

@@ -13,12 +13,19 @@ export interface GameNavLink {
   who?: 'founder' | 'staff'
   /** Вкладка на телефоне (на компьютере всё — в подменю бокового меню). */
   tab?: boolean
+  /** Подсвечивать и на вложенных страницах: город бизнеса /game/town/:id — это «Бизнесы». */
+  activePrefix?: string
+}
+
+/** Пункт игры активен: точный путь или его вложенные страницы (activePrefix). */
+export function gameLinkActive(l: Pick<GameNavLink, 'to' | 'activePrefix'>, pathname: string): boolean {
+  return pathname === l.to || (!!l.activePrefix && (pathname === l.activePrefix || pathname.startsWith(l.activePrefix + '/')))
 }
 
 /** Основателю: Бизнесы · Команда · Главный город · Мой день · Итоги недели · Правила;
  *  сотруднику: Мой город · Главный город · Правила. */
 export const GAME_SUBNAV: GameNavLink[] = [
-  { to: '/game/world', label: 'Бизнесы', icon: MapIcon, who: 'founder', tab: true },
+  { to: '/game/world', label: 'Бизнесы', icon: MapIcon, who: 'founder', tab: true, activePrefix: '/game/town' },
   { to: '/game/team', label: 'Команда', icon: Users, who: 'founder', tab: true },
   { to: '/game/me', label: 'Мой город', icon: Home, who: 'staff', tab: true },
   { to: '/game/city', label: 'Главный город', icon: Castle, tab: true },

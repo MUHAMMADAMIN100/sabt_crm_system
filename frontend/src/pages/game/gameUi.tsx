@@ -7,7 +7,7 @@ import { useLocation } from 'react-router-dom'
 import { ChevronDown, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
 import GameLink from '@/lib/game/GameLink'
-import { GAME_SUBNAV, gameLinkVisible } from '@/lib/game/gameNav'
+import { GAME_SUBNAV, gameLinkActive, gameLinkVisible } from '@/lib/game/gameNav'
 import type { CitadelView, NpcLook, Utilities } from '@/types/game'
 import '@/lib/game/motion.css'
 
@@ -241,7 +241,7 @@ export function GameTabs({ className }: { className?: string }) {
     <nav aria-label="Разделы игры" className={['flex w-full min-w-0 items-center gap-2 lg:hidden', className].filter(Boolean).join(' ')}>
       <ul className="m-0 flex min-w-0 flex-1 list-none gap-1 overflow-x-auto rounded-xl border border-surface-200 bg-surface-50 p-1 dark:border-surface-700 dark:bg-surface-800">
         {tabs.map(t => {
-          const on = pathname === t.to
+          const on = gameLinkActive(t, pathname)
           return (
             <li key={t.to} className="flex-none">
               <GameLink to={t.to} aria-current={on ? 'page' : undefined}

@@ -607,7 +607,7 @@ function WorldScreen({ world, city }: { world: WorldView; city: CityView | null 
                 const color = m.townId ? world.towns.find(t => t.id === m.townId)?.color : undefined
                 const canGive = m.kind !== 'energy' && !!m.townId && (byTown.get(m.townId)?.buildings.length ?? 0) > 0
                 return (
-                  <li key={i} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-[var(--line)] p-2 text-[13px] leading-[18px]">
+                  <li key={`${m.kind}:${m.townId ?? '-'}:${i}`} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-[var(--line)] p-2 text-[13px] leading-[18px]">
                     <span aria-hidden className="flex h-7 w-7 flex-none items-center justify-center rounded-lg" style={{ background: k.bg, color: k.color }}><k.Icon size={15} /></span>
                     <span className="flex min-w-0 flex-1 basis-[180px] flex-col">
                       <span className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: k.color }}>
