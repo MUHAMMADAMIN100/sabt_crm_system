@@ -173,7 +173,8 @@ describe('TownPage', () => {
     // только имя — без должности
     expect(within(pop).queryByText(/Разработчик/)).not.toBeInTheDocument()
 
-    const free = await openPop(user, /^Мадина, на работе/, 'Мадина')
+    // Полосы людей под картой больше нет (v3.1: под картой ничего) — свободная ходит по дороге.
+    const free = await openPop(user, /^Мадина — Свободна/, 'Мадина')
     expect(within(free).getByText('Задач нет — можно дать задачу')).toBeInTheDocument()
     await act(async () => { await user.click(within(free).getByRole('button', { name: 'Дать задачу в «Договоры»' })) })
     const dlg = await screen.findByRole('dialog', { name: 'Закрепить за «Договоры»' })
