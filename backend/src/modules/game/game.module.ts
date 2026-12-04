@@ -14,6 +14,9 @@ import { GameDataService } from './game-data.service';
 import { AiUsage, GameEvent, GameFactRequest, GameSetting, GameTaskLink, GameUserState } from './game.entity';
 import { GameService } from './game.service';
 import { GameStoreService } from './game-store.service';
+// v3 (b2): монеты и магазин наград без денег — game-rewards.*.ts
+import { GameRewardsController } from './game-rewards.controller';
+import { GameRewardsService } from './game-rewards.service';
 
 /**
  * «Игра» — городок-стратегия поверх CRM (04.12.2026, docs/GAME_SPEC.md).
@@ -35,8 +38,8 @@ import { GameStoreService } from './game-store.service';
     CeoModule,
     ClientsModule,
   ],
-  controllers: [GameController],
-  providers: [GameService, GameDataService, GameStoreService, GameFounderGuard, GameMemberGuard],
-  exports: [GameService],
+  controllers: [GameController, GameRewardsController],
+  providers: [GameService, GameDataService, GameStoreService, GameFounderGuard, GameMemberGuard, GameRewardsService],
+  exports: [GameService, GameRewardsService],
 })
 export class GameModule {}

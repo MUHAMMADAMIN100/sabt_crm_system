@@ -64,6 +64,10 @@ export enum NotificationType {
   GAME_CITADEL            = 'game_citadel',
   /** «Игра»: заявка «сделали результат» — мэру (или основателю) на решение, автору — решение (05.12.2026). */
   GAME_REQUEST            = 'game_request',
+  /** «Игра» v3: основателю — заявка на награду за монеты (миграция 1845000000000). */
+  GAME_REWARD             = 'game_reward',
+  /** «Игра» v3: сотруднику — награду вручили / отказали, бонус монетами. */
+  GAME_REWARD_DECIDED     = 'game_reward_decided',
 }
 
 @Entity('notifications')

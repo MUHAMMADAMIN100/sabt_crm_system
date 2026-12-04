@@ -1,0 +1,32 @@
+/**
+ * «Игра» v3 — схема магазина наград (05.12.2026, LOGIC.md §5). Общая для миграции
+ * 1845000000000-GameRewards и GameRewardsService.onModuleInit: всё IF NOT EXISTS,
+ * существующие таблицы не меняются. Денег здесь нет: price — цена в игровых монетах.
+ *
+ * game_reward_claims — заявки «хочу награду»: pending (монеты заморожены) → approved
+ *   (вручено) | rejected (отказ, монеты вернулись) | cancelled (отменил сам).
+ * Каталог и цели-копилки — в game_settings ('rewards', 'reward_goals'), бонусы монетами —
+ * game_events kind='coins' (varchar, без миграции).
+ */
+export const GAME_REWARDS_DDL: string[] = [
+  `CREATE TABLE IF NOT EXISTS game_reward_claims (
+     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+     "userId" uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     "rewardId" varchar(40) NOT NULL,
+     "rewardName" varchar(60) NOT NULL,
+     icon varchar(10) NOT NULL DEFAULT 'gift',
+     price int NOT NULL,
+     note varchar(200) NOT NULL DEFAULT '',
+     status varchar(10) NOT NULL DEFAULT 'pending',
+     reason varchar(200),
+     "when" varchar(60),
+     "decidedBy" uuid,
+     "decidedAt" timestamptz,
+     "createdAt" timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS "IDX_game_reward_claims_user" ON game_reward_claims ("userId", "createdAt" DESC)`,
+  `CREATE INDEX IF NOT EXISTS "IDX_game_reward_claims_status" ON game_reward_claims (status, "createdAt")`,
+];
+
+/** Типы уведомлений (то же — в enum NotificationType): основателю — заявка, сотруднику — решение. */
+export const GAME_REWARD_NOTIFICATION_TYPES = ['game_reward', 'game_reward_decided'];
