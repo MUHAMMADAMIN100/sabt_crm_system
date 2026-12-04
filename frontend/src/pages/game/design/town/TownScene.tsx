@@ -194,16 +194,16 @@ function Plaque({ b, onOpen }: { b: SceneBuilding; onOpen: (id: string, el: HTML
   return (
     <div aria-hidden="true" className="gt-plq" onClick={(e: MouseEvent<HTMLDivElement>) => onOpen(b.id, e.currentTarget)}
       style={{ left: L.x, top: L.y, height: L.h, borderColor: b.ready ? 'var(--gt-gold-line)' : 'transparent' }}>
-      <span className="gt-plq-r1">{!b.empty && !b.byLevel && <span className="gt-lvl">ур. {b.level}</span>}<b className="gt-plq-name gt-ell">{b.name}</b></span>
+      <span className="gt-plq-r1">{!b.empty && !b.byLevel && <span className="gt-lvl" data-tip-t="Уровень дома" data-tip="Сколько месяцев подряд план выполнен.">ур. {b.level}</span>}<b className="gt-plq-name gt-ell">{b.name}</b></span>
       {b.byLevel
-        ? <span className="gt-plq-num gt-ell">ур. <b className="gt-nums">{b.level}</b></span>
-        : <span className="gt-plq-num gt-ell"><b className="gt-nums">{b.fact}</b> из {b.plan} {b.unit}</span>}
+        ? <span className="gt-plq-num gt-ell" data-tip-t="Уровень" data-tip="Сколько улучшений подтверждено.">ур. <b className="gt-nums">{b.level}</b></span>
+        : <span className="gt-plq-num gt-ell" data-tip-t="Сделано / план" data-tip="Цифры за месяц.">{b.fact ? <b className="gt-nums">{b.fact}</b> : <span className="gt-nums">0</span>} из {b.plan} {b.unit}</span>}
       {L.level < 2 && <span className="gt-bar"><i style={{ width: b.pct + '%', background: b.color }} /></span>}
       {L.level === 0 && b.status && (
         <span className="gt-plq-st gt-ell" style={{ padding: b.status.pad, background: b.status.bg, color: b.status.color }}>{b.status.text}</span>
       )}
       {L.level === 0 && b.status?.sub && <span className="gt-plq-sub"><Ico d={ICON.addUser} size={13} w={2.2} />{b.status.sub}</span>}
-      {b.late && <span className="gt-late-tag">просрочено {b.lateN}</span>}
+      {b.late && <span className="gt-late-tag" data-tip-t="Просрочено" data-tip="На этом здании есть просроченная задача.">просрочено {b.lateN}</span>}
     </div>
   )
 }

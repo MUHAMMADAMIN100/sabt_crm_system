@@ -1,0 +1,113 @@
+/* «Игра» v3 (05.12.2026): сворачиваемые панели карт (StageSide) и нижний лист телефона.
+   Движение — только transform и opacity, 240 мс; при prefers-reduced-motion — сразу.
+   Цвета — свои переменные с запасными значениями (панель живёт и в .gw, и в .gt, и в других видах). */
+
+.g-side, .g-sheet, .g-side-fab {
+  --g-side-bg: rgba(30, 34, 41, .97);
+  --g-side-head: #262B34;
+  --g-side-line: #3E4553;
+  --g-side-text: #F3F5F8;
+  --g-side-muted: #9AA5B3;
+  --g-side-ring: #8DB0D2;
+  --g-side-late: #FB923C;
+  --g-side-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* ───── кнопка «скрыть» в шапке панели ───── */
+.g-side-btn {
+  flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center;
+  margin: -4px 0 -4px -6px; padding: 0; border: 0; border-radius: 9px; background: transparent;
+  color: var(--g-side-muted); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.g-side-btn:hover { color: var(--g-side-text); background: rgba(255, 255, 255, .06); }
+.g-side-btn:focus-visible { outline: 2px solid var(--g-side-ring); outline-offset: 0; }
+@media (pointer: coarse) { .g-side-btn { width: 44px; height: 44px; } }
+
+.g-side-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 14px; border-bottom: 1px solid var(--g-side-line); background: var(--g-side-head); }
+.g-side-title { margin: 0; flex: 1; min-width: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--g-side-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-side-body { min-height: 0; }
+.g-side:focus { outline: none; }
+.g-side:focus-visible { outline: 2px solid var(--g-side-ring); outline-offset: 2px; }
+
+/* ───── общая анимация ухода ───── */
+.g-side {
+  transition: transform .24s var(--g-side-ease), opacity .24s var(--g-side-ease), visibility 0s linear 0s;
+}
+.g-side.is-closed {
+  opacity: 0; pointer-events: none; visibility: hidden;
+  transition: transform .24s var(--g-side-ease), opacity .24s var(--g-side-ease), visibility 0s linear .24s;
+}
+.g-side--right.is-closed { transform: translateX(calc(100% + 16px)); }
+.g-side--left.is-closed { transform: translateX(calc(-100% - 16px)); }
+.g-side--bottom.is-closed { transform: translateY(calc(100% + 16px)); }
+
+/* inline: в сетке вида; после ухода — display: none (колонку схлопывает сам вид через :has) */
+.g-side--inline.is-gone { display: none; }
+.g-side--inline.is-open { animation: g-side-in .24s var(--g-side-ease); }
+@keyframes g-side-in { from { opacity: 0; transform: translateX(16px); } }
+
+/* overlay: слой поверх карты, карта под ним не меняет размер (карточка снизу — позицию даёт вид) */
+.g-side--overlay:is(.g-side--right, .g-side--left) {
+  position: absolute; z-index: 15; display: flex; flex-direction: column; min-height: 0;
+  background: var(--g-side-bg); border: 1px solid var(--g-side-line); border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .42); overflow-y: auto; overscroll-behavior: contain; color: var(--g-side-text);
+}
+.g-side--overlay.has-head { overflow: hidden; }
+.g-side--overlay.g-side--right { top: 12px; right: max(12px, env(safe-area-inset-right)); bottom: 12px; width: min(var(--g-side-w, 396px), calc(100% - 24px)); }
+.g-side--overlay.g-side--left { top: 12px; left: max(12px, env(safe-area-inset-left)); bottom: 12px; width: min(var(--g-side-w, 396px), calc(100% - 24px)); }
+.g-side--overlay > .g-side-body { flex: 1 1 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* ───── плавающая кнопка скрытой панели ───── */
+.g-side-fab {
+  position: absolute; z-index: 16; display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; max-width: calc(100% - 24px); padding: 0 10px 0 8px; border: 1px solid var(--g-side-line); border-radius: 12px;
+  background: var(--g-side-bg); color: var(--g-side-text); box-shadow: 0 8px 20px rgba(0, 0, 0, .35);
+  font: 600 13px/18px 'IBM Plex Sans', system-ui, sans-serif; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  animation: g-fab-in .24s var(--g-side-ease);
+}
+.g-side-fab:hover { border-color: var(--g-side-muted); }
+.g-side-fab:focus-visible { outline: 2px solid var(--g-side-ring); outline-offset: 2px; }
+.g-side-fab--right { top: 12px; right: max(12px, env(safe-area-inset-right)); }
+.g-side-fab--left { top: 12px; left: max(12px, env(safe-area-inset-left)); }
+.g-side-fab--bottom { bottom: 12px; left: 50%; transform: translateX(-50%); }
+@media (pointer: coarse) { .g-side-fab { height: 44px; } }
+.g-side-chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; animation: g-chip-flash .3s var(--g-side-ease); }
+.g-side-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--g-side-late); box-shadow: 0 0 0 2px #191C22; }
+@keyframes g-chip-flash { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes g-fab-in { from { opacity: 0; } }
+
+/* ───── нижний лист (телефон в полном экране) ───── */
+.g-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
+  height: calc(100% - 24px); display: flex; flex-direction: column;
+  padding: 0 max(0px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(0px, env(safe-area-inset-left));
+  background: #22262E; color: var(--g-side-text); border-top: 1px solid var(--g-side-line);
+  border-radius: 20px 20px 0 0; box-shadow: 0 -16px 40px rgba(0, 0, 0, .5);
+  transform: translateY(calc(100% - 72px - env(safe-area-inset-bottom)));
+  transition: transform .24s var(--g-side-ease);
+  will-change: transform;
+}
+.g-sheet[data-pos="half"] { transform: translateY(calc(100% - 45dvh)); }
+.g-sheet[data-pos="full"] { transform: translateY(0); }
+.g-sheet.is-dragging { transition: none; }
+.g-sheet-head { flex: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+.g-sheet-grip {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 22px; margin: 0; padding: 0;
+  border: 0; background: transparent; cursor: grab; -webkit-tap-highlight-color: transparent;
+}
+/* зона касания ручки — 44 px (с полосой строки под ней) */
+.g-sheet-grip::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 44px; }
+.g-sheet-grip { position: relative; }
+.g-sheet-grip:focus-visible { outline: 2px solid var(--g-side-ring); outline-offset: -2px; border-radius: 20px 20px 0 0; }
+.g-sheet-bar { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--g-side-line); }
+.g-sheet-peek { min-height: 50px; padding: 0 16px 6px; display: flex; align-items: center; }
+.g-sheet-peek-row { min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: 15px; line-height: 20px; }
+.g-sheet-peek-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-sheet-peek-sub { font-size: 12px; line-height: 16px; color: var(--g-side-muted); white-space: nowrap; }
+.g-sheet-body { flex: 1 1 0; min-height: 0; overflow: hidden; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.g-sheet[data-pos="full"] .g-sheet-body { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+@media (prefers-reduced-motion: reduce) {
+  .g-side, .g-side.is-closed, .g-sheet { transition: none; }
+  .g-side--inline.is-open, .g-side-fab, .g-side-chip { animation: none; }
+}

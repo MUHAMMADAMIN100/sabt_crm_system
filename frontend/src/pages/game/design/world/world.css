@@ -90,9 +90,9 @@
 .gw-pdot { position: absolute; left: 16px; top: 1px; display: flex; pointer-events: none; }
 
 /* подписи на карте */
-.gw-who { position: absolute; transform: translateX(-50%); height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: var(--who-bg); color: var(--text); font-size: 12px; line-height: 18px; font-weight: 600; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
-.gw-free { position: absolute; transform: translateX(-50%); height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: var(--ok); color: var(--free-ink); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; white-space: nowrap; pointer-events: none; }
-.gw-timer { position: absolute; transform: translateX(-50%); height: 20px; box-sizing: border-box; padding: 0 7px 0 5px; border-radius: 6px; background: var(--chip); border: 1px solid var(--gold-text); color: var(--text); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; box-shadow: 0 4px 10px rgba(0,0,0,.3); pointer-events: none; }
+.gw-who { position: absolute; transform: translateX(-50%) scale(var(--gw-lab, 1)); transform-origin: 50% 0; height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: var(--who-bg); color: var(--text); font-size: 12px; line-height: 18px; font-weight: 600; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.gw-free { position: absolute; transform: translateX(-50%) scale(var(--gw-lab, 1)); transform-origin: 50% 0; height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: var(--ok); color: var(--free-ink); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; white-space: nowrap; pointer-events: none; }
+.gw-timer { position: absolute; transform: translateX(-50%) scale(var(--gw-lab, 1)); transform-origin: 50% 0; height: 20px; box-sizing: border-box; padding: 0 7px 0 5px; border-radius: 6px; background: var(--chip); border: 1px solid var(--gold-text); color: var(--text); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; box-shadow: 0 4px 10px rgba(0,0,0,.3); pointer-events: none; }
 /* издалека (мелко) имена и таймеры не читаются — прячем, чтобы не было «каши» */
 .gw-far .gw-who, .gw-far .gw-free, .gw-far .gw-timer { visibility: hidden; }
 
@@ -162,18 +162,52 @@
 .gm .gw :is(.gw-hit, .gw-bhit, .gw-sign-btn):focus-visible { outline: none; }
 .gm .gw .g-pz:focus-visible { outline-offset: -2px; }
 
-/* ───── полный экран GameStage («На весь экран»: и Fullscreen API, и запасной fixed — у .g-stage тогда
-   класс h-full). На широком экране вид по высоте окна: полоса сверху, карта до низа, панель справа
-   прокручивается сама. Уже — как обычно: карта своей высоты, сцена прокручивается целиком. ───── */
-@media (min-width: 1084px) {
-  .g-stage.h-full .gw { height: 100%; }
-  .g-stage.h-full .gw-body { flex: 1 1 0; min-height: 0; overflow-y: auto; }
-  @container gw (min-width: 1060px) {
-    .g-stage.h-full .gw-body { grid-template-rows: minmax(0, 1fr); overflow: visible; }
-    .g-stage.h-full .gw-sea { flex: 1 1 0; height: auto; min-height: 0; }
-    .g-stage.h-full .gw-side { min-height: 0; overflow-y: auto; }
-  }
+/* ───── панель «Выбранный бизнес» — StageSide (v3): скрыть/показать; скрытая — колонка схлопывается ───── */
+.gw-body { position: relative; }
+@container gw (min-width: 1060px) {
+  .gw-body:has(> .gw-side.is-gone) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map"; }
 }
+.gw-body:has(> .gw-side.is-closed) { overflow-x: clip; }
+.g-sheet.gw-side { gap: 0; }
+.gw-side.g-side--overlay .gw-panel { border: 0; border-radius: 0; overflow: visible; }
+.gw-side.g-side--overlay .gw-ph { position: sticky; top: 0; z-index: 1; }
+.gw .gw-ph .g-side-btn { margin: -6px 0 -6px -8px; }
+.gw-maphint { position: absolute; left: 12px; bottom: 12px; z-index: 3; display: inline-flex; padding: 6px; border-radius: 10px; background: var(--panel); color: var(--muted); }
+/* нули — серые, без цветной иконки (иначе «всё мертво» читается как тревога) */
+.gw-res > li.is-zero .gw-ico { background: var(--card-2) !important; color: var(--muted) !important; }
+.gw-res > li.is-zero b { color: var(--muted) !important; }
+
+/* ───── полный экран GameStage (.g-stage-full): карта на всё окно, панель — слоем поверх ───── */
+.g-stage-full .gw { flex: 1 1 auto; height: 100%; min-height: 0; gap: 0; }
+.g-stage-full .gw-hud-title { display: none; }
+.g-stage-full .gw-hud { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.g-stage-full .gw-body { flex: 1 1 0; min-height: 0; display: block; }
+.g-stage-full .gw-map { height: 100%; border: 0; border-radius: 0; }
+.g-stage-full .gw-sea { flex: 1 1 0; height: auto; min-height: 0; aspect-ratio: auto; }
+.g-stage-full .gw-cards { display: none; }
+
+/* ресурсы чипами поверх карты (телефон, пейзаж телефона): иконка и число, название — в подсказке */
+.gw-chips { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.gw-chips::-webkit-scrollbar { display: none; }
+.gw-chip { flex: none; height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; border-radius: 10px; background: rgba(25,28,34,.86); border: 1px solid rgba(255,255,255,.06); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); cursor: help; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.gw-chip svg { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.gw-chip.is-zero { color: var(--muted); }
+.gw-chip.is-zero svg { color: var(--muted) !important; }
+.gw-chip small { font-size: 12px; font-weight: 600; color: var(--ok); }
+.gw--chips { position: relative; }
+.gw--chips .gw-hud { position: absolute; z-index: 12; top: 8px; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); padding: 0; border: 0; background: transparent; pointer-events: none; }
+.gw--chips .gw-hud > * { pointer-events: auto; }
+/* чипы сверху: панель и её кнопка — ниже чипов */
+.gw--chips .g-side-fab--right, .gw--chips .g-side--overlay.g-side--right { top: 48px; }
+/* лист снизу: кнопки масштаба и «?» — над ним */
+.gw--sheet .gw-zoom { right: max(8px, env(safe-area-inset-right)); bottom: calc(72px + 12px + env(safe-area-inset-bottom)); }
+.gw--sheet .gw-maphint { left: max(8px, env(safe-area-inset-left)); bottom: calc(72px + 12px + env(safe-area-inset-bottom)); }
+.gw--sheet .gw-hit, .gw--sheet .gw-bhit, .gw--sheet .gw-nhit, .gw--sheet .gw-sign { -webkit-touch-callout: none; }
+/* в листе: панель без рамки и своей шапки (имя — в строке листа), ниже — карточки бизнесов */
+.g-sheet .gw-panel { border: 0; background: transparent; overflow: visible; }
+.g-sheet .gw-ph { display: none; }
+.g-sheet .gw-pb { padding: 0; }
+.g-sheet .gw-cards { display: flex; }
 
 /* ───── телефон: карта сверху, ниже карточки бизнесов списком и панель ───── */
 @media (max-width: 767px) {

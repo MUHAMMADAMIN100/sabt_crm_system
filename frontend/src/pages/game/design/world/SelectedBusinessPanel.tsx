@@ -4,9 +4,12 @@
  * у столицы — районы и Цитадель, три числа (просрочено / в работе / без людей),
  * ближайшее улучшение и кнопки входа. «Битва месяца» — в свёрнутом «Подробнее»
  * (владелец: «не усложнять»).
+ * v3 (05.12.2026): кнопка «скрыть панель» — слева от заголовка (StageSideToggle); золото Цитадели —
+ * только процент (в игре нет денег); нули — серые; пояснения — в подсказках.
  */
 import { memo } from 'react'
 import Building from '@/components/game/art/BuildingArt'
+import { StageSideToggle, tipAttrs } from '@/components/game/StageSide'
 import {
   CAPITAL_ID, fmtN, firstName, pathOf, plural, rgba, type WorldModel, type WorldSelection,
 } from './worldModel'
@@ -40,8 +43,8 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
 
   if (!Ts.length) {
     return (
-      <section className="gw-panel" aria-labelledby="gw-card-title" title="Нажмите на остров или карточку бизнеса на карте">
-        <div className="gw-ph"><h2 id="gw-card-title">Выбранный бизнес</h2></div>
+      <section className="gw-panel" aria-labelledby="gw-card-title">
+        <div className="gw-ph"><StageSideToggle /><h2 id="gw-card-title" {...tipAttrs('Выбранный бизнес', 'Нажмите на остров или карточку бизнеса на карте.')}>Выбранный бизнес</h2></div>
       </section>
     )
   }
@@ -77,8 +80,9 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
   return (
     <section className="gw-panel" aria-labelledby="gw-card-title">
       <div className="gw-ph">
+        <StageSideToggle />
         <h2>Выбранный бизнес</h2>
-        <span className="gw-mini">{ppl.length} {plural(ppl.length, 'человек', 'человека', 'человек')} с задачами</span>
+        <span className="gw-mini" style={{ color: ppl.length ? undefined : 'var(--muted)' }}>{ppl.length} {plural(ppl.length, 'человек', 'человека', 'человек')} с задачами</span>
       </div>
       <div className="gw-pb">
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -99,7 +103,7 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
                 {isCap ? 'столица' : t0.stage || 'бизнес'}
               </span>
             </span>
-            <span className="gw-mini" title={isCap ? undefined : KIND_TIP[t0.kind] || undefined}>
+            <span className="gw-mini" {...(!isCap && KIND_TIP[t0.kind] ? tipAttrs(KIND_LONG[t0.kind] ?? 'Бизнес', KIND_TIP[t0.kind] + '.') : {})}>
               {isCap ? `Районы ${capIds.map(model.label).join(' и ')}` : KIND_LONG[t0.kind] ?? ''}
             </span>
             <span style={{ fontSize: 13, lineHeight: '18px' }}>
@@ -172,24 +176,25 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
               <CitadelIcon />Цитадель «{cit.title}»
               <span className="gw-mini" style={{ marginLeft: 'auto' }}>ур. {cit.level}{cit.nextLevel ? ` → ${cit.nextLevel}` : ''}</span>
             </span>
-            <span className="gw-mini" title={cit.nextLevel ? 'Процент — по самому медленному ресурсу' : undefined}>
+            <span className="gw-mini" {...(cit.nextLevel ? tipAttrs('Цитадель', 'Растёт, когда клан собрал все ресурсы уровня. Процент — по самому медленному.') : {})}>
               {cit.nextLevel
                 ? `«${cit.name}» → «${cit.nextName ?? ''}» · ${model.buildPct}%`
                 : `«${cit.name}» · построена`}
             </span>
             {cit.req.map(q => {
-              const money = q.key === 'gold'
-              const have = q.have == null ? `${Math.round(q.pct)}%` : fmtN(q.have) + (money ? ' с.' : ' шт.')
-              const need = q.need == null ? '100%' : fmtN(q.need) + (money ? ' с.' : ' шт.')
+              // золото — только процент: в игре нет денег (п.15)
               const pct = Math.max(0, Math.min(100, Math.round(Number(q.pct) || 0)))
+              const gold = q.key === 'gold' || q.have == null
+              const have = gold ? `${pct}%` : fmtN(q.have as number)
+              const need = gold ? '' : q.need == null ? '' : `из ${fmtN(q.need)} шт.`
               return (
                 <div key={q.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 12, lineHeight: '16px' }}>
                     <b style={{ fontWeight: 600, color: RES_COLOR[q.key] ?? 'var(--text)' }}>{q.name}</b>
-                    <span style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>{have} из {need}</span>
+                    <span style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>{have}{need ? ` ${need}` : ''}</span>
                     <span style={{ marginLeft: 'auto', color: q.days === 0 ? 'var(--ok)' : 'var(--muted)', fontWeight: 600 }}>{q.etaText}</span>
                   </span>
-                  <span role="img" aria-label={`${q.name}: ${have} из ${need}, ${q.etaText}`} className="gw-bar">
+                  <span role="img" aria-label={`${q.name}: ${have}${need ? ` ${need}` : ''}, ${q.etaText}`} className="gw-bar">
                     <span style={{ width: `${pct}%`, background: RES_COLOR[q.key] ?? 'var(--text)' }} />
                   </span>
                 </div>
@@ -231,9 +236,9 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
         )}
 
         <dl className="gw-kv">
-          <div><dt>Просрочено</dt><dd style={{ color: late ? 'var(--late)' : 'var(--text)' }}>{late}</dd></div>
-          <div><dt>В работе</dt><dd>{jobs}</dd></div>
-          <div><dt>Без людей</dt><dd style={{ color: idle ? 'var(--vac-ink)' : 'var(--text)' }}>{idle} из {total}</dd></div>
+          <div {...tipAttrs('Просрочено', 'На этих зданиях есть задачи с прошедшим сроком.')}><dt>Просрочено</dt><dd style={{ color: late ? 'var(--late)' : 'var(--muted)' }}>{late}</dd></div>
+          <div {...tipAttrs('Стройка', 'Задачи «в работе» в CRM сейчас.')}><dt>В работе</dt><dd style={{ color: jobs ? 'var(--text)' : 'var(--muted)' }}>{jobs}</dd></div>
+          <div {...tipAttrs('Нет людей', 'На этих этапах никто не работает — здание тёмное.')}><dt>Без людей</dt><dd style={{ color: idle ? 'var(--vac-ink)' : 'var(--muted)' }}>{idle} из {total}</dd></div>
         </dl>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, lineHeight: '18px' }}>
           <svg aria-hidden="true" width={15} height={15} viewBox="0 0 24 24" style={{ flex: 'none', marginTop: 1, fill: 'none', stroke: 'var(--gold-text)', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d={ICON.up} /></svg>

@@ -2,10 +2,15 @@
  * «Бизнесы» — верхняя полоса по макету World.dc.html (header.w-hud, 04.12.2026):
  * «Мои бизнесы» и подпись, счётчики «Бизнесы / Команда (свободно) / В работе / Просрочено»,
  * справа — ресурсы клана для следующего уровня Цитадели (из CityView; нет — блока нет).
+ *
+ * v3 (05.12.2026): нули серые, без цветной иконки; золото — только процент (в игре нет денег);
+ * названия и пояснения — в подсказках (data-tip). compact — телефон в полном экране: ряд чипов
+ * поверх карты, только значок и число.
  */
 import { memo } from 'react'
 import type { ResourceView } from '@/types/game'
 import { resourceTexts } from '@/components/game/ResourceBar'
+import { tipAttrs } from '@/components/game/StageSide'
 import { plural, type WorldModel } from './worldModel'
 import './world.css'
 
@@ -20,8 +25,24 @@ const ICON = {
 }
 const RES_COLOR: Record<ResourceView['key'], string> = { gold: 'var(--gold-text)', bricks: 'var(--brick)', crystals: 'var(--crystal)' }
 const NUM_WORD = ['', 'один', 'два', 'три', 'четыре', 'пять']
+const RES_TIP: Record<ResourceView['key'], [string, string]> = {
+  gold: ['Золото', 'Общий прогресс студии, в процентах. Растёт вместе с бизнесом.'],
+  bricks: ['Кирпичи', 'Кирпич — задача, закрытая в срок. С опозданием кирпича нет, штрафа тоже нет.'],
+  crystals: ['Кристаллы', 'Кристалл — выигранная сделка. Нужны для уровней Цитадели.'],
+}
+const STAT_TIP: Record<string, [string, string]> = {
+  biz: ['Бизнесы', 'Сколько бизнесов на карте.'],
+  team: ['Команда', 'Люди в игре. Зелёное — свободны, можно дать задачу.'],
+  jobs: ['В работе', 'Задачи «в работе» в CRM сейчас.'],
+  late: ['Просрочено', 'Задачи, у которых прошёл срок.'],
+}
+/** Значение ресурса без денег: золото — процент, остальное — штуки. */
+function resText(r: ResourceView) {
+  const tx = resourceTexts(r)
+  return r.key === 'gold' ? { value: `${tx.pct}%`, cap: '', pct: tx.pct } : { value: tx.value, cap: tx.cap, pct: tx.pct }
+}
 
-function WorldTopBar({ model }: { model: WorldModel }) {
+function WorldTopBar({ model, compact = false }: { model: WorldModel; compact?: boolean }) {
   const brands = new Set(model.towns.map(T => T.t.brand || T.t.name))
   const free = model.people.filter(p => p.free)
   const freeText = free.length === 1 ? (free[0].gender === 'f' ? 'свободна 1' : 'свободен 1') : free.length > 1 ? `свободны ${free.length}` : ''
@@ -38,12 +59,40 @@ function WorldTopBar({ model }: { model: WorldModel }) {
     { key: 'jobs', label: 'В работе', value: jobs, extra: '', d: ICON.work, iconColor: 'var(--work)', iconBg: 'var(--card-2)', valColor: 'var(--text)' },
     { key: 'late', label: 'Просрочено', value: late, extra: '', d: ICON.clock, iconColor: 'var(--late)', iconBg: 'var(--late-soft)', valColor: late ? 'var(--late)' : 'var(--text)' },
   ]
+  const tip = (k: string) => tipAttrs(...(STAT_TIP[k] ?? ['', ''] as [string, string]))
 
   const city = model.city
   const cit = model.citadel
   const clanCaption = city
     ? `${city.clanName || 'Клан'} — ${cit?.nextLevel ? `ресурсы для Цитадели ур. ${cit.nextLevel}` : 'Цитадель построена'}`
     : ''
+
+  if (compact) {
+    return (
+      <header className="gw-hud">
+        <ul className="gw-chips" aria-label="Бизнесы, команда, задачи и ресурсы клана">
+          {stats.map(s => (
+            <li key={s.key} className={`gw-chip${s.value ? '' : ' is-zero'}`} tabIndex={0} {...tip(s.key)}
+              aria-label={`${s.label}: ${s.value}${s.extra ? ', ' + s.extra : ''}`}>
+              <svg aria-hidden="true" width={15} height={15} viewBox="0 0 24 24" style={{ strokeWidth: 2.2, color: s.iconColor }}><path d={s.d} /></svg>
+              <span style={{ color: s.value ? s.valColor : undefined }}>{s.value}</span>
+              {s.key === 'team' && free.length > 0 && <small>+{free.length}</small>}
+            </li>
+          ))}
+          {city?.resources.map(r => {
+            const tx = resText(r)
+            return (
+              <li key={r.key} className={`gw-chip${tx.pct || (r.value ?? 0) ? '' : ' is-zero'}`} tabIndex={0}
+                {...tipAttrs(...(RES_TIP[r.key] ?? [r.name, r.what] as [string, string]))} aria-label={`${r.name}: ${tx.value}`}>
+                <svg aria-hidden="true" width={15} height={15} viewBox="0 0 24 24" style={{ strokeWidth: 2, color: RES_COLOR[r.key] ?? 'var(--text)' }}><path d={ICON[r.key] ?? ICON.gold} /></svg>
+                {tx.value}
+              </li>
+            )
+          })}
+        </ul>
+      </header>
+    )
+  }
 
   return (
     <header className="gw-hud">
@@ -53,7 +102,7 @@ function WorldTopBar({ model }: { model: WorldModel }) {
       </div>
       <ul className="gw-res" aria-label="Империя: бизнесы, команда, задачи">
         {stats.map(s => (
-          <li key={s.key}>
+          <li key={s.key} className={s.value ? undefined : 'is-zero'} {...tip(s.key)}>
             <span className="gw-ico" aria-hidden="true" style={{ background: s.iconBg, color: s.iconColor }}>
               <svg width={16} height={16} viewBox="0 0 24 24" style={{ strokeWidth: 2.2 }}><path d={s.d} /></svg>
             </span>
@@ -72,11 +121,11 @@ function WorldTopBar({ model }: { model: WorldModel }) {
           <span className="gw-cap" style={{ paddingLeft: 2 }}>{clanCaption}</span>
           <ul className="gw-res" aria-label={clanCaption}>
             {city.resources.map(r => {
-              const tx = resourceTexts(r)
+              const tx = resText(r)
               const color = RES_COLOR[r.key] ?? 'var(--text)'
-              const title = `${r.name} — ${r.what}${r.rateText ? ', ' + r.rateText : ''}`
+              const [tt, td] = RES_TIP[r.key] ?? [r.name, r.what] as [string, string]
               return (
-                <li key={r.key} title={title}>
+                <li key={r.key} {...tipAttrs(tt, td)}>
                   <span className="gw-ico" aria-hidden="true" style={{ background: 'var(--card-2)', color }}>
                     <svg width={16} height={16} viewBox="0 0 24 24" style={{ strokeWidth: 2 }}><path d={ICON[r.key] ?? ICON.gold} /></svg>
                   </span>

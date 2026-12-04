@@ -87,7 +87,7 @@ export function CapitalSign({ d, selected, onSelect, onOpen, placed }: SignProps
           <span className="gw-mini">{cit.etaText}</span>
         </div>
       ) : null}
-      <button type="button" className="gw-link" onClick={() => onOpen(CAPITAL_ID)} title="Сколько накоплено — в главном городе">
+      <button type="button" className="gw-link" onClick={() => onOpen(CAPITAL_ID)} data-tip-t="Цитадель" data-tip="Сколько собрано — в главном городе.">
         Главный город
         <svg aria-hidden="true" width={12} height={12} viewBox="0 0 24 24" style={strokeIcon('currentColor', 2.6)}><path d={ICON.chevron} /></svg>
       </button>
@@ -245,7 +245,7 @@ function BuildingEl({ s }: { s: BuildingSprite }) {
             smoke={s.smoke} night size={s.size} label={s.aria} />}
       </span>
       <button type="button" className="gw-bhit" data-gw-kind="building" data-gw-id={s.key} data-gw-sel={s.selectId} data-gw-open={s.townId}
-        aria-label={`${s.aria}. Подробнее`} title={s.aria} />
+        aria-label={`${s.aria}. Подробнее`} data-tip={s.aria} />
       <span className="gw-bmark" aria-hidden="true" />
     </div>
   )
@@ -259,7 +259,7 @@ function NpcEl({ s }: { s: NpcSprite }) {
         <Npc look={p.look} size={NPC_SIZE} act={s.act} delay={s.delay} label={p.short} />
       </span>
       <span className="gw-pdot" aria-hidden="true"><PresenceDot presence={p.presence} size={7} text={p.statusText} /></span>
-      <button type="button" className="gw-nhit" data-gw-kind="npc" data-gw-id={s.id} aria-label={s.aria} title={s.aria} />
+      <button type="button" className="gw-nhit" data-gw-kind="npc" data-gw-id={s.id} aria-label={s.aria} data-tip={s.aria} />
     </div>
   )
 }
@@ -363,7 +363,7 @@ const Labels = memo(function Labels({ labels, timers }: { labels: NameLabel[]; t
   return (
     <div aria-hidden="true">
       {timers.map(tm => (
-        <span key={tm.key} className="gw-timer" title={tm.title} style={{ left: tm.x, top: tm.y }}><UpArrow />{tm.text}</span>
+        <span key={tm.key} className="gw-timer" data-tip-t="Скоро уровень" data-tip={tm.title} style={{ left: tm.x, top: tm.y }}><UpArrow />{tm.text}</span>
       ))}
       {labels.map(n => (
         <Fragment key={n.id}>

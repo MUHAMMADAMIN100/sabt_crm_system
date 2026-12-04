@@ -8,10 +8,16 @@
 // Нажатие на здание / человека / ратушу → onPick(kind, id, элемент): окно над объектом открывает
 // страница (GamePopover). Кнопки «ближайшее улучшение», мини-карта и «Главный ход» сначала
 // подвигают карту к зданию, если оно за краем окна.
+//
+// v3 (05.12.2026): полный экран — карта на всё окно без рамки; карточка городка и мини-карта
+// скрываются кнопкой (StageSide, помнится). Телефон — нижний лист тянется пальцем (peek / половина /
+// полный), кнопки масштаба над ним, «как было» — «заполнить» с центром на ратуше.
 import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import useNarrow from '@/hooks/useNarrow'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
-import { PZ_HINT, usePanZoom, type PanZoomView } from '@/lib/game/usePanZoom'
+import { PZ_HINT, PanZoomControls, usePanZoom, type PanZoomView } from '@/lib/game/usePanZoom'
+import { useStageFull } from '@/components/game/GameStage'
+import { useInsetsRef } from '@/components/game/StageSide'
 import type { ComputeResult } from '@/lib/game/compute'
 import type { PortfolioTown } from '@/types/game'
 import TownScene from './TownScene'
@@ -56,10 +62,17 @@ interface ViewProps {
   hud: HudModel
   props: TownDesignViewProps
   onPick: PickFn
+  full: boolean
+}
+
+/** Телефон: «как было» — «заполнить», а не «вместить» (0.62 — подписи ещё видны). */
+function fillZoom(w: number, h: number, W: number, H: number): number {
+  if (!(w > 0) || !(h > 0) || !(W > 0) || !(H > 0)) return 1
+  return Math.max(0.62, Math.min(1.3, Math.max(w / W, h / H) * 0.9))
 }
 
 /** Окно карты: usePanZoom, рамка мини-карты и подпись масштаба — правкой DOM в onFrame. */
-function useTownMap(scene: SceneModel, townId: string, onPick: PickFn, onAction: TownDesignViewProps['onAction'] | undefined, mobile: boolean) {
+function useTownMap(scene: SceneModel, townId: string, onPick: PickFn, onAction: TownDesignViewProps['onAction'] | undefined, mobile: boolean, full = false) {
   const vp = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const zoomText = useRef<HTMLSpanElement>(null)
@@ -78,10 +91,17 @@ function useTownMap(scene: SceneModel, townId: string, onPick: PickFn, onAction:
       f.setAttribute('height', String(Math.max(0, Math.round(y1 - y0))))
     }
   }, [])
+  const [insets, setInsets] = useInsetsRef()
   const api = usePanZoom(vp, layer, {
     bounds: () => ({ x: 0, y: 0, w: sceneRef.current.W, h: sceneRef.current.H }),
-    storageKey: `game:view:town-design:${townId}:${mobile ? 'm' : 'd'}`,
+    storageKey: `game:view:town-design:${townId}:${mobile ? (full ? 'm-full' : 'm') : 'd'}`,
     onFrame,
+    insets: () => insets.current,
+    fitZoom: mobile ? () => {
+      const el = vp.current, m = sceneRef.current
+      return el ? fillZoom(el.clientWidth, el.clientHeight, m.W, m.H) : 1
+    } : undefined,
+    fitCenter: mobile ? () => sceneRef.current.mini.hall : undefined,
   })
   usePauseWhenHidden(vp)
 
@@ -128,7 +148,7 @@ function useTownMap(scene: SceneModel, townId: string, onPick: PickFn, onAction:
     else focusBuilding(mv.buildingId)
   }, [focusBuilding])
 
-  return { vp, layer, zoomText, frame, api, focusBuilding, runMove }
+  return { vp, layer, zoomText, frame, api, focusBuilding, runMove, setInsets }
 }
 
 /** «Свободные рабочие» / «Свободны: N»: каждое нажатие — следующий свободный. */
@@ -145,15 +165,15 @@ function useFreeCycle(hud: HudModel, onPick: PickFn) {
   }, [onPick])
 }
 
-const DesktopTown = memo(function DesktopTown({ scene, hud, props, onPick }: ViewProps) {
+const DesktopTown = memo(function DesktopTown({ scene, hud, props, onPick, full }: ViewProps) {
   const map = useTownMap(scene, props.town.id, onPick, props.onAction, false)
   const onFree = useFreeCycle(hud, onPick)
   return (
-    <div className={['gt', props.className].filter(Boolean).join(' ')}
-      style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRadius: 16, border: '1px solid var(--gt-line)', overflow: 'hidden', background: 'var(--gt-bg)' }}>
+    <div className={['gt', full ? 'gt--full' : '', props.className].filter(Boolean).join(' ')}
+      style={{ display: 'flex', flexDirection: 'column', minWidth: 0, borderRadius: full ? 0 : 16, border: full ? 0 : '1px solid var(--gt-line)', overflow: 'hidden', background: 'var(--gt-bg)' }}>
       <TownTopBar hud={hud} variant="desktop" nav={props.nav} onNext={map.focusBuilding} />
       <section className="gt-map" aria-label={'Карта городка ' + hud.name}
-        style={{ height: props.height ?? 'clamp(520px, calc(100dvh - 300px), 820px)', backgroundColor: 'var(--gt-water)', backgroundImage: 'radial-gradient(ellipse 70% 60% at 48% 42%, var(--gt-sea-hi), transparent 70%)' }}>
+        style={{ height: full ? undefined : props.height ?? 'clamp(520px, calc(100dvh - 300px), 820px)', backgroundColor: 'var(--gt-water)', backgroundImage: 'radial-gradient(ellipse 70% 60% at 48% 42%, var(--gt-sea-hi), transparent 70%)' }}>
         <div ref={map.vp} className="g-pz gt-vp" tabIndex={0} role="region" aria-label={`Карта «${hud.name}». ${PZ_HINT}`}>
           <div ref={map.layer} className="g-pz-layer" style={{ width: scene.W, height: scene.H }}>
             <TownScene model={scene} onPick={onPick} editMode={props.editMode} onMoveBuilding={props.onMoveBuilding} />
@@ -171,23 +191,22 @@ const DesktopTown = memo(function DesktopTown({ scene, hud, props, onPick }: Vie
   )
 })
 
-const MobileTown = memo(function MobileTown({ scene, hud, props, onPick }: ViewProps) {
-  const map = useTownMap(scene, props.town.id, onPick, props.onAction, true)
+const MobileTown = memo(function MobileTown({ scene, hud, props, onPick, full }: ViewProps) {
+  const map = useTownMap(scene, props.town.id, onPick, props.onAction, true, full)
   const onFree = useFreeCycle(hud, onPick)
   return (
-    <div className={['gt gt-m', props.className].filter(Boolean).join(' ')}
-      style={{ position: 'relative', height: props.height ?? 'calc(100dvh - 112px)', minHeight: 560, overflow: 'hidden', backgroundColor: 'var(--gt-void)', backgroundImage: 'repeating-linear-gradient(153.4deg, var(--gt-wave) 0 1px, transparent 1px 15px)' }}>
+    <div className={['gt gt-m', full ? 'gt--full' : '', props.className].filter(Boolean).join(' ')}
+      style={{ position: 'relative', height: full ? undefined : props.height ?? 'calc(100dvh - 112px)', minHeight: full ? 0 : 560, overflow: 'hidden', backgroundColor: 'var(--gt-void)', backgroundImage: 'repeating-linear-gradient(153.4deg, var(--gt-wave) 0 1px, transparent 1px 15px)' }}>
       <div ref={map.vp} className="g-pz gt-vp" tabIndex={0} role="region" aria-label={`Карта городка «${hud.name}», вид сверху. ${PZ_HINT}`}>
         <div ref={map.layer} className="g-pz-layer" style={{ width: scene.W, height: scene.H }}>
           <TownScene model={scene} onPick={onPick} editMode={props.editMode} onMoveBuilding={props.onMoveBuilding} />
         </div>
       </div>
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'radial-gradient(120% 70% at 50% 40%, transparent 55%, var(--gt-vignette))' }} />
-      <TownTopBar hud={hud} variant="mobile" nav={props.nav} onNext={map.focusBuilding} onFree={onFree} />
-      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 5 }}>
-        <MiniMap m={scene} compact frameRef={map.frame} onDot={map.focusBuilding} />
-        <MobileSheet hud={hud} portfolio={props.portfolio} onRun={map.runMove} onPick={onPick} />
-      </div>
+      <TownTopBar hud={hud} variant="mobile" nav={props.nav} onNext={map.focusBuilding} onFree={onFree} chips={full} />
+      <MiniMap m={scene} compact frameRef={map.frame} onDot={map.focusBuilding} />
+      <PanZoomControls api={map.api} className="gt-zoom-m" />
+      <MobileSheet hud={hud} portfolio={props.portfolio} onRun={map.runMove} onPick={onPick} onInsets={map.setInsets} />
     </div>
   )
 })
@@ -195,6 +214,7 @@ const MobileTown = memo(function MobileTown({ scene, hud, props, onPick }: ViewP
 export default function TownDesignView(props: TownDesignViewProps) {
   const { town, people, calc, startupPath } = props
   const mobile = useNarrow(767)
+  const full = useStageFull()
   // постоянная ссылка: сцена и панели — memo и не перерисовываются от новых функций страницы
   const pickRef = useRef(props.onPick)
   pickRef.current = props.onPick
@@ -205,6 +225,6 @@ export default function TownDesignView(props: TownDesignViewProps) {
   const hud = useMemo(() => buildHud({ town, tc, R, people, startupPath }), [town, tc, R, people, startupPath])
 
   return mobile
-    ? <MobileTown scene={scene} hud={hud} props={props} onPick={onPick} />
-    : <DesktopTown scene={scene} hud={hud} props={props} onPick={onPick} />
+    ? <MobileTown scene={scene} hud={hud} props={props} onPick={onPick} full={full} />
+    : <DesktopTown scene={scene} hud={hud} props={props} onPick={onPick} full={full} />
 }

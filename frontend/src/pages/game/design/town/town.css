@@ -206,3 +206,34 @@
 }
 /* карта вне экрана или вкладка скрыта — всё стоит (usePauseWhenHidden) */
 .gt .game-paused * { animation-play-state: paused !important; }
+
+/* ===== v3 (05.12.2026): полный экран, сворачиваемые панели, телефонный лист ===== */
+.gt.gt--full { flex: 1 1 auto; height: 100%; min-height: 0; }
+.gt--full .gt-map { flex: 1 1 0; min-height: 0; }
+/* мини-карта: крестик «скрыть» и кнопка-значок, когда скрыта */
+.gt-mini { position: absolute; }
+.gt .gt-mini-x {
+  position: absolute; top: 4px; right: 4px; z-index: 2; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; background: var(--gt-hud); color: var(--gt-muted); cursor: pointer;
+}
+.gt .gt-mini-x:hover { color: var(--gt-text); }
+.gt .gt-mini-btn {
+  width: 44px; height: 44px; padding: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--gt-text); cursor: pointer; animation: gt-fade-in .24s cubic-bezier(.2,.8,.2,1);
+}
+@keyframes gt-fade-in { from { opacity: 0; } }
+/* телефон: мини-карта и кнопки масштаба — над строкой листа */
+.gt .gt-mini-m { left: max(12px, env(safe-area-inset-left)); bottom: calc(72px + 12px + env(safe-area-inset-bottom)); }
+.gt .gt-zoom-m { right: max(12px, env(safe-area-inset-right)); bottom: calc(72px + 12px + env(safe-area-inset-bottom)); z-index: 6; }
+.gt-sheet .g-sheet-peek-sub b { font-size: 12px; }
+/* ресурсы чипами (телефон в полном экране): значок и число, название — в подсказке */
+.gt .gt-chips { margin: 0; padding: 0; list-style: none; display: flex; gap: 6px; overflow-x: auto; z-index: 4; }
+.gt .gt-chip {
+  flex: none; height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; border-radius: 10px;
+  background: rgba(25,28,34,.86); border: 1px solid var(--gt-tag-line); font-size: 13px; font-weight: 700;
+  font-variant-numeric: tabular-nums; white-space: nowrap; cursor: help; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
+}
+.gt-m .gt-hit, .gt-m .gt-pin, .gt-m .gt-badge, .gt-m .gt-walker { -webkit-touch-callout: none; }
+@media (prefers-reduced-motion: reduce) {
+  .gt .gt-mini-btn { animation: none; }
+}

@@ -185,7 +185,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
               <div onClick={e => onClickB(b.id, e.currentTarget)} aria-hidden
                 style={{ position: 'absolute', left: 66 * s - 78, top: 134 * s, width: 156, boxSizing: 'border-box', padding: '6px 9px 7px', borderRadius: 10, background: 'var(--plaque)', border: `1.5px solid ${selected ? 'var(--ring)' : suggest ? 'var(--ok)' : x.state === 'ready' ? 'var(--gold-line)' : 'transparent'}`, boxShadow: '0 6px 16px rgba(0,0,0,.25)', display: 'flex', flexDirection: 'column', gap: 3, pointerEvents: 'auto', cursor }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span style={{ flex: 'none', height: 18, padding: '0 6px', borderRadius: 6, background: 'var(--card-2)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700 }}>ур. {lvl}</span>
+                  <span data-tip-t="Уровень дома" data-tip="Сколько месяцев подряд план выполнен." style={{ flex: 'none', height: 18, padding: '0 6px', borderRadius: 6, background: 'var(--card-2)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700 }}>ур. {lvl}</span>
                   <b style={{ fontSize: 13, lineHeight: '17px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.name}</b>
                 </span>
                 <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -195,7 +195,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
                 <span style={{ alignSelf: 'flex-start', maxWidth: '100%', boxSizing: 'border-box', padding: st.bg === 'transparent' ? 0 : '0 8px', borderRadius: 999, background: st.bg, color: st.color, fontSize: 12, lineHeight: '17px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{st.text}</span>
                 {st.sub && <span style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600, color: 'var(--accent-text)' }}>{st.sub}</span>}
                 {x.lateN > 0 && (
-                  <span style={{ position: 'absolute', right: -10, top: -12, height: 22, padding: '0 8px', borderRadius: 999, background: 'var(--late)', color: 'var(--late-ink)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}>просрочено {x.lateN}</span>
+                  <span data-tip-t="Просрочено" data-tip="На этом здании есть просроченная задача." style={{ position: 'absolute', right: -10, top: -12, height: 22, padding: '0 8px', borderRadius: 999, background: 'var(--late)', color: 'var(--late-ink)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}>просрочено {x.lateN}</span>
                 )}
               </div>
             ) : (

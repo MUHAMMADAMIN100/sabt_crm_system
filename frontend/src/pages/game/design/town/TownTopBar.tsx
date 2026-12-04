@@ -4,8 +4,22 @@
 // просрочено, заняты / свободны и кнопка «ближайшее улучшение».
 // Телефон (MobileTown.dc.html): поверх карты — навигация, ресурсы в одну строку, путь стартапа,
 // «ближайшее» и «свободны».
+// v3 (05.12.2026): названия цифр — в подсказках (data-tip); нули серые; chips — телефон в полном
+// экране: ресурсы рядом чипов 32 px (значок и число) поверх карты.
 import { Fragment, memo, type ReactNode } from 'react'
-import { ICON, type HudModel } from './townModel'
+import { tipAttrs } from '@/components/game/StageSide'
+import { ICON, type HudModel, type ResItem } from './townModel'
+
+const RES_TIP: Record<ResItem['key'], [string, string]> = {
+  level: ['Уровень города', 'Сумма уровней зданий. Здание растёт, когда этап выполняет план.'],
+  plan: ['План месяца', 'Сколько сделано от плана месяца.'],
+  jobs: ['Стройка', 'Задачи «в работе» в CRM сейчас.'],
+  late: ['Просрочено', 'Задачи, у которых прошёл срок.'],
+  people: ['Заняты / свободны', 'Свободен — нет задач в работе, можно дать задачу.'],
+}
+const resTip = (k: ResItem['key']) => tipAttrs(...RES_TIP[k])
+/** Нуль — серым, без цвета (иначе «0 просрочено» читается как тревога). */
+const isZero = (r: ResItem) => r.key !== 'level' && r.key !== 'people' && /^0%?$/.test(r.value)
 
 export interface TownTopBarProps {
   hud: HudModel
@@ -16,6 +30,8 @@ export interface TownTopBarProps {
   onNext: (buildingId: string) => void
   /** Телефон: «Свободны: N» — по очереди показывает свободных людей. */
   onFree?: (el: HTMLElement) => void
+  /** Телефон в полном экране: ресурсы чипами (значок и число), названия — в подсказках. */
+  chips?: boolean
 }
 
 const Ico = ({ d, size, w = 2, color }: { d: string; size: number; w?: number; color?: string }) => (
@@ -35,13 +51,13 @@ function DesktopBar({ hud, nav, onNext }: TownTopBarProps) {
         {hud.res.map(r => (
           <Fragment key={r.key}>
             <span aria-hidden="true" style={{ flex: 'none', width: 1, height: 26, background: 'var(--gt-line)', margin: '0 4px' }} />
-            <span style={{ flex: 'none', height: 40, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
-              <span aria-hidden="true" style={{ width: 28, height: 28, borderRadius: 8, background: r.tint, color: r.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ flex: 'none', height: 40, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }} {...resTip(r.key)}>
+              <span aria-hidden="true" style={{ width: 28, height: 28, borderRadius: 8, background: isZero(r) ? 'var(--gt-card-2)' : r.tint, color: isZero(r) ? 'var(--gt-muted)' : r.color, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Ico d={r.d} size={16} w={2.2} />
               </span>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <b className="gt-nums" style={{ fontSize: 16, lineHeight: '20px', fontWeight: 700, color: r.valColor }}>{r.value}</b>
+                  <b className="gt-nums" style={{ fontSize: 16, lineHeight: '20px', fontWeight: 700, color: isZero(r) ? 'var(--gt-muted)' : r.valColor }}>{r.value}</b>
                   {r.bar !== null && (
                     <span aria-hidden="true" className="gt-bar" style={{ width: 44 }}><i style={{ width: r.bar + '%', background: 'var(--gt-ok)' }} /></span>
                   )}
@@ -71,10 +87,11 @@ function DesktopBar({ hud, nav, onNext }: TownTopBarProps) {
   )
 }
 
-function MobileBar({ hud, nav, onNext, onFree }: TownTopBarProps) {
+function MobileBar({ hud, nav, onNext, onFree, chips }: TownTopBarProps) {
   const base = nav ? 58 : 8
   const path = hud.path
-  const rowTop = base + 52 + (path ? 38 : 2)
+  const resH = chips ? 32 : 46
+  const rowTop = base + resH + 6 + (path ? 38 : 2)
   const frees = hud.frees
   const freeText = frees.length === 1 ? (frees[0].gender === 'f' ? 'Свободна: 1' : 'Свободен: 1') : frees.length ? 'Свободны: ' + frees.length : 'Все заняты'
   const nx = hud.next
@@ -84,14 +101,29 @@ function MobileBar({ hud, nav, onNext, onFree }: TownTopBarProps) {
       {nav && (
         <div style={{ position: 'absolute', left: 0, right: 0, top: 8, minHeight: 44, display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px' }}>{nav}</div>
       )}
+      {chips ? (
+        <ul aria-label="Ресурсы городка" className="gt-noscroll gt-chips" style={{ position: 'absolute', left: 8, right: 8, top: base, height: 32 }}>
+          {hud.res.map(r => {
+            const late = r.key === 'late'
+            const zero = isZero(r)
+            const fg = zero ? 'var(--gt-muted)' : late ? 'var(--gt-late)' : 'var(--gt-text)'
+            const value = r.key === 'people' ? String(hud.counts.people) : r.value
+            return (
+              <li key={r.key} tabIndex={0} className="gt-chip" {...resTip(r.key)} aria-label={`${r.label}: ${r.value}`} style={{ color: fg }}>
+                <Ico d={r.dm} size={14} w={2.2} color={zero ? 'var(--gt-muted)' : late ? fg : 'var(--gt-accent-text)'} />{value}
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
       <ul aria-label="Ресурсы городка" style={{ position: 'absolute', left: 12, right: 12, top: base, height: 46, margin: 0, padding: '0 6px', listStyle: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderRadius: 14, border: '1px solid var(--gt-line)', background: 'var(--gt-hud)', boxShadow: '0 6px 16px var(--gt-shadow)' }}>
         {hud.res.map(r => {
           const late = r.key === 'late'
-          const fg = late ? (hud.counts.late ? 'var(--gt-late)' : 'var(--gt-ok)') : 'var(--gt-text)'
+          const fg = isZero(r) ? 'var(--gt-muted)' : late ? 'var(--gt-late)' : 'var(--gt-text)'
           const ic = late ? fg : 'var(--gt-accent-text)'
           const value = r.key === 'people' ? String(hud.counts.people) : r.value
           return (
-            <li key={r.key} style={{ minWidth: 0, padding: '0 3px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+            <li key={r.key} {...resTip(r.key)} style={{ minWidth: 0, padding: '0 3px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
               <span className="gt-nums" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 15, lineHeight: '18px', fontWeight: 700, color: fg, whiteSpace: 'nowrap' }}>
                 <Ico d={r.dm} size={14} w={2.2} color={ic} />{value}
               </span>
@@ -103,8 +135,9 @@ function MobileBar({ hud, nav, onNext, onFree }: TownTopBarProps) {
           )
         })}
       </ul>
+      )}
       {path && (
-        <div role="group" aria-label={path.aria} style={{ position: 'absolute', left: 12, right: 12, top: base + 52, height: 32, padding: '0 10px', borderRadius: 12, border: '1px solid var(--gt-line)', background: 'var(--gt-hud)', boxShadow: '0 6px 16px var(--gt-shadow)', display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+        <div role="group" aria-label={path.aria} style={{ position: 'absolute', left: chips ? 8 : 12, right: chips ? 8 : 12, top: base + resH + 6, height: 32, padding: '0 10px', borderRadius: 12, border: '1px solid var(--gt-line)', background: 'var(--gt-hud)', boxShadow: '0 6px 16px var(--gt-shadow)', display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', overflow: 'hidden' }}>
           <b style={{ flex: 'none', fontSize: 13, lineHeight: '18px', fontWeight: 700 }}>{hud.name}</b>
           <span aria-hidden="true" style={{ flex: 'none', display: 'flex', gap: 3 }}>
             {path.steps.map(st => (
@@ -117,7 +150,7 @@ function MobileBar({ hud, nav, onNext, onFree }: TownTopBarProps) {
       )}
       <div style={{ position: 'absolute', right: 12, top: rowTop, display: 'flex', alignItems: 'center', gap: 6, maxWidth: 'calc(100% - 24px)' }}>
         {nx && (
-          <button type="button" onClick={() => onNext(nx.id)} title="Ближайшее улучшение"
+          <button type="button" onClick={() => onNext(nx.id)} {...tipAttrs('Скоро уровень', 'Ближайшее улучшение: нажмите — карта покажет здание.')}
             aria-label={`Ближайшее улучшение: «${nx.name}» через ${nx.text}, ${nx.day}. Показать`}
             style={{ minWidth: 0, height: 44, padding: '0 12px 0 8px', borderRadius: 999, border: '1px solid var(--gt-line)', background: 'var(--gt-hud)', color: 'var(--gt-text)', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer', boxShadow: '0 6px 16px var(--gt-shadow)' }}>
             <span aria-hidden="true" style={{ flex: 'none', width: 28, height: 28, borderRadius: '50%', background: 'var(--gt-track)', color: 'var(--gt-ok)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

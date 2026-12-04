@@ -21,8 +21,12 @@
  * (layerRef); положение — в ref, кадр — через requestAnimationFrame, без setState и без
  * перерисовки React во время жеста. Кнопки и «как было» плавные (240 мс), при
  * prefers-reduced-motion — мгновенно. Без новых зависимостей.
+ *
+ * v3 (05.12.2026): insets — сколько окна закрыто панелью или листом (StageSide): «как было», «+ / −»
+ * и подводка к объекту считают видимую часть, объект не прячется под панелью. fitZoom и fitCenter —
+ * свой масштаб и центр «как было» (телефон в полном экране: «заполнить» и центр на выбранном объекте).
  */
-import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, type CSSProperties, type RefObject } from 'react'
 import { Maximize2, Minus, Plus } from 'lucide-react'
 import '@/lib/game/motion.css'
 
@@ -42,7 +46,15 @@ export interface PanZoomOptions {
   /** Окно карты сейчас на экране (false — формат «Схема»/«Список»: карты нет, слушать нечего).
    *  При возврате окно создаётся заново — хук цепляется к нему и восстанавливает вид. */
   active?: boolean
+  /** Сколько окна закрыто панелью (px с каждой стороны): «как было» и центр считаются по видимой части. */
+  insets?: () => Partial<PanZoomInsets> | null
+  /** Масштаб «как было» (по умолчанию 1). */
+  fitZoom?: () => number
+  /** Точка слоя (при масштабе 1) в центре «как было»; по умолчанию — середина содержимого. */
+  fitCenter?: () => { x: number; y: number } | null
 }
+
+export interface PanZoomInsets { top: number; right: number; bottom: number; left: number }
 
 export interface PanZoomApi {
   zoomIn: () => void
@@ -112,6 +124,14 @@ export function usePanZoom(
       const s = size()
       return optsRef.current.bounds?.() ?? { x: 0, y: 0, w: s.w, h: s.h }
     }
+    /** Видимая часть окна (без панелей): левый верхний угол и размер. */
+    const visible = () => {
+      const s = size(), i = optsRef.current.insets?.() ?? null
+      const l = Math.max(0, i?.left ?? 0), r = Math.max(0, i?.right ?? 0), t = Math.max(0, i?.top ?? 0), b = Math.max(0, i?.bottom ?? 0)
+      // панель шире окна (узкий экран) — считаем всё окно
+      const w = s.w - l - r > 120 ? s.w - l - r : s.w, h = s.h - t - b > 120 ? s.h - t - b : s.h
+      return { x: w === s.w ? 0 : l, y: h === s.h ? 0 : t, w, h }
+    }
     const clampZ = (z: number) => {
       const min = optsRef.current.min ?? 0.6, max = optsRef.current.max ?? 2.5
       return Math.min(max, Math.max(min, Number.isFinite(z) ? z : 1))
@@ -162,10 +182,12 @@ export function usePanZoom(
       set(px - cx * nz, py - cy * nz, nz, animate)
     }
     const fit = (animate = false) => {
-      const s = size(), B = box()
+      const B = box(), V = visible()
+      const z = clampZ(optsRef.current.fitZoom?.() ?? 1)
+      const c = optsRef.current.fitCenter?.() ?? { x: B.x + B.w / 2, y: B.y + B.h / 2 }
       S.touched = false
       window.clearTimeout(S.saveT)
-      set(s.w / 2 - (B.x + B.w / 2), s.h / 2 - (B.y + B.h / 2), 1, animate)
+      set(V.x + V.w / 2 - c.x * z, V.y + V.h / 2 - c.y * z, z, animate)
     }
     /** Сохранённый вид карты (по ключу) или «как было». */
     const restore = () => {
@@ -182,18 +204,18 @@ export function usePanZoom(
       set(s.w / 2 - c.cx * S.z, s.h / 2 - c.cy * S.z, S.z)
     }
     const zoomCenter = (k: number) => {
-      const s = size()
+      const V = visible()
       S.touched = true
-      zoomAt(s.w / 2, s.h / 2, S.z * k, true)
+      zoomAt(V.x + V.w / 2, V.y + V.h / 2, S.z * k, true)
     }
     const api: PanZoomApi = {
       zoomIn: () => zoomCenter(STEP),
       zoomOut: () => zoomCenter(1 / STEP),
       fit: () => { writeView(optsRef.current.storageKey, null); fit(true) },
       centerOn: (x, y) => {
-        const s = size()
+        const V = visible()
         S.touched = true
-        set(s.w / 2 - x * S.z, s.h / 2 - y * S.z, S.z, true)
+        set(V.x + V.w / 2 - x * S.z, V.y + V.h / 2 - y * S.z, S.z, true)
       },
       view: () => ({ x: S.x, y: S.y, z: S.z }),
     }
@@ -203,6 +225,8 @@ export function usePanZoom(
   useEffect(() => {
     const el = viewportRef.current
     if (!el || !active) return
+    // долгий тап по карте не открывает меню iOS (подсказки — по долгому тапу)
+    el.style.setProperty('-webkit-touch-callout', 'none')
     const { S, api, set, zoomAt, stopAnim, clampZ, resized } = core
     const ptrs = new Map<number, { x: number; y: number }>()
     type Pinch = { d0: number; mx: number; my: number; z0: number; tx: number; ty: number }
@@ -374,15 +398,19 @@ export function usePanZoom(
 /** Подпись окна карты для скринридера и подсказка, как ей управлять. */
 export const PZ_HINT = 'Тяните — двигать, колесо или два пальца — масштаб; с клавиатуры: стрелки, плюс и минус'
 
+/** Подсказка игры (слой GameTip): заголовок и строка. */
+const tipOf = (t: string, d: string) => ({ 'data-tip-t': t, 'data-tip': d })
+const PZ_TIP = 'Колесо или два пальца — тоже масштаб.'
+
 /** Кнопки в углу карты: «+», «−», «Вернуть как было». */
-export function PanZoomControls({ api, className }: { api: PanZoomApi; className?: string }) {
+export function PanZoomControls({ api, className, style }: { api: PanZoomApi; className?: string; style?: CSSProperties }) {
   const btn = 'flex h-11 w-11 items-center justify-center text-surface-100 hover:bg-white/10 lg:h-9 lg:w-9 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-400'
   return (
-    <div data-pz-skip="" role="group" aria-label="Масштаб карты"
+    <div data-pz-skip="" role="group" aria-label="Масштаб карты" style={style}
       className={['absolute bottom-2 right-2 z-10 flex flex-col overflow-hidden rounded-xl border border-white/10 bg-surface-900/90 shadow-[0_8px_20px_rgba(0,0,0,.35)]', className].filter(Boolean).join(' ')}>
-      <button type="button" onClick={api.zoomIn} aria-label="Приблизить" title="Приблизить" className={btn}><Plus size={18} aria-hidden="true" /></button>
-      <button type="button" onClick={api.zoomOut} aria-label="Отдалить" title="Отдалить" className={`${btn} border-t border-white/10`}><Minus size={18} aria-hidden="true" /></button>
-      <button type="button" onClick={api.fit} aria-label="Вернуть как было" title="Вернуть как было" className={`${btn} border-t border-white/10`}><Maximize2 size={16} aria-hidden="true" /></button>
+      <button type="button" onClick={api.zoomIn} aria-label="Приблизить" {...tipOf('Ближе', PZ_TIP)} className={btn}><Plus size={18} aria-hidden="true" /></button>
+      <button type="button" onClick={api.zoomOut} aria-label="Отдалить" {...tipOf('Дальше', PZ_TIP)} className={`${btn} border-t border-white/10`}><Minus size={18} aria-hidden="true" /></button>
+      <button type="button" onClick={api.fit} aria-label="Вернуть как было" {...tipOf('Как было', 'Вся карта в окне. Клавиша 0 — тоже.')} className={`${btn} border-t border-white/10`}><Maximize2 size={16} aria-hidden="true" /></button>
     </div>
   )
 }
