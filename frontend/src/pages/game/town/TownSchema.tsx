@@ -311,7 +311,8 @@ function StageShape({ n, team, selected, onCard, editMode = false }: {
             if (!m) return null
             const late = jx.job.late
             return (
-              <span key={jx.job.id} data-tip={firstName(m.name)} style={{ position: 'relative', width: 36, height: 64, margin: '0 -1px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end' }}>
+              // ревью v3: блок выше — pointerEvents none, имя в подсказке ловит только сам человечек
+              <span key={jx.job.id} data-tip={firstName(m.name)} style={{ pointerEvents: 'auto', position: 'relative', width: 36, height: 64, margin: '0 -1px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end' }}>
                 <span style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', height: 17, padding: '0 6px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', background: late ? 'var(--late)' : 'var(--bubble)', color: late ? 'var(--late-ink)' : 'var(--bubble-ink)' }}>
                   {(late ? '! ' : '') + jx.finishText}
                 </span>

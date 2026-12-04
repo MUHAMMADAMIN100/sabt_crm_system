@@ -153,8 +153,61 @@ export function toConfig(towns: (Town & { jobs?: unknown })[]): GameWorldConfig 
       team: Array.from(new Set((t.team ?? []).filter(id => typeof id === 'string' && id))),
       // мэр бизнеса (05.12.2026): в старом черновике поля нет — только основатель
       mayorId: typeof t.mayorId === 'string' && t.mayorId ? t.mayorId : null,
+      // v3 (ревью): версия схемы, с которой начат черновик — сервер ответит 409, если карту уже поменяли
+      ...(typeof t.rev === 'number' ? { rev: t.rev } : {}),
     })),
   }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const roadKey = (r: [string, string]) => `${r[0]}>${r[1]}`
+
+/** Поля, которые поменял черновик (d против базы o), — поверх свежих (f). */
+function mergeFields<T extends object>(f: T, o: T, d: T, skip: string[] = []): T {
+  const out = { ...f } as Record<string, unknown>
+  const dd = d as Record<string, unknown>, oo = o as Record<string, unknown>
+  for (const k of new Set([...Object.keys(dd), ...Object.keys(oo)])) {
+    if (skip.includes(k) || same(dd[k], oo[k])) continue
+    if (k in dd) out[k] = dd[k]
+    else delete out[k]
+  }
+  return out as T
+}
+
+/**
+ * Ревью v3: сохранение вернуло 409 («Карту поменяли») — черновик основателя кладём на свежую
+ * карту сервера. Что черновик поменял относительно base (карта в начале черновика) — берём из
+ * черновика; остальное (этапы и дороги мэра, цифры по одобренным заявкам) — с сервера.
+ * rev — всегда свежий. Без base — черновик как есть, только с новыми rev.
+ */
+export function rebaseDraft(draft: Town[], base: Town[] | null, fresh: (Town & { jobs?: unknown })[]): Town[] {
+  return fresh.map(({ jobs: _jobs, ...f }) => {
+    const d = draft.find(t => t.id === f.id)
+    const o = base?.find(t => t.id === f.id)
+    if (!d) return f
+    if (!o) return { ...d, rev: f.rev }
+    if (same(d, o)) return f
+    const t = mergeFields(f, o, d, ['buildings', 'roads', 'rev', 'jobs'])
+    const oB = new Map(o.buildings.map(b => [b.id, b]))
+    const fB = new Map(f.buildings.map(b => [b.id, b]))
+    const dIds = new Set(d.buildings.map(b => b.id))
+    const buildings: TownBuilding[] = []
+    for (const db of d.buildings) {
+      const ob = oB.get(db.id), fb = fB.get(db.id)
+      if (!ob) buildings.push(db)                       // новое в черновике
+      else if (!fb) { if (!same(db, ob)) buildings.push(db) } // снесли на сервере: остаётся, только если правили
+      else buildings.push(mergeFields(fb, ob, db))
+    }
+    // новое на сервере (этап мэра); снесённое черновиком (было в базе, нет в черновике) не возвращается
+    for (const fb of f.buildings) if (!oB.has(fb.id) && !dIds.has(fb.id)) buildings.push(fb)
+    const ids = new Set(buildings.map(b => b.id))
+    const oR = new Set(o.roads.map(roadKey)), dR = new Set(d.roads.map(roadKey))
+    const roads = [
+      ...f.roads.filter(r => !(oR.has(roadKey(r)) && !dR.has(roadKey(r)))), // убранные черновиком — убрать
+      ...d.roads.filter(r => !oR.has(roadKey(r))),                          // проложенные черновиком — добавить
+    ].filter((r, i, all) => ids.has(r[0]) && ids.has(r[1]) && all.findIndex(x => hasRoad({ roads: [x] }, r[0], r[1])) === i)
+    return { ...t, buildings, roads, rev: f.rev }
+  })
 }
 
 /**

@@ -6,7 +6,7 @@
 //
 // 04.12.2026 (владелец): карту двигают и приближают (usePanZoom), нажатие на здание или человека —
 // маленькое окно прямо над ним (GamePopover): у ручных зданий там же «−1 / +1 / вписать» (QuickFact —
-// сразу PUT /game/world, без режима правки) и «Дать задачу» (окно «Закрепить»). Форматы «Город /
+// сразу POST /game/fact, без режима правки) и «Дать задачу» (окно «Закрепить»). Форматы «Город /
 // Схема / Список» и полный экран — GameStage. Только имена людей, без должностей.
 //
 // 04.12.2026 (владелец: «перенести экран один в один с макета»): обычный просмотр «Города» — новый вид
@@ -22,7 +22,7 @@
 // открывает сразу «Схему» в режиме правки.
 // v3 (п.5): не основателю — город бизнеса его команды и мэра (town/MemberTown, GET /game/towns/:id):
 // смотреть и подавать результаты, идеи, «изучил». /game/town без id — первый свой бизнес.
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
@@ -41,7 +41,7 @@ import { iso } from '@/lib/game/iso'
 import { CountUp, usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { PZ_HINT, usePanZoom } from '@/lib/game/usePanZoom'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
-import GameStage, { useStageFormat } from '@/components/game/GameStage'
+import GameStage, { useStageFormat, useStageFull } from '@/components/game/GameStage'
 import PresenceDot from '@/components/game/PresenceDot'
 import { GameError, GameSkeleton } from './founderKit'
 import { errorText } from './gameUi'
@@ -57,7 +57,7 @@ import { AttentionRing, MomentumLine, attentionWarn } from './town/portfolioUi'
 import { calcWorld, type BuildingCalc, type JobAt } from './town/townCalc'
 import {
   BUILDING_KINDS, ROLE_KINDS, WORLD_H, WORLD_W, addBuilding, addRoad, addStage, changesText, clamp, draftChanges, freeSpotNear,
-  groupTowns, kindInfo, num, patchBuilding, removeBuilding, removeRoad, snap8, spotFromGround, toConfig,
+  groupTowns, kindInfo, num, patchBuilding, rebaseDraft, removeBuilding, removeRoad, snap8, spotFromGround, toConfig,
   townShortName, unsavedBuildingIds, upgradedFields, withSourceType, type DraftChanges,
 } from './town/townLib'
 import './town/town.css'
@@ -119,6 +119,20 @@ export default function TownPage() {
 }
 
 const stripJobs = (towns: WorldView['towns']): Town[] => towns.map(({ jobs: _jobs, ...t }) => t)
+/** Сервер ответил 409: карту уже поменяли (мэр, другая вкладка). */
+const isConflict = (e: unknown) => (e as { response?: { status?: number } } | null)?.response?.status === 409
+
+/** Окно карты правки. В полном экране (GameStage) — на всё тело, без рамки и скругления. */
+function EditMapFrame({ boxRef, height, children }: { boxRef: RefObject<HTMLElement>; height: CSSProperties['height']; children: ReactNode }) {
+  const full = useStageFull()
+  return (
+    <section ref={boxRef} aria-label="Карта города"
+      className={full ? 'relative min-h-0 flex-1 overflow-hidden' : 'relative overflow-hidden rounded-2xl border border-[var(--line)]'}
+      style={{ height: full ? '100%' : height, backgroundColor: 'var(--water)', backgroundImage: 'radial-gradient(ellipse 70% 60% at 48% 42%, var(--sea-hi), transparent 70%)' }}>
+      {children}
+    </section>
+  )
+}
 
 type Flash = { id: string; text: string; n: number } | null
 /** Что показывает окно над объектом: здание (карта, схема, список), человек у здания,
@@ -136,7 +150,12 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
 
   // ---- черновик правок основателя: null — правок нет. Живёт в сторе: уход по меню CRM его не теряет ----
   const draft = useTownDraft(st => st.draft)
-  const setDraft = useTownDraft(st => st.setDraft)
+  // Новый черновик запоминает карту сервера (base) — после 409 правки кладутся на свежую карту.
+  const setDraftRaw = useTownDraft(st => st.setDraft)
+  const setDraft = useCallback(
+    (next: Parameters<typeof setDraftRaw>[0]) => setDraftRaw(next, stripJobs(world.towns)),
+    [setDraftRaw, world.towns],
+  )
   const undo = useTownDraft(st => st.undo)
   const redo = useTownDraft(st => st.redo)
   const canUndo = useTownDraft(st => st.past.length > 0)
@@ -310,8 +329,29 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
         toast.success(txt ? `Сохранено. В городе: ${txt}` : 'Изменения сохранены')
       }
     },
-    onError: e => { toast.error(errorText(e, 'Не удалось сохранить изменения. Попробуйте ещё раз.')) },
+    onError: e => {
+      if (!isConflict(e)) { toast.error(errorText(e, 'Не удалось сохранить изменения. Попробуйте ещё раз.')); return }
+      // Карту поменяли, пока шла правка: перечитать и положить черновик сверху — правки не теряются.
+      toast(t => (
+        <span className="flex flex-wrap items-center gap-2">
+          <span>Карту поменяли — обновите</span>
+          <button type="button" className="rounded-lg bg-[var(--accent,#3B82F6)] px-2.5 py-1 text-[13px] font-semibold text-white"
+            onClick={() => { toast.dismiss(t.id); void reloadKeepDraft() }}>Обновить</button>
+        </span>
+      ), { id: 'game-world-conflict', duration: 12000 })
+    },
   })
+  /** После 409: свежая карта с сервера + черновик поверх неё (townLib.rebaseDraft). */
+  async function reloadKeepDraft() {
+    try {
+      const fresh = await qc.fetchQuery({ queryKey: gameKeys.world, queryFn: gameApi.world, staleTime: 0 })
+      const st = useTownDraft.getState()
+      if (st.draft) st.rebase(rebaseDraft(st.draft, st.base, fresh.towns), stripJobs(fresh.towns))
+      toast.success('Карта обновлена, ваши правки на месте. Сохраните ещё раз.')
+    } catch (e) {
+      toast.error(errorText(e, 'Не удалось обновить карту. Попробуйте ещё раз.'))
+    }
+  }
   const assignM = useMutation({
     mutationFn: (body: GameAssignBody) => gameApi.assign(body),
     onSuccess: (data, body) => {
@@ -328,27 +368,26 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     onError: e => { toast.error(errorText(e, 'Не удалось закрепить. Задача не создана.')) },
   })
 
-  // «Быстрые цифры» (QuickFact): ручная цифра здания сохраняется сразу тем же PUT /game/world —
-  // берём серверную версию мира с новой цифрой (черновик правок не отправляем, в нём цифру
-  // тоже меняем, чтобы «Сохранить изменения» её не откатил).
-  const factSeq = useRef(0)
+  // «Быстрые цифры» (QuickFact): ручная цифра здания сохраняется сразу — POST /game/fact (одна
+  // цифра под блокировкой на сервере; ревью v3: целый PUT /game/world из кэша затирал этапы мэра
+  // и цифры по одобренным заявкам). В черновике цифру тоже меняем — «Сохранить изменения» её не откатит.
+  const factsInFlight = useRef(0)
   const saveFact = useMutation({
-    mutationFn: (_v: { townId: string; bid: string; fact: number }) => {
-      const cur = qc.getQueryData<WorldView>(gameKeys.world) ?? world
-      return gameApi.saveWorld(toConfig(cur.towns))
-    },
-    onMutate: ({ townId: tid, bid, fact }) => {
+    mutationFn: (v: { townId: string; bid: string; fact: number }) => gameApi.setFact({ townId: v.townId, buildingId: v.bid, fact: v.fact }),
+    onMutate: async ({ townId: tid, bid, fact }) => {
+      factsInFlight.current += 1
+      // идущее чтение мира не должно затереть новую цифру старой
+      await qc.cancelQueries({ queryKey: gameKeys.world, exact: true })
       qc.setQueryData<WorldView>(gameKeys.world, w => (w
         ? { ...w, towns: w.towns.map(t => (t.id === tid ? { ...t, buildings: t.buildings.map(b => (b.id === bid ? { ...b, fact } : b)) } : t)) }
         : w))
       setDraft(d => (d ? patchBuilding(d, tid, bid, { fact }) : d))
-      return { seq: ++factSeq.current }
     },
-    // Ответы могут прийти не по порядку: старый ответ не затирает более новую цифру.
-    onSuccess: (data, _v, ctx) => { if (ctx?.seq === factSeq.current) qc.setQueryData(gameKeys.world, data) },
-    onError: e => {
-      void qc.invalidateQueries({ queryKey: gameKeys.world })
-      toast.error(errorText(e, 'Не удалось сохранить цифру. Попробуйте ещё раз.'))
+    onError: e => { toast.error(errorText(e, 'Не удалось сохранить цифру. Попробуйте ещё раз.')) },
+    // Ответы могут прийти не по порядку: мир перечитываем, когда дошли все цифры.
+    onSettled: () => {
+      factsInFlight.current = Math.max(0, factsInFlight.current - 1)
+      if (factsInFlight.current === 0) void qc.invalidateQueries({ queryKey: gameKeys.world })
     },
   })
 
@@ -720,8 +759,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
 
   // ---- карта правки: прежняя карта со всеми инструментами ----
   const editMap = (
-    <section ref={mapBox} aria-label="Карта города" className="relative overflow-hidden rounded-2xl border border-[var(--line)]"
-      style={{ height: mapH, backgroundColor: 'var(--water)', backgroundImage: 'radial-gradient(ellipse 70% 60% at 48% 42%, var(--sea-hi), transparent 70%)' }}>
+    <EditMapFrame boxRef={mapBox} height={mapH}>
       <div ref={scroller} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта города ${T.name}, правка. ${PZ_HINT}`}
         className="g-pz absolute inset-0 overflow-hidden">
         <div ref={mapLayer} className="g-pz-layer">
@@ -783,7 +821,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
           <Hammer size={20} aria-hidden />Построить
         </button>
       )}
-    </section>
+    </EditMapFrame>
   )
 
   // ---- окно над объектом (GamePopover): коротко, 3–5 строк ----

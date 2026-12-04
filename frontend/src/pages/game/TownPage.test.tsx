@@ -10,10 +10,11 @@ import type { NpcLook, TownMemberView, WorldView } from '@/types/game'
 // «Изменить карту» — прежняя карта с инструментами; «сделано» у зданий с цифрой из CRM не правится руками.
 // v3 (05.12.2026): «Схема» — редактор (этап = дом в городе, связь = дорога, один черновик и один PUT);
 // не основателю — город бизнеса его команды (GET /game/towns/:id), мэру — живая правка схемы.
+// Ревью v3: быстрая цифра — POST /game/fact; 409 при сохранении — «Обновить» кладёт черновик на свежую карту.
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
   world: vi.fn(), saveWorld: vi.fn(), assign: vi.fn(), city: vi.fn(),
-  me: vi.fn(), member: vi.fn(), addStage: vi.fn(),
+  me: vi.fn(), member: vi.fn(), addStage: vi.fn(), setFact: vi.fn(),
 }))
 
 vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user }) }))
@@ -22,13 +23,15 @@ vi.mock('@/services/game.api', () => ({
     all: ['game'], me: ['game', 'me'], city: ['game', 'city'], ceo: ['game', 'ceo'],
     team: ['game', 'team'], world: ['game', 'world'], rules: ['game', 'rules'],
   },
-  gameApi: { world: mocks.world, saveWorld: mocks.saveWorld, assign: mocks.assign, city: mocks.city, me: mocks.me },
+  gameApi: { world: mocks.world, saveWorld: mocks.saveWorld, assign: mocks.assign, city: mocks.city, me: mocks.me, setFact: mocks.setFact },
   gameApiV3: {},
   gameTownKeys: { member: (id: string) => ['game', 'world', 'town', id] },
   gameTownApi: { member: mocks.member, addStage: mocks.addStage },
 }))
-vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
+vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }) }))
 
+import toast from 'react-hot-toast'
+import type { ReactElement } from 'react'
 import TownPage from './TownPage'
 import { assignBody } from './town/AssignDialog'
 import { useTownDraft } from './town/draftStore'
@@ -101,7 +104,9 @@ describe('TownPage', () => {
     mocks.assign.mockReset().mockResolvedValue(world)
     mocks.saveWorld.mockReset().mockResolvedValue(world)
     mocks.city.mockReset().mockResolvedValue(null)
-    useTownDraft.setState({ draft: null, past: [], future: [] })
+    mocks.setFact.mockReset().mockResolvedValue({ ok: true })
+    vi.mocked(toast).mockClear()
+    useTownDraft.setState({ draft: null, base: null, past: [], future: [] })
     try { localStorage.clear() } catch { /* нет хранилища — формат по умолчанию */ }
     const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(onScreen)
     restoreRect = () => rect.mockRestore()
@@ -115,7 +120,7 @@ describe('TownPage', () => {
     // кто закреплён и цифра из CRM (не правится руками)
     expect(within(pop).getByText('Тимур')).toBeInTheDocument()
     // пояснение теперь в подсказке (05.12: «меньше текста»), на экране — короткое «из CRM»
-    expect(within(pop).getByTitle(/считается из CRM/)).toBeInTheDocument()
+    expect(within(pop).getByText('из CRM')).toHaveAttribute('data-tip', expect.stringMatching(/цифру считает CRM/))
     await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Дать задачу' })) })
 
     const dlg = await screen.findByRole('dialog', { name: 'Закрепить за «Заявки»' })
@@ -245,6 +250,60 @@ describe('TownPage', () => {
     expect(sent.buildings).toHaveLength(4)
     expect(sent.roads).toEqual([['a', 'b'], ['b', 'i']])
     await waitFor(() => expect(useTownDraft.getState().draft).toBeNull())
+  })
+
+  it('быстрая цифра у ручного здания — одна цифра (POST /game/fact), без PUT всей карты', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const pop = await openPop(user, /^Офис «Договоры»/, 'Здание «Договоры»')
+    const calls = mocks.world.mock.calls.length
+    const field = within(pop).getByLabelText(/^Сделано: вписать число/)
+    await act(async () => { await user.clear(field) })
+    await act(async () => { await user.type(field, '7{Enter}') })
+    await waitFor(() => expect(mocks.setFact).toHaveBeenCalledTimes(1))
+    expect(mocks.setFact).toHaveBeenCalledWith({ townId: 'smm', buildingId: 'b', fact: 7 })
+    expect(mocks.saveWorld).not.toHaveBeenCalled()
+    // после ответа мир перечитывается с сервера
+    await waitFor(() => expect(mocks.world.mock.calls.length).toBeGreaterThan(calls))
+  })
+
+  it('карту поменяли (409): «Обновить» кладёт черновик на свежую карту — этап мэра остаётся, правка основателя тоже, rev новый', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: /^Почта «Заявки»/ })
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Изменить карту' })) })
+    const pop = await openPop(user, /^Офис «Договоры»/, 'Здание «Договоры»')
+    await act(async () => { await user.click(within(within(pop).getByRole('group', { name: 'Правка здания' })).getByRole('button', { name: 'Настроить' })) })
+    const panel = await screen.findByRole('complementary', { name: 'Настройка здания' })
+    await act(async () => { await user.click(within(panel).getByRole('button', { name: 'Сдвинуть вправо' })) })
+    const movedX = useTownDraft.getState().draft!.find(t => t.id === 'smm')!.buildings.find(b => b.id === 'b')!.x
+    expect(movedX).not.toBe(330)
+
+    // пока шла правка, мэр добавил этап «m1» с дорогой от «Договоров»
+    const t0 = world.towns[0]
+    const m1 = { id: 'm1', type: 'office' as const, color: '#2DD4BF', name: 'Этап мэра', unit: 'шт.', plan: 2, fact: 0, level: 1, x: 570, y: 270, source: { type: 'manual' as const } }
+    mocks.world.mockResolvedValue({ ...world, towns: [{ ...t0, buildings: [...t0.buildings, m1], roads: [...t0.roads, ['b', 'm1']], rev: 4 }] })
+    mocks.saveWorld.mockRejectedValueOnce({ response: { status: 409, data: { message: 'Схему уже поменяли — обновите' } } })
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить изменения' })) })
+    await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ id: 'game-world-conflict' })))
+    expect(useTownDraft.getState().draft).not.toBeNull()
+
+    // кнопка «Обновить» в тосте
+    const call = vi.mocked(toast).mock.calls.find(c => (c[1] as { id?: string } | undefined)?.id === 'game-world-conflict')!
+    const body = render((call[0] as unknown as (t: { id: string }) => ReactElement)({ id: 'c' }))
+    await act(async () => { await user.click(within(body.container).getByRole('button', { name: 'Обновить' })) })
+    await waitFor(() => expect(useTownDraft.getState().draft!.find(t => t.id === 'smm')!.rev).toBe(4))
+    const merged = useTownDraft.getState().draft!.find(t => t.id === 'smm')!
+    expect(merged.buildings.map(b => b.id)).toContain('m1')
+    expect(merged.buildings.find(b => b.id === 'b')!.x).toBe(movedX)
+    expect(merged.roads).toContainEqual(['b', 'm1'])
+
+    // повторное сохранение уходит со свежей rev
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить изменения' })) })
+    await waitFor(() => expect(mocks.saveWorld).toHaveBeenCalledTimes(2))
+    const sent = mocks.saveWorld.mock.calls[1][0].towns.find((x: { id: string }) => x.id === 'smm')
+    expect(sent.rev).toBe(4)
+    expect(sent.buildings.map((b: { id: string }) => b.id)).toContain('m1')
   })
 
   it('«Схема»: «Отменить шаг» и «Отменить всё» возвращают как было', async () => {
