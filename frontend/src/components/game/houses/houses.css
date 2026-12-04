@@ -1,0 +1,30 @@
+/* «Игра» (05.12.2026): движение домов HouseVariant. Свой префикс hv-, тайминги — из набора «Городок»
+   (lib/game/motion.css, components/game/art/art.css). Только transform и opacity.
+   При prefers-reduced-motion всё стоит: дым и «z z z» видны неподвижно. */
+
+/* дым из трубы: 3 клуба с задержкой */
+@keyframes hv-smoke{0%{opacity:0;transform:translate(0,0) scale(.6)}20%{opacity:.55}100%{opacity:0;transform:translate(6px,-22px) scale(1.6)}}
+.hv-smoke{transform-box:fill-box;transform-origin:center;animation:hv-smoke 3.2s ease-out infinite}
+.hv-smoke-2{animation-delay:-1.05s}.hv-smoke-3{animation-delay:-2.1s}
+
+/* спит: «z z z» лесенкой, по очереди вспыхивают и чуть всплывают */
+@keyframes hv-zzz{0%,100%{opacity:.25;transform:translate(0,1.5px)}50%{opacity:1;transform:translate(1.5px,-2px)}}
+.hv-zzz{transform-box:fill-box;transform-origin:center;animation:hv-zzz 2.4s ease-in-out infinite}
+.hv-zzz-2{animation-delay:-.8s}.hv-zzz-3{animation-delay:-1.6s}
+
+/* свет в окнах */
+@keyframes hv-win{0%,100%{opacity:1}45%{opacity:.82}50%{opacity:1}72%{opacity:.9}}
+.hv-win{animation:hv-win 4.5s ease-in-out infinite}
+
+/* улучшен: флаг, гирлянда, свечение */
+@keyframes hv-flag{0%,100%{transform:skewY(0deg) scaleX(1)}50%{transform:skewY(-6deg) scaleX(.92)}}
+.hv-flag{transform-box:fill-box;transform-origin:left center;animation:hv-flag 1.8s ease-in-out infinite}
+@keyframes hv-bulb{0%,100%{opacity:1}50%{opacity:.3}}
+.hv-bulb{animation:hv-bulb 1.6s ease-in-out infinite}
+.hv-bulb-b{animation-delay:-.8s}
+@keyframes hv-glow{0%,100%{opacity:.6}50%{opacity:1}}
+.hv-glow{animation:hv-glow 2.6s ease-in-out infinite}
+
+@media (prefers-reduced-motion: reduce){
+  .hv-smoke,.hv-zzz,.hv-win,.hv-flag,.hv-bulb,.hv-glow{animation:none}
+}
