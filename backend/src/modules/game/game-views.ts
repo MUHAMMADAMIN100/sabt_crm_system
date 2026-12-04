@@ -795,6 +795,9 @@ export function crmStatusOf(
   };
 }
 
+/** До этого момента свет = просто право на ИИ (журнал ai_usage ещё не набрал неделю). */
+export const AI_LOG_GRACE_UNTIL = Date.parse('2026-12-11T00:00:00+05:00');
+
 /** Коммуналка дома: свет = ИИ (есть право и пользовался за 7 дней; нет права — не считается),
  *  вода = Telegram, тепло = смена, сад = не больше 45 ч за неделю (у кого смен нет — null). */
 export function utilitiesOf(i: {
@@ -804,7 +807,9 @@ export function utilitiesOf(i: {
   weekHours: number | null | undefined;
 }): Utilities {
   return buildUtilities({
-    ai: i.ai ? (i.ai.allowed ? i.ai.usedLast7 : null) : null,
+    // Журнал ИИ (ai_usage) начат 04.12.2026: первую неделю «пользовался» ещё не известно —
+    // свет горит у всех, у кого есть право, иначе в первый день все дома тёмные.
+    ai: i.ai ? (i.ai.allowed ? (i.ai.usedLast7 || Date.now() < AI_LOG_GRACE_UNTIL) : null) : null,
     tg: i.tg === undefined ? null : i.tg,
     shift: shiftHeat(i.shift),
     weekHours: i.shift ? (i.weekHours ?? 0) : null,

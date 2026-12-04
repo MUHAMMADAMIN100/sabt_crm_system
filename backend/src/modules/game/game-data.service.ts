@@ -452,8 +452,8 @@ function taskFactsCte(uidParam: string | null): string {
       FROM task_assignees ta ${byA}
      GROUP BY ta."taskId", ta."userId"
   ),
-  facts AS (
-    SELECT p.uid, t.id::text AS "taskId", t.title, t."projectId"::text AS "projectId",
+  tfacts AS (
+    SELECT p.uid, t.id::text AS "taskId", t.title::text AS title, t."projectId"::text AS "projectId",
            COALESCE(t."fromFounder", false) AS "fromFounder",
            COALESCE(t."createdById"::text = p.uid, false) AS "selfMade",
            t.deadline,
@@ -466,6 +466,38 @@ function taskFactsCte(uidParam: string | null): string {
      WHERE t.status::text <> 'cancelled'
        AND COALESCE(t.kind, 'task') <> 'meeting'
        AND COALESCE(t.scope::text, '') <> 'personal'
+  ),
+  -- 04.12.2026 (проверка на проде: кирпичей с октября — 1): основная работа
+  -- команды идёт не в «Задачах», а в карточках контент-плана. Поэтому карточка
+  -- тоже факт работы, по тем же правилам, что KPI «в срок» (kpi.service.ts,
+  -- CONTENT_ON_TIME_SQL):
+  --   · публикация (без сторис и не карточка подготовки) — СММ-специалистам проекта;
+  --   · карточка подготовки (съёмка/монтаж/дизайн) — её исполнителю.
+  -- Срок — день publishDate; факт — publishedAt (у старых — updatedAt).
+  cfacts AS (
+    SELECT u.uid, ci.id::text AS "taskId", COALESCE(ci.topic::text, '') AS title, ci."projectId"::text AS "projectId",
+           false AS "fromFounder", false AS "selfMade",
+           ci."publishDate" AS deadline,
+           ci."publishDate"::date AS deadline_day,
+           CASE WHEN ci.status::text = 'published'
+                THEN COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt") END AS fact_at
+      FROM content_plan_items ci
+      JOIN projects pr ON pr.id = ci."projectId" AND pr."projectType" = 'SMM'
+      JOIN LATERAL (
+        SELECT jsonb_array_elements_text(COALESCE(pr."smmData"->'smmSpecialistIds', '[]'::jsonb)) AS uid
+         WHERE ci."shootForItemId" IS NULL AND ci."contentType"::text <> 'story'
+        UNION
+        SELECT ci."assigneeId"::text
+         WHERE ci."shootForItemId" IS NOT NULL AND ci."assigneeId" IS NOT NULL
+      ) u ON true
+     WHERE ci.status::text <> 'cancelled'
+       AND ci."publishDate" IS NOT NULL
+       ${uidParam ? `AND u.uid = ANY(${uidParam})` : ''}
+  ),
+  facts AS (
+    SELECT * FROM tfacts
+    UNION ALL
+    SELECT * FROM cfacts
   )`;
 }
 
@@ -1372,6 +1404,8 @@ export class GameDataService {
         `SELECT id::text AS id, name, role::text AS role, "secondaryRole"::text AS "secondaryRole", avatar
            FROM users
           WHERE "isActive" = true AND COALESCE("isBlocked", false) = false
+            -- служебная учётка «Администратор» — не сотрудник, в городе ей не место (04.12.2026)
+            AND NOT (role::text = 'admin' AND name ~* '^\s*(администратор|admin)\s*$')
           ORDER BY name`,
       );
       return rows.map(r => ({

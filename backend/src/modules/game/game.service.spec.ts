@@ -180,6 +180,8 @@ describe('GameService — правило «сам себе» (решение в�
 
 describe('GameService — энергия команды', () => {
   it('энергия каждого и «на нуле» — в TeamView, по именам', async () => {
+    // После недели журнала ИИ (с 11.12.2026) свет = «пользовался за 7 дней».
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T12:00:00+05:00'));
     // Тимур: 7 задач на неделю, 52 ч, 2 просрочки, 3 опоздания, три бизнеса (Разработка, Sabt, Namo).
     const { svc } = make({ projects: [{ id: 'p-sabt', name: 'Sabt', projectType: null, archived: false }, { id: 'p-namo', name: 'Namo', projectType: null, archived: false }] });
     const t = await svc.team(FOUNDER);
@@ -193,6 +195,7 @@ describe('GameService — энергия команды', () => {
     expect(t.energy.avg).toBeGreaterThan(0);
     expect(t.free).toEqual(['Сабрина Каримова']);
     expect(t.utilities.noLight).toEqual(['Сабрина Каримова', 'Тимур']);
+    nowSpy.mockRestore();
   });
 });
 
@@ -265,10 +268,12 @@ describe('GameService — изменения', () => {
   it('карта с неизвестным типом здания не сохраняется', async () => {
     const { svc, calls } = make();
     const w = await svc.world(FOUNDER);
+    // чтение могло один раз сохранить карту (обнуление ручных цифр) — считаем только сохранения после
+    const before = calls.saveSetting.filter(([k]) => k === 'world').length;
     const towns: any[] = JSON.parse(JSON.stringify(w.towns)).map((t: any) => { delete t.jobs; return t; });
     towns[0].buildings[0].type = 'castle';
     expect(await rejects(svc.saveWorld(FOUNDER, towns))).toBe(true);
-    expect(calls.saveSetting.filter(([k]) => k === 'world')).toHaveLength(0);
+    expect(calls.saveSetting.filter(([k]) => k === 'world')).toHaveLength(before);
   });
 
   it('сундук без закрытых квестов не открывается', async () => {

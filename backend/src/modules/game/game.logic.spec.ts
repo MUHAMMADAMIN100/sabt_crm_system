@@ -451,6 +451,7 @@ describe('Цитадель', () => {
     expect(daysText(5)).toBe('через 5 дн');
     expect(daysText(21)).toBe('через ~3 нед');
     expect(daysText(90)).toBe('через ~3 мес');
+    expect(daysText(44970)).toBe('при нынешнем темпе — больше года');
   });
 
   it('citadelReq — требования ур. 3 и узкое место (как clanOut)', () => {
@@ -593,6 +594,10 @@ describe('начальные данные', () => {
     const manualOnly = DEFAULT_WORLD.towns.filter(t => ['cast', 'sabt', 'samad'].includes(t.id))
       .every(t => t.buildings.every(b => b.source.type === 'manual'));
     expect(manualOnly).toBe(true);
+  });
+
+  it('«сделано» по умолчанию — 0 у всех зданий: цифры из макета в CRM не идут (04.12.2026)', () => {
+    for (const t of DEFAULT_WORLD.towns) for (const b of t.buildings) expect(b.fact).toBe(0);
   });
 
   it('defaultWorld/defaultCitadel — копии, константы не портятся', () => {

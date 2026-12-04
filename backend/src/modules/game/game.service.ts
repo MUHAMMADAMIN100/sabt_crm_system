@@ -253,6 +253,18 @@ export class GameService implements OnModuleInit {
             .catch((e: any) => this.logger.warn(`game: auto-match save failed: ${String(e?.message || e).slice(0, 160)}`));
         }
       }
+      // 04.12.2026 (проверка на проде): в первую карту попали «ручные» цифры из примеров
+      // макета (Namo 59%, Sabt 31%…). Игра не выдумывает — один раз обнуляем ручное
+      // «сделано» у всех зданий; дальше эти цифры вписывает только основатель.
+      if (!storedWorld?.factsCleanAt) {
+        towns = towns.map(t => ({
+          ...t,
+          buildings: t.buildings.map(b => (b.source?.type === 'manual' ? { ...b, fact: 0 } : b)),
+        }));
+        await this.store.saveSetting(GAME_SETTING_KEYS.world, {
+          ...(storedWorld || {}), towns, factsCleanAt: this.today(), crmAutoAt: storedWorld?.crmAutoAt ?? null,
+        }).catch((e: any) => this.logger.warn(`game: facts reset save failed: ${String(e?.message || e).slice(0, 160)}`));
+      }
       const start = s[GAME_SETTING_KEYS.start];
       return {
         towns,
@@ -711,7 +723,8 @@ export class GameService implements OnModuleInit {
     ]);
     const parts = this.citadelParts(cfg, clan, ceoView, today);
     const towns = this.townsWithFacts(cfg.towns, wf);
-    const war: WarItem[] = towns.map(t => {
+    // Битва месяца — только бизнесы с планом продаж (WeBrand, Namo); у стартапов — путь стадий.
+    const war: WarItem[] = towns.filter(t => t.kind !== 'startup').map(t => {
       const planPct = townPlanPct(t.buildings);
       const stars = warStars(planPct);
       return { townId: t.id, name: t.name, color: t.color, planPct, stars, nextText: warNextText(stars) };
@@ -1095,7 +1108,7 @@ export class GameService implements OnModuleInit {
       throw new BadRequestException(String(e?.message || 'Неверная карта бизнесов'));
     }
     // crmAutoAt: карту правил основатель — автоподбор проектов больше не трогает её.
-    await this.store.saveSetting(GAME_SETTING_KEYS.world, { towns: clean, crmAutoAt: this.today() });
+    await this.store.saveSetting(GAME_SETTING_KEYS.world, { towns: clean, crmAutoAt: this.today(), factsCleanAt: this.today() });
     this.changed([user.id]);
     return this.world(user);
   }

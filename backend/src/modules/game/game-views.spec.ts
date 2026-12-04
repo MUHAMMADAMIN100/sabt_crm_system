@@ -254,3 +254,15 @@ describe('normalizeStoredTowns', () => {
     expect(normalizeStoredTowns(null, DEFAULT_TOWNS)).toHaveLength(5);
   });
 });
+
+describe('свет первую неделю журнала ИИ (04.12.2026)', () => {
+  it('до 11.12 — свет = право на ИИ; после — нужен запрос за 7 дней', () => {
+    const spy = jest.spyOn(Date, 'now');
+    spy.mockReturnValue(Date.parse('2026-12-05T10:00:00+05:00'));
+    expect(utilitiesOf({ ai: { allowed: true, usedLast7: false }, tg: true, shift: null, weekHours: null }).ai).toBe(true);
+    spy.mockReturnValue(Date.parse('2026-12-12T10:00:00+05:00'));
+    expect(utilitiesOf({ ai: { allowed: true, usedLast7: false }, tg: true, shift: null, weekHours: null }).ai).toBe(false);
+    spy.mockRestore();
+  });
+});
+

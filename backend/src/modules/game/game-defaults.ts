@@ -296,7 +296,10 @@ function B(
   id: string, type: BuildingKind, color: string, name: string, unit: string,
   fact: number, plan: number, level: number, x: number, y: number, source: BuildingSource = MANUAL,
 ): TownBuilding {
-  return { id, type, color, name, unit, fact, plan, level, x, y, source };
+  // 04.12.2026: «сделано» по умолчанию всегда 0 — цифры из примеров макета в CRM не идут;
+  // у зданий из CRM факт считает сервер, ручные вписывает основатель.
+  void fact;
+  return { id, type, color, name, unit, fact: 0, plan, level, x, y, source };
 }
 
 /**

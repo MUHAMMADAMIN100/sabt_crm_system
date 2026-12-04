@@ -615,6 +615,8 @@ export function daysText(d: number): string {
   if (d < 0) return 'не растёт';
   if (d < 7) return `через ${d} дн`;
   if (d < 60) return `через ~${Math.round(d / 7)} нед`;
+  // Больше года — честнее сказать, что при таком темпе не дождаться.
+  if (d > 365) return 'при нынешнем темпе — больше года';
   return `через ~${Math.round(d / 30)} мес`;
 }
 
