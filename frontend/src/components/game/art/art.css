@@ -1,0 +1,49 @@
+/* «Игра» (04.12.2026): движение спрайтов (NpcArt, BuildingArt) — из «набора движения «Городок»»
+   макета (Buildings.dc.html / Town.dc.html, <helmet><style>), те же тайминги и кривые.
+   Свой префикс ga-, чтобы не зависеть от lib/game/motion.css и не пересекаться с ним.
+   Только transform и opacity. При prefers-reduced-motion всё стоит (как в макете). */
+
+/* персонаж: покачивание на месте */
+@keyframes ga-npc-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+.ga-npc-bob{animation:ga-npc-bob 2.4s ease-in-out infinite}
+
+/* шаги: ноги по очереди */
+@keyframes ga-npc-leg-a{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes ga-npc-leg-b{0%,100%{transform:translateY(-2px)}50%{transform:translateY(0)}}
+.ga-npc-walk .ga-npc-leg-a{animation:ga-npc-leg-a .42s ease-in-out infinite}
+.ga-npc-walk .ga-npc-leg-b{animation:ga-npc-leg-b .42s ease-in-out infinite}
+
+/* работа по роли: вспышка камеры, нота, «…», галочка — короткая вспышка; экран телефона и искорка — «дыхание» */
+@keyframes ga-npc-act{0%,70%,100%{opacity:0}78%,90%{opacity:1}}
+.ga-npc-act{animation:ga-npc-act 2.2s ease-in-out infinite}
+@keyframes ga-npc-act-soft{0%,100%{opacity:.35}50%{opacity:1}}
+.ga-npc-act-soft{animation:ga-npc-act-soft 1.6s ease-in-out infinite}
+
+/* свет в окнах */
+@keyframes ga-win-flicker{0%,100%{opacity:1}45%{opacity:.82}50%{opacity:1}72%{opacity:.9}}
+.ga-win-flicker{animation:ga-win-flicker 4.5s ease-in-out infinite}
+
+/* дым из трубы: 3 клуба с задержкой */
+@keyframes ga-smoke{0%{opacity:0;transform:translate(0,0) scale(.6)}20%{opacity:.55}100%{opacity:0;transform:translate(6px,-26px) scale(1.6)}}
+.ga-smoke{transform-box:fill-box;transform-origin:center;animation:ga-smoke 3.2s ease-out infinite}
+.ga-smoke-2{animation-delay:-1.05s}.ga-smoke-3{animation-delay:-2.1s}
+
+/* флаг на башне ратуши */
+@keyframes ga-flag{0%,100%{transform:skewY(0deg) scaleX(1)}50%{transform:skewY(-6deg) scaleX(.92)}}
+.ga-flag{transform-box:fill-box;transform-origin:left center;animation:ga-flag 1.8s ease-in-out infinite}
+
+/* кран на стройке: стрела качается (точку опоры задаёт style у элемента, как в макете) */
+@keyframes ga-crane{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(10deg)}}
+.ga-crane{transform-box:fill-box;transform-origin:bottom left;animation:ga-crane 6s ease-in-out infinite}
+
+/* готово к улучшению: свечение и стрелка */
+@keyframes ga-bld-glow{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes ga-bld-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+.ga-bld-glow{animation:ga-bld-glow 2.2s ease-in-out infinite}
+.ga-bld-float{animation:ga-bld-float 1.8s ease-in-out infinite}
+
+@media (prefers-reduced-motion: reduce){
+  .ga-npc-bob,.ga-npc-walk .ga-npc-leg-a,.ga-npc-walk .ga-npc-leg-b,.ga-npc-act,.ga-npc-act-soft,
+  .ga-win-flicker,.ga-smoke,.ga-flag,.ga-crane,.ga-bld-glow,.ga-bld-float{animation:none}
+  .ga-npc-act{opacity:1}
+}
