@@ -1,0 +1,55 @@
+/* Монеты (05.12.2026): магазин зданий и обмен. Только transform и opacity; при reduced-motion всё стоит. */
+
+.cn-stage { position: relative; display: flex; align-items: flex-end; justify-content: center; }
+
+/* Монеты летят от кнопки в дом: снизу вверх, веером, и тают. */
+.cn-fly {
+  position: absolute; left: 50%; bottom: 0; width: 20px; height: 20px; margin-left: -10px;
+  pointer-events: none; opacity: 0;
+  animation: cn-fly 560ms cubic-bezier(.3, .7, .4, 1) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+@keyframes cn-fly {
+  0%   { opacity: 0; transform: translate(calc(var(--dx, 0) * 1px), 24px) scale(.7); }
+  15%  { opacity: 1; }
+  80%  { opacity: 1; transform: translate(0, -46px) scale(.9) rotate(200deg); }
+  100% { opacity: 0; transform: translate(0, -56px) scale(.4) rotate(260deg); }
+}
+
+/* Дом появляется, когда монеты долетели. */
+.cn-appear { transform-origin: 50% 90%; animation: cn-appear 640ms cubic-bezier(.34, 1.56, .64, 1) 420ms both; }
+@keyframes cn-appear {
+  0%   { opacity: 0; transform: scale(.4) translateY(12px); }
+  60%  { opacity: 1; transform: scale(1.1) translateY(-4px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* Золотое кольцо-вспышка вокруг дома. */
+.cn-burst {
+  position: absolute; left: 50%; top: 50%; width: 80%; aspect-ratio: 1; border-radius: 999px;
+  border: 3px solid #FBBF24; pointer-events: none; opacity: 0;
+  transform: translate(-50%, -50%) scale(.3);
+  animation: cn-burst 700ms ease-out 480ms both;
+}
+@keyframes cn-burst {
+  0%   { opacity: .9; transform: translate(-50%, -50%) scale(.3); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.25); }
+}
+
+/* Баланс подпрыгивает после покупки или обмена. */
+.cn-pop { display: inline-flex; animation: cn-pop 480ms cubic-bezier(.34, 1.56, .64, 1) both; }
+@keyframes cn-pop {
+  0%   { transform: scale(.8); opacity: .5; }
+  60%  { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+/* Крупные кнопки: отклик на нажатие. */
+.cn-press { transition: transform 120ms ease, opacity 120ms ease; }
+.cn-press:active:not(:disabled) { transform: scale(.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  .cn-fly, .cn-burst { animation: none; opacity: 0; }
+  .cn-appear, .cn-pop { animation: none; opacity: 1; transform: none; }
+  .cn-press { transition: none; }
+}
