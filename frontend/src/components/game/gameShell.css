@@ -1,0 +1,199 @@
+/* «Игра» v3.1 (05.12.2026): оболочка на весь экран (GameShell.tsx). Цвета — палитра CRM (--surf-*,
+   --prim-*). Движение — только opacity/transform, при prefers-reduced-motion — без него. */
+
+/* .app-shell (index.css) задаёт высоту каркаса CRM — у игры своя: весь экран, без прокрутки. */
+.app-shell.g-shell {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: rgb(var(--surf-900));
+  color: rgb(var(--surf-50));
+  overscroll-behavior: none;
+}
+
+/* ── верхняя панель ─────────────────────────────────────────────── */
+.g-shell-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  box-sizing: content-box;
+  padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+  border-bottom: 1px solid rgb(var(--surf-700));
+  background: rgb(var(--surf-900));
+  position: relative;
+  z-index: 30;
+}
+.g-shell[data-phone] .g-shell-bar { min-height: 48px; gap: 4px; }
+
+.g-shell-crm {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 10px 0 8px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgb(var(--surf-200));
+}
+.g-shell-crm:hover { background: rgb(var(--surf-800)); color: rgb(var(--surf-50)); }
+
+.g-shell-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.g-shell-tabs::-webkit-scrollbar { display: none; }
+
+.g-shell-toptab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: rgb(var(--surf-300));
+}
+.g-shell-toptab:hover { color: rgb(var(--surf-50)); background: rgb(var(--surf-800)); }
+.g-shell-toptab.is-on { color: #fff; background: rgb(var(--prim-600)); }
+
+.g-shell-spacer { flex: 1 1 0; min-width: 0; }
+
+/* Слоты: сцена (формат, кнопки карты) и GameBar (монеты, сундук). Пустые — не занимают места. */
+.g-shell-stage,
+.g-shell-slot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.g-shell-stage:empty,
+.g-shell-slot:empty { display: none; }
+.g-shell[data-phone] .g-shell-stage {
+  flex: 0 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.g-shell[data-phone] .g-shell-stage::-webkit-scrollbar { display: none; }
+
+.g-shell-iconbtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: rgb(var(--surf-200));
+}
+.g-shell-iconbtn:hover { background: rgb(var(--surf-800)); color: rgb(var(--surf-50)); }
+/* счётчик «новое» у кнопки отзыва — у самого значка */
+.g-shell-iconbtn > span.absolute { top: 0; right: 0; }
+.g-shell-tab > span.absolute { top: 2px; right: calc(50% - 24px); }
+
+/* ── страница ───────────────────────────────────────────────────── */
+.g-shell-main {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* GameHud: снизу safe-area уже учли вкладки оболочки */
+  --game-hud-pb: 0px;
+}
+/* Страница занимает всё место main (карта — flex-1 внутри неё); длинная страница без карты
+   прокручивается в main. :where — без веса: класс страницы (flex-none и т. п.) важнее. */
+:where(.g-shell-main) > * { flex: 1 1 auto; min-height: 0; }
+/* Ленивая загрузка — по центру места карты. */
+:where(.g-shell-main) > [role="status"] { flex: none; margin: auto; }
+
+/* ── вкладки снизу (телефон) ────────────────────────────────────── */
+.g-shell-bottom {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border-top: 1px solid rgb(var(--surf-700));
+  background: rgb(var(--surf-900));
+  position: relative;
+  z-index: 30;
+}
+.g-shell-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: rgb(var(--surf-400));
+  background: none;
+  border: 0;
+}
+.g-shell-tab > span:not(.absolute) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.g-shell-tab.is-on { color: rgb(var(--surf-50)); }
+.g-shell-tab.is-on > svg { color: var(--g-gold, #FBBF24); }
+
+.g-shell-more {
+  position: absolute;
+  right: 4px;
+  bottom: calc(100% + 6px);
+  min-width: 200px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid rgb(var(--surf-700));
+  border-radius: 14px;
+  background: rgb(var(--surf-800));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+  animation: g-shell-pop 160ms ease-out both;
+  transform-origin: bottom right;
+}
+.g-shell-more-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(var(--surf-100));
+}
+.g-shell-more-item:hover { background: rgb(var(--surf-700)); }
+.g-shell-more-item.is-on { background: rgb(var(--prim-600)); color: #fff; }
+
+@keyframes g-shell-pop {
+  from { opacity: 0; transform: translateY(6px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-shell-more { animation: none; }
+}

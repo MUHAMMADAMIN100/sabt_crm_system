@@ -80,10 +80,11 @@
 .g-sheet {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
   height: calc(100% - 24px); display: flex; flex-direction: column;
-  padding: 0 max(0px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(0px, env(safe-area-inset-left));
+  /* --game-hud-pb: в оболочке игры 0 (снизу её вкладки уже отступили от «полоски Домой») */
+  padding: 0 max(0px, env(safe-area-inset-right)) var(--game-hud-pb, env(safe-area-inset-bottom)) max(0px, env(safe-area-inset-left));
   background: #22262E; color: var(--g-side-text); border-top: 1px solid var(--g-side-line);
   border-radius: 20px 20px 0 0; box-shadow: 0 -16px 40px rgba(0, 0, 0, .5);
-  transform: translateY(calc(100% - 72px - env(safe-area-inset-bottom)));
+  transform: translateY(calc(100% - 72px - var(--game-hud-pb, env(safe-area-inset-bottom))));
   transition: transform .24s var(--g-side-ease);
   will-change: transform;
 }

@@ -135,7 +135,11 @@ async function compressImage(file: Blob): Promise<string> {
 
 const supportsPopover = () => typeof HTMLElement !== 'undefined' && Object.prototype.hasOwnProperty.call(HTMLElement.prototype, 'popover')
 
-export default function FeedbackButton() {
+/** variant="inline" (оболочка игры, 05.12.2026): кнопка стоит на месте — в панели игры, без плавания
+ *  справа внизу поверх карты; className — её вид, label — подпись под значком (вкладка на телефоне). */
+export default function FeedbackButton({ variant = 'fab', className, label }: {
+  variant?: 'fab' | 'inline'; className?: string; label?: string
+} = {}) {
   const location = useLocation()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -235,6 +239,7 @@ export default function FeedbackButton() {
   const updates = unseenUpdates(mine.data ?? [], seen)
   const badge = isOwner ? (counts.data?.feedbackNew ?? 0) + (counts.data?.errorsOpen ?? 0) : updates
   const onDirect = location.pathname.startsWith('/direct')
+  const inline = variant === 'inline'
   const current = KINDS.find(k => k.key === kind) ?? KINDS[0]
   const ctxNow = ctxRef.current
   const where = ctxNow?.modal || ctxNow?.heading || ctxNow?.title || ctxNow?.path
@@ -301,8 +306,7 @@ export default function FeedbackButton() {
     ? (isOwner ? `Заявки и ошибки CRM: новых ${badge}` : `Сообщить о проблеме или идее. Новости по заявкам: ${badge}`)
     : 'Сообщить о проблеме или идее'
 
-  return createPortal(
-    <>
+  const fab = (
       <button
         ref={fabRef}
         type="button"
@@ -310,20 +314,22 @@ export default function FeedbackButton() {
         aria-label={fabLabel}
         aria-expanded={open}
         title="Сообщить о проблеме или идее"
-        className={clsx(
+        className={inline ? clsx('relative', className) : clsx(
           'fixed right-4 z-[35] flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg',
           'transition-colors hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900 lg:right-6',
           onDirect ? 'bottom-[calc(10rem+env(safe-area-inset-bottom))] lg:bottom-24' : 'bottom-[calc(6.25rem+env(safe-area-inset-bottom))] lg:bottom-6',
         )}
       >
-        <MessageSquarePlus size={22} aria-hidden="true" />
+        <MessageSquarePlus size={inline ? 20 : 22} aria-hidden="true" />
+        {inline && label && <span aria-hidden="true">{label}</span>}
         {badge > 0 && (
           <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-600 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
             {badge > 99 ? '99+' : badge}
           </span>
         )}
       </button>
-
+  )
+  const panel = (
       <dialog
         ref={panelRef}
         {...({ popover: 'manual' } as any)}
@@ -333,7 +339,7 @@ export default function FeedbackButton() {
           'fixed inset-auto m-0 max-w-none border border-surface-700 bg-surface-800 p-0 text-surface-100 shadow-2xl',
           'bottom-0 left-0 right-0 w-full rounded-t-2xl',
           'lg:left-auto lg:right-6 lg:w-[400px] lg:rounded-2xl',
-          onDirect ? 'lg:bottom-40' : 'lg:bottom-20',
+          inline ? 'lg:bottom-auto lg:top-14' : onDirect ? 'lg:bottom-40' : 'lg:bottom-20',
           !supportsPopover() && 'z-[60]',
         )}
       >
@@ -452,7 +458,7 @@ export default function FeedbackButton() {
           </div>
         )}
       </dialog>
-    </>,
-    document.body,
   )
+  if (inline) return <>{fab}{createPortal(panel, document.body)}</>
+  return createPortal(<>{fab}{panel}</>, document.body)
 }

@@ -26,7 +26,7 @@ function RouteLoader() {
 /** Каждые 60 сек шлём heartbeat — backend обновляет lastSeenAt текущей
  *  открытой сессии, чтобы при следующем входе её длительность была
  *  посчитана до момента реального ухода пользователя, а не до бесконечности. */
-function useSessionHeartbeat(authMarker: string | null) {
+export function useSessionHeartbeat(authMarker: string | null) {
   const token = authMarker // alias: токен теперь в httpOnly cookie, нам нужен только маркер «есть сессия»
   useEffect(() => {
     if (!token) return
@@ -106,9 +106,6 @@ export default function Layout() {
 
   // В отпуске открыт только профиль: любая другая страница ведёт туда.
   const onVacation = useAuthStore(s => !!s.user?.vacation)
-  // Обязательная смена пароля (15.11.2026) — не в «Войти как»: там пароль
-  // чужой, и менять его руководитель не должен.
-  const mustChangePassword = useAuthStore(s => !!s.user?.mustChangePassword && !s.user?.impersonator)
   if (onVacation && !location.pathname.startsWith('/profile')) return <Navigate to="/profile" replace />
 
   return (
@@ -167,6 +164,18 @@ export default function Layout() {
           </div>
         </main>
       </div>
+      <AppGlobalOverlays />
+    </div>
+  )
+}
+
+/** Общее для CRM и оболочки игры (GameShell, 05.12.2026): поздравления, «Сообщить о проблеме»
+ *  и обязательная смена пароля. feedback={false} — кнопку отзыва оболочка ставит в свою панель. */
+export function AppGlobalOverlays({ feedback = true }: { feedback?: boolean }) {
+  const onVacation = useAuthStore(s => !!s.user?.vacation)
+  const mustChangePassword = useAuthStore(s => !!s.user?.mustChangePassword && !s.user?.impersonator)
+  return (
+    <>
       {/* Глобальный watcher KPI продаж — поздравительный модал поверх
           любой страницы, активен только для sales_manager_smm/dev. */}
       {!onVacation && <KpiCelebrationWatcher />}
@@ -174,7 +183,7 @@ export default function Layout() {
           на любом экране; сама решает, показываться ли роли. */}
       {!onVacation && <StampCelebration />}
       {/* «Сообщить о проблеме» (03.12.2026) — на каждой странице, справа внизу. */}
-      {!onVacation && <FeedbackButton />}
+      {!onVacation && feedback && <FeedbackButton />}
       {/* Старый общий или выданный администратором пароль: сначала свой. */}
       {mustChangePassword && (
         <div role="dialog" aria-modal="true" aria-labelledby="force-password-title"
@@ -186,6 +195,6 @@ export default function Layout() {
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }

@@ -20,6 +20,8 @@ import { createPortal } from 'react-dom'
 export interface GameShellContextValue {
   /** Узел справа в верхней панели оболочки — сюда GameBar рисует монеты/сундук. */
   barEl: HTMLElement | null
+  /** Узел в панели оболочки для управления сценой (GameStage: формат, actions, «на весь экран»). */
+  stageEl: HTMLElement | null
 }
 
 export const GameShellContext = createContext<GameShellContextValue | null>(null)

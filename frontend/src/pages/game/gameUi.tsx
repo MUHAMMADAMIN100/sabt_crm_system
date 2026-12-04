@@ -10,6 +10,7 @@ import GameLink from '@/lib/game/GameLink'
 import { GAME_SUBNAV, gameLinkActive, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import type { CitadelView, NpcLook, Utilities } from '@/types/game'
 import { autoInstallGameTips } from '@/components/game/GameTip'
+import { useInGameShell } from '@/components/game/GameHud'
 import { tip, type TipArg } from '@/lib/game/tips'
 import '@/lib/game/motion.css'
 
@@ -258,12 +259,14 @@ export function GameError({ onRetry, retrying }: { onRetry: () => void; retrying
  * с меню (lib/game/gameNav).
  */
 export function GameTabs({ className }: { className?: string }) {
+  // v3.1: внутри оболочки игры вкладки — в её панели, здесь не дублируем.
+  const inShell = useInGameShell()
   const user = useAuthStore(s => s.user)
   const { pathname } = useLocation()
   // Пункт «Бизнесы» для команды бизнеса (who:'member') — по /game/me, как в меню (п.5).
   const biz = useGameBiz(user, true)
   const tabs = GAME_SUBNAV.filter(l => l.tab && gameLinkVisible(l, user, { biz }))
-  if (!tabs.length) return null
+  if (inShell || !tabs.length) return null
   const onRules = pathname === '/game/rules'
   return (
     <nav aria-label="Разделы игры" className={['flex w-full min-w-0 items-center gap-2 lg:hidden', className].filter(Boolean).join(' ')}>

@@ -14,12 +14,18 @@
  * шапка полного экрана — одна строка 48 px (+ safe-area сверху): «выйти» значком, название, формат
  * (на телефоне только значки, подписи — в подсказках), слот actions. Тело карты — без отступов, вид сам
  * решает, что прокручивается: он узнаёт о полном экране через useStageFull() (и по классу g-stage-full).
+ *
+ * v3.1 (05.12.2026, оболочка игры GameShell): внутри оболочки сцена всегда «на весь экран» для видов
+ * (useStageFull() = true, StageSide — оверлей/лист), занимает всё место под панелью, своей шапки нет —
+ * формат, actions и «На весь экран» уходят порталом в панель оболочки. Нативный полный экран — опция.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowLeft, Building2, List, Maximize2, Workflow, type LucideIcon } from 'lucide-react'
 import { Toaster } from 'react-hot-toast'
 import useNarrow from '@/hooks/useNarrow'
 import { radioKeyDown, rovingTab } from '@/pages/game/town/townUi'
+import { GameShellContext } from './GameHud'
 
 export type StageFormat = 'city' | 'schema' | 'list'
 
@@ -103,7 +109,14 @@ export default function GameStage({ title, formats, format, onFormat, children, 
   const root = useRef<HTMLDivElement>(null)
   const [native, setNative] = useState(false)
   const [fake, setFake] = useState(false)
-  const full = native || fake
+  const shellCtx = useContext(GameShellContext)
+  const shell = shellCtx !== null
+  // настоящий полный экран (свой или запасной) — тогда своя шапка с «выйти»
+  const own = native || fake
+  // для видов: внутри оболочки сцена всегда на весь экран
+  const full = own || shell
+  // управление сценой — в панели оболочки
+  const inBar = shell && !own && !!shellCtx?.stageEl
   const phone = useNarrow(767)
 
   useEffect(() => {
@@ -151,46 +164,65 @@ export default function GameStage({ title, formats, format, onFormat, children, 
   // одно значение на режим — виды не перерисовываются зря
   const ctx = useMemo(() => ({ full }), [full])
 
-  const switcher = <FormatSwitch formats={formats} format={format} onFormat={onFormat} label={`Вид: ${title}`} icons={full && phone} />
+  const switcher = <FormatSwitch formats={formats} format={format} onFormat={onFormat} label={`Вид: ${title}`} icons={(own || shell) && phone} />
   const btnBase = `inline-flex min-h-[44px] flex-none items-center justify-center gap-1.5 rounded-xl border border-surface-700 bg-surface-800 text-[13px] font-semibold text-surface-100 hover:bg-surface-700 lg:min-h-[36px] ${FOCUS}`
 
   return (
     <div ref={root}
       data-full={full ? '' : undefined}
+      // свой полный экран закрывает нижние вкладки оболочки — HUD снова отступает от «полоски Домой»
+      style={own ? { ['--game-hud-pb' as string]: 'env(safe-area-inset-bottom)' } as CSSProperties : undefined}
       className={[
         'g-stage flex min-w-0 flex-col',
         // виды смотрят на g-stage-full (или useStageFull)
         full ? 'g-stage-full w-full gap-0 bg-surface-900 text-surface-50' : 'gap-2',
+        // в оболочке — всё место под её панелью
+        shell && !own ? 'relative min-h-0 flex-1' : '',
         native ? 'h-full' : '',
         // z-45: выше меню CRM (z-40), но ниже окон Modal (z-50) — «Дать задачу» видно и тут.
         // 100dvh — без прыжков от адресной строки iPhone.
         fake ? 'fixed inset-0 z-[45] h-[100dvh]' : '',
         className,
       ].filter(Boolean).join(' ')}>
-      {/* Один и тот же div-шапка в обоих режимах — содержимое ниже не перемонтируется. */}
-      <div className={full
+      {/* Один и тот же div-шапка в обоих режимах — содержимое ниже не перемонтируется.
+          В оболочке шапки нет: управление — порталом в её панель (тело остаётся на своём месте). */}
+      {inBar ? createPortal(
+        <>
+          {switcher}
+          {actions}
+          <button type="button" onClick={() => { void enter() }} aria-label="На весь экран" {...tipOf('На весь экран', 'Esc — выйти.')}
+            className={`${btnBase} w-11 lg:w-10`}>
+            <Maximize2 size={16} aria-hidden="true" />
+          </button>
+        </>,
+        shellCtx!.stageEl!,
+      ) : shell && !own ? null : (
+      <div className={own
         ? 'box-content flex min-h-[48px] flex-none items-center gap-2 border-b border-surface-700 bg-surface-900 pl-[max(4px,env(safe-area-inset-left))] pr-[max(8px,env(safe-area-inset-right))] pt-[env(safe-area-inset-top)]'
         : 'flex min-w-0 flex-wrap items-center gap-2'}>
-        {full && (
+        {own && (
           <button type="button" onClick={exit} aria-label="Выйти из полного экрана" {...tipOf('Выйти', 'Вернуться к обычному виду. Esc — тоже.')}
             className={`inline-flex h-11 w-11 flex-none items-center justify-center rounded-xl text-surface-100 hover:bg-surface-800 ${FOCUS}`}>
             <ArrowLeft size={20} aria-hidden="true" />
           </button>
         )}
-        {full && <b className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-5">{title}</b>}
+        {own && <b className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-5">{title}</b>}
         {switcher}
-        {actions && <div className={`flex flex-none items-center gap-1.5 ${full ? '' : 'ml-auto'}`}>{actions}</div>}
-        {!full && (
+        {actions && <div className={`flex flex-none items-center gap-1.5 ${own ? '' : 'ml-auto'}`}>{actions}</div>}
+        {!own && (
           <button type="button" onClick={() => { void enter() }} aria-label="На весь экран" {...tipOf('На весь экран', 'Esc — выйти.')}
             className={`${actions ? '' : 'ml-auto'} ${btnBase} w-11 lg:w-9`}>
             <Maximize2 size={16} aria-hidden="true" />
           </button>
         )}
       </div>
+      )}
       {/* Тело: карта — без отступов (вид сам решает, что прокручивать), схема и список — с отступом. */}
-      <div className={full
+      <div className={own
         ? `g-stage-body relative flex min-h-0 flex-1 flex-col overflow-auto ${format === 'city' ? 'p-0' : 'p-2 pb-[max(8px,env(safe-area-inset-bottom))] sm:p-3'}`
-        : 'min-w-0'}>
+        : shell
+          ? `g-stage-body relative flex min-h-0 flex-1 flex-col overflow-auto ${format === 'city' ? 'p-0' : 'p-2 sm:p-3'}`
+          : 'min-w-0'}>
         <StageCtx.Provider value={ctx}>
           {children}
         </StageCtx.Provider>
