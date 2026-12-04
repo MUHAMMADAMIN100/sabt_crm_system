@@ -224,7 +224,12 @@ describe('доступы', () => {
     const c = ctxWith(api);
     await expect(setEmployeeAccess.preview!({ employee: 'Али', grant: 'tasks.delete', action: 'give' }, c)).rejects.toThrow(/уже есть/);
     await expect(setEmployeeAccess.preview!({ employee: 'Али', grant: 'clients.view', action: 'take' }, c)).rejects.toThrow(/и так нет/);
-    await expect(setEmployeeAccess.preview!({ employee: 'Тест Основатель', grant: 'clients.view', action: 'give' }, c)).rejects.toThrow(/собственные/);
+    // Свои доступы нельзя менять всем, кроме основателя (28.11.2026, как на сайте).
+    const admin = ctxWith(api, { role: 'admin' });
+    await expect(setEmployeeAccess.preview!({ employee: 'Тест Основатель', grant: 'clients.view', action: 'give' }, admin)).rejects.toThrow(/собственные/);
+    const founderSelf = setEmployeeAccess.preview!({ employee: 'Тест Основатель', grant: 'clients.view', action: 'give' }, c)
+      .catch((e: Error) => e.message);
+    await expect(founderSelf).resolves.not.toMatch(/собственные/);
     await expect(setEmployeeAccess.preview!({ employee: 'Али', grant: 'выдумка', action: 'give' }, c)).rejects.toThrow(/нет/);
   });
 

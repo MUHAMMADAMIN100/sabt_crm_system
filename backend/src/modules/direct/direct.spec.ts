@@ -485,7 +485,8 @@ describe('ИИ-ассистент в Директе: крючки и отпра�
     const staff = jest.fn();
     s.onStaffOutgoing(staff);
     await s.applyEcho(echo('Добрый день, это Анна из WebRand'));
-    expect(staff).toHaveBeenCalledWith('c1', 'app');
+    // Третий аргумент — binds (28.11.2026): из приложения чат ни за кем не закрепляется.
+    expect(staff).toHaveBeenCalledWith('c1', 'app', undefined);
   });
 
   it('эхо, не узнанное как ждущее, но совпадающее с недавним ответом ИИ: без дубля, mid — строке ИИ, не остановка', async () => {

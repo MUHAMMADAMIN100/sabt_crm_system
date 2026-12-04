@@ -74,7 +74,8 @@ describe('карточка сотрудника: ушёл из работы (21.
 
   it('отпуск — это не уход', async () => {
     const { svc, raw } = employees();
-    await svc.update('e1', { status: EmployeeStatus.VACATION, vacationUntil: '2026-12-01' } as any, founder);
+    // Обе даты явно: без «с» отпуск начинается сегодня, и «по» в прошлом стало бы ошибкой.
+    await svc.update('e1', { status: EmployeeStatus.VACATION, vacationFrom: '2026-11-25', vacationUntil: '2026-12-01' } as any, founder);
     expect(raw.events.emitAsync).not.toHaveBeenCalled();
   });
 
