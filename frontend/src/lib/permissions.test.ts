@@ -351,10 +351,16 @@ describe('раздел «Игра» (/game)', () => {
   })
 
   it('экраны основателя — только founder', () => {
-    for (const r of ['/game/ceo', '/game/team', '/game/week', '/game/world', '/game/town/smm']) {
+    for (const r of ['/game/ceo', '/game/team', '/game/week', '/game/world']) {
       expect(canAccessRoute('founder', r)).toBe(true)
       expect(canAccessRoute('admin', r)).toBe(false)
       expect(canAccessRoute('smm_specialist', r)).toBe(false)
     }
+  })
+
+  // v3 (05.12.2026, п.5): город бизнеса открывают и команда с мэром — кому какой, решает сервер.
+  it.each(['founder', 'pm_dev', 'smm_specialist', 'video_editor', 'employee'] as UserRole[])('роль «%s» открывает город бизнеса /game/town и /game/town/:id', (role) => {
+    expect(canAccessRoute(role, '/game/town')).toBe(true)
+    expect(canAccessRoute(role, '/game/town/namo')).toBe(true)
   })
 })

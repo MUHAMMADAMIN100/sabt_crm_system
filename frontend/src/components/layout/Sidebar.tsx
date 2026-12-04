@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useNavItems } from './navItems'
-import { GAME_SUBNAV, gameLinkActive, gameLinkVisible } from '@/lib/game/gameNav'
+import { GAME_SUBNAV, gameLinkActive, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 
 /** Подпункты раздела «Финансы» (Fin System · WebRand). */
@@ -41,8 +41,9 @@ interface SubNavItem {
   perm?: 'dev-tracker.view' | 'dev-tracker.manage'
   /** Только для этих ролей (основная или вторая роль, 15.11.2026). */
   roles?: string[]
-  /** Своё правило видимости (подменю «Игры»: экраны основателя или «Мой город»). */
-  show?: (user: ReturnType<typeof useAuthStore.getState>['user']) => boolean
+  /** Своё правило видимости (подменю «Игры»: экраны основателя, «Мой город» или «Бизнесы»
+   *  сотрудника — если он в команде бизнеса, ctx.gameBiz). */
+  show?: (user: ReturnType<typeof useAuthStore.getState>['user'], ctx: { gameBiz: boolean }) => boolean
   /** Активен и на этих путях (город бизнеса /game/town/:id → «Бизнесы»). */
   activeOn?: (pathname: string) => boolean
 }
@@ -82,7 +83,7 @@ const EMPLOYEES_SUBNAV: SubNavItem[] = [
 /** Подпункты «Игры» (04.12.2026): список и видимость — общие с шторкой «Ещё»
  *  на телефоне и вкладками на страницах игры (lib/game/gameNav). */
 const GAME_SECTION: SubNavItem[] = GAME_SUBNAV.map(l => ({
-  to: l.to, label: l.label, icon: l.icon, exact: true, show: user => gameLinkVisible(l, user),
+  to: l.to, label: l.label, icon: l.icon, exact: true, show: (user, ctx) => gameLinkVisible(l, user, { biz: ctx.gameBiz }),
   activeOn: l.activePrefix ? (p: string) => gameLinkActive(l, p) : undefined,
 }))
 
@@ -123,6 +124,8 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
     if (base === '/dev' && (location.pathname === '/dev-board' || location.pathname.startsWith('/dev-board/'))) return true
     return false
   }
+  // «Бизнесы» в подменю «Игры» у сотрудника из команды бизнеса (v3, 05.12.2026)
+  const gameBiz = useGameBiz(user, sectionActive('/game'))
   const [openSections, setOpenSections] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(Object.keys(SECTION_SUBNAV).map(base => [base, sectionActive(base)])))
   const toggleSection = (base: string) => setOpenSections(prev => ({ ...prev, [base]: !prev[base] }))
@@ -342,7 +345,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                   </button>
                   {open && isSecOpen && (
                     <ul className="mt-1 ml-3 pl-3 border-l border-white/10 space-y-0.5">
-                      {SECTION_SUBNAV[item.to].filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user))).map(sub => (
+                      {SECTION_SUBNAV[item.to].filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz }))).map(sub => (
                         <li key={sub.to}>
                           <NavLink
                             to={sub.to}

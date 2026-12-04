@@ -7,8 +7,12 @@
 // рисуем: создавать бизнесы в CRM пока нельзя.
 // Список: по строке на бизнес — % плана, движение, внимание, команда (только имена), сколько
 // из команды сейчас на работе (по «Сменам»). На телефоне — карточки, без прокрутки вбок.
+// v3 (05.12.2026, п.12): в мини-доске правки нет — кнопка «Править схему» ведёт в город бизнеса,
+// формат «Схема», режим правки (?edit=schema). Там этап = дом в городе, связь = дорога.
 import { useMemo, useRef, type CSSProperties } from 'react'
+import { Pencil } from 'lucide-react'
 import GameLink from '@/lib/game/GameLink'
+import { tip } from '@/lib/game/tips'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
 import type { WorldView } from '@/types/game'
@@ -95,11 +99,18 @@ function BizCard({ world, calc, T }: { world: WorldView; calc: WorldCalc; T: Tow
         </div>
       </GameLink>
       <div className="flex flex-1 flex-col gap-3" style={{ padding: '18px 20px 20px' }}>
-        <div className="flex flex-col gap-0.5">
-          <h2 className="m-0 text-lg font-semibold leading-[26px]">
-            <GameLink to={href} className="text-[var(--text)] no-underline hover:underline">{T.t.name}</GameLink>
-          </h2>
-          <p className="m-0 text-[13px] leading-[18px] text-[var(--muted)]">{[T.t.sub, stageOf(T)].filter(Boolean).join(' · ')}</p>
+        <div className="flex items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <h2 className="m-0 text-lg font-semibold leading-[26px]">
+              <GameLink to={href} className="text-[var(--text)] no-underline hover:underline">{T.t.name}</GameLink>
+            </h2>
+            <p className="m-0 text-[13px] leading-[18px] text-[var(--muted)]">{[T.t.sub, stageOf(T)].filter(Boolean).join(' · ')}</p>
+          </div>
+          <GameLink to={`${href}?edit=schema`} aria-label={`Править схему: ${T.t.name}`}
+            {...tip(['Править схему', 'Добавить этап, соединить, переименовать. В городе всё появится само.'])}
+            className="inline-flex h-11 min-w-[44px] flex-none items-center justify-center gap-1.5 rounded-[10px] border border-[var(--line)] px-2.5 text-[13px] font-semibold text-[var(--accent-text)] no-underline hover:bg-[var(--card-2)] lg:h-9">
+            <Pencil size={15} aria-hidden /><span className="hidden sm:inline">Править</span>
+          </GameLink>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-2 text-[13px] text-[var(--muted)]">
           <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block h-2 w-2 rounded-full bg-[var(--work)]" />в работе <b className="font-semibold text-[var(--text)]">{T.jobs}</b></span>
@@ -110,7 +121,7 @@ function BizCard({ world, calc, T }: { world: WorldView; calc: WorldCalc; T: Tow
           {team.length > 0 && (
             <span className="flex flex-none items-end">
               {team.slice(0, 6).map(m => (
-                <span key={m.id} title={firstName(m.name)} className="relative flex" style={{ marginRight: -6 }}>
+                <span key={m.id} data-tip={firstName(m.name)} className="relative flex" style={{ marginRight: -6 }}>
                   <Npc look={m.look} size={40} label={firstName(m.name)} />
                   <span className="absolute bottom-0.5 right-0.5 leading-[0]"><PresenceDot presence={m.presence} text={m.statusText} size={8} /></span>
                 </span>

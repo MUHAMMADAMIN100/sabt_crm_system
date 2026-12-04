@@ -175,7 +175,7 @@ export default function AssignDialog({ draft, world, towns, calc, busy, onChange
 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-11 rounded-[10px] border border-[var(--line)] px-4 text-sm font-medium">Отмена</button>
-          <button type="button" onClick={save} aria-disabled={!body || busy} title={deadlineHint}
+          <button type="button" onClick={save} aria-disabled={!body || busy} data-tip={deadlineHint || undefined}
             className="h-11 rounded-[10px] bg-[var(--accent)] px-5 text-sm font-semibold text-white"
             style={{ opacity: body && !busy ? 1 : 0.55 }}>
             {busy ? 'Закрепляю…' : 'Закрепить'}

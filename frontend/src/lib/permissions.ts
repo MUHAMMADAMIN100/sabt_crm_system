@@ -642,9 +642,10 @@ export function canAccessRoute(
   if (route === '/ceo' || route.startsWith('/ceo/')) return canSeeCeo({ role })
   // «Игра» (04.12.2026): вход /game (ведёт основателя на /game/world, остальных на /game/me),
   // главный город /game/city, свой город и правила — всем; экраны основателя
-  // (его город, команда, итоги недели, карта бизнесов, города бизнесов) — только основателю.
-  if (route === '/game/ceo' || route === '/game/team' || route === '/game/week' || route === '/game/world'
-    || route.startsWith('/game/town')) return canSeeCeo({ role })
+  // (его город, команда, итоги недели, карта бизнесов) — только основателю.
+  // v3 (05.12.2026, п.5): город бизнеса /game/town/:id — и команде бизнеса с мэром (смотреть и
+  // подавать заявки); кому какой бизнес — решает сервер (GET /game/towns/:id), поэтому маршрут — всем.
+  if (route === '/game/ceo' || route === '/game/team' || route === '/game/week' || route === '/game/world') return canSeeCeo({ role })
   if (route === '/game' || route.startsWith('/game/')) return true
   // «Отзывы о CRM» и журнал ошибок (03.12.2026) — как «Кабинет CEO».
   if (route === '/crm-feedback' || route === '/crm-errors') return canSeeCeo({ role })

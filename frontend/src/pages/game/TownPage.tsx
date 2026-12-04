@@ -14,8 +14,16 @@
 // «Изменить карту» включает режим правки — прежняя карта town/TownMap со всеми инструментами:
 // «Выбрать / Построить / Дорога», перетаскивание зданий, «Настроить» (EditPanel), «Настройки
 // бизнеса» (BusinessPanel), черновик. После «Сохранить изменения» или «Готово» — снова новый вид.
+//
+// v3 (05.12.2026, п.12): «Схема» — редактор (кнопка «Править» на доске): этап, связь, имя, план,
+// «Настроить» (та же EditPanel), удалить, ⟲ ⟳, «Сохранить (N)». Черновик общий с «Городом» —
+// новый этап сразу стоит в городе на свободном участке, связь = дорога. После сохранения — тост
+// «Сохранено. В городе: +1 здание, +1 дорога» и «Показать в городе». ?edit=schema (из «Бизнесов»)
+// открывает сразу «Схему» в режиме правки.
+// v3 (п.5): не основателю — город бизнеса его команды и мэра (town/MemberTown, GET /game/towns/:id):
+// смотреть и подавать результаты, идеи, «изучил». /game/town без id — первый свой бизнес.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import {
@@ -41,15 +49,16 @@ import TownDesignView, { type PickFn } from './design/town/TownDesignView'
 import TownMap, { VIEW_H, VIEW_W, VIEW_X, VIEW_Y, type Tool, type TownMapProps } from './town/TownMap'
 import type { AssignDraft } from './town/AssignDialog'
 import TownSchema, { TownList } from './town/TownSchema'
+import type { SchemaEdit } from './town/SchemaEdit'
 import QuickFact from './town/QuickFact'
 import { useTownDraft } from './town/draftStore'
 import { ScaleBar, useGameNavigate } from './town/townUi'
 import { AttentionRing, MomentumLine, attentionWarn } from './town/portfolioUi'
 import { calcWorld, type BuildingCalc, type JobAt } from './town/townCalc'
 import {
-  BUILDING_KINDS, ROLE_KINDS, WORLD_H, WORLD_W, addBuilding, addRoad, clamp, freeSpotNear, groupTowns, kindInfo,
-  num, patchBuilding, removeBuilding, removeRoad, snap8, spotFromGround, toConfig,
-  townShortName, unsavedBuildingIds, upgradedFields, withSourceType,
+  BUILDING_KINDS, ROLE_KINDS, WORLD_H, WORLD_W, addBuilding, addRoad, addStage, changesText, clamp, draftChanges, freeSpotNear,
+  groupTowns, kindInfo, num, patchBuilding, removeBuilding, removeRoad, snap8, spotFromGround, toConfig,
+  townShortName, unsavedBuildingIds, upgradedFields, withSourceType, type DraftChanges,
 } from './town/townLib'
 import './town/town.css'
 
@@ -57,13 +66,25 @@ import './town/town.css'
 const AssignDialog = lazy(() => import('./town/AssignDialog'))
 const EditPanel = lazy(() => import('./town/EditPanel'))
 const BusinessPanel = lazy(() => import('./town/BusinessPanel'))
+// Город бизнеса для его команды и мэра (v3) — отдельный кусок кода, основателю не нужен.
+const MemberTown = lazy(() => import('./town/MemberTown'))
 const PanelFallback = () => <div aria-hidden className="h-[360px] animate-pulse rounded-2xl border border-[var(--line)] bg-[var(--hud)] motion-reduce:animate-none" />
 
 export default function TownPage() {
   const user = useAuthStore(s => s.user)
   const allowed = canSeeCeo(user)
   const { id = '' } = useParams()
-  const q = useQuery({ queryKey: gameKeys.world, queryFn: gameApi.world, enabled: allowed, staleTime: 60_000, placeholderData: keepPreviousData })
+  const q = useQuery({ queryKey: gameKeys.world, queryFn: gameApi.world, enabled: allowed && !!id, staleTime: 60_000, placeholderData: keepPreviousData })
+
+  // v3 (п.5): команда бизнеса и мэр смотрят свой бизнес (сервер решает, кому можно).
+  if (!allowed && !user?.impersonator) {
+    return (
+      <Suspense fallback={<div className="mx-auto flex w-full max-w-7xl flex-col gap-4"><GameSkeleton blocks={[64, 480, 120]} /></div>}>
+        <MemberTown townId={id} />
+      </Suspense>
+    )
+  }
+  if (allowed && !id) return <Navigate to="/game/world" replace />
 
   // Маршрут пускает основателя по роли, а «Войти как» видно только здесь:
   // сервер всё равно ответит 403 — говорим сразу и по-человечески.
@@ -116,6 +137,10 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   // ---- черновик правок основателя: null — правок нет. Живёт в сторе: уход по меню CRM его не теряет ----
   const draft = useTownDraft(st => st.draft)
   const setDraft = useTownDraft(st => st.setDraft)
+  const undo = useTownDraft(st => st.undo)
+  const redo = useTownDraft(st => st.redo)
+  const canUndo = useTownDraft(st => st.past.length > 0)
+  const canRedo = useTownDraft(st => st.future.length > 0)
   const editTowns = useCallback((fn: (t: Town[]) => Town[]) => setDraft(d => fn(d ?? stripJobs(world.towns))), [world.towns, setDraft])
   const baseTowns = draft ?? world.towns
   const serverIds = useMemo(() => world.towns.flatMap(t => t.buildings.map(b => b.id)), [world.towns])
@@ -150,6 +175,9 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   const [editOpen, setEditOpen] = useState(false)
   const [bizOpen, setBizOpen] = useState(false)
   const [assign, setAssign] = useState<AssignDraft | null>(null)
+  // v3: правка «Схемы» (своя, не путать с правкой карты «Города»)
+  const [schemaEditing, setSchemaEditing] = useState(false)
+  const [params, setParams] = useSearchParams()
   const [flash, setFlash] = useState<Flash>(null)
   const [pop, setPop] = useState<Flash>(null)
   // Формат вида (Город / Схема / Список) и окно над объектом.
@@ -169,9 +197,20 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     const c = calc.towns[viewTowns.findIndex(t => t.id === townId)]
     setSel(c ? (c.next?.id ?? c.t.buildings[0]?.id ?? null) : null)
     setTool('select'); setRoadFrom(null); setEditOpen(false); setBizOpen(false); setFocusJob(null); setFlash(null); setPop(null)
+    setSchemaEditing(false)
     bp.close()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [townId])
+
+  // ?edit=schema (кнопка «Править схему» в «Бизнесах») — сразу «Схема» в режиме правки
+  useEffect(() => {
+    if (params.get('edit') !== 'schema') return
+    setFormat('schema'); setEditing(false); setSchemaEditing(true)
+    const p = new URLSearchParams(params)
+    p.delete('edit')
+    setParams(p, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params])
 
   // предупредить о несохранённых правках при уходе со страницы
   useEffect(() => {
@@ -249,12 +288,27 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   // ---- мутации ----
   const save = useMutation({
     mutationFn: () => gameApi.saveWorld(toConfig(draft ?? stripJobs(world.towns))),
-    onSuccess: data => {
+    // что поменялось в этом городе — для тоста «В городе: +1 здание, +1 дорога»
+    onMutate: (): { c: DraftChanges } => ({ c: draftChanges(draft, world.towns, townId) }),
+    onSuccess: (data, _v, ctx) => {
       qc.setQueryData(gameKeys.world, data)
       setDraft(null)
-      // сохранили — снова обычный вид
+      // сохранили — снова обычный вид (правка «Схемы» остаётся — можно продолжать)
       setEditing(false); setTool('select'); setRoadFrom(null); setEditOpen(false); setBizOpen(false)
-      toast.success('Изменения сохранены')
+      const c = ctx?.c
+      const txt = c ? changesText(c) : ''
+      const newId = c?.addedIds[c.addedIds.length - 1] ?? null
+      if (format === 'schema' && newId) {
+        toast(t => (
+          <span className="flex flex-wrap items-center gap-2">
+            <span>Сохранено. В городе: {txt}</span>
+            <button type="button" className="rounded-lg bg-[var(--accent,#3B82F6)] px-2.5 py-1 text-[13px] font-semibold text-white"
+              onClick={() => { toast.dismiss(t.id); showInCity(newId) }}>Показать в городе</button>
+          </span>
+        ), { duration: 6000 })
+      } else {
+        toast.success(txt ? `Сохранено. В городе: ${txt}` : 'Изменения сохранены')
+      }
     },
     onError: e => { toast.error(errorText(e, 'Не удалось сохранить изменения. Попробуйте ещё раз.')) },
   })
@@ -403,10 +457,59 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   }
   const selectAndShow = (bid: string) => { setSel(bid); setTool('select'); setRoadFrom(null); scrollTo(bid) }
 
+  /** «Показать в городе» после сохранения схемы: формат «Город», карта подводится к зданию
+   *  (фокус на нём), кольцо-подсветка на 2 с, окно над зданием. */
+  function showInCity(bid: string) {
+    bp.close()
+    setEditing(false)
+    setFormat('city')
+    window.setTimeout(() => {
+      const q = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(bid) : bid
+      const el = document.querySelector<HTMLElement>(`[data-gt-b="${q}"]`)
+      if (!el) return
+      el.focus({ preventScroll: true })
+      el.classList.add('gs-flash')
+      window.setTimeout(() => el.classList.remove('gs-flash'), 2000)
+      window.setTimeout(() => pick('building', bid, el), 320)
+    }, 360)
+  }
+
+  // ---- правка «Схемы»: те же правки черновика, что и в «Городе» ----
+  const changes = draftChanges(draft, world.towns)
+  const schemaEdit: SchemaEdit = {
+    canRemove: true,
+    canUndo,
+    canRedo,
+    count: changes.total,
+    busy: save.isPending,
+    onAdd: (afterId, insertTo) => {
+      const r = addStage(draft ?? stripJobs(world.towns), T.id, { name: 'Новый этап', afterId, insertTo }, serverIds)
+      if (!r) { toast('В городе нет места для нового дома'); return null }
+      setDraft(r.towns)
+      return r.id
+    },
+    onConnect: (a, b) => editTowns(ts => addRoad(ts, T.id, a, b)),
+    onDisconnect: (a, b) => editTowns(ts => removeRoad(ts, T.id, a, b)),
+    onRename: (bid, name) => editTowns(ts => patchBuilding(ts, T.id, bid, { name })),
+    onPlan: (bid, plan) => editTowns(ts => patchBuilding(ts, T.id, bid, { plan })),
+    onSelect: bid => { if (bid) setSel(bid) },
+    onSettings: bid => { setSel(bid); setEditOpen(true) },
+    onRemove: bid => {
+      editTowns(ts => removeBuilding(ts, T.id, bid))
+      if (sel === bid) { setEditOpen(false); setSel(null) }
+    },
+    onUndo: undo,
+    onRedo: redo,
+    onSave: () => save.mutate(),
+    onCancel: () => setDraft(null),
+  }
+  const schemaOn = schemaEditing && format === 'schema'
+
   mapHandlers.current = {
     onBuilding,
     onGround,
-    onMove: (bid, x, y) => editTowns(ts => patchBuilding(ts, T.id, bid, { x, y })),
+    // перетащили — место выбрал человек, само больше не двигается (auto = false)
+    onMove: (bid, x, y) => editTowns(ts => patchBuilding(ts, T.id, bid, { x, y, auto: false })),
     onPerson: (bid, jid, el) => { setSel(bid); setFocusJob(jid); setTool('select'); setRoadFrom(null); bp.toggle(el, { kind: 'n', bid, jid }) },
     onWalker: wid => { setTool(`npc:${wid}`); setRoadFrom(null) },
   }
@@ -495,7 +598,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     </div>
   )
 
-  const draftBar = draft && (
+  const draftBar = draft && !schemaOn && (
     <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--gold-line)] bg-[var(--gold-soft)] px-3 py-2">
       <span className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--gold-text)]">Есть несохранённые изменения карты</span>
       <button type="button" onClick={() => setDraft(null)} disabled={save.isPending}
@@ -593,7 +696,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
       onPatch={f => editTowns(ts => patchBuilding(ts, T.id, editB.id, f))}
       onSource={(type: BuildingSource['type']) => editTowns(ts => patchBuilding(ts, T.id, editB.id, { source: withSourceType(editB.source, type) }))}
       onMove={(dx, dy) => editTowns(ts => patchBuilding(ts, T.id, editB.id, {
-        x: snap8(clamp(editB.x + dx, 0, WORLD_W - 132)), y: snap8(clamp(editB.y + dy, 0, WORLD_H - 132)),
+        x: snap8(clamp(editB.x + dx, 0, WORLD_W - 132)), y: snap8(clamp(editB.y + dy, 0, WORLD_H - 132)), auto: false,
       }))}
       onRoadStart={() => { setTool('road'); setRoadFrom(editB.id) }}
       onRoadRemove={other => editTowns(ts => removeRoad(ts, T.id, editB.id, other))}
@@ -602,6 +705,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     />
     </Suspense>
   )
+  const panelsOn = editing || schemaOn
   const bizPanel = bizOpen && (
     <Suspense fallback={<PanelFallback />}>
     <BusinessPanel
@@ -843,7 +947,9 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
       <GameStage title={T.name} formats={['city', 'schema', 'list']} format={format} onFormat={f => { bp.close(); setFormat(f) }}>
       {format === 'schema' ? (
         <TownSchema tc={CT} team={world.team} selected={sel}
-          onCard={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }} />
+          onCard={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }}
+          edit={schemaEdit} editing={schemaEditing}
+          onEditing={on => { bp.close(); setSchemaEditing(on); if (!on) setEditOpen(false) }} />
       ) : format === 'list' ? (
         <TownList tc={CT} team={world.team} onRow={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }} />
       ) : editing ? editMap : (
@@ -854,7 +960,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
 
       {editing && format === 'city' && narrow && palette}
 
-      {editing && (bizPanel || editPanel) && (
+      {panelsOn && (bizPanel || editPanel) && (
         <div ref={panelBox} className="grid items-start gap-3 lg:grid-cols-2">
           {bizPanel}
           {editPanel}

@@ -78,7 +78,7 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
           aria-valuetext={`${target}% внимания`}
           onChange={e => onPatch({ attentionTarget: Number(e.target.value) })}
           className="h-11 w-full accent-[var(--gold)] lg:h-6" />
-        <p className="m-0 text-xs leading-4" title="Сумма по всем бизнесам, лучше около 100%" style={{ color: Math.abs(sum - 100) > 10 ? 'var(--gold-text)' : 'var(--muted)' }}>
+        <p className="m-0 text-xs leading-4" data-tip="Сумма по всем бизнесам, лучше около 100%" style={{ color: Math.abs(sum - 100) > 10 ? 'var(--gold-text)' : 'var(--muted)' }}>
           Всего {sum}%
         </p>
       </section>
@@ -109,7 +109,7 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
 
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
         <legend className="mb-2 flex items-center gap-1.5 p-0 text-sm font-semibold">
-          Направления клиентов <Hint text="Заявки, сделки и выручка этого направления из «Продаж» и «Финансов» считаются делами бизнеса." />
+          Направления клиентов <Hint text="Заявки, сделки и оплаты клиентов этого направления из «Продаж» и «Финансов» считаются делами бизнеса (штуками, без сумм)." />
         </legend>
         <div className="flex flex-wrap gap-2">
           {DIRS.map(d => {
@@ -151,7 +151,7 @@ export default function BusinessPanel({ town, othersTarget, people, onPatch, onC
             ))}
           </ul>
         )}
-        {missing > 0 && <p className="m-0 text-xs text-[var(--gold-text)]" title="В архиве или удалены">Нет в списке: {missing}</p>}
+        {missing > 0 && <p className="m-0 text-xs text-[var(--gold-text)]" data-tip="В архиве или удалены">Нет в списке: {missing}</p>}
       </fieldset>
     </aside>
   )

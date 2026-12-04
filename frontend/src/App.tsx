@@ -267,6 +267,7 @@ export default function App() {
           <Route path="game/team" element={<RoleGuard><GameTeamPage /></RoleGuard>} />
           <Route path="game/week" element={<RoleGuard><GameWeekPage /></RoleGuard>} />
           <Route path="game/world" element={<RoleGuard><GameWorldPage /></RoleGuard>} />
+          <Route path="game/town" element={<RoleGuard><GameTownPage /></RoleGuard>} />
           <Route path="game/town/:id" element={<RoleGuard><GameTownPage /></RoleGuard>} />
           <Route path="game/rules" element={<RoleGuard><GameRulesPage /></RoleGuard>} />
           <Route path="crm-feedback" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />

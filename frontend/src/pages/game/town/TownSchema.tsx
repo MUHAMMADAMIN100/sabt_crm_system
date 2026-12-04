@@ -7,13 +7,18 @@
 // снизу — «просрочено N» и «задач в работе: N». Только имена — без должностей.
 // Двигать и приближать — общий usePanZoom; нажатие на этап открывает окно над ним (страница).
 // Список — самый простой вид: этап, сделано/план, %, кто.
+// v3 (05.12.2026, п.12): «Схема» — ещё и редактор (кнопка «Править», SchemaEdit.tsx): этап = здание
+// города, связь = дорога; правки в общем черновике мира — в «Городе» видны сразу.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { Pencil } from 'lucide-react'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import type { BuildingKind, Town, WorldView } from '@/types/game'
 import type { BuildingCalc, BuildingState, TownCalc } from './townCalc'
 import { num } from './townLib'
+import { tip } from '@/lib/game/tips'
+import { SchemaEditBar, SchemaEditLayer, useSchemaEditor, type SchemaEdit } from './SchemaEdit'
 import './schema.css'
 
 type Member = WorldView['team'][number]
@@ -109,7 +114,15 @@ export interface BoardNode {
   /** Этап (у стикера цели — null). */
   calc: BuildingCalc | null
 }
-export interface BoardEdge { key: string; d: string }
+export interface BoardEdge {
+  key: string
+  d: string
+  /** Середина стрелки (кнопка связи в режиме правки). */
+  mx: number; my: number
+  /** Настоящая дорога [от, к] — её можно убрать или вставить в неё этап. null — стрелка от
+   *  стикера цели или «соседи по цепочке» у бизнеса без дорог. */
+  road: [string, string] | null
+}
 export interface BoardLayout { nodes: BoardNode[]; edges: BoardEdge[]; W: number; H: number }
 
 /** Ширина доски — как в макете (1264). */
@@ -145,7 +158,7 @@ export function colorOf(hex: string): ShapeColor {
 
 const r1 = (v: number) => Math.round(v * 10) / 10
 /** Кривая-стрелка между фигурами — как edgeOf в макете (горизонтально или вертикально). */
-function edgePath(A: BoardNode, B: BoardNode, a = 2, b = 3): string {
+function edgePath(A: BoardNode, B: BoardNode, a = 2, b = 3): { d: string; mx: number; my: number } {
   const acx = A.x + A.w / 2, acy = A.y + A.h / 2, bcx = B.x + B.w / 2, bcy = B.y + B.h / 2
   const dx = bcx - acx, dy = bcy - acy
   let x1: number, y1: number, x2: number, y2: number, c1x: number, c1y: number, c2x: number, c2y: number
@@ -162,7 +175,9 @@ function edgePath(A: BoardNode, B: BoardNode, a = 2, b = 3): string {
     const k = Math.max(28, Math.abs(y2 - y1) / 2)
     c1x = x1; c1y = y1 + dir * k; c2x = x2; c2y = y2 - dir * k
   }
-  return `M ${r1(x1)} ${r1(y1)} C ${r1(c1x)} ${r1(c1y)}, ${r1(c2x)} ${r1(c2y)}, ${r1(x2)} ${r1(y2)}`
+  // середина кривой Безье (t = 0.5)
+  const mx = (x1 + 3 * c1x + 3 * c2x + x2) / 8, my = (y1 + 3 * c1y + 3 * c2y + y2) / 8
+  return { d: `M ${r1(x1)} ${r1(y1)} C ${r1(c1x)} ${r1(c1y)}, ${r1(c2x)} ${r1(c2y)}, ${r1(x2)} ${r1(y2)}`, mx: r1(mx), my: r1(my) }
 }
 
 /**
@@ -197,7 +212,12 @@ export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3]): Board
     if (Math.abs(ia - ib) === 1) return
     pairs.push(ia < ib ? [ia, ib] : [ib, ia])
   })
-  const edges = pairs.map(([a, b], k) => ({ key: `${nodes[a].id}>${nodes[b].id}:${k}`, d: edgePath(nodes[a], nodes[b], gap[0], gap[1]) }))
+  const roadOf = (a: string, b: string): [string, string] | null => roads.find(([p, q]) => (p === a && q === b) || (p === b && q === a)) ?? null
+  const edges = pairs.map(([a, b], k) => ({
+    key: `${nodes[a].id}>${nodes[b].id}:${k}`,
+    ...edgePath(nodes[a], nodes[b], gap[0], gap[1]),
+    road: roadOf(nodes[a].id, nodes[b].id),
+  }))
   const rows = Math.max(1, Math.ceil(nodes.length / COLS))
   return { nodes, edges, W: BOARD_W, H: TOP + (rows - 1) * PITCH_Y + 148 + 64 }
 }
@@ -238,12 +258,14 @@ const BADGE_RIGHT: Record<ShapeKind, number> = { rect: -10, circle: -14, diamond
 const SEL_RADIUS: Record<ShapeKind, string> = { rect: '24px', circle: '50%', diamond: '10px', note: '10px' }
 const MAX_CREW = 4
 
-/** Фигура этапа на доске бизнеса (Business.dc.html: view-режим фигуры). */
-function StageShape({ n, team, selected, onCard }: {
+/** Фигура этапа на доске бизнеса (Business.dc.html: view-режим фигуры). В режиме правки кнопку
+ *  фигуры даёт слой правки (SchemaEditLayer) — здесь только рисунок. */
+function StageShape({ n, team, selected, onCard, editMode = false }: {
   n: BoardNode & { calc: BuildingCalc }
   team: Member[]
   selected: boolean
   onCard: (bid: string, el: HTMLElement) => void
+  editMode?: boolean
 }) {
   const x = n.calc
   const st = STATE_META[x.state] ?? STATE_META.idle
@@ -259,8 +281,10 @@ function StageShape({ n, team, selected, onCard }: {
         <div aria-hidden style={{ position: 'absolute', inset: 7, borderRadius: '50%', background: 'linear-gradient(var(--f), var(--f)), var(--canvas)' }} />
       )}
       <div aria-hidden className="gs-hover" style={{ position: 'absolute', inset: -4, borderRadius: SEL_RADIUS[n.kind], border: '1.5px solid var(--bl)', pointerEvents: 'none' }} />
-      <button type="button" className="gs-hit" onClick={e => onCard(x.b.id, e.currentTarget)} aria-pressed={selected}
-        aria-label={`${x.b.name}: сделано ${fact} из ${plan} ${x.b.unit}, ${x.pct}%, ${st.word}${x.lateN ? `, просрочено ${x.lateN}` : ''}${names ? `. Закреплены: ${names}` : '. Никто не закреплён'}`} />
+      {!editMode && (
+        <button type="button" className="gs-hit" onClick={e => onCard(x.b.id, e.currentTarget)} aria-pressed={selected}
+          aria-label={`${x.b.name}: сделано ${fact} из ${plan} ${x.b.unit}, ${x.pct}%, ${st.word}${x.lateN ? `, просрочено ${x.lateN}` : ''}${names ? `. Закреплены: ${names}` : '. Никто не закреплён'}`} />
+      )}
       <div aria-hidden style={{
         position: 'absolute', inset: 0, boxSizing: 'border-box', padding: PAD[n.kind], display: 'flex', flexDirection: 'column',
         justifyContent: n.kind === 'rect' ? 'space-between' : 'center', alignItems: center ? 'center' : 'flex-start',
@@ -287,7 +311,7 @@ function StageShape({ n, team, selected, onCard }: {
             if (!m) return null
             const late = jx.job.late
             return (
-              <span key={jx.job.id} title={firstName(m.name)} style={{ position: 'relative', width: 36, height: 64, margin: '0 -1px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end' }}>
+              <span key={jx.job.id} data-tip={firstName(m.name)} style={{ position: 'relative', width: 36, height: 64, margin: '0 -1px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end' }}>
                 <span style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', height: 17, padding: '0 6px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', background: late ? 'var(--late)' : 'var(--bubble)', color: late ? 'var(--late-ink)' : 'var(--bubble-ink)' }}>
                   {(late ? '! ' : '') + jx.finishText}
                 </span>
@@ -303,13 +327,14 @@ function StageShape({ n, team, selected, onCard }: {
       )}
 
       {x.lateN > 0 && (
-        <span aria-hidden style={{ position: 'absolute', bottom: -11, right: BADGE_RIGHT[n.kind], height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--late)', color: 'var(--late-ink)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', pointerEvents: 'none' }}>
+        <span aria-hidden {...tip(['Просрочено', 'Задачи этого этапа, у которых прошёл срок.'])}
+          style={{ position: 'absolute', bottom: -11, right: BADGE_RIGHT[n.kind], height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--late)', color: 'var(--late-ink)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', zIndex: 1 }}>
           просрочено {x.lateN}
         </span>
       )}
       {x.jobs.length > 0 && (
         <span aria-hidden style={{ position: 'absolute', left: -24, right: -24, top: 'calc(100% + 18px)', display: 'flex', justifyContent: 'center', fontSize: 12, lineHeight: '16px', color: 'var(--muted)', pointerEvents: 'none' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, pointerEvents: 'auto' }} {...tip(['В работе', 'Задачи CRM, закреплённые за этапом.'])}>
             <i style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--work)', display: 'inline-block' }} />задач в работе: {x.jobs.length}
           </span>
         </span>
@@ -325,6 +350,7 @@ function StageShape({ n, team, selected, onCard }: {
 function GoalNote({ n, text, small = false }: { n: BoardNode; text: string; small?: boolean }) {
   return (
     <div className="c-note" role={small ? undefined : 'note'} aria-label={small ? undefined : `Ратуша — цель месяца: ${text}`}
+      {...(small ? {} : tip(['Цель месяца', 'Ратуша бизнеса: главное на этот месяц.']))}
       style={{ position: 'absolute', left: n.x, top: n.y, width: n.w, height: n.h }}>
       <div aria-hidden style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', ...shapeBody('note', 0, small) }} />
       <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', padding: small ? '14px 16px' : PAD.note, display: 'flex', flexDirection: 'column', justifyContent: small ? 'center' : 'flex-start', gap: 4, overflow: 'hidden' }}>
@@ -355,39 +381,68 @@ export function BoardEdges({ L, idPrefix, stroke = 2, marker = 12 }: { L: BoardL
  * Доска одного бизнеса — по Business.dc.html (компьютер) и Mobile.dc.html (телефон: та же доска
  * крупно, двигается пальцем). Вписывается по ширине (на телефоне не мельче 0.72 — края
  * подтягиваются пальцем), двигается и приближается общим usePanZoom; вид запоминается.
+ *
+ * v3 (05.12.2026, п.12): у кого есть право править (edit) — кнопка «✎ Править» справа сверху.
+ * В режиме правки доска в точку ярче, сверху панель «+ Этап · ⟲ ⟳ · Сохранить (N)», у этапов —
+ * порты связей, у связей — точки (SchemaEdit.tsx). Правки — в общий черновик мира (страница).
  */
-export default function TownSchema({ tc, team, onCard, selected = null }: {
+export default function TownSchema({ tc, team, onCard, selected = null, edit = null, editing = false, onEditing }: {
   tc: TownCalc
   team: WorldView['team']
   onCard: (bid: string, el: HTMLElement) => void
   selected?: string | null
+  /** Правка схемы: null — только смотреть (кнопки «Править» нет). */
+  edit?: SchemaEdit | null
+  editing?: boolean
+  onEditing?: (on: boolean) => void
 }) {
   const L = useMemo(() => boardLayout(tc), [tc])
   const wrap = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
+  const board = useRef<HTMLDivElement>(null)
   const w = useWidth(wrap)
+  const on = !!edit && editing
   const s = w > 0 ? Math.max(0.72, Math.min(1, (w - 8) / BOARD_W)) : 1
-  const height = Math.round(Math.min(L.H * s, 640))
+  const height = Math.round(Math.max(on ? 420 : 0, Math.min(L.H * s, 640)))
   const pz = usePanZoom(wrap, layer, {
     storageKey: `game:view:schema:${tc.t.id}`,
     bounds: () => ({ x: 0, y: 0, w: BOARD_W * s, h: L.H * s }),
   })
+  const ed = useSchemaEditor(L, edit, on, board)
   const goal = goalText(tc.t)
+  const selNode = on && ed.sel?.kind === 'node' ? ed.sel.id : null
   return (
-    <div ref={wrap} tabIndex={0} role="group" aria-roledescription="схема" aria-label={`Схема бизнеса ${tc.t.name}. ${PZ_HINT}`}
-      className="gs-board gs-canvas g-pz relative overflow-hidden rounded-2xl border border-[var(--line)]" style={{ height }}>
-      <div ref={layer} className="g-pz-layer">
-        <div style={{ position: 'absolute', left: 0, top: 0, width: L.W, height: L.H, transform: `scale(${s})`, transformOrigin: '0 0' }}>
-          <BoardEdges L={L} idPrefix={`gs-${tc.t.id}`} />
-          {L.nodes.map(n => (n.calc
-            ? <StageShape key={n.id} n={n as BoardNode & { calc: BuildingCalc }} team={team} selected={selected === n.id} onCard={onCard} />
-            : <GoalNote key={n.id} n={n} text={goal} />))}
+    <div className="flex min-w-0 flex-col gap-2" onKeyDown={on ? ed.onKeyDown : undefined}>
+      {on && edit && <SchemaEditBar ed={ed} edit={edit} roads={tc.t.roads} onDone={() => onEditing?.(false)} />}
+      <div ref={wrap} tabIndex={0} role="group" aria-roledescription="схема"
+        aria-label={`Схема бизнеса ${tc.t.name}${on ? ', правка' : ''}. ${PZ_HINT}`}
+        className={`gs-board gs-canvas g-pz relative overflow-hidden rounded-2xl border ${on ? 'gs-editing border-[var(--ring)]' : 'border-[var(--line)]'}`}
+        style={{ height }}>
+        <div ref={layer} className="g-pz-layer">
+          <div ref={board} style={{ position: 'absolute', left: 0, top: 0, width: L.W, height: L.H, transform: `scale(${s})`, transformOrigin: '0 0' }}>
+            <BoardEdges L={L} idPrefix={`gs-${tc.t.id}`} />
+            {L.nodes.map(n => (n.calc
+              ? <StageShape key={n.id} n={n as BoardNode & { calc: BuildingCalc }} team={team}
+                  selected={on ? selNode === n.id : selected === n.id} onCard={onCard} editMode={on} />
+              : <GoalNote key={n.id} n={n} text={goal} />))}
+            {on && <SchemaEditLayer L={L} ed={ed} s={s} idPrefix={`gs-${tc.t.id}`} />}
+          </div>
         </div>
+        {L.nodes.length <= 1 && !on && (
+          <p className="absolute inset-x-0 bottom-3 m-0 text-center text-sm text-[var(--muted)]"
+            {...tip(['Этапы', edit ? 'Нажмите «Править» → «+ Этап». В городе появится дом.' : 'Этапы добавляет основатель или мэр бизнеса.'])}>
+            Этапов пока нет
+          </p>
+        )}
+        {edit && !on && (
+          <button type="button" data-pz-skip="" onClick={() => onEditing?.(true)}
+            {...tip(['Править схему', 'Добавить этап, соединить, переименовать, поменять цифры. В городе всё появится само.'])}
+            className="absolute right-2 top-2 z-[2] inline-flex h-11 items-center gap-1.5 rounded-[10px] bg-[var(--accent)] px-3 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,0,.25)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] lg:h-9">
+            <Pencil size={15} aria-hidden />Править
+          </button>
+        )}
+        <PanZoomControls api={pz} />
       </div>
-      {L.nodes.length <= 1 && (
-        <p className="absolute inset-x-0 bottom-3 m-0 text-center text-sm text-[var(--muted)]" title="Постройте здания на карте «Город»">Этапов пока нет</p>
-      )}
-      <PanZoomControls api={pz} />
     </div>
   )
 }
@@ -406,8 +461,8 @@ export function TownList({ tc, team, onRow }: {
       <thead>
         <tr className="bg-[var(--card-2)] text-left text-xs text-[var(--muted)]">
           <th scope="col" className="px-3 py-2 font-semibold">Этап</th>
-          <th scope="col" className="w-[30%] px-2 py-2 font-semibold md:w-[22%]">Сделано</th>
-          <th scope="col" className="w-[52px] px-2 py-2 text-right font-semibold">%</th>
+          <th scope="col" className="w-[30%] px-2 py-2 font-semibold md:w-[22%]" {...tip(['Сделано', 'Сколько сделано из плана за месяц — штуки.'])}>Сделано</th>
+          <th scope="col" className="w-[52px] px-2 py-2 text-right font-semibold" {...tip(['%', 'Сколько плана выполнено.'])}>%</th>
           <th scope="col" className="hidden w-[30%] px-3 py-2 font-semibold md:table-cell">Кто</th>
         </tr>
       </thead>

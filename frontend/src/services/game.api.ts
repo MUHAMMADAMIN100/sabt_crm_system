@@ -106,3 +106,28 @@ export const gameApiV3 = {
   setPersonProps: (userId: string, body: import('@/types/game').PersonPropsInput) =>
     api.put<import('@/types/game').PersonPropertyView[]>(`/game/people/${encodeURIComponent(userId)}/props`, body).then(r => r.data),
 }
+
+// ─── v3 (05.12.2026, зона «схема и доступ к бизнесам»): город бизнеса для его команды и мэра
+// (GET /game/towns/:id) и живые правки схемы мэром — каждая сразу на сервер с Town.rev
+// (чужая rev → 409 «Схему уже поменяли — обновите»). Основатель правит через черновик и PUT /game/world.
+// Ключ — внутри ['game', 'world']: обновление «Бизнесов» (после заявок, сохранения) обновит и его.
+
+export const gameTownKeys = {
+  member: (id: string) => ['game', 'world', 'town', id] as const,
+}
+
+const townPath = (id: string) => `/game/towns/${encodeURIComponent(id)}`
+
+export const gameTownApi = {
+  member: (id: string) => api.get<import('@/types/game').TownMemberView>(townPath(id)).then(r => r.data),
+  addStage: (id: string, body: import('@/types/game').StageInput) =>
+    api.post<import('@/types/game').Town>(`${townPath(id)}/stages`, body).then(r => r.data),
+  patchStage: (id: string, bid: string, body: import('@/types/game').StagePatch) =>
+    api.patch<import('@/types/game').Town>(`${townPath(id)}/stages/${encodeURIComponent(bid)}`, body).then(r => r.data),
+  deleteStage: (id: string, bid: string, rev: number) =>
+    api.delete<import('@/types/game').Town>(`${townPath(id)}/stages/${encodeURIComponent(bid)}`, { params: { rev } }).then(r => r.data),
+  addRoad: (id: string, body: import('@/types/game').RoadInput) =>
+    api.post<import('@/types/game').Town>(`${townPath(id)}/roads`, body).then(r => r.data),
+  removeRoad: (id: string, body: import('@/types/game').RoadInput) =>
+    api.delete<import('@/types/game').Town>(`${townPath(id)}/roads`, { data: body }).then(r => r.data),
+}

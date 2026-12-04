@@ -13,7 +13,7 @@ import { Avatar } from '@/components/ui'
 import { tasksApi } from '@/services/api.service'
 import { invalidateSales } from '@/lib/salesQueries'
 import { useNavItems, isSalesUser } from './navItems'
-import { GAME_SUBNAV, gameLinkVisible } from '@/lib/game/gameNav'
+import { GAME_SUBNAV, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 import { useHistoryOverlay } from '@/lib/navMemory'
 import useNarrow from '@/hooks/useNarrow'
@@ -225,11 +225,13 @@ export default function BottomNav() {
   }, [user])
 
   // Подразделы «Игры» (04.12.2026) — как у «СММ» и «Финансов»: тот же список и те же
-  // правила видимости, что в боковом меню (navItems.GAME_SUBNAV).
+  // правила видимости, что в боковом меню (navItems.GAME_SUBNAV). v3: «Бизнесы» — и сотруднику
+  // из команды бизнеса (gameBiz).
+  const gameBiz = useGameBiz(user, location.pathname === '/game' || location.pathname.startsWith('/game/'))
   const gameLinks = useMemo(() => {
     if (!items.some(i => i.to === '/game')) return []
-    return GAME_SUBNAV.filter(l => gameLinkVisible(l, user)).map(l => ({ to: l.to, label: l.label, icon: l.icon }))
-  }, [user, items])
+    return GAME_SUBNAV.filter(l => gameLinkVisible(l, user, { biz: gameBiz })).map(l => ({ to: l.to, label: l.label, icon: l.icon }))
+  }, [user, items, gameBiz])
 
   // Поиск по шторке: разделов вместе с подразделами больше двадцати, и
   // пролистывать их глазами дольше, чем набрать два слога.

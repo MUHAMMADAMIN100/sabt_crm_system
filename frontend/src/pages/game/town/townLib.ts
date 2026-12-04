@@ -46,32 +46,39 @@ export const BUILDING_COLORS: [string, string][] = [
 ]
 
 type SourceType = BuildingSource['type']
-/** Откуда берётся «сделано» (GAME_SPEC §5). Для manual число пишет основатель, иначе — CRM. */
+/** Откуда берётся «сделано» (GAME_SPEC §5). Для manual число пишет основатель, иначе — CRM.
+ *  v3 (п.15): денег в игре нет — «Выручки» в списке нет, вместо неё «Оплатили» (клиентов, штуки). */
 export const SOURCE_OPTIONS: { value: SourceType; label: string; withDirection: boolean }[] = [
   { value: 'manual', label: 'Вручную', withDirection: false },
   { value: 'tasks_done', label: 'Задачи здания', withDirection: false },
   { value: 'won_deals', label: 'Выигранные сделки', withDirection: true },
   { value: 'new_leads', label: 'Новые заявки', withDirection: true },
-  { value: 'revenue', label: 'Выручка, сомони', withDirection: true },
+  { value: 'paid_clients', label: 'Оплатили (клиентов)', withDirection: true },
   { value: 'content_published', label: 'Публикации СММ', withDirection: false },
+  { value: 'casting_base', label: 'Анкеты кастинга', withDirection: false },
 ]
+
+/** Старое денежное здание (revenue) в черновике показываем как «Оплатили» — сервер переводит так же. */
+export function sourceType(t: SourceType): SourceType {
+  return t === 'revenue' ? 'paid_clients' : t
+}
 export const DIRECTION_OPTIONS: { value: NonNullable<BuildingSource['direction']>; label: string }[] = [
   { value: 'smm', label: 'СММ' },
   { value: 'development', label: 'Разработка' },
 ]
 
 export function sourceNeedsDirection(t: SourceType): boolean {
-  return SOURCE_OPTIONS.some(o => o.value === t && o.withDirection)
+  return SOURCE_OPTIONS.some(o => o.value === sourceType(t) && o.withDirection)
 }
 
 /** «Выигранные сделки · СММ» — подпись источника. */
 export function sourceLabel(s: BuildingSource): string {
-  const base = SOURCE_OPTIONS.find(o => o.value === s.type)?.label ?? 'Вручную'
+  const base = SOURCE_OPTIONS.find(o => o.value === sourceType(s.type))?.label ?? 'Вручную'
   if (!sourceNeedsDirection(s.type) || !s.direction) return base
   return `${base} · ${DIRECTION_OPTIONS.find(d => d.value === s.direction)?.label ?? ''}`
 }
 
-/** Источник после смены типа: направление нужно только сделкам, заявкам и выручке. */
+/** Источник после смены типа: направление нужно только сделкам, заявкам и оплатам клиентов. */
 export function withSourceType(s: BuildingSource, type: SourceType): BuildingSource {
   return sourceNeedsDirection(type) ? { type, direction: s.direction ?? 'smm' } : { type }
 }
@@ -133,6 +140,8 @@ export function toConfig(towns: (Town & { jobs?: unknown })[]): GameWorldConfig 
         source: b.source.direction ? { type: b.source.type, direction: b.source.direction } : { type: b.source.type },
         // дом-продукт (05.12.2026): без поля — обычная цифра «из плана»
         ...(b.mode === 'level' ? { mode: 'level' as const } : {}),
+        // v3: место выбрала схема (авто) — сервер может двигать; перетащили — больше не двигается
+        ...(b.auto ? { auto: true } : {}),
       })),
       roads: t.roads.map(r => [r[0], r[1]] as [string, string]),
       crm: {
@@ -267,4 +276,179 @@ export const ROLE_KINDS: Record<string, BuildingKind[]> = {
   producer: ['studio', 'library'],
   targetologist: ['tower', 'post'],
   stories_checker: ['tower'],
+}
+
+// ─── v3 (05.12.2026, п.12): схема ↔ город — одни данные ─────────────────────────────────
+// Этап схемы = здание города, стрелка = дорога. Правки схемы идут в тот же черновик мира
+// (draftStore) и уходят тем же PUT /game/world, поэтому новое в схеме сразу видно в «Городе».
+
+/** Участки авто-места (как у сервера, LOGIC §7): x ∈ {90, 330, 570, 810, 1050}, y = 70 + 200·k. */
+const LOT_X = [90, 330, 570, 810, 1050]
+const LOT_Y0 = 70
+const LOT_DY = 200
+const LOT_GAP = 20
+const COORD_MAX = 4000
+
+/** Тип нового этапа по источнику цифры (как у сервера). */
+export const STAGE_TYPE_BY_SOURCE: Partial<Record<SourceType, BuildingKind>> = {
+  manual: 'office', new_leads: 'post', won_deals: 'office', content_published: 'tower',
+  paid_clients: 'bank', casting_base: 'library', tasks_done: 'workshop',
+}
+
+/** Единицы для подсказки в поле (только штуки — денег в игре нет). */
+export const UNIT_OPTIONS = ['шт.', 'клиентов', 'роликов', 'постов', 'заявок', 'договоров', 'анкет', 'задач']
+
+/** Денежная единица («с.», «сомони», «$», «руб»…) — в игре нельзя (п.15). */
+export function isMoneyUnit(u: string): boolean {
+  const s = String(u || '').trim().toLowerCase().replace(/ё/g, 'е')
+  if (!s) return false
+  return /^(с|c)\.?$/.test(s) || /сомон|somon|tjs|руб|rub|доллар|usd|евро|eur|тенге|\$|€|₽|деньг|выручк/.test(s)
+}
+
+/** Проверка полей этапа: текст ошибки или null. Имя 1–40, план — целое ≥ 0, единица ≤ 12 и не деньги. */
+export function stageError(f: { name?: string; unit?: string; plan?: number }): { field: 'name' | 'unit' | 'plan'; text: string } | null {
+  if (f.name !== undefined) {
+    const n = f.name.trim()
+    if (!n) return { field: 'name', text: 'Нужно название' }
+    if (n.length > 40) return { field: 'name', text: 'Не длиннее 40 символов' }
+  }
+  if (f.unit !== undefined) {
+    if (f.unit.trim().length > 12) return { field: 'unit', text: 'Не длиннее 12 символов' }
+    if (isMoneyUnit(f.unit)) return { field: 'unit', text: 'Без денег — только штуки' }
+  }
+  if (f.plan !== undefined && (!Number.isInteger(f.plan) || f.plan < 0)) return { field: 'plan', text: 'Целое число от 0' }
+  return null
+}
+
+/** Есть ли дорога между этапами (в любую сторону). */
+export function hasRoad(t: Pick<Town, 'roads'>, a: string, b: string): boolean {
+  return t.roads.some(r => (r[0] === a && r[1] === b) || (r[0] === b && r[1] === a))
+}
+
+/** Конец цепочки: последнее здание без исходящей дороги (иначе последнее в списке). */
+export function chainEnd(t: Pick<Town, 'buildings' | 'roads'>): string | null {
+  const list = t.buildings
+  if (!list.length) return null
+  const from = new Set(t.roads.map(r => r[0]))
+  for (let i = list.length - 1; i >= 0; i--) if (!from.has(list[i].id)) return list[i].id
+  return list[list.length - 1].id
+}
+
+/**
+ * Авто-место нового этапа (LOGIC §7): участок сетки, не задевающий (с отступом 20) ни здание, ни
+ * ратушу, ближайший к якорю (соединённому зданию; нет — к концу цепочки). Сначала — внутри карты
+ * города (WORLD_W × WORLD_H), если там тесно — ниже карты (рамку подгоняет вид города).
+ * При равенстве — меньший y, потом меньший x. null — места нет совсем.
+ */
+export function autoSpot(t: Pick<Town, 'buildings' | 'roads' | 'hall'>, anchorId: string | null): { x: number; y: number } | null {
+  const boxes = [...t.buildings.map(b => ({ x: b.x, y: b.y })), { x: t.hall.x, y: t.hall.y }]
+  const anchor = t.buildings.find(b => b.id === anchorId) ?? null
+  const ax = anchor ? anchor.x : LOT_X[0]
+  const ay = anchor ? anchor.y : LOT_Y0
+  const free = (x: number, y: number) => boxes.every(b => Math.abs(b.x - x) >= BSIZE + LOT_GAP || Math.abs(b.y - y) >= BSIZE + LOT_GAP)
+  const pick = (maxY: number) => {
+    let best: { x: number; y: number; d: number } | null = null
+    for (let k = 0; LOT_Y0 + LOT_DY * k <= maxY; k++) {
+      const y = LOT_Y0 + LOT_DY * k
+      for (const x of LOT_X) {
+        if (!free(x, y)) continue
+        const d = (x - ax) ** 2 + (y - ay) ** 2
+        if (!best || d < best.d || (d === best.d && (y < best.y || (y === best.y && x < best.x)))) best = { x, y, d }
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null
+  }
+  return pick(WORLD_H - BSIZE) ?? freeSpotNear(t, ax, ay) ?? pick(COORD_MAX - BSIZE)
+}
+
+export interface StageDraftInput {
+  name: string
+  unit?: string
+  plan?: number
+  source?: BuildingSource
+  type?: BuildingKind
+  /** После какого этапа (дорога afterId → новый). null — в конец цепочки. */
+  afterId?: string | null
+  /** Вставить в связь: дорога afterId → insertTo становится afterId → новый → insertTo. */
+  insertTo?: string | null
+}
+
+/** Новый этап в черновике: id, тип по источнику, цвет города, авто-место, дорога к нему. */
+export function addStage(towns: Town[], townId: string, input: StageDraftInput, reserved: Iterable<string> = []): { towns: Town[]; id: string } | null {
+  const t = towns.find(x => x.id === townId)
+  if (!t) return null
+  const afterId = input.afterId && t.buildings.some(b => b.id === input.afterId) ? input.afterId : null
+  const anchor = afterId ?? chainEnd(t)
+  const spot = autoSpot(t, anchor)
+  if (!spot) return null
+  const id = newBuildingId(towns, reserved)
+  const source: BuildingSource = input.source ?? { type: 'manual' }
+  const b: TownBuilding = {
+    id, type: input.type ?? STAGE_TYPE_BY_SOURCE[source.type] ?? 'office',
+    color: /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : '#60A5FA',
+    name: input.name, unit: input.unit ?? 'шт.', plan: input.plan ?? 1, fact: 0, level: 1,
+    x: spot.x, y: spot.y, source, auto: true,
+  }
+  let roads = [...t.roads]
+  const to = input.insertTo ?? null
+  const cut = afterId && to ? roads.findIndex(r => (r[0] === afterId && r[1] === to) || (r[0] === to && r[1] === afterId)) : -1
+  if (cut >= 0) {
+    const [p, q] = roads[cut]
+    roads.splice(cut, 1, [p, id], [id, q])
+  } else if (anchor) {
+    roads.push([anchor, id])
+  }
+  return { id, towns: towns.map(x => (x.id === townId ? { ...x, buildings: [...x.buildings, b], roads } : x)) }
+}
+
+export interface DraftChanges {
+  added: number; removed: number; changed: number; roadsAdded: number; roadsRemoved: number; other: number; total: number
+  /** Новые здания (id) — «Показать в городе». */
+  addedIds: string[]
+}
+
+const bKey = (b: TownBuilding) => JSON.stringify([
+  b.name, b.unit, num(b.plan), b.source.type === 'manual' ? num(b.fact) : 0, b.type, b.color, Math.round(b.x), Math.round(b.y),
+  b.source.type, b.source.direction ?? '', b.mode ?? 'count', num(b.level),
+])
+const tKey = (t: Town) => JSON.stringify([
+  t.name, t.goal, t.stage, t.sub, t.color, t.hall.x, t.hall.y, num(t.attentionTarget), t.team ?? [], t.mayorId ?? null,
+  t.crm?.projectIds ?? [], t.crm?.directions ?? [],
+])
+
+/** Сколько правок в черновике относительно сервера (кнопка «Сохранить (N)» и тост после сохранения).
+ *  townId — только этот бизнес. */
+export function draftChanges(draft: Town[] | null, server: Town[], townId?: string): DraftChanges {
+  const out: DraftChanges = { added: 0, removed: 0, changed: 0, roadsAdded: 0, roadsRemoved: 0, other: 0, total: 0, addedIds: [] }
+  if (!draft) return out
+  draft.forEach(t => {
+    if (townId && t.id !== townId) return
+    const st = server.find(x => x.id === t.id)
+    if (!st) { out.other++; return }
+    const sb = new Map(st.buildings.map(b => [b.id, b]))
+    t.buildings.forEach(b => {
+      const o = sb.get(b.id)
+      if (!o) { out.added++; out.addedIds.push(b.id) } else if (bKey(o) !== bKey(b)) out.changed++
+    })
+    const ids = new Set(t.buildings.map(b => b.id))
+    st.buildings.forEach(b => { if (!ids.has(b.id)) out.removed++ })
+    const rk = (r: [string, string]) => `${r[0]}>${r[1]}`
+    const sr = new Set(st.roads.map(rk)), dr = new Set(t.roads.map(rk))
+    dr.forEach(k => { if (!sr.has(k)) out.roadsAdded++ })
+    sr.forEach(k => { if (!dr.has(k)) out.roadsRemoved++ })
+    if (tKey(t) !== tKey(st)) out.other++
+  })
+  out.total = out.added + out.removed + out.changed + out.roadsAdded + out.roadsRemoved + out.other
+  return out
+}
+
+/** «+1 здание, +1 дорога» — что поменялось в городе после сохранения. Пусто — ''. */
+export function changesText(c: DraftChanges): string {
+  const parts: string[] = []
+  if (c.added) parts.push(`+${c.added} ${plural(c.added, 'здание', 'здания', 'зданий')}`)
+  if (c.removed) parts.push(`−${c.removed} ${plural(c.removed, 'здание', 'здания', 'зданий')}`)
+  if (c.roadsAdded) parts.push(`+${c.roadsAdded} ${plural(c.roadsAdded, 'дорога', 'дороги', 'дорог')}`)
+  if (c.roadsRemoved) parts.push(`−${c.roadsRemoved} ${plural(c.roadsRemoved, 'дорога', 'дороги', 'дорог')}`)
+  if (c.changed) parts.push(`${c.changed} ${plural(c.changed, 'правка', 'правки', 'правок')}`)
+  return parts.join(', ')
 }
