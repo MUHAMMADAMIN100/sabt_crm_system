@@ -14,7 +14,7 @@ import {
 } from './game.logic';
 import {
   ACHIEVEMENTS, CEO_XP_RULES, CHEST_DECORATIONS, DEFAULT_CITADEL, DEFAULT_WORLD, START_DATE, TITLES,
-  XP_RULES, defaultCitadel, defaultLook, defaultWorld, roleLabel,
+  XP_RULES, defaultCitadel, defaultLook, defaultWorld, roleLabel, CRAFT_RULES, RULES_SIMPLE, craftOfRole, DEFAULT_PROPS,
 } from './game-defaults';
 import { GAME_DDL, GAME_NOTIFICATION_TYPES } from '../../database/migrations/1844000000000-Game';
 import { NotificationType } from '../notifications/notification.entity';
@@ -290,8 +290,13 @@ describe('квесты дня', () => {
       T('late1', { deadlineDay: '2026-12-01' }),
     ], today);
     expect(q.map(x => x.taskId)).toEqual(['late1', 'late2', 'today']);
-    expect(q[0]).toEqual({ taskId: 'late1', title: 'late1', deadline: '2026-12-01', late: true, fromFounder: false, xp: 3, projectName: null, done: false });
+    expect(q[0]).toEqual({ taskId: 'late1', title: 'late1', deadline: '2026-12-01', late: true, fromFounder: false, xp: 3, projectName: null, done: false, kind: 'task', weight: 1 });
     expect(q[2]).toMatchObject({ late: false, xp: 10 });
+  });
+
+  it('v3: опыт квеста × вес сложности', () => {
+    const q = pickQuests([{ ...T('w', { deadlineDay: today }), weight: 3 }], today);
+    expect(q[0]).toMatchObject({ xp: 30, weight: 3, kind: 'task' });
   });
 
   it('указ основателя: дедлайн впереди — +15 (раньше срока), без дедлайна — 0', () => {
@@ -441,9 +446,9 @@ describe('смена', () => {
 });
 
 describe('Цитадель', () => {
-  // Как в макете: золото 72 400, кирпичи 1260 (+48 в день), кристаллы 14 (+2 в неделю), взнос 20 000 в месяц.
-  const res = { gold: 72400, bricks: 1260, crystals: 14 };
-  const rates = { goldPerMonth: 20000, bricksPerDay: 48, crystalsPerWeek: 2 };
+  // v3: золото — результаты бизнесов (штуки): 30 (+6 в месяц), кирпичи 1260 (+48 в день), кристаллы 14 (+2 в неделю).
+  const res = { gold: 30, bricks: 1260, crystals: 14 };
+  const rates = { goldPerMonth: 6, bricksPerDay: 48, crystalsPerWeek: 2 };
 
   it('daysText', () => {
     expect(daysText(0)).toBe('готово');
@@ -460,7 +465,7 @@ describe('Цитадель', () => {
     expect(r.nextName).toBe('Стены');
     expect(r.task).toContain('помещение');
     expect(r.req).toEqual([
-      { key: 'gold', name: 'Золото', have: 72400, need: 72000, pct: 100, days: 0, etaText: 'готово' },
+      { key: 'gold', name: 'Золото', have: 30, need: 25, pct: 100, days: 0, etaText: 'готово' },
       // (1500 − 1260) / 48 = 5
       { key: 'bricks', name: 'Кирпичи', have: 1260, need: 1500, pct: 84, days: 5, etaText: 'через 5 дн' },
       // (20 − 14) / (2/7) = 21
@@ -471,27 +476,29 @@ describe('Цитадель', () => {
     expect(r.etaText).toBe('Цитадель ур. 3 через ~3 нед — узкое место: кристаллы (выигранные сделки в «Продажах»)');
   });
 
-  it('citadelReq — сотруднику суммы золота скрыты, проценты и сроки остаются', () => {
-    const r = citadelReq({ gold: 36000, bricks: 1500, crystals: 20 }, 2, LEVELS, rates, false);
-    expect(r.req[0]).toEqual({ key: 'gold', name: 'Золото', have: null, need: null, pct: 50, days: 54, etaText: 'через ~8 нед' });
+  it('citadelReq — золото узкое место: штуки и срок по темпу результатов', () => {
+    const r = citadelReq({ gold: 13, bricks: 1500, crystals: 20 }, 2, LEVELS, rates);
+    // (25 − 13) / (6 / 30) = 60 дней
+    expect(r.req[0]).toEqual({ key: 'gold', name: 'Золото', have: 13, need: 25, pct: 52, days: 60, etaText: 'через ~2 мес' });
     expect(r.bottleneck).toBe('Золото');
+    expect(r.etaText).toContain('результаты бизнесов');
   });
 
   it('citadelReq — всё набрано: можно улучшать', () => {
-    const r = citadelReq({ gold: 80000, bricks: 1600, crystals: 25 }, 2, LEVELS, rates);
+    const r = citadelReq({ gold: 26, bricks: 1600, crystals: 25 }, 2, LEVELS, rates);
     expect(r.ready).toBe(true);
     expect(r.bottleneck).toBeNull();
     expect(r.etaText).toBe('Можно улучшать!');
   });
 
-  it('citadelReq — счёт фонда не выбран и ресурс не растёт', () => {
+  it('citadelReq — нет данных о золоте и ресурс не растёт', () => {
     const r = citadelReq({ gold: null, bricks: 1600, crystals: 10 }, 2, LEVELS, { goldPerMonth: null, bricksPerDay: 0, crystalsPerWeek: 0 });
-    expect(r.req[0]).toMatchObject({ have: null, pct: 0, days: -1, etaText: 'счёт фонда не выбран' });
+    expect(r.req[0]).toMatchObject({ have: null, pct: 0, days: -1, etaText: 'нет данных' });
     expect(r.req[1]).toMatchObject({ days: 0, etaText: 'готово' });
     expect(r.req[2]).toMatchObject({ days: -1, etaText: 'не растёт' });
     expect(r.ready).toBe(false);
     expect(r.bottleneck).toBe('Золото');
-    expect(r.etaText).toBe('Цитадель ур. 3 — узкое место: золото (счёт фонда не выбран)');
+    expect(r.etaText).toBe('Цитадель ур. 3 — узкое место: золото (нет данных)');
   });
 
   it('citadelReq — высший уровень', () => {
@@ -499,22 +506,24 @@ describe('Цитадель', () => {
     expect(r).toMatchObject({ nextLevel: null, req: [], ready: false, bottleneck: null, etaText: 'Цитадель построена полностью' });
   });
 
-  it('citadelLevelsView — золото только основателю', () => {
+  it('citadelLevelsView — v3: золото штуками (результаты бизнесов)', () => {
     const ceo = citadelLevelsView(LEVELS, 2, true);
     expect(ceo).toHaveLength(5);
-    expect(ceo[1]).toMatchObject({ level: 2, done: true, current: true, need: { gold: 45000, bricks: 600, crystals: 8 } });
+    expect(ceo[1]).toMatchObject({ level: 2, done: true, current: true, need: { gold: 10, bricks: 600, crystals: 8 } });
+    expect(ceo.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
     expect(ceo[2]).toMatchObject({ level: 3, done: false, current: false });
     const emp = citadelLevelsView(LEVELS, 2, false);
     expect(emp.every(l => l.need.gold === null)).toBe(true);
     expect(emp[2].need.bricks).toBe(1500);
   });
 
-  it('resourceViews — проценты к следующему уровню, суммы золота только основателю', () => {
+  it('resourceViews — проценты к следующему уровню; золото — штуки, без «с.»', () => {
     const ceo = resourceViews(res, 2, LEVELS, rates, true);
     expect(ceo.map(r => [r.key, r.value, r.need, r.pct])).toEqual([
-      ['gold', 72400, 72000, 100], ['bricks', 1260, 1500, 84], ['crystals', 14, 20, 70],
+      ['gold', 30, 25, 100], ['bricks', 1260, 1500, 84], ['crystals', 14, 20, 70],
     ]);
-    expect(ceo[0].rateText).toBe(`+20${NB}000${NB}с. в месяц`);
+    expect(ceo[0].rateText).toBe('+6 в месяц');
+    expect(ceo[0].what).toBe('результаты бизнесов: одобренные заявки и этапы по плану');
     expect(ceo[1].rateText).toBe('+48 в день');
     expect(ceo[2].rateText).toBe('+2 в неделю');
     const emp = resourceViews(res, 2, LEVELS, rates, false);
@@ -586,10 +595,11 @@ describe('начальные данные', () => {
     expect(src('smm', 'Заявки')).toEqual({ type: 'new_leads', direction: 'smm' });
     expect(src('smm', 'Договоры')).toEqual({ type: 'won_deals', direction: 'smm' });
     expect(src('smm', 'Публикация')).toEqual({ type: 'content_published' });
-    expect(src('smm', 'Оплата')).toEqual({ type: 'revenue', direction: 'smm' });
+    // v3: денег нет — «Оплатили» = сколько клиентов оплатили (штуки).
+    expect(src('smm', 'Оплатили')).toEqual({ type: 'paid_clients', direction: 'smm' });
     expect(src('dev', 'Заявки')).toEqual({ type: 'new_leads', direction: 'development' });
     expect(src('dev', 'Сдача')).toEqual({ type: 'won_deals', direction: 'development' });
-    expect(src('dev', 'Оплата')).toEqual({ type: 'revenue', direction: 'development' });
+    expect(src('dev', 'Оплатили')).toEqual({ type: 'paid_clients', direction: 'development' });
     expect(src('smm', 'Съёмка')).toEqual({ type: 'manual' });
     // 05.12.2026: у стартапов всё ручное, кроме «Базы лиц» Namo — число анкет из кастинга CRM.
     const manualOnly = DEFAULT_WORLD.towns.filter(t => ['cast', 'sabt', 'samad'].includes(t.id))
@@ -606,18 +616,18 @@ describe('начальные данные', () => {
     }
   });
 
-  it('стартапы v3 (05.12.2026): дома-продукты, «Оплаты», база лиц из кастинга, мэр не задан', () => {
+  it('стартапы v3 (05.12.2026): дома-продукты, «Платящие клиенты» штуками, база лиц из кастинга, мэр не задан', () => {
     const by = (id: string) => DEFAULT_WORLD.towns.find(t => t.id === id)!;
     const cast = by('cast');
     expect(cast.stage).toBe('Разработка');
-    expect(cast.buildings.map(b => b.name)).toEqual(['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал', 'Оплаты']);
+    expect(cast.buildings.map(b => b.name)).toEqual(['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал', 'Платящие клиенты']);
     expect(cast.buildings[0]).toMatchObject({ unit: 'анкет', plan: 300, source: { type: 'casting_base' } });
     expect(cast.buildings.filter(b => b.mode === 'level').map(b => b.plan)).toEqual([10, 10, 10]);
-    expect(cast.buildings[4]).toMatchObject({ type: 'bank', unit: 'с.', plan: 10000, source: { type: 'manual' } });
+    expect(cast.buildings[4]).toMatchObject({ type: 'bank', unit: 'клиентов', plan: 3, source: { type: 'manual' } });
     expect(by('sabt').stage).toBe('MVP');
-    expect(by('sabt').buildings.map(b => [b.name, b.plan])).toEqual([['MVP', 10], ['Instagram', 100], ['Клиенты', 10], ['Оплаты', 5000]]);
+    expect(by('sabt').buildings.map(b => [b.name, b.plan])).toEqual([['MVP', 10], ['Instagram', 100], ['Клиенты', 10], ['Платящие клиенты', 5]]);
     expect(by('samad').stage).toBe('Прототип');
-    expect(by('samad').buildings.map(b => [b.name, b.plan])).toEqual([['Прототип', 10], ['Пилот', 1], ['Договоры', 2], ['Оплаты', 10000]]);
+    expect(by('samad').buildings.map(b => [b.name, b.plan])).toEqual([['Прототип', 10], ['Пилот', 1], ['Договоры', 2], ['Платящие клиенты', 1]]);
     expect(by('samad').buildings.some(b => /интервью/i.test(b.name))).toBe(false);
     for (const t of DEFAULT_WORLD.towns) {
       expect(t.mayorId).toBeNull();
@@ -636,14 +646,34 @@ describe('начальные данные', () => {
 
   it('Цитадель по умолчанию', () => {
     // 05.12.2026, «сезон с нуля»: Цитадель с уровня 1, игра считается с 5 декабря.
-    expect(DEFAULT_CITADEL).toMatchObject({ title: 'Своя студия', accountId: null, need: 180000, level: 1 });
+    // v3: денег нет — суммы на студию нет, золото — результаты бизнесов (штуки).
+    expect(DEFAULT_CITADEL).toMatchObject({ title: 'Своя студия', accountId: null, need: 0, level: 1 });
     expect(LEVELS.map(l => l.name)).toEqual(['Котлован', 'Фундамент', 'Стены', 'Башни', 'Флаг']);
     expect(START_DATE).toBe('2026-12-05');
   });
 
+  it('v3: ремесло каждой роли — одна фраза; правила сотрудника — 5 фраз; свойства по умолчанию', () => {
+    expect(RULES_SIMPLE).toHaveLength(5);
+    expect(RULES_SIMPLE.every(r => r.text.length <= 70 && !/\d/.test(r.text))).toBe(true);
+    expect(craftOfRole('video_editor')!.kind).toBe('edit');
+    expect(craftOfRole('designer')!.kind).toBe('edit');
+    expect(craftOfRole('smm_specialist')!.kind).toBe('smm');
+    expect(craftOfRole('stories_checker')!.kind).toBe('smm');
+    expect(craftOfRole('videographer')!.kind).toBe('shoot');
+    expect(craftOfRole('sales_manager_dev')!.kind).toBe('sales');
+    expect(craftOfRole('developer')!.kind).toBe('dev');
+    expect(craftOfRole('pm_dev')!.kind).toBe('pm');
+    expect(craftOfRole('targetologist')!.kind).toBe('tasks');
+    expect(craftOfRole('employee', 'videographer')!.kind).toBe('shoot');
+    expect(craftOfRole('founder')).toBeNull();
+    expect(CRAFT_RULES.every(c => c.line.split('.').filter(Boolean).length <= 2)).toBe(true);
+    expect(DEFAULT_PROPS.filter(p => p.builtIn).map(p => p.id)).toEqual(['internet', 'ai', 'subs', 'tg', 'shift', 'rest', 'laptop', 'camera']);
+  });
+
   it('правила опыта и награды', () => {
     expect(ACHIEVEMENTS).toHaveLength(12);
-    expect(XP_RULES[0][1]).toBe('+10');
+    expect(XP_RULES[0][1]).toBe('+10 × вес');
+    expect(JSON.stringify(XP_RULES)).not.toMatch(/\d\s?(с\.|сомони)/);
     expect(CEO_XP_RULES.map(r => r[1].split(' ')[0])).toEqual(['+30', '+20', '+15', '+25', '+50', '+5']);
   });
 

@@ -85,12 +85,18 @@ export class GameUserState {
   @Column({ type: 'smallint', nullable: true })
   lastLevel: number | null;
 
+  /** v3: свойства / оснащение — отметки основателя { [propId]: { has, note, at, by } } (п.10). */
+  @Column({ type: 'jsonb', nullable: true })
+  props: Record<string, { has: boolean; note?: string | null; at?: string; by?: string }> | null;
+
   @UpdateDateColumn({ type: 'timestamptz', nullable: true })
   updatedAt: Date | null;
 }
 
-/** praise | chest | citadel | levelup (§3); result — подтверждённая заявка «сделали результат» (05.12.2026). */
-export type GameEventKind = 'praise' | 'chest' | 'citadel' | 'levelup' | 'result';
+/** praise | chest | citadel | levelup (§3); result — подтверждённая заявка «сделали результат» (05.12.2026).
+ *  v3: craft — бонус ремесла (опыт), goal — этап бизнеса дошёл до плана месяца (золото клану, опыт мэру),
+ *  coins — бонус монетами от основателя, reward — вручена награда (зона наград). */
+export type GameEventKind = 'praise' | 'chest' | 'citadel' | 'levelup' | 'result' | 'craft' | 'goal' | 'coins' | 'reward';
 
 /** События игры: лента главного города и похвала в «Моём городе». */
 @Entity('game_events')
@@ -168,6 +174,25 @@ export class GameFactRequest {
   /** pending | approved | rejected */
   @Column({ type: 'varchar', length: 10, default: 'pending' })
   status: 'pending' | 'approved' | 'rejected';
+
+  /** v3: result | learning | idea. */
+  @Column({ type: 'varchar', length: 10, default: 'result' })
+  kind: 'result' | 'learning' | 'idea';
+
+  /** v3: коротко, что сделано / изучено / предложено. */
+  @Column({ type: 'varchar', length: 120, default: '' })
+  title: string;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  link: string | null;
+
+  /** v3: задача CRM из одобренной идеи. */
+  @Column({ type: 'uuid', nullable: true })
+  taskId: string | null;
+
+  /** v3: опыт автору после одобрения (0 — лимит недели). */
+  @Column({ type: 'smallint', nullable: true })
+  xp: number | null;
 
   @Column({ type: 'varchar', length: 300, nullable: true })
   reason: string | null;

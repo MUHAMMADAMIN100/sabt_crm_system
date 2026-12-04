@@ -14,8 +14,8 @@
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import { addDays, dayOfWeek, daysBetween, monthEnd, monthStart, weekStart } from '../goals/goals.logic';
 import {
-  ATTENTION_POINTS, CRM_NAME_PATTERNS, DEFAULT_MAYOR, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STARTUP_PATH, STARTUP_TEAM_ROLES,
-  STARTUP_TOWN_IDS, STARTUP_V2_GOALS, WORKDAY_HOURS, XP_POINTS,
+  ATTENTION_POINTS, CRAFT_LABELS, CRM_NAME_PATTERNS, DEFAULT_MAYOR, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STAGE_TYPE_BY_SOURCE, STARTUP_PATH,
+  STARTUP_TEAM_ROLES, STARTUP_TOWN_IDS, STARTUP_V2_GOALS, UTILITY_CHANNELS, WORKDAY_HOURS, XP_POINTS,
 } from './game-defaults';
 import type { CitadelLevelDef, GameCitadelSettings } from './game-defaults';
 import {
@@ -23,8 +23,9 @@ import {
   shiftStatusText, taskTiming, townPlanPct,
 } from './game.logic';
 import type {
-  AllocationItem, BuildingKind, BuildingSource, CrmStatus, EnergyView, FactRequest, GamePerson, House, MyProjectTown,
-  SalaryView, Town, TownBuilding, Utilities,
+  ActivityView, AllocationItem, AutoPropertyKey, BuildingKind, BuildingSource, CityHouse, CraftKind, CraftView, CraftWeight, CrmStatus,
+  EnergyView, FactRequest, FactRequestKind, GamePerson, GamePropertyDef, House, MyProjectTown, PersonPropertyView, PropertyIcon,
+  QuestTask, SalaryView, StageInput, StagePatch, Town, TownBuilding, UtilityChannel, UtilityKey, Utilities,
 } from './game.types';
 
 // ─── Бизнес задачи ─────────────────────────────────────────────────────
@@ -247,6 +248,10 @@ export interface ClosedForXp {
   factDay: string | null;
   selfMade: boolean;
   fromFounder?: boolean;
+  /** v3: вес сложности ×1/×2/×3 (нет — ×1). На свою задачу не действует. */
+  weight?: number | null;
+  /** v3: монтаж / дизайн прошёл проверку без правок — +5 × вес. */
+  clean?: boolean | null;
 }
 
 export interface ClosedXp {
@@ -275,8 +280,10 @@ export function xpOfClosed(rows: ClosedForXp[]): ClosedXp {
     const t = taskTiming(row.deadlineDay, row.factDay);
     if (!t) continue;
     r.counted++;
+    const w = craftWeight(row.weight);
     const full = XP_POINTS[t];
-    r.xp += row.selfMade ? Math.min(full, SELF_MADE_XP_CAP) : full;
+    r.xp += row.selfMade ? Math.min(full, SELF_MADE_XP_CAP) : full * w;
+    if (!row.selfMade && row.clean && t !== 'late') r.xp += XP_POINTS.cleanPerWeight * w;
     if (t !== 'late') {
       onTime++;
       if (!row.selfMade) r.bricks++;
@@ -416,7 +423,8 @@ export interface PersonViewer {
 /**
  * Что смотрящему положено (ТЗ §7):
  *  - энергия и статус CRM (смена, опоздания, KPI) — сам человек и основатель;
- *  - зарплата — сам человек (кроме «Войти как» и временного пароля) и основатель.
+ *  - зарплата — v3 (владелец 05.12.2026): НИКОМУ, даже себе и основателю — экран могут
+ *    увидеть другие. Поле осталось в контракте для совместимости, всегда null.
  */
 export function applyPersonPrivacy(
   p: Omit<GamePerson, 'energy' | 'crm' | 'salary'>,
@@ -429,7 +437,7 @@ export function applyPersonPrivacy(
     ...p,
     energy: own ? hidden.energy : null,
     crm: own ? hidden.crm : null,
-    salary: viewer.founderView ? hidden.salary : self && !viewer.payHidden ? hidden.salary : null,
+    salary: null,
   };
 }
 
@@ -539,7 +547,17 @@ export function houseKindsOf(role: string | null | undefined, secondaryRole?: st
 export const BUILDING_KINDS: BuildingKind[] = [
   'post', 'office', 'library', 'studio', 'workshop', 'tower', 'archive', 'crossroad', 'bank', 'lab', 'hall',
 ];
-const SOURCE_TYPES: BuildingSource['type'][] = ['manual', 'tasks_done', 'won_deals', 'new_leads', 'revenue', 'content_published', 'casting_base'];
+/** v3: revenue (деньги) больше не принимается — только штуки. */
+export const SOURCE_TYPES: BuildingSource['type'][] = ['manual', 'tasks_done', 'won_deals', 'new_leads', 'content_published', 'casting_base', 'paid_clients'];
+
+/** Денежная единица: «с.», «сом», «сомони», «$», «usd», «руб», «₽» (v3: в игре денег нет). */
+export const MONEY_UNIT_RE = /^(с\.?|сом\.?|сомони|\$|usd|руб\.?|₽)$/i;
+export const NO_MONEY_TEXT = 'В игре нет денег — укажите штуки (клиентов, оплат)';
+
+/** Единица — деньги? */
+export function isMoneyUnit(unit: unknown): boolean {
+  return typeof unit === 'string' && MONEY_UNIT_RE.test(unit.trim());
+}
 const BUILDING_MODES = ['count', 'level'] as const;
 const TOWN_KINDS: Town['kind'][] = ['agency', 'marketplace', 'startup'];
 const DIRECTIONS = ['smm', 'development'] as const;
@@ -613,6 +631,7 @@ export function validateWorldTowns(input: unknown): Town[] {
       const bcolor = text(b.color, 9, `${bw}, цвет`, true);
       if (!COLOR_RE.test(bcolor)) throw new Error(`${bw}: цвет в виде #RRGGBB`);
       const src = isObj(b.source) ? b.source : { type: 'manual' };
+      if (src.type === 'revenue') throw new Error(`${bw}: ${NO_MONEY_TEXT}`);
       if (!SOURCE_TYPES.includes(src.type)) throw new Error(`${bw}: неизвестный источник цифры`);
       if (src.direction !== undefined && src.direction !== null && !(DIRECTIONS as readonly string[]).includes(src.direction)) {
         throw new Error(`${bw}: направление — smm или development`);
@@ -629,7 +648,7 @@ export function validateWorldTowns(input: unknown): Town[] {
         type: b.type,
         color: bcolor,
         name: text(b.name, 80, `${bw}, название`, true),
-        unit: text(b.unit, 30, `${bw}, единица`),
+        unit: noMoneyUnit(text(b.unit, 30, `${bw}, единица`), bw),
         plan: numIn(b.plan ?? 0, 0, WORLD_LIMITS.number, `${bw}, план`),
         fact: source.type === 'manual' ? numIn(b.fact ?? 0, 0, WORLD_LIMITS.number, `${bw}, факт`) : 0,
         level: Math.round(level),
@@ -638,6 +657,7 @@ export function validateWorldTowns(input: unknown): Town[] {
         source,
       };
       if (b.mode === 'count' || b.mode === 'level') out.mode = b.mode;
+      if (b.auto === true) out.auto = true;
       return out;
     });
 
@@ -686,8 +706,15 @@ export function validateWorldTowns(input: unknown): Town[] {
       attentionTarget: Math.round(numIn(raw.attentionTarget ?? 0, 0, 100, `${w}, цель внимания %`)),
       team: teamOf(raw.team, w),
       mayorId: mayorOf(raw.mayorId, w),
+      rev: finite(raw.rev) && raw.rev >= 0 ? Math.floor(raw.rev) : 0,
     };
   });
+}
+
+/** Единица здания без денег: «с.», «сомони» и т.п. — ошибка с понятным текстом. */
+function noMoneyUnit(unit: string, w: string): string {
+  if (isMoneyUnit(unit)) throw new Error(`${w}: ${NO_MONEY_TEXT}`);
+  return unit;
 }
 
 /** Мэр бизнеса: id человека или null. */
@@ -906,8 +933,9 @@ export function crmStatusOf(
     startedLabel: s.startedLabel,
     lateMin: s.lateMin,
     lateMonth: late?.late ?? 0,
-    fined: late?.fined ?? 0,
-    forgiven: late?.forgiven ?? 0,
+    // v3: штрафы — это деньги, в игре их нет.
+    fined: 0,
+    forgiven: 0,
     lateNotice: !!s.excused,
     kpiPct: kpiPct ?? null,
   };
@@ -955,9 +983,17 @@ export function seasonState<T extends { chests: Record<string, any>; decorations
 
 // ─── Заявки «сделали результат» и цифра мэра (05.12.2026) ──────────────
 
-/** Деньги бизнеса: «Оплаты» (bank) и доход из «Финансов» — видят только мэр и основатель. */
-export function isMoneyBuilding(b: Pick<TownBuilding, 'type' | 'source'>): boolean {
-  return b.type === 'bank' || b.source?.type === 'revenue';
+/**
+ * Старое денежное здание (до v3): «Оплаты» с суммой, доход из «Финансов» или денежная единица.
+ * v3: такие здания разовая правка карты (noMoneyTowns) превращает в штуки — после неё их нет.
+ */
+export function isMoneyBuilding(b: Pick<TownBuilding, 'source'> & { unit?: string }): boolean {
+  return b.source?.type === 'revenue' || isMoneyUnit(b.unit);
+}
+
+/** Для разовой правки: ещё и «Оплата» (bank) без единицы — тоже деньги. */
+function legacyMoney(b: Pick<TownBuilding, 'type' | 'source' | 'name'> & { unit?: string }): boolean {
+  return isMoneyBuilding(b) || (b.type === 'bank' && /оплат|выручк|доход/i.test(String(b.name || '')) && !String(b.unit || '').trim());
 }
 
 /** Цифру можно растить заявкой или вписать рукой: ручное здание или дом-продукт, не CRM. */
@@ -1039,6 +1075,12 @@ export interface FactRequestRow {
   decidedAt: string | null;
   decidedByName: string | null;
   reason: string | null;
+  /** v3: вид заявки, коротко что, ссылка, задача из идеи, опыт автору. */
+  kind?: FactRequestKind;
+  title?: string;
+  link?: string | null;
+  taskId?: string | null;
+  xp?: number | null;
 }
 
 /** Заявка для экрана: названия бизнеса, здания и единица — из текущей карты. */
@@ -1050,7 +1092,7 @@ export function factRequestView(r: FactRequestRow, towns: Pick<Town, 'id' | 'nam
     townId: r.townId,
     townName: town?.name || r.townId,
     buildingId: r.buildingId,
-    buildingName: b?.name || r.buildingId,
+    buildingName: r.buildingId ? (b?.name || r.buildingId) : '',
     unit: b?.unit || '',
     userId: r.userId,
     userName: firstName(r.userName) || 'Сотрудник',
@@ -1061,12 +1103,17 @@ export function factRequestView(r: FactRequestRow, towns: Pick<Town, 'id' | 'nam
     decidedAt: r.decidedAt,
     decidedByName: r.decidedByName ? firstName(r.decidedByName) : null,
     reason: r.reason,
+    kind: r.kind || 'result',
+    title: r.title || '',
+    link: r.link ?? null,
+    taskId: r.taskId ?? null,
+    xp: r.xp ?? null,
   };
 }
 
 /**
  * «Мой город» → бизнес-стройки: бизнесы, где человек в команде или мэр.
- * Деньги («Оплаты») — только мэру этого бизнеса и основателю (§7).
+ * v3: денежных зданий нет — все здания видны всей команде; canEdit — мэр и основатель.
  */
 export function projectTownsFor(
   userId: string, towns: Town[], founderView: boolean, names: Map<string, string>,
@@ -1083,11 +1130,648 @@ export function projectTownsFor(
         isMayor,
         mayorName: t.mayorId ? names.get(t.mayorId) ?? null : null,
         buildings: (t.buildings || [])
-          .filter(b => isMayor || founderView || !isMoneyBuilding(b))
+          .filter(b => !isMoneyBuilding(b))
           .map(b => ({
             id: b.id, type: b.type, name: b.name, unit: b.unit, fact: b.fact, plan: b.plan,
             mode: b.mode === 'level' ? 'level' as const : 'count' as const, source: b.source?.type || 'manual',
           })),
+        canEdit: isMayor || founderView,
       };
     });
+}
+
+// ═══ v3 (05.12.2026, отзыв владельца) ═══════════════════════════════════
+
+// ─── Вес сложности ─────────────────────────────────────────────────────
+
+/** Вес 1/2/3 из числа (нет или мусор — 1). */
+export function craftWeight(v: unknown): CraftWeight {
+  const n = Math.round(Number(v));
+  return n >= 3 ? 3 : n === 2 ? 2 : 1;
+}
+
+// ─── Деньги из игры (п.15) ─────────────────────────────────────────────
+
+/** Районы с «деньгами» в названии → без денег. */
+const DISTRICT_NO_MONEY: Record<string, string> = {
+  'Клиенты и деньги': 'Клиенты', 'Деньги': 'Клиенты', 'Сдача и деньги': 'Сдача', 'Пилот и деньги': 'Пилот',
+};
+
+/** Здания «Оплат» по умолчанию в v3 (§6): название, источник, план. */
+const NO_MONEY_DEFAULTS: Record<string, { name: string; plan: number; direction?: 'smm' | 'development' }> = {
+  'smm|i': { name: 'Оплатили', plan: 11, direction: 'smm' },
+  'dev|f': { name: 'Оплатили', plan: 3, direction: 'development' },
+  'cast|e': { name: 'Платящие клиенты', plan: 3 },
+  'sabt|d': { name: 'Платящие клиенты', plan: 5 },
+  'samad|d': { name: 'Платящие клиенты', plan: 1 },
+};
+
+/**
+ * Разовая правка карты (settings.world.noMoneyAt): денежные здания → штуки.
+ * revenue → paid_clients той же направленности (план — из таблицы или 5); ручное «Оплаты» с
+ * суммой → «Платящие клиенты», manual, план 1–5, сделано 0. Старые суммы никуда не копируются.
+ * Районы «… и деньги» → без денег. Картинка bank остаётся (это не деньги).
+ */
+export function noMoneyTowns(towns: Town[], opts: { once?: boolean } = { once: true }): Town[] {
+  // Разовая правка (once) узнаёт и «Оплату» без единицы по названию; страховка при каждом
+  // чтении — только явные деньги (revenue, денежная единица), чтобы не трогать здания основателя.
+  const money = opts.once === false ? isMoneyBuilding : legacyMoney;
+  return towns.map(t => ({
+    ...t,
+    districts: (t.districts || []).map(d => (Array.isArray(d) && DISTRICT_NO_MONEY[d[0]] ? [DISTRICT_NO_MONEY[d[0]], d[1], d[2]] as [string, number, number] : d)),
+    buildings: (t.buildings || []).map(b => {
+      if (!money(b)) return b;
+      const def = NO_MONEY_DEFAULTS[`${t.id}|${b.id}`];
+      const crm = b.source?.type === 'revenue';
+      const direction = b.source?.direction ?? def?.direction;
+      const out: TownBuilding = {
+        ...b,
+        name: def?.name || (crm ? 'Оплатили' : 'Платящие клиенты'),
+        unit: 'клиентов',
+        plan: def?.plan ?? 5,
+        fact: 0,
+        source: crm || def?.direction ? (direction ? { type: 'paid_clients', direction } : { type: 'paid_clients' }) : { type: 'manual' },
+      };
+      delete out.mode;
+      return out;
+    }),
+  }));
+}
+
+/** Золото Цитадели в v3 — результаты бизнесов (штуки) по уровням. */
+export const CITADEL_GOLD_V3 = [0, 10, 25, 45, 80];
+
+/**
+ * Разовая правка Цитадели (citadel.noMoneyAt): золото в сомони (> 1000 у любого уровня) →
+ * штуки по уровням [0, 10, 25, 45, 80]; счёта фонда и суммы на студию больше нет.
+ */
+export function noMoneyCitadel(c: GameCitadelSettings): GameCitadelSettings {
+  const money = (c.levels || []).some(l => Number(l.need?.gold) > 1000);
+  const sorted = [...(c.levels || [])].sort((a, b) => a.level - b.level);
+  return {
+    ...c,
+    accountId: null,
+    need: 0,
+    levels: money
+      ? sorted.map((l, i) => ({ ...l, need: { ...l.need, gold: CITADEL_GOLD_V3[Math.min(i, CITADEL_GOLD_V3.length - 1)] + Math.max(0, i - 4) * 40 } }))
+      : sorted,
+  };
+}
+
+// ─── Заявки по бизнесу: result / learning / idea (п.5) ──────────────────
+
+const LINK_RE = /^https?:\/\/\S{3,}$/i;
+
+export interface CleanRequest {
+  kind: FactRequestKind;
+  buildingId: string;
+  delta: number;
+  title: string;
+  note: string;
+  link: string | null;
+}
+
+/**
+ * Проверка заявки v3. result — здание обязательно (ручное или дом-продукт), delta > 0;
+ * learning / idea — здание по желанию, title обязателен (до 120), delta = 0; ссылка http(s) до 500.
+ */
+export function validateRequestInput(
+  town: Pick<Town, 'buildings'>, body: { kind?: unknown; buildingId?: unknown; delta?: unknown; title?: unknown; note?: unknown; link?: unknown },
+): CleanRequest {
+  const kind: FactRequestKind = body.kind === 'learning' || body.kind === 'idea' ? body.kind : 'result';
+  if (body.kind !== undefined && body.kind !== null && body.kind !== kind) throw new Error('Вид заявки — result, learning или idea');
+  const title = text(body.title, 120, 'Коротко, что сделано', kind !== 'result');
+  const rawLink = text(body.link, 500, 'Ссылка');
+  if (rawLink && !LINK_RE.test(rawLink)) throw new Error('Ссылка — адрес http(s)://…');
+  const bid = typeof body.buildingId === 'string' ? body.buildingId.trim() : '';
+  const building = bid ? (town.buildings || []).find(b => b.id === bid) : undefined;
+  if (bid && !building) throw new Error('Здание не найдено');
+  if (kind === 'result') {
+    if (!building) throw new Error('Выберите здание, где вырос результат');
+    const clean = validateFactRequest(building, body.delta, body.note);
+    return { kind, buildingId: building.id, delta: clean.delta, title, note: clean.note, link: rawLink || null };
+  }
+  const note = text(body.note, 300, 'Комментарий');
+  return { kind, buildingId: building ? building.id : '', delta: 0, title, note, link: rawLink || null };
+}
+
+// ─── Свойства / оснащение человека (п.10) ───────────────────────────────
+
+const PROP_ID_RE = /^[a-z0-9_-]{1,40}$/;
+const PROP_ICONS: PropertyIcon[] = [
+  'wifi', 'bolt', 'sparkles', 'instagram', 'telegram', 'clock', 'leaf', 'laptop', 'camera', 'phone', 'mic', 'headphones', 'lamp',
+  'chair', 'book', 'key', 'star',
+];
+const UTILITY_KEYS: UtilityKey[] = ['light', 'water', 'heat', 'garden'];
+const AUTO_KEYS: AutoPropertyKey[] = ['ai', 'tg', 'shift', 'rest'];
+const ROLE_RE = /^[a-z_]{2,40}$/;
+
+/** Каталог свойств из game_settings (битая запись — по умолчанию; встроенные всегда есть). */
+export function normalizePropsCatalog(value: unknown, defaults: GamePropertyDef[]): GamePropertyDef[] {
+  const list = Array.isArray(value) ? value : isObj(value) && Array.isArray(value.items) ? value.items : null;
+  if (!list) return defaults;
+  try {
+    const clean = validatePropsCatalog(list, defaults);
+    return clean;
+  } catch {
+    return defaults;
+  }
+}
+
+/** PUT /game/props/catalog: до 30 свойств; встроенные удалить нельзя (можно переименовать и сменить значок). */
+export function validatePropsCatalog(input: unknown, defaults: GamePropertyDef[]): GamePropertyDef[] {
+  if (!Array.isArray(input)) throw new Error('Свойства: нужен список');
+  if (input.length > 30) throw new Error('Свойств не больше 30');
+  const seen = new Set<string>();
+  const builtIn = new Map(defaults.filter(d => d.builtIn).map(d => [d.id, d]));
+  const out = input.map((raw, i) => {
+    const w = `Свойство ${i + 1}`;
+    if (!isObj(raw)) throw new Error(`${w}: неверный формат`);
+    const id = text(raw.id, 40, `${w}, id`, true);
+    if (!PROP_ID_RE.test(id)) throw new Error(`${w}: id — латиница, цифры, «-» и «_»`);
+    if (seen.has(id)) throw new Error(`${w}: id «${id}» повторяется`);
+    seen.add(id);
+    const name = text(raw.name, 40, `${w}, название`, true);
+    const icon: PropertyIcon = PROP_ICONS.includes(raw.icon) ? raw.icon : 'star';
+    const base = builtIn.get(id);
+    // Встроенные: прибор, авто и «кому нужно» — как задумано; меняются только название и значок.
+    if (base) return { ...base, name, icon };
+    const utility: UtilityKey | null = raw.utility === null || raw.utility === undefined ? null
+      : UTILITY_KEYS.includes(raw.utility) ? raw.utility : (() => { throw new Error(`${w}: прибор — свет, вода, тепло, сад или нет`); })();
+    const auto: AutoPropertyKey | null = AUTO_KEYS.includes(raw.auto) ? raw.auto : null;
+    const roles = Array.isArray(raw.roles) ? [...new Set(raw.roles.filter((r: unknown) => typeof r === 'string' && ROLE_RE.test(r)))] as string[] : [];
+    return { id, name, icon, utility, auto, roles: roles.slice(0, 20), builtIn: false };
+  });
+  for (const id of builtIn.keys()) if (!seen.has(id)) throw new Error(`Встроенное свойство «${builtIn.get(id)!.name}» удалить нельзя`);
+  return out;
+}
+
+/** Отметка основателя у человека: { has, note, at, by }. */
+export interface PropMark {
+  has: boolean;
+  note?: string | null;
+  at?: string;
+  by?: string;
+}
+
+/** Что CRM знает сама (как старая коммуналка): ai, tg, shift, rest; null — не считается. */
+export type AutoProps = Record<AutoPropertyKey, boolean | null>;
+
+/**
+ * Свойства человека: ручная отметка основателя важнее автоопределения; не нужно роли — null;
+ * ручное без отметки — null («не отмечено»). who: founder — всё; self — без autoHas и note.
+ */
+export function personProps(
+  catalog: GamePropertyDef[], marks: Record<string, PropMark> | null | undefined, auto: AutoProps, role: string,
+  who: 'founder' | 'self',
+): PersonPropertyView[] {
+  return catalog.map(p => {
+    const needed = !p.roles.length || p.roles.includes(role) || (role === 'video_editor' && p.roles.includes('designer'));
+    const autoHas = p.auto ? auto[p.auto] ?? null : null;
+    const mark = marks?.[p.id];
+    let has: boolean | null = null;
+    let source: PersonPropertyView['source'] = 'none';
+    if (!needed) {
+      has = null;
+    } else if (mark && typeof mark.has === 'boolean') {
+      has = mark.has;
+      source = 'founder';
+    } else if (p.auto && autoHas !== null) {
+      has = autoHas;
+      source = 'auto';
+    }
+    return {
+      id: p.id, name: p.name, icon: p.icon, utility: p.utility, has, source,
+      autoHas: who === 'founder' ? autoHas : null,
+      note: who === 'founder' ? (mark?.note ?? null) : null,
+    };
+  });
+}
+
+/**
+ * Приборы дома из свойств: горит, если ни одно свойство прибора не false; все null — не
+ * считается (null). missing — названия «нет» (себе и основателю; остальным пусто).
+ * Коммуналка (Utilities) получает ai/tg/shift/rest = свет/вода/тепло/сад и оснащение (gear).
+ */
+export function utilitiesWithProps(base: Utilities, props: PersonPropertyView[], who: 'founder' | 'self' | 'other'): Utilities {
+  const channels: UtilityChannel[] = UTILITY_CHANNELS.map(c => {
+    const list = props.filter(p => p.utility === c.key);
+    const off = list.filter(p => p.has === false);
+    const on: boolean | null = off.length ? false : list.some(p => p.has === true) ? true : null;
+    return { key: c.key, name: c.name, on, missing: who === 'other' ? [] : off.map(p => p.name) };
+  });
+  const by = (k: UtilityKey) => channels.find(c => c.key === k)!.on;
+  const offChannels = channels.filter(c => c.on === false);
+  const missing = channels.flatMap(c => c.missing);
+  const summary = !offChannels.length ? 'всё подключено'
+    : who === 'other' ? 'не всё подключено'
+      : `нет: ${(missing.length ? missing : offChannels.map(c => c.name)).map(x => x.toLowerCase()).join(', ')}`;
+  return {
+    ...base,
+    ai: by('light'), tg: by('water'), shift: by('heat'), rest: by('garden'),
+    summary, offCount: offChannels.length, channels,
+    gear: props.filter(p => p.utility === null && p.has === true).map(p => ({ id: p.id, name: p.name, icon: p.icon })),
+  };
+}
+
+// ─── «Чем занят сейчас» (п.7, 8) ───────────────────────────────────────
+
+/** Что известно о текущей работе человека (из GameDataService.activityFacts). */
+export interface ActivityWork {
+  source: 'timer' | 'meeting' | 'shoot' | 'task';
+  taskId: string | null;
+  title: string;
+  projectName: string | null;
+  since: string | null;
+  townId: string | null;
+  /** Вид по карточке контент-плана: edit/design/shoot, публикация — smm; dev-проект — dev. */
+  kind: CraftKind | 'meeting' | null;
+}
+
+/**
+ * ActivityView: состояние по «Сменам» → место; при работе — что делает (таймер → встреча →
+ * съёмка → задача в работе → «В офисе»). Задачу и время видят сам человек и основатель.
+ */
+export function activityOf(i: {
+  presence: CityHouse['presence'];
+  /** Статус смены (vacation / sick различаем только себе и основателю). */
+  shiftStatus: string | null;
+  work: ActivityWork | null;
+  roleCraft: CraftKind;
+  towns: Pick<Town, 'id' | 'name' | 'color'>[];
+  mayorOf: string[];
+  full: boolean;
+  gender: 'm' | 'f';
+}): ActivityView {
+  const base = { kind: null, kindLabel: null, townId: null, townName: null, color: null, source: null, since: null, task: null };
+  // Нет смены (основатель), но идёт таймер или встреча — значит, работает.
+  const working = i.presence === 'working' || (i.presence === 'off' && !i.shiftStatus && !!i.work && i.work.source !== 'task');
+  if (!working) {
+    if (i.presence === 'break') return { ...base, state: 'break', place: 'office', text: 'Перерыв', source: 'shift' };
+    if (i.presence === 'away') return { ...base, state: 'sleep', place: 'home', text: 'Дома, спит', source: 'shift' };
+    if (i.presence === 'vacation') {
+      const text = !i.full ? 'Отдыхает' : i.shiftStatus === 'sick' ? 'Больничный' : 'Отпуск';
+      return { ...base, state: 'vacation', place: 'home', text, source: 'shift' };
+    }
+    return { ...base, state: 'off', place: 'home', text: 'Выходной', source: i.presence === 'off' && i.shiftStatus ? 'shift' : null };
+  }
+  const w = i.work;
+  if (!w) return { ...base, state: 'work', place: 'office', text: 'В офисе', source: 'shift' };
+  const town = w.townId ? i.towns.find(t => t.id === w.townId) ?? null : null;
+  let kind: CraftKind | 'meeting' = w.kind || i.roleCraft;
+  if (!w.kind && town && i.mayorOf.includes(town.id)) kind = 'pm';
+  const place = w.source === 'meeting' ? 'meeting' : w.source === 'shoot' ? 'field' : 'office';
+  const label = CRAFT_LABELS[kind] || 'Задача';
+  const head = place === 'field' ? 'На выезде' : label;
+  return {
+    state: 'work',
+    place,
+    kind,
+    kindLabel: label,
+    townId: town?.id ?? null,
+    townName: town?.name ?? null,
+    color: town?.color ?? null,
+    text: town ? `${head} · ${town.name}` : head,
+    source: w.source,
+    since: i.full ? w.since : null,
+    task: i.full && w.taskId ? { id: w.taskId, title: w.title.slice(0, 60), projectName: w.projectName } : null,
+  };
+}
+
+/** Активность для чужих глаз: без задачи и времени (на случай, если собрана полной). */
+export function activityPublic(a: ActivityView): ActivityView {
+  return {
+    ...a,
+    task: null,
+    since: null,
+    text: a.state === 'vacation' ? 'Отдыхает' : a.text,
+  };
+}
+
+// ─── Схема ↔ город (п.12) ──────────────────────────────────────────────
+
+const GRID_X = [90, 330, 570, 810, 1050];
+const SLOT = 132;
+const SLOT_GAP = 20;
+
+/** Следующий свободный id этапа: a…z, потом s1, s2… */
+export function nextStageId(buildings: Pick<TownBuilding, 'id'>[]): string {
+  const used = new Set(buildings.map(b => b.id));
+  for (let c = 97; c <= 122; c++) if (!used.has(String.fromCharCode(c))) return String.fromCharCode(c);
+  for (let n = 1; ; n++) if (!used.has(`s${n}`)) return `s${n}`;
+}
+
+/** Конец цепочки: последнее здание без исходящей дороги (иначе последнее в списке). */
+export function chainEnd(town: Pick<Town, 'buildings' | 'roads'>): string | null {
+  const list = town.buildings || [];
+  if (!list.length) return null;
+  const from = new Set((town.roads || []).map(r => r[0]));
+  for (let i = list.length - 1; i >= 0; i--) if (!from.has(list[i].id)) return list[i].id;
+  return list[list.length - 1].id;
+}
+
+/**
+ * Авто-место нового этапа: сетка x ∈ {90, 330, 570, 810, 1050}, y = 70 + 200·k; участок
+ * свободен, если не задевает (с отступом 20) ни здание, ни ратушу; ближайший к якорю
+ * (afterId или конец цепочки), при равенстве — меньший y, потом меньший x.
+ */
+export function autoPlace(town: Pick<Town, 'buildings' | 'roads' | 'hall'>, anchorId: string | null): { x: number; y: number } {
+  const boxes = [
+    ...(town.buildings || []).map(b => ({ x: b.x, y: b.y })),
+    ...(town.hall ? [{ x: town.hall.x, y: town.hall.y }] : []),
+  ];
+  const anchor = (town.buildings || []).find(b => b.id === anchorId) || null;
+  const ax = anchor ? anchor.x : GRID_X[0];
+  const ay = anchor ? anchor.y : 70;
+  const free = (x: number, y: number) => boxes.every(b => Math.abs(b.x - x) >= SLOT + SLOT_GAP || Math.abs(b.y - y) >= SLOT + SLOT_GAP);
+  let best: { x: number; y: number; d: number } | null = null;
+  for (let k = 0; 70 + 200 * k <= WORLD_LIMITS.coord - SLOT; k++) {
+    const y = 70 + 200 * k;
+    for (const x of GRID_X) {
+      if (!free(x, y)) continue;
+      const d = (x - ax) ** 2 + (y - ay) ** 2;
+      if (!best || d < best.d || (d === best.d && (y < best.y || (y === best.y && x < best.x)))) best = { x, y, d };
+    }
+  }
+  if (!best) throw new Error('На карте нет свободного места');
+  return { x: best.x, y: best.y };
+}
+
+/** Проверка полей этапа (новый или правка). Деньги — 400 с понятным текстом. */
+function stageFields(
+  b: { name?: unknown; unit?: unknown; plan?: unknown; type?: unknown; mode?: unknown; source?: unknown },
+  partial: boolean,
+): Partial<Pick<TownBuilding, 'name' | 'unit' | 'plan' | 'type' | 'mode' | 'source'>> {
+  const out: Partial<Pick<TownBuilding, 'name' | 'unit' | 'plan' | 'type' | 'mode' | 'source'>> = {};
+  if (!partial || b.name !== undefined) out.name = text(b.name, 40, 'Название этапа', true);
+  if (!partial || b.unit !== undefined) out.unit = noMoneyUnit(text(b.unit, 30, 'Единица'), 'Единица');
+  if (!partial || b.plan !== undefined) out.plan = numIn(b.plan ?? 0, 0, WORLD_LIMITS.number, 'План');
+  if (b.type !== undefined && b.type !== null) {
+    if (!BUILDING_KINDS.includes(b.type as BuildingKind)) throw new Error('Неизвестный тип здания');
+    out.type = b.type as BuildingKind;
+  }
+  if (b.mode !== undefined && b.mode !== null) {
+    if (!(BUILDING_MODES as readonly string[]).includes(b.mode as string)) throw new Error('Вид цифры — count или level');
+    out.mode = b.mode as 'count' | 'level';
+  }
+  if (b.source !== undefined && b.source !== null) {
+    if (!isObj(b.source)) throw new Error('Источник цифры — неверный формат');
+    if (b.source.type === 'revenue') throw new Error(NO_MONEY_TEXT);
+    if (!SOURCE_TYPES.includes(b.source.type)) throw new Error('Неизвестный источник цифры');
+    const dir = b.source.direction;
+    if (dir !== undefined && dir !== null && !(DIRECTIONS as readonly string[]).includes(dir)) throw new Error('Направление — smm или development');
+    out.source = dir ? { type: b.source.type, direction: dir } : { type: b.source.type };
+  }
+  return out;
+}
+
+/** Новый этап: id, тип по источнику, цвет города, авто-место, дорога после afterId (или в разрыв). */
+export function addStage(town: Town, input: StageInput, opts: { founder: boolean }): { town: Town; id: string } {
+  const f = stageFields(input as any, false);
+  const source: BuildingSource = f.source || { type: 'manual' };
+  if (!opts.founder && source.type !== 'manual') throw new Error('Мэр добавляет этапы с ручной цифрой; связь с CRM — у основателя');
+  const mode = f.mode === 'level' ? 'level' : undefined;
+  if (mode === 'level' && source.type !== 'manual') throw new Error('Дом-продукт (level) — только с ручной цифрой');
+  const buildings = town.buildings || [];
+  if (buildings.length >= WORLD_LIMITS.buildings) throw new Error(`Этапов не больше ${WORLD_LIMITS.buildings}`);
+  const afterId = input.afterId === undefined || input.afterId === null || input.afterId === '' ? null : String(input.afterId);
+  if (afterId && !buildings.some(b => b.id === afterId)) throw new Error('Этап «после» не найден');
+  const anchor = afterId ?? chainEnd(town);
+  const id = nextStageId(buildings);
+  const own = input.x !== undefined && input.x !== null && input.y !== undefined && input.y !== null;
+  const pos = own
+    ? { x: numIn(input.x, -WORLD_LIMITS.coord, WORLD_LIMITS.coord, 'x'), y: numIn(input.y, -WORLD_LIMITS.coord, WORLD_LIMITS.coord, 'y') }
+    : autoPlace(town, anchor);
+  const type = f.type || (mode === 'level' ? 'lab' : STAGE_TYPE_BY_SOURCE[source.type] || 'office');
+  const b: TownBuilding = {
+    id, type, color: COLOR_RE.test(town.color) ? town.color : '#60A5FA', name: f.name!, unit: f.unit || '', plan: f.plan ?? 0,
+    fact: 0, level: 1, x: pos.x, y: pos.y, source,
+  };
+  if (mode) b.mode = mode;
+  if (!own) b.auto = true;
+  let roads = [...(town.roads || [])];
+  if (anchor) {
+    const cut = input.insert && afterId ? roads.findIndex(r => r[0] === afterId) : -1;
+    if (cut >= 0) {
+      const to = roads[cut][1];
+      roads.splice(cut, 1, [afterId!, id], [id, to]);
+    } else {
+      roads.push([anchor, id]);
+    }
+  }
+  if (roads.length > WORLD_LIMITS.roads) throw new Error(`Дорог не больше ${WORLD_LIMITS.roads}`);
+  return { town: { ...town, buildings: [...buildings, b], roads, rev: (town.rev || 0) + 1 }, id };
+}
+
+/** Правка этапа: x/y → auto = false; источник меняет только основатель. */
+export function patchStage(town: Town, bid: string, patch: StagePatch, opts: { founder: boolean }): Town {
+  const cur = (town.buildings || []).find(b => b.id === bid);
+  if (!cur) throw new Error('Этап не найден');
+  const f = stageFields(patch as any, true);
+  if (f.source && !opts.founder) throw new Error('Связь этапа с CRM меняет основатель');
+  const next: TownBuilding = { ...cur, ...f };
+  if (f.source && f.source.type !== 'manual' && cur.source?.type === 'manual') next.fact = 0;
+  if (next.mode === 'level' && next.source?.type !== 'manual') throw new Error('Дом-продукт (level) — только с ручной цифрой');
+  if (patch.x !== undefined || patch.y !== undefined) {
+    next.x = numIn(patch.x ?? cur.x, -WORLD_LIMITS.coord, WORLD_LIMITS.coord, 'x');
+    next.y = numIn(patch.y ?? cur.y, -WORLD_LIMITS.coord, WORLD_LIMITS.coord, 'y');
+    next.auto = false;
+  }
+  return { ...town, buildings: town.buildings.map(b => (b.id === bid ? next : b)), rev: (town.rev || 0) + 1 };
+}
+
+/** Удалить этап вместе с его дорогами (задачи CRM остаются — отвязывает сервис). */
+export function deleteStage(town: Town, bid: string): Town {
+  if (!(town.buildings || []).some(b => b.id === bid)) throw new Error('Этап не найден');
+  return {
+    ...town,
+    buildings: town.buildings.filter(b => b.id !== bid),
+    roads: (town.roads || []).filter(r => r[0] !== bid && r[1] !== bid),
+    rev: (town.rev || 0) + 1,
+  };
+}
+
+/** Соединить или разъединить два этапа. */
+export function roadOp(town: Town, from: string, to: string, op: 'add' | 'remove'): Town {
+  const ids = new Set((town.buildings || []).map(b => b.id));
+  if (!ids.has(from) || !ids.has(to)) throw new Error('Дорога соединяет два этапа этого бизнеса');
+  if (from === to) throw new Error('Этап нельзя соединить сам с собой');
+  const roads = town.roads || [];
+  const has = roads.some(r => r[0] === from && r[1] === to);
+  if (op === 'add') {
+    if (has) throw new Error('Эти этапы уже соединены');
+    if (roads.length >= WORLD_LIMITS.roads) throw new Error(`Дорог не больше ${WORLD_LIMITS.roads}`);
+    return { ...town, roads: [...roads, [from, to]], rev: (town.rev || 0) + 1 };
+  }
+  if (!has) throw new Error('Такой дороги нет');
+  return { ...town, roads: roads.filter(r => !(r[0] === from && r[1] === to)), rev: (town.rev || 0) + 1 };
+}
+
+// ─── Ремесло роли (п.3, 14) ────────────────────────────────────────────
+
+const DEV_STAGE_NAMES = ['ТЗ', 'Проект', 'Производство', 'Проверка', 'Показ', 'Сдача'];
+const PREP_TITLES: Record<string, string> = { edit: 'Ролик', design: 'Макет', shoot: 'Съёмка' };
+
+/** Карточка подготовки для ремесла (из GameDataService.craftItems). */
+export interface CraftItemLite {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  projectType: string | null;
+  stage: 'shoot' | 'edit' | 'design';
+  status: string;
+  deadlineAt: string | null;
+  deadlineDay: string | null;
+  weight: number;
+  rework: boolean;
+  movedToday: boolean;
+}
+
+/** Открытая задача для ремесла «Задачи». */
+export interface CraftTaskLite {
+  taskId: string;
+  title: string;
+  status: 'new' | 'in_progress';
+  deadlineAt: string | null;
+  overdue: boolean;
+  projectId: string | null;
+  projectName: string | null;
+  weight?: number;
+}
+
+/**
+ * Единицы ремесла — до 6 работ в процессе (старые первыми). Монтаж/дизайн — карточки
+ * («В работе → На проверке → Сдан»), съёмка — выезды (проект + день), СММ — клиенты по
+ * циклу, продажи — лиды по этажам воронки, разработка — проекты по этапам, мэр — бизнесы
+ * по цепочке зданий, остальные — открытые задачи. Опыт за единицу — только для подсказки.
+ */
+export function craftUnits(i: {
+  kind: CraftKind;
+  items: CraftItemLite[];
+  houses: House[];
+  tasks: CraftTaskLite[];
+  mayorTowns: Pick<Town, 'id' | 'name' | 'color' | 'buildings' | 'roads'>[];
+  idx: TownIndex;
+  towns: Pick<Town, 'id' | 'name' | 'color'>[];
+  moved: Set<string>;
+  now: Date;
+}): CraftView['units'] {
+  const town = (projectId: string | null, projectType: string | null) => {
+    const id = townOfTask({ projectId, projectType, linkTown: null }, i.idx);
+    const t = id ? i.towns.find(x => x.id === id) : null;
+    return { townId: t?.id ?? null, townName: t?.name ?? null, color: t?.color ?? null };
+  };
+  const late = (at: string | null) => !!at && new Date(at).getTime() < i.now.getTime();
+  const units: CraftView['units'] = [];
+  if (i.kind === 'edit') {
+    for (const it of i.items.filter(x => x.stage !== 'shoot')) {
+      const w = craftWeight(it.weight);
+      const onReview = it.status === 'on_review' || it.status === 'on_approval';
+      units.push({
+        id: it.id, title: `${PREP_TITLES[it.stage] || 'Работа'}: ${it.title || it.projectName}`.slice(0, 80),
+        ...town(it.projectId, it.projectType), weight: w,
+        stages: ['В работе', 'На проверке', 'Сдан'], stage: onReview ? 1 : 0,
+        clean: it.rework ? false : null, deadline: it.deadlineAt, late: late(it.deadlineAt),
+        movedToday: it.movedToday || i.moved.has(it.id),
+        xpIfOnTime: XP_POINTS.onTime * w + (it.rework ? 0 : XP_POINTS.cleanPerWeight * w),
+        link: `/projects/${it.projectId}`,
+      });
+    }
+  } else if (i.kind === 'shoot') {
+    const byDay = new Map<string, CraftItemLite[]>();
+    for (const it of i.items.filter(x => x.stage === 'shoot')) {
+      const key = `${it.projectId}:${it.deadlineDay || '-'}`;
+      byDay.set(key, [...(byDay.get(key) || []), it]);
+    }
+    for (const [key, list] of byDay) {
+      const first = list[0];
+      const w = craftWeight(Math.max(...list.map(x => x.weight)));
+      const started = list.some(x => x.status === 'preparing' || x.status === 'in_production');
+      units.push({
+        id: key, title: `Выезд: ${first.projectName || first.title}`.slice(0, 80), ...town(first.projectId, first.projectType), weight: w,
+        stages: ['Запланирован', 'Снимаем', 'Снято'], stage: started ? 1 : 0, clean: null,
+        deadline: first.deadlineAt, late: late(first.deadlineAt), movedToday: list.some(x => x.movedToday || i.moved.has(x.id)),
+        xpIfOnTime: list.reduce((a, x) => a + XP_POINTS.onTime * craftWeight(x.weight), 0),
+        link: `/projects/${first.projectId}`,
+      });
+    }
+  } else if (i.kind === 'smm' || i.kind === 'sales' || i.kind === 'dev') {
+    const want: House['kind'] = i.kind === 'smm' ? 'smm' : i.kind === 'sales' ? 'sales' : 'dev';
+    for (const h of i.houses.filter(x => x.kind === want && x.state !== 'done')) {
+      let stages = ['Старт', 'Половина', 'План'];
+      let stage = h.pct >= 100 ? 2 : h.pct >= 50 ? 1 : 0;
+      let xp = Math.max(0, h.plan - h.done) * XP_POINTS.onTime;
+      if (want === 'sales' && h.funnel) {
+        stages = h.funnel.map(f => f.name);
+        stage = Math.max(0, h.funnel.findIndex(f => f.now));
+        xp = Math.max(0, stages.length - 1 - stage) * XP_POINTS.leadStep + XP_POINTS.wonDeal;
+      } else if (want === 'dev') {
+        stages = DEV_STAGE_NAMES;
+        stage = Math.min(5, Math.max(0, h.done - 1));
+        xp = 0;
+      }
+      const t = want === 'sales' ? { townId: null, townName: null, color: null } : town(h.id, want === 'smm' ? 'SMM' : null);
+      units.push({
+        id: h.id, title: h.name.slice(0, 80), ...t, weight: 1, stages, stage, clean: null, deadline: null,
+        late: h.state === 'late', movedToday: i.moved.has(h.id), xpIfOnTime: xp, link: h.link,
+      });
+    }
+  } else if (i.kind === 'pm') {
+    for (const t of i.mayorTowns) {
+      const chain = orderedBuildings(t);
+      const cur = chain.findIndex(b => !(b.plan > 0) || b.fact < b.plan);
+      units.push({
+        id: t.id, title: t.name, townId: t.id, townName: t.name, color: t.color, weight: 1,
+        stages: chain.map(b => b.name), stage: cur < 0 ? Math.max(0, chain.length - 1) : cur, clean: null, deadline: null,
+        late: false, movedToday: i.moved.has(t.id), xpIfOnTime: XP_POINTS.goal, link: `/game/town/${t.id}`,
+      });
+    }
+  }
+  if (!units.length || i.kind === 'tasks') {
+    for (const t of i.tasks) {
+      const w = craftWeight(t.weight);
+      units.push({
+        id: t.taskId, title: t.title.slice(0, 80), ...town(t.projectId, null), weight: w,
+        stages: ['Новая', 'В работе', 'Сдана'], stage: t.status === 'in_progress' ? 1 : 0, clean: null,
+        deadline: t.deadlineAt, late: t.overdue, movedToday: i.moved.has(t.taskId), xpIfOnTime: XP_POINTS.onTime * w,
+        link: `/tasks?task=${t.taskId}`,
+      });
+    }
+  }
+  return units
+    .sort((a, b) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'))
+    .slice(0, 6);
+}
+
+/** Здания по цепочке дорог (от начала), остальные — в конце по порядку списка. */
+export function orderedBuildings<B extends Pick<TownBuilding, 'id'>>(t: { buildings: B[]; roads: [string, string][] }): B[] {
+  const list = t.buildings || [];
+  const to = new Set((t.roads || []).map(r => r[1]));
+  const next = new Map<string, string>();
+  for (const r of t.roads || []) if (!next.has(r[0])) next.set(r[0], r[1]);
+  const out: B[] = [];
+  const seen = new Set<string>();
+  const start = list.find(b => !to.has(b.id)) || list[0];
+  let cur: string | undefined = start?.id;
+  while (cur && !seen.has(cur)) {
+    const b = list.find(x => x.id === cur);
+    if (!b) break;
+    out.push(b);
+    seen.add(cur);
+    cur = next.get(cur);
+  }
+  for (const b of list) if (!seen.has(b.id)) out.push(b);
+  return out;
+}
+
+/** Квест «шаг дня» по самой старой многодневной работе: done — сегодня по ней было движение. */
+export function stepQuest(units: CraftView['units'], stepToday: boolean): QuestTask | null {
+  const u = units[0];
+  if (!u) return null;
+  return {
+    taskId: `step:${u.id}`, title: `Двинуть «${u.title}»`.slice(0, 120), deadline: u.deadline, late: u.late,
+    fromFounder: false, xp: 0, projectName: u.townName, done: u.movedToday || (units.length === 1 && stepToday),
+    kind: 'step', weight: u.weight, unitId: u.id,
+  };
 }

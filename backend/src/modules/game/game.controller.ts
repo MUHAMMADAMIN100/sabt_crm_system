@@ -1,10 +1,13 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { NoImpersonation } from '../auth/impersonation';
 import { GAME_NO_IMPERSONATION, GameFounderGuard, GameMemberGuard } from './game-access';
 import { GameService } from './game.service';
-import { GameAssignDto, GameFactDto, GamePraiseDto, GameRejectDto, GameRequestDto, GameSettingsDto, GameWorldDto } from './dto/game.dto';
+import {
+  GameApproveDto, GameAssignDto, GameFactDto, GamePersonPropsDto, GamePraiseDto, GamePropsCatalogDto, GameRejectDto, GameRequestDto,
+  GameRoadDto, GameSettingsDto, GameStageDto, GameStagePatchDto, GameWorldDto,
+} from './dto/game.dto';
 
 /**
  * «Игра» — городок-стратегия поверх CRM (04.12.2026, docs/GAME_SPEC.md §6).
@@ -21,7 +24,7 @@ export class GameController {
 
   // ── Чтение ──────────────────────────────────────────────────────────
 
-  /** «Мой город»: дома, квесты, сундук, уровень, своя зарплата. */
+  /** «Мой город»: дома, квесты, сундук, уровень, ремесло, свойства (v3: без зарплаты). */
   @Get('me')
   @UseGuards(JwtAuthGuard, GameMemberGuard)
   me(@Request() req: any) {
@@ -33,6 +36,20 @@ export class GameController {
   @UseGuards(JwtAuthGuard, GameMemberGuard)
   city(@Request() req: any) {
     return this.service.city(req.user);
+  }
+
+  /** v3: «чем занят сейчас» — лёгкий опрос раз в 60 с (задача — себе и основателю). */
+  @Get('city/activity')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  cityActivity(@Request() req: any) {
+    return this.service.cityActivity(req.user);
+  }
+
+  /** v3: город бизнеса для команды, мэра и основателя (без денег и внимания основателя). */
+  @Get('towns/:id')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  town(@Param('id') id: string, @Request() req: any) {
+    return this.service.townView(req.user, id);
   }
 
   @Get('rules')
@@ -48,7 +65,7 @@ export class GameController {
     return this.service.ceo(req.user);
   }
 
-  /** Города команды: уровень, серия, энергия, распределение по бизнесам, зарплата. */
+  /** Города команды: уровень, серия, энергия, распределение по бизнесам, свойства (v3: без зарплаты). */
   @Get('team')
   @UseGuards(JwtAuthGuard, GameFounderGuard)
   team(@Request() req: any) {
@@ -122,8 +139,8 @@ export class GameController {
   @Post('requests/:id/approve')
   @UseGuards(JwtAuthGuard, GameMemberGuard)
   @NoImpersonation(GAME_NO_IMPERSONATION)
-  approveRequest(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
-    return this.service.approveRequest(req.user, id);
+  approveRequest(@Param('id', ParseUUIDPipe) id: string, @Body() body: GameApproveDto, @Request() req: any) {
+    return this.service.approveRequest(req.user, id, body);
   }
 
   @Post('requests/:id/reject')
@@ -138,5 +155,64 @@ export class GameController {
   @NoImpersonation(GAME_NO_IMPERSONATION)
   setFact(@Body() body: GameFactDto, @Request() req: any) {
     return this.service.setFact(req.user, body);
+  }
+
+  // ── v3: схема ↔ город (п.12). Права (основатель, мэр) и версию схемы проверяет сервис. ──
+
+  @Post('towns/:id/stages')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  addStage(@Param('id') id: string, @Body() body: GameStageDto, @Request() req: any) {
+    return this.service.addStage(req.user, id, body);
+  }
+
+  @Patch('towns/:id/stages/:bid')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  patchStage(@Param('id') id: string, @Param('bid') bid: string, @Body() body: GameStagePatchDto, @Request() req: any) {
+    return this.service.patchStage(req.user, id, bid, body);
+  }
+
+  @Delete('towns/:id/stages/:bid')
+  @UseGuards(JwtAuthGuard, GameFounderGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  deleteStage(@Param('id') id: string, @Param('bid') bid: string, @Query('rev') rev: string, @Request() req: any) {
+    return this.service.deleteStage(req.user, id, bid, Number(rev));
+  }
+
+  @Post('towns/:id/roads')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  addRoad(@Param('id') id: string, @Body() body: GameRoadDto, @Request() req: any) {
+    return this.service.road(req.user, id, body, 'add');
+  }
+
+  @Delete('towns/:id/roads')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  removeRoad(@Param('id') id: string, @Body() body: GameRoadDto, @Request() req: any) {
+    return this.service.road(req.user, id, body, 'remove');
+  }
+
+  // ── v3: свойства / оснащение человека (п.10) — только основатель. ──
+
+  @Get('props')
+  @UseGuards(JwtAuthGuard, GameFounderGuard)
+  props(@Request() req: any) {
+    return this.service.props(req.user);
+  }
+
+  @Put('props/catalog')
+  @UseGuards(JwtAuthGuard, GameFounderGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  savePropsCatalog(@Body() body: GamePropsCatalogDto, @Request() req: any) {
+    return this.service.savePropsCatalog(req.user, body.items);
+  }
+
+  @Put('people/:userId/props')
+  @UseGuards(JwtAuthGuard, GameFounderGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  setPersonProps(@Param('userId', ParseUUIDPipe) userId: string, @Body() body: GamePersonPropsDto, @Request() req: any) {
+    return this.service.setPersonProps(req.user, userId, body);
   }
 }

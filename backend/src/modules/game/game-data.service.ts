@@ -8,7 +8,8 @@
  *
  * Модулю игры (game.module.ts) для этого сервиса нужны импорты модулей:
  *   WorkShiftsModule  — WorkShiftsService (my/team/month/schedules);
- *   FinanceModule     — FinanceService (accountsBalances, mySalary);
+ *   FinanceModule     — v3: денег в игре нет (зарплата, фонд, выручка не читаются);
+ *                       сервис оставлен необязательным параметром для совместимости;
  *   KpiModule         — KpiService (getUserKpi, getAllKpi, offDaysBulk);
  *   CeoModule         — CeoService (week), экспорт добавлен 04.12.2026;
  *   ClientsModule     — ClientsService (kpi — нормы продаж).
@@ -24,15 +25,16 @@
  *    отсутствие ключа (при успехе ключ есть у каждого запрошенного);
  *  - задачи: без встреч (kind='meeting'), без отменённых и без личных
  *    (scope='personal' — заметки создателя, видны только ему);
- *  - приватность (§7) решает слой API: зарплата, опоздания, KPI и цифры CEO
- *    отсюда отдаются как есть — кому их показывать, решает game.service.
+ *  - приватность (§7) решает слой API: опоздания, KPI и цифры CEO отсюда отдаются
+ *    как есть — кому их показывать, решает game.service;
+ *  - v3 (05.12.2026, владелец): В ИГРЕ НЕТ ДЕНЕГ — ни зарплаты, ни фонда, ни выручки.
+ *    Здание «Оплатили» (paid_clients) считает клиентов штуками: COUNT DISTINCT, суммы не читаются.
  */
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { WorkShiftsService } from '../work-shifts/work-shifts.service';
 import { shiftDayStats } from '../work-shifts/shift-day-stats';
 import { FinanceService } from '../finance/finance.service';
-import { FinanceTransaction } from '../finance/finance-transaction.entity';
 import { KpiService } from '../kpi/kpi.service';
 import { CeoService } from '../ceo/ceo.service';
 import { isCeo } from '../ceo/ceo-access';
@@ -40,7 +42,7 @@ import type { CeoUser } from '../ceo/ceo-access';
 import type { CeoWeekView } from '../ceo/ceo.types';
 import { ClientsService } from '../clients/clients.service';
 import { ClientLeadDirection, LEAD_FUNNEL } from '../clients/client-lead.entity';
-import { newLeads, revenue, wonDeals } from '../goals/goal-sources';
+import { newLeads, wonDeals } from '../goals/goal-sources';
 import {
   addDays, dayOfWeek, daysBetween, isYm, monthEnd, monthStart, shiftYm, todayDushanbe, weekStart as mondayOf, ymOf,
 } from '../goals/goals.logic';
@@ -68,6 +70,10 @@ export interface ClosedTaskFact {
   /** День и момент факта: COALESCE(doneAt шага, completedAt, reviewedAt, updatedAt). */
   factDay: string;
   factAt: string;
+  /** v3: вес сложности 1/2/3 (storyPoints → estimatedHours → тип карточки → 1). */
+  weight?: number;
+  /** v3: монтаж / дизайн прошёл проверку без правок. */
+  clean?: boolean;
 }
 
 /** Пропущенный дедлайн: срок в этот день, к концу дня не закрыто. */
@@ -101,6 +107,8 @@ export interface OpenTaskFact {
   projectId: string | null;
   projectName: string | null;
   createdById: string | null;
+  /** v3: вес сложности 1/2/3. */
+  weight?: number;
 }
 
 /** Кирпичи или кристаллы: всего с даты начала и за последние 7 / 30 дней. */
@@ -110,21 +118,6 @@ export interface ResourceCountFact {
   last30: number;
 }
 
-export interface FundBalanceFact {
-  accountId: string;
-  name: string;
-  balance: number;
-}
-
-/** Взнос в фонд за месяц = изменение остатка счёта (может быть < 0). */
-export interface FundMonthFact {
-  ym: string;
-  amount: number;
-  /** Остаток на конец месяца (у текущего — на сегодня). */
-  balance: number;
-}
-
-/** Отправленная неделя CEO — вход для опыта основателя (CeoWeekXpInput). */
 export interface CeoWeekFact {
   weekStart: string;
   submitted: boolean;
@@ -265,18 +258,6 @@ export interface KpiFact {
   items: { key: string; label: string; target: number; value: number; percent: number; done: boolean }[];
 }
 
-export interface SalaryFact {
-  ym: string;
-  salary: number;
-  bonus: number;
-  fine: number;
-  advance: number;
-  vacation: number;
-  installment: number;
-  paid: number;
-  toPay: number;
-}
-
 export interface AiLightFact {
   /** Право ai.chat (роль, вторая роль, доп. права, запреты). */
   allowed: boolean;
@@ -301,6 +282,55 @@ export interface WorkCalendarFact {
   floating: boolean;
   /** Дни отсутствия в окне (отгул, отпуск, больничный, праздник) — как у KPI. */
   offDays: string[];
+}
+
+/** v3: что человек делает сейчас (источник по порядку: таймер → встреча → съёмка → задача). */
+export interface ActivityFact {
+  source: 'timer' | 'meeting' | 'shoot' | 'task';
+  taskId: string | null;
+  title: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectType: string | null;
+  linkTown: string | null;
+  /** Карточка контент-плана задачи: этап подготовки; публикация — 'post'. */
+  prepStage: 'shoot' | 'edit' | 'design' | 'post' | null;
+  since: string | null;
+}
+
+/** v3: карточка подготовки в работе (монтаж, дизайн, съёмка) — единица ремесла. */
+export interface CraftItemFact {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  projectType: string | null;
+  stage: 'shoot' | 'edit' | 'design';
+  status: string;
+  /** Срок подготовки (или день публикации), ISO; день по Душанбе. */
+  deadlineAt: string | null;
+  deadlineDay: string | null;
+  weight: number;
+  /** Были правки: возврат задачи или «запрошены правки». */
+  rework: boolean;
+  movedToday: boolean;
+}
+
+/** v3: был ли сегодня «шаг» по многодневной работе. */
+export interface StepSignals {
+  timeLog: boolean;
+  card: boolean;
+  lead: boolean;
+  /** id задач с временем сегодня, карточек с движением сегодня, лидов с шагом сегодня. */
+  ids: string[];
+}
+
+/** v3: шаг лида вверх по воронке (первый раз на пару «лид — этап»). */
+export interface LeadStepFact {
+  userId: string;
+  leadId: string;
+  to: string;
+  day: string;
 }
 
 /** Факт здания из CRM: townId → buildingId → число (null — источник не ответил). */
@@ -427,6 +457,18 @@ const tiktokOkSql = (param: string) => `AND (ci."tiktokAt" IS NOT NULL OR ci."pu
                 WHERE toff.pid = ci."projectId"::text AND ci."publishDate"::date >= toff.f
                   AND (toff.t IS NULL OR ci."publishDate"::date < toff.t)))`;
 
+/** v3: вес карточки контент-плана — макет, пост, сторис ×1; рилс, карусель ×2; видео (или ≥ 2 мин) ×3. */
+export const CONTENT_WEIGHT_SQL = (c: string) => `(CASE WHEN ${c}."contentType"::text = 'video' OR COALESCE(${c}."durationMin", 0) >= 2 THEN 3
+  WHEN ${c}."contentType"::text IN ('reel', 'carousel') THEN 2 ELSE 1 END)`;
+
+/** v3: вес задачи — storyPoints (≤2 / 3–7 / 8+), иначе estimatedHours (<3 / 3–8 / >8), иначе тип
+ *  связанной карточки контент-плана, иначе ×1. contentWeight — готовый вес карточки (из CTE
+ *  без подзапроса на строку: индекса по content_plan_items.taskId нет); нет — подзапрос. */
+export const TASK_WEIGHT_SQL = (t: string, contentWeight?: string) => `(CASE
+  WHEN COALESCE(${t}."storyPoints", 0) > 0 THEN (CASE WHEN ${t}."storyPoints" <= 2 THEN 1 WHEN ${t}."storyPoints" <= 7 THEN 2 ELSE 3 END)
+  WHEN COALESCE(${t}."estimatedHours", 0) > 0 THEN (CASE WHEN ${t}."estimatedHours" < 3 THEN 1 WHEN ${t}."estimatedHours" <= 8 THEN 2 ELSE 3 END)
+  ELSE COALESCE(${contentWeight || `(SELECT ${CONTENT_WEIGHT_SQL('cw')} FROM content_plan_items cw WHERE cw."taskId" = ${t}.id LIMIT 1)`}, 1) END)`;
+
 /** Типы, которые идут в план СММ (рилсы и посты), — как в «Контроле». */
 const SMM_PLAN_TYPES = `('reel', 'video', 'post', 'design', 'carousel')`;
 
@@ -441,6 +483,12 @@ function taskFactsCte(uidParam: string | null): string {
   const byT = uidParam ? `AND t."assigneeId"::text = ANY(${uidParam})` : '';
   const byA = uidParam ? `WHERE ta."userId"::text = ANY(${uidParam})` : '';
   return `
+  cweight AS (
+    SELECT DISTINCT ON (cw."taskId") cw."taskId" AS tid, ${CONTENT_WEIGHT_SQL('cw')} AS w
+      FROM content_plan_items cw
+     WHERE cw."taskId" IS NOT NULL
+     ORDER BY cw."taskId"
+  ),
   pairs AS (
     SELECT t.id AS tid, t."assigneeId"::text AS uid, false AS step_done, NULL::timestamp AS step_at
       FROM tasks t
@@ -460,9 +508,12 @@ function taskFactsCte(uidParam: string | null): string {
            ${DAY('t.deadline')} AS deadline_day,
            CASE WHEN p.step_done THEN COALESCE(p.step_at, t."completedAt", t."reviewedAt", t."updatedAt")
                 WHEN t.status::text = 'done' THEN COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")
-           END AS fact_at
+           END AS fact_at,
+           ${TASK_WEIGHT_SQL('t', 'cwt.w')} AS weight,
+           false AS clean
       FROM pairs p
       JOIN tasks t ON t.id = p.tid
+      LEFT JOIN cweight cwt ON cwt.tid = t.id
      WHERE t.status::text <> 'cancelled'
        AND COALESCE(t.kind, 'task') <> 'meeting'
        AND COALESCE(t.scope::text, '') <> 'personal'
@@ -480,7 +531,11 @@ function taskFactsCte(uidParam: string | null): string {
            ci."publishDate" AS deadline,
            ci."publishDate"::date AS deadline_day,
            CASE WHEN ci.status::text = 'published'
-                THEN COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt") END AS fact_at
+                THEN COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt") END AS fact_at,
+           ${CONTENT_WEIGHT_SQL('ci')} AS weight,
+           -- v3: «чистовик» монтажа / дизайна — без запроса правок и без возврата задачи.
+           (ci."prepStage" IN ('edit', 'design') AND COALESCE(ci."approvalStatus"::text, '') <> 'changes_requested'
+             AND NOT EXISTS (SELECT 1 FROM tasks tr WHERE tr.id = ci."taskId" AND COALESCE(tr."reworkCount", 0) > 0)) AS clean
       FROM content_plan_items ci
       JOIN projects pr ON pr.id = ci."projectId" AND pr."projectType" = 'SMM'
       JOIN LATERAL (
@@ -545,7 +600,7 @@ export class GameDataService {
       const [closed, missed] = await Promise.all([
         this.ds.query(
           `WITH ${taskFactsCte('$1::text[]')}
-           SELECT uid, "taskId", title, "projectId", "fromFounder", "selfMade",
+           SELECT uid, "taskId", title, "projectId", "fromFounder", "selfMade", weight, clean,
                   to_char(deadline_day, 'YYYY-MM-DD') AS "deadlineDay",
                   (deadline AT TIME ZONE 'UTC') AS "deadlineAt",
                   to_char(${DAY('fact_at')}, 'YYYY-MM-DD') AS "factDay",
@@ -580,6 +635,7 @@ export class GameDataService {
           fromFounder: !!r.fromFounder, selfMade: !!r.selfMade,
           deadlineDay: r.deadlineDay ?? null, deadlineAt: iso(r.deadlineAt),
           factDay: r.factDay, factAt: iso(r.factAt),
+          weight: Math.min(3, Math.max(1, Math.round(num(r.weight)) || 1)), clean: !!r.clean,
         });
       }
       for (const r of missed as any[]) {
@@ -604,7 +660,7 @@ export class GameDataService {
                 (t.deadline IS NOT NULL AND t.deadline < ${NOW_UTC}) AS overdue,
                 COALESCE(t."fromFounder", false) AS "fromFounder",
                 t."projectId"::text AS "projectId", p.name AS "projectName",
-                t."createdById"::text AS "createdById"
+                t."createdById"::text AS "createdById", ${TASK_WEIGHT_SQL('t')} AS weight
            FROM tasks t
            LEFT JOIN projects p ON p.id = t."projectId"
           WHERE t.status::text IN ('new', 'in_progress')
@@ -626,6 +682,7 @@ export class GameDataService {
         overdue: !!r.overdue, fromFounder: !!r.fromFounder,
         projectId: r.projectId ?? null, projectName: r.projectName ?? null,
         createdById: r.createdById ?? null,
+        weight: Math.min(3, Math.max(1, Math.round(num(r.weight)) || 1)),
       }));
     });
   }
@@ -693,46 +750,6 @@ export class GameDataService {
       ]);
       if (total.value === null) return null;
       return { total: num(total.value), last7: num(last7.value), last30: num(last30.value) };
-    });
-  }
-
-  /** Золото: баланс счёта фонда по правилам «Финансов» (accountsBalances). */
-  async fundBalance(accountId: string | null | undefined): Promise<FundBalanceFact | null> {
-    if (!accountId || !this.finance) return null;
-    return this.safe('fundBalance', null, async () => {
-      const b = await this.finance.accountsBalances();
-      const a = (b?.perAccount || []).find(x => x.id === accountId);
-      return a ? { accountId: a.id, name: a.name, balance: num(a.balance) } : null;
-    });
-  }
-
-  /** Взносы в фонд по месяцам (для прогноза Цитадели): изменение остатка
-   *  счёта за месяц = остаток на конец месяца − на конец прошлого. Остатки
-   *  считает сам FinanceService.accountsBalances по операциям с датой до
-   *  конца месяца — правила проводок «Финансов», без копии SQL. Последние
-   *  `months` месяцев, текущий — последним (остаток на сегодня). */
-  async fundMonths(accountId: string | null | undefined, months = 6): Promise<FundMonthFact[] | null> {
-    if (!accountId || !this.finance) return null;
-    return this.safe('fundMonths', null, async () => {
-      const n = Math.max(1, Math.min(24, Math.floor(Number(months)) || 6));
-      const cur = ymOf(todayDushanbe());
-      const yms = Array.from({ length: n + 1 }, (_, i) => shiftYm(cur, i - n));
-      const all = await this.ds.getRepository(FinanceTransaction).find();
-      const balances: number[] = [];
-      for (const ym of yms) {
-        const end = monthEnd(ym);
-        const b = await this.finance.accountsBalances(
-          Promise.resolve(all.filter(t => String(t.date || '').slice(0, 10) <= end)),
-        );
-        const acc = (b?.perAccount || []).find(x => x.id === accountId);
-        if (!acc) return null;
-        balances.push(num(acc.balance));
-      }
-      return yms.slice(1).map((ym, i) => ({
-        ym,
-        amount: Math.round((balances[i + 1] - balances[i]) * 100) / 100,
-        balance: balances[i + 1],
-      }));
     });
   }
 
@@ -1190,22 +1207,6 @@ export class GameDataService {
     });
   }
 
-  /** Зарплата месяца — тем же кодом строки ведомости, что «Моя зарплата».
-   *  Проверку «Войти как» / временного пароля (loadPayHiddenReason) делает
-   *  вызывающий слой: этот метод отдаёт цифры как есть. */
-  async salary(userId: string, ym: string): Promise<SalaryFact | null> {
-    if (!userId || !this.finance) return null;
-    return this.safe('salary', null, async () => {
-      const res: any = await this.finance.mySalary(userId, isYm(ym) ? ym : undefined);
-      const r = res?.row;
-      if (!res?.linked || !r) return null;
-      return {
-        ym: res.ym, salary: num(r.salary), bonus: num(r.bonus), fine: num(r.fine), advance: num(r.advance),
-        vacation: num(r.vacation), installment: num(r.installment), paid: num(r.paid), toPay: num(r.toPay),
-      };
-    });
-  }
-
   /** Свет: право ai.chat (hasGrant: запрет > роль > доп. права) и запрос
    *  к ИИ за 7 дней (ai_usage). Нет таблицы — lastUsedAt null. */
   async aiLight(userIds: string[]): Promise<Record<string, AiLightFact>> {
@@ -1266,7 +1267,8 @@ export class GameDataService {
 
   /**
    * Факты зданий с source ≠ manual за месяц:
-   *  - won_deals / new_leads / revenue — функциями «Компаса» (goal-sources);
+   *  - won_deals / new_leads — функциями «Компаса» (goal-sources);
+   *  - paid_clients (v3) — сколько клиентов оплатили за месяц, штуки (без сумм);
    *  - content_published — опубликованные рилсы и посты SMM-проектов с днём
    *    в месяце (те же типы и правило TikTok, что в «Контроле»);
    *  - tasks_done — сумма units закрытых в месяце задач из game_task_links
@@ -1315,9 +1317,12 @@ export class GameDataService {
           } else if (type === 'new_leads') {
             facts[b.id] = await once(`new_leads:${leadDir(dir) || ''}`, async () =>
               (await newLeads(this.ds, win, { direction: leadDir(dir) })).value);
+          } else if (type === 'paid_clients') {
+            // v3: сколько клиентов оплатили (штуки) — суммы не читаются.
+            facts[b.id] = await once(`paid_clients:${finDir(dir) || ''}`, () => this.paidClients(win.from, win.to, finDir(dir)));
           } else if (type === 'revenue') {
-            facts[b.id] = await once(`revenue:${finDir(dir) || ''}`, async () =>
-              (await revenue(this.ds, win, { direction: finDir(dir) })).value);
+            // v3: денег в игре нет — старое денежное здание цифры не получает.
+            facts[b.id] = null;
           } else if (type === 'content_published') {
             facts[b.id] = await once('content_published', () => this.contentPublished(win.from, win.to));
           } else if (type === 'tasks_done') {
@@ -1330,6 +1335,183 @@ export class GameDataService {
         out[town.id] = facts;
       }
       return out;
+    });
+  }
+
+  /**
+   * v3: «Оплатили» — сколько разных клиентов (финансовых проектов) провели доход за период
+   * по направлению (как источник revenue «Компаса», но COUNT DISTINCT, без SUM(amount)).
+   */
+  private async paidClients(from: string, to: string, direction: string | null): Promise<number> {
+    const r: any[] = await this.ds.query(
+      `SELECT COUNT(DISTINCT t."projectId")::int AS n
+         FROM finance_transactions t
+         LEFT JOIN finance_projects fp ON fp.id = t."projectId"
+         LEFT JOIN finance_categories fc ON fc.id = t."categoryId"
+        WHERE t.type = 'income'
+          AND (t.status IS NULL OR t.status = 'completed')
+          AND t."projectId" IS NOT NULL
+          AND t.date BETWEEN $1::date AND $2::date
+          AND ($3::text IS NULL OR COALESCE(fp.direction,
+                CASE WHEN fc.key IN ('smm', 'smm1', 'smm2') THEN 'smm'
+                     WHEN fc.key IN ('development', 'design', 'maintenance') THEN fc.key END) = $3::text)`,
+      [from, to, direction || null],
+    );
+    return num(r[0]?.n);
+  }
+
+  // ── v3: активность, ремесло, шаг дня ─────────────────────────────────
+
+  /**
+   * Что делает каждый прямо сейчас — четыре массовых чтения на всех: идущий таймер
+   * (time_logs.isRunning), встреча, время которой идёт (−60…+10 мин от начала), съёмка
+   * сегодня (карточка shoot, не снята), самая свежая задача «в работе». Нет — ключа нет.
+   */
+  async activityFacts(userIds: string[]): Promise<Record<string, ActivityFact>> {
+    const ids = uniq(userIds);
+    if (!ids.length) return {};
+    return this.safe('activityFacts', {} as Record<string, ActivityFact>, async () => {
+      const today = todayDushanbe();
+      const taskCols = (t: string) => `${t}.id::text AS "taskId", ${t}.title, ${t}."projectId"::text AS "projectId",
+        pr.name AS "projectName", pr."projectType" AS "projectType", l."townId" AS "linkTown",
+        (SELECT CASE WHEN ci."shootForItemId" IS NULL THEN 'post' ELSE ci."prepStage" END
+           FROM content_plan_items ci WHERE ci."taskId" = ${t}.id LIMIT 1) AS "prepStage"`;
+      const joins = (t: string) => `LEFT JOIN projects pr ON pr.id = ${t}."projectId" LEFT JOIN game_task_links l ON l."taskId" = ${t}.id`;
+      const mine = (t: string) => `(${t}."assigneeId"::text = u.uid OR EXISTS (SELECT 1 FROM task_assignees ta
+        WHERE ta."taskId" = ${t}.id AND ta."userId"::text = u.uid AND NOT ta."isDone"))`;
+      const [timers, meetings, shoots, tasks] = await Promise.all([
+        this.ds.query(
+          `SELECT DISTINCT ON (tl."employeeId") tl."employeeId"::text AS uid, ${taskCols('t')},
+                  (tl."timerStartedAt" AT TIME ZONE 'UTC') AS since
+             FROM time_logs tl
+             JOIN tasks t ON t.id = tl."taskId"
+             ${joins('t')}
+            WHERE tl."isRunning" = true AND tl."employeeId"::text = ANY($1::text[])
+            ORDER BY tl."employeeId", tl."timerStartedAt" DESC NULLS LAST`, [ids]),
+        this.ds.query(
+          `SELECT DISTINCT ON (u.uid) u.uid, ${taskCols('t')}, (t.deadline AT TIME ZONE 'UTC') AS since
+             FROM unnest($1::text[]) AS u(uid)
+             JOIN tasks t ON t.kind = 'meeting' AND t.status::text <> 'cancelled'
+                  AND t.deadline BETWEEN ${NOW_UTC} - interval '60 minutes' AND ${NOW_UTC} + interval '10 minutes'
+                  AND ${mine('t')}
+             ${joins('t')}
+            ORDER BY u.uid, t.deadline DESC`, [ids]),
+        this.ds.query(
+          `SELECT DISTINCT ON (ci."assigneeId") ci."assigneeId"::text AS uid, ci."taskId"::text AS "taskId",
+                  COALESCE(ci.topic::text, '') AS title, ci."projectId"::text AS "projectId", pr.name AS "projectName",
+                  pr."projectType" AS "projectType", NULL::text AS "linkTown", 'shoot' AS "prepStage",
+                  (COALESCE(ci."preparationDeadline", ci."publishDate") AT TIME ZONE 'UTC') AS since
+             FROM content_plan_items ci
+             LEFT JOIN projects pr ON pr.id = ci."projectId"
+            WHERE ci."prepStage" = 'shoot' AND ci."assigneeId"::text = ANY($1::text[])
+              AND ci.status::text IN ('planned', 'preparing', 'in_production')
+              AND ${DAY('COALESCE(ci."preparationDeadline", ci."publishDate")')} = $2::date
+            ORDER BY ci."assigneeId", COALESCE(ci."preparationDeadline", ci."publishDate")`, [ids, today]),
+        this.ds.query(
+          `SELECT DISTINCT ON (u.uid) u.uid, ${taskCols('t')}, (t."updatedAt" AT TIME ZONE 'UTC') AS since
+             FROM unnest($1::text[]) AS u(uid)
+             JOIN tasks t ON t.status::text = 'in_progress' AND COALESCE(t.kind, 'task') <> 'meeting'
+                  AND COALESCE(t.scope::text, '') <> 'personal' AND ${mine('t')}
+             ${joins('t')}
+            ORDER BY u.uid, t."updatedAt" DESC, t.deadline ASC NULLS LAST`, [ids]),
+      ]);
+      const out: Record<string, ActivityFact> = {};
+      const put = (rows: any[], source: ActivityFact['source']) => {
+        for (const r of rows || []) {
+          const uid = String(r.uid || '');
+          if (!uid || out[uid]) continue;
+          const prep = ['shoot', 'edit', 'design', 'post'].includes(r.prepStage) ? r.prepStage : null;
+          out[uid] = {
+            source, taskId: r.taskId ?? null, title: String(r.title ?? '').slice(0, 200), projectId: r.projectId ?? null,
+            projectName: r.projectName ?? null, projectType: r.projectType ?? null, linkTown: r.linkTown ?? null,
+            prepStage: prep, since: iso(r.since),
+          };
+        }
+      };
+      put(timers as any[], 'timer');
+      put(meetings as any[], 'meeting');
+      put(shoots as any[], 'shoot');
+      put(tasks as any[], 'task');
+      return out;
+    });
+  }
+
+  /** Карточки подготовки человека в работе (монтаж и дизайн или съёмка), старые первыми, до 30. */
+  async craftItems(userId: string, stages: ('shoot' | 'edit' | 'design')[]): Promise<CraftItemFact[] | null> {
+    if (!userId || !stages.length) return [];
+    return this.safe('craftItems', null as CraftItemFact[] | null, async () => {
+      const today = todayDushanbe();
+      const rows: any[] = await this.ds.query(
+        `SELECT ci.id::text AS id, COALESCE(ci.topic::text, '') AS title, ci."projectId"::text AS "projectId",
+                COALESCE(pr.name, '') AS "projectName", pr."projectType" AS "projectType", ci."prepStage" AS stage,
+                ci.status::text AS status,
+                (COALESCE(ci."preparationDeadline", ci."publishDate") AT TIME ZONE 'UTC') AS "deadlineAt",
+                to_char(${DAY('COALESCE(ci."preparationDeadline", ci."publishDate")')}, 'YYYY-MM-DD') AS "deadlineDay",
+                ${CONTENT_WEIGHT_SQL('ci')} AS weight,
+                (COALESCE(ci."approvalStatus"::text, '') = 'changes_requested'
+                  OR EXISTS (SELECT 1 FROM tasks tr WHERE tr.id = ci."taskId" AND COALESCE(tr."reworkCount", 0) > 0)) AS rework,
+                (${DAY('ci."updatedAt"')} = $3::date) AS "movedToday"
+           FROM content_plan_items ci
+           LEFT JOIN projects pr ON pr.id = ci."projectId"
+          WHERE ci."assigneeId"::text = $1 AND ci."prepStage" = ANY($2::text[])
+            AND ci.status::text IN ('planned', 'preparing', 'in_production', 'on_review', 'on_approval')
+          ORDER BY COALESCE(ci."preparationDeadline", ci."publishDate") ASC NULLS LAST, ci."createdAt" ASC
+          LIMIT 30`,
+        [userId, stages, today],
+      );
+      return rows.map(r => ({
+        id: r.id, title: r.title, projectId: r.projectId, projectName: r.projectName, projectType: r.projectType ?? null,
+        stage: r.stage, status: r.status, deadlineAt: iso(r.deadlineAt), deadlineDay: r.deadlineDay ?? null,
+        weight: Math.min(3, Math.max(1, Math.round(num(r.weight)) || 1)), rework: !!r.rework, movedToday: !!r.movedToday,
+      }));
+    });
+  }
+
+  /** Шаг дня: время по своей задаче (или идёт таймер), своя карточка ушла дальше, лид поднялся. */
+  async stepSignals(userId: string, today: string): Promise<StepSignals> {
+    const none: StepSignals = { timeLog: false, card: false, lead: false, ids: [] };
+    if (!userId || !isDay(today)) return none;
+    return this.safe('stepSignals', none, async () => {
+      const [logs, cards, leads] = await Promise.all([
+        this.ds.query(
+          `SELECT DISTINCT tl."taskId"::text AS id FROM time_logs tl
+            WHERE tl."employeeId"::text = $1 AND (tl."isRunning" = true OR tl.date = $2::date) LIMIT 100`, [userId, today]),
+        this.ds.query(
+          `SELECT ci.id::text AS id FROM content_plan_items ci
+            WHERE ci."assigneeId"::text = $1 AND ci."prepStage" IS NOT NULL
+              AND ${DAY('ci."updatedAt"')} = $2::date
+              AND ci.status::text IN ('on_review', 'on_approval', 'approved', 'published') LIMIT 100`, [userId, today]),
+        this.ds.query(
+          `SELECT DISTINCT e.lead_id::text AS id FROM lead_events e
+            WHERE e.user_id::text = $1 AND e.kind = 'stage'
+              AND (e.created_at AT TIME ZONE '${TZ}')::date = $2::date
+              AND COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'to'), 0)
+                > COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'from'), 0)
+            LIMIT 100`, [userId, today]).catch(() => []),
+      ]);
+      const ids = [...(logs as any[]), ...(cards as any[]), ...(leads as any[])].map(r => String(r.id));
+      return { timeLog: (logs as any[]).length > 0, card: (cards as any[]).length > 0, lead: (leads as any[]).length > 0, ids };
+    });
+  }
+
+  /** Шаги лидов вверх по воронке с fromIso: первый раз на пару «лид — этап», по автору события. */
+  async leadSteps(userIds: string[], fromIso: string): Promise<LeadStepFact[]> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(fromIso)) return [];
+    return this.safe('leadSteps', [] as LeadStepFact[], async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT DISTINCT ON (e.lead_id, e.data->>'to') e.user_id::text AS uid, e.lead_id::text AS lead, e.data->>'to' AS "to",
+                to_char((e.created_at AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS day
+           FROM lead_events e
+          WHERE e.kind = 'stage' AND e.user_id::text = ANY($1::text[])
+            AND (e.created_at AT TIME ZONE '${TZ}')::date >= $2::date
+            AND COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'to'), 0)
+              > COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'from'), 0)
+          ORDER BY e.lead_id, e.data->>'to', e.created_at ASC
+          LIMIT ${MAX_ROWS}`,
+        [ids, fromIso],
+      );
+      return rows.map(r => ({ userId: r.uid, leadId: r.lead, to: String(r.to || ''), day: r.day }));
     });
   }
 

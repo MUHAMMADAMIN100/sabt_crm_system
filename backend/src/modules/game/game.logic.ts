@@ -421,6 +421,8 @@ export interface QuestCandidate {
   done: boolean;
   /** День закрытия по Душанбе (для закрытых). */
   doneDay?: string | null;
+  /** v3: вес сложности ×1/×2/×3 (нет — ×1). */
+  weight?: number | null;
 }
 
 /** Группа квеста: 0 — просрочено, 1 — дедлайн сегодня, 2 — указ основателя; null — не квест. */
@@ -448,15 +450,19 @@ export function pickQuests(tasks: QuestCandidate[], todayIso: string, max: numbe
     .map(({ t }) => {
       const doneDay = t.done ? (t.doneDay ?? todayIso) : todayIso;
       const timing = taskTiming(t.deadlineDay, doneDay);
+      const n = Math.round(Number(t.weight));
+      const weight = (n >= 3 ? 3 : n === 2 ? 2 : 1) as 1 | 2 | 3;
       return {
         taskId: t.taskId,
         title: t.title,
         deadline: t.deadline,
         late: timing === 'late',
         fromFounder: !!t.fromFounder,
-        xp: xpOfTiming(timing),
+        xp: xpOfTiming(timing) * weight,
         projectName: t.projectName ?? null,
         done: !!t.done,
+        kind: 'task' as const,
+        weight,
       };
     });
 }
@@ -643,14 +649,14 @@ export function presenceOf(status: CrmStatus['status']): CityHouse['presence'] {
 // ─── Цитадель и ресурсы ─────────────────────────────────────────────────
 
 export interface CitadelResources {
-  /** Остаток счёта фонда; null — счёт не выбран. */
+  /** v3: результаты бизнесов (штуки, не деньги); null — источник не ответил. */
   gold: number | null;
   bricks: number;
   crystals: number;
 }
 
 export interface CitadelRates {
-  /** Средний взнос в фонд в месяц; null/0 — нет данных. */
+  /** v3: результатов бизнесов за последние 30 дней; null/0 — нет данных. */
   goldPerMonth: number | null;
   bricksPerDay: number;
   crystalsPerWeek: number;
@@ -725,7 +731,7 @@ export function citadelReq(
       need: hide ? null : r.need,
       pct: r.have === null ? 0 : r.need > 0 ? Math.min(100, Math.round((r.have / r.need) * 100)) : 100,
       days: r.days,
-      etaText: r.noAccount ? 'счёт фонда не выбран' : daysText(r.days),
+      etaText: r.noAccount ? 'нет данных' : daysText(r.days),
     };
   });
   // Узкое место: «не растёт» (−1) хуже любого срока.
@@ -785,7 +791,8 @@ export function resourceViews(
       value: showGold ? resources.gold : null,
       need: showGold && next ? next.need.gold : null,
       pct: pctTo(resources.gold, next?.need.gold),
-      rateText: showGold && goldRate > 0 ? `+${money(goldRate)} в месяц` : null,
+      // v3: золото — штуки (результаты бизнесов), не сомони.
+      rateText: showGold && goldRate > 0 ? `+${fmtNum(goldRate)} в месяц` : null,
     },
     {
       key: 'bricks', name: RESOURCES.bricks.name, what: RESOURCES.bricks.what,

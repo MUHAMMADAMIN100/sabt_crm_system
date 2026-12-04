@@ -117,36 +117,34 @@ describe('GameDataService — ошибка источника не роняет 
     await expect(svc.taskFacts(['u1'], '2026-12-01', '2026-12-04')).resolves.toEqual({});
     await expect(svc.telegramLinked(['u1'])).resolves.toEqual({});
     await expect(svc.weekHours(['u1'], '2026-11-30')).resolves.toEqual({});
+    // v3: «чем занят» и шаги ремесла — тоже без ключей / пусто.
+    await expect(svc.activityFacts(['u1'])).resolves.toEqual({});
+    await expect(svc.leadSteps(['u1'], '2026-12-01')).resolves.toEqual([]);
+    await expect(svc.craftItems('u1', ['edit'])).resolves.toBeNull();
+    await expect(svc.stepSignals('u1', '2026-12-04')).resolves.toEqual({ timeLog: false, card: false, lead: false, ids: [] });
   });
 
   it('без сервисов соседних модулей — «нет данных»', async () => {
-    await expect(svc.fundBalance('acc')).resolves.toBeNull();
-    await expect(svc.salary('u1', '2026-12')).resolves.toBeNull();
     await expect(svc.shiftToday(['u1'])).resolves.toEqual({});
     await expect(svc.kpi(['u1'], '2026-12')).resolves.toEqual({});
     await expect(svc.ceoWeek({ id: 'f', role: 'founder' })).resolves.toBeNull();
   });
 
-  it('fundMonths: взнос = остаток на конец месяца минус на конец прошлого', async () => {
-    jest.useFakeTimers({ now: new Date('2026-12-04T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
-    try {
-      const txs = [{ date: '2026-11-05', amount: 100 }, { date: '2026-12-02', amount: 50 }];
-      const ds = { getRepository: () => ({ find: async () => txs }) } as any;
-      // Остаток считает сам FinanceService — здесь простая сумма переданных операций.
-      const finance = {
-        accountsBalances: async (p: Promise<any[]>) => ({
-          perAccount: [{ id: 'acc', name: 'Фонд', balance: (await p).reduce((s, t) => s + t.amount, 0) }],
-        }),
-      } as any;
-      const svc2 = new GameDataService(ds, undefined, finance);
-      await expect(svc2.fundMonths('acc', 2)).resolves.toEqual([
-        { ym: '2026-11', amount: 100, balance: 100 },
-        { ym: '2026-12', amount: 50, balance: 150 },
-      ]);
-      await expect(svc2.fundMonths('нет-такого', 2)).resolves.toBeNull();
-    } finally {
-      jest.useRealTimers();
-    }
+  it('v3: денег в игре нет — зарплата, фонд и выручка не читаются вовсе', () => {
+    const proto = GameDataService.prototype as any;
+    expect(proto.salary).toBeUndefined();
+    expect(proto.fundBalance).toBeUndefined();
+    expect(proto.fundMonths).toBeUndefined();
+  });
+
+  it('v3: «Оплатили» — клиенты штуками (COUNT DISTINCT), суммы не выбираются', async () => {
+    const sqls: string[] = [];
+    const ds = { query: jest.fn((sql: string) => { sqls.push(sql); return Promise.resolve([{ n: 4 }]); }) } as any;
+    const facts = await new GameDataService(ds).buildingFacts({ towns: [{ id: 'smm', buildings: [{ id: 'i', source: { type: 'paid_clients', direction: 'smm' } }] }] } as any, '2026-12');
+    expect(facts.smm.i).toBe(4);
+    const sql = sqls.find(x => x.includes('finance_transactions'))!;
+    expect(sql).toContain('COUNT(DISTINCT');
+    expect(sql).not.toMatch(/SUM\(/i);
   });
 
   it('aiLight: нет журнала ai_usage — право всё равно считается', async () => {

@@ -6,7 +6,9 @@
  *  - game_settings, game_user_state, game_events, game_task_links — чтение и запись;
  *  - факты портфеля одним SQL на всех людей (без запросов в цикле по человеку):
  *    задачи недели по людям, движение бизнесов, действия основателя, открытые
- *    задачи команды, счётчики домов, зарплаты месяца одной ведомостью.
+ *    задачи команды, счётчики домов;
+ *  - v3 (05.12.2026): денег в игре нет — зарплаты, выручка и фонд не читаются; «золото» —
+ *    результаты бизнесов (заявки + цели), свойства человека, правка схемы под блокировкой.
  * Формулы и тексты — в game-views.ts / game.logic.ts, сборка — в game.service.ts.
  *
  * Правила (как game-data.service.ts):
@@ -14,7 +16,8 @@
  *    день по Душанбе: `x AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe'`;
  *  - задачи без встреч (kind='meeting'), без отменённых и без личных (scope='personal');
  *  - каждый метод чтения переживает ошибку источника: warn и пустой ответ.
- * Деструктивного SQL нет: только SELECT, INSERT … ON CONFLICT и точечные UPDATE своих таблиц.
+ * Деструктивного SQL нет: только SELECT, INSERT … ON CONFLICT и точечные UPDATE своих таблиц
+ * (v3: удаление этапа схемы отвязывает его задачи — DELETE строк game_task_links, задачи CRM целы).
  * Цифры зданий от заявок и мэра (05.12.2026) пишутся в транзакции с блокировкой строки
  * game_settings 'world' (SELECT … FOR UPDATE): два одобрения разом не теряют друг друга.
  */
@@ -22,10 +25,10 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { FinanceService } from '../finance/finance.service';
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
-import { withBuildingFact } from './game-views';
-import type { BusinessDoneRow, FactRequestRow, FounderActionRow, WeekTaskRow } from './game-views';
+import { normalizeStoredTowns, withBuildingFact } from './game-views';
+import type { BusinessDoneRow, FactRequestRow, FounderActionRow, PropMark, WeekTaskRow } from './game-views';
 import type { GameEventKind } from './game.entity';
-import type { NpcLook } from './game.types';
+import type { NpcLook, Town } from './game.types';
 
 const TZ = 'Asia/Dushanbe';
 const DAY = (expr: string) => `((${expr}) AT TIME ZONE 'UTC' AT TIME ZONE '${TZ}')::date`;
@@ -54,7 +57,7 @@ const BIZ_JOINS = (alias: string) => `
 /** Отметки разовых правок карты сервером (game_settings.world). */
 const WORLD_FLAGS = {
   crmAutoAt: 'crmAutoAt', factsCleanAt: 'factsCleanAt', startupsV2At: 'startupsV2At',
-  startupsV3At: 'startupsV3At', season1At: 'season1At',
+  startupsV3At: 'startupsV3At', season1At: 'season1At', noMoneyAt: 'noMoneyAt',
 } as const;
 export type WorldFlag = keyof typeof WORLD_FLAGS;
 
@@ -65,6 +68,8 @@ export interface UserStateRow {
   restoreUsedAt: string | null;
   look: (Partial<NpcLook> & { gender?: 'm' | 'f' }) | null;
   lastLevel: number | null;
+  /** v3: отметки свойств основателем. */
+  props?: Record<string, PropMark> | null;
 }
 
 export interface XpEventRow {
@@ -131,24 +136,6 @@ export interface HouseCountRow {
   tasks: number;
 }
 
-export interface SalaryRow {
-  ym: string;
-  salary: number;
-  bonus: number;
-  fine: number;
-  advance: number;
-  paid: number;
-  toPay: number;
-}
-
-export interface FinanceMonth {
-  ym: string;
-  income: number;
-  profit: number;
-  /** План дохода месяца по направлениям (smm, development, …) — для зданий «Оплата» с планом 0. */
-  plans: Record<string, number>;
-}
-
 export interface TargetUser {
   id: string;
   name: string;
@@ -163,6 +150,7 @@ export class GameStoreService {
 
   constructor(
     private ds: DataSource,
+    // v3: денег в игре нет — «Финансы» не читаются; параметр оставлен для совместимости.
     @Optional() private finance?: FinanceService,
   ) {}
 
@@ -239,8 +227,8 @@ export class GameStoreService {
     if (!ids.length) return {};
     return this.safe('userStates', {} as Record<string, UserStateRow>, async () => {
       const rows: any[] = await this.ds.query(
-        `SELECT "userId"::text AS "userId", chests, decorations, "restoreUsedAt", look, "lastLevel"
-           FROM game_user_state WHERE "userId"::text = ANY($1::text[])`,
+        `SELECT "userId"::text AS "userId", chests, decorations, "restoreUsedAt", look, "lastLevel", to_jsonb(s) -> 'props' AS props
+           FROM game_user_state s WHERE "userId"::text = ANY($1::text[])`,
         [ids],
       );
       return Object.fromEntries(rows.map(r => [r.userId, {
@@ -250,6 +238,7 @@ export class GameStoreService {
         restoreUsedAt: iso(r.restoreUsedAt),
         look: r.look && typeof r.look === 'object' ? r.look : null,
         lastLevel: r.lastLevel === null || r.lastLevel === undefined ? null : num(r.lastLevel),
+        props: r.props && typeof r.props === 'object' && !Array.isArray(r.props) ? r.props : null,
       }]));
     });
   }
@@ -317,7 +306,7 @@ export class GameStoreService {
         `SELECT "userId"::text AS uid, kind, COALESCE(amount, 0)::float AS amount,
                 to_char(("createdAt" AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS day
            FROM game_events
-          WHERE "userId"::text = ANY($1::text[]) AND kind IN ('praise', 'chest', 'result')
+          WHERE "userId"::text = ANY($1::text[]) AND kind IN ('praise', 'chest', 'result', 'craft', 'goal')
             AND ("createdAt" AT TIME ZONE '${TZ}')::date >= $2::date
           LIMIT ${MAX_ROWS}`,
         [ids, fromIso],
@@ -620,44 +609,6 @@ export class GameStoreService {
     });
   }
 
-  // ── Деньги (только для ответов основателю) ────────────────────────────
-
-  /** Зарплаты месяца всех сотрудников одной ведомостью «Финансов»
-   *  (expenseDetail('salary') — тот же расчёт строки, что «Моя зарплата»), по userId.
-   *  Только чтение: без автопривязки строк, которую делает mySalary. */
-  async salaries(ym: string): Promise<Record<string, SalaryRow> | null> {
-    if (!this.finance) return null;
-    return this.safe('salaries', null as Record<string, SalaryRow> | null, async () => {
-      const res: any = await this.finance!.expenseDetail('salary', ym);
-      const out: Record<string, SalaryRow> = {};
-      for (const r of res?.rows || []) {
-        if (!r?.userId) continue;
-        out[String(r.userId)] = {
-          ym, salary: num(r.salary), bonus: num(r.bonus), fine: num(r.fine), advance: num(r.advance),
-          paid: num(r.paid), toPay: num(r.toPay),
-        };
-      }
-      return out;
-    });
-  }
-
-  /** Выручка, прибыль и планы дохода месяца — FinanceService.overview глазами основателя. */
-  async financeMonth(ym: string): Promise<FinanceMonth | null> {
-    if (!this.finance) return null;
-    return this.safe('financeMonth', null as FinanceMonth | null, async () => {
-      const o: any = await this.finance!.overview(ym, 'founder');
-      const plans: Record<string, number> = {};
-      for (const p of o?.incomePlan || []) if (p?.direction) plans[String(p.direction)] = num(p.plan);
-      return { ym, income: num(o?.income), profit: num(o?.profit), plans };
-    });
-  }
-
-  /** Есть ли счёт в «Финансах» (настройка фонда Цитадели). */
-  async accountExists(accountId: string): Promise<boolean> {
-    const r: any[] = await this.ds.query(`SELECT 1 FROM finance_accounts WHERE id::text = $1 LIMIT 1`, [accountId]);
-    return rowsOf(r).length > 0;
-  }
-
   /** Человек для похвалы и «закрепить». */
   async user(userId: string): Promise<TargetUser | null> {
     const r: any[] = await this.ds.query(
@@ -673,7 +624,8 @@ export class GameStoreService {
   private static readonly REQUEST_SELECT = `
     SELECT r.id::text AS id, r."townId", r."buildingId", r."userId"::text AS "userId", u.name AS "userName",
            COALESCE(r.delta, 0)::float AS delta, COALESCE(r.note, '') AS note, r.status, r."createdAt",
-           r."decidedAt", d.name AS "decidedByName", r.reason
+           r."decidedAt", d.name AS "decidedByName", r.reason,
+           COALESCE(r.kind, 'result') AS kind, COALESCE(r.title, '') AS title, r.link, r."taskId"::text AS "taskId", r.xp
       FROM game_fact_requests r
       LEFT JOIN users u ON u.id = r."userId"
       LEFT JOIN users d ON d.id = r."decidedBy"`;
@@ -685,14 +637,21 @@ export class GameStoreService {
       userName: r.userName ?? null, delta: num(r.delta), note: String(r.note || ''), status,
       createdAt: iso(r.createdAt) || new Date(0).toISOString(), decidedAt: iso(r.decidedAt),
       decidedByName: r.decidedByName ?? null, reason: r.reason ?? null,
+      kind: r.kind === 'learning' || r.kind === 'idea' ? r.kind : 'result',
+      title: String(r.title || ''), link: r.link ?? null, taskId: r.taskId ?? null,
+      xp: r.xp === null || r.xp === undefined ? null : num(r.xp),
     };
   }
 
-  async createFactRequest(r: { townId: string; buildingId: string; userId: string; delta: number; note: string }): Promise<FactRequestRow> {
+  async createFactRequest(r: {
+    townId: string; buildingId: string; userId: string; delta: number; note: string;
+    kind?: 'result' | 'learning' | 'idea'; title?: string; link?: string | null;
+  }): Promise<FactRequestRow> {
     const ins: any[] = await this.ds.query(
-      `INSERT INTO game_fact_requests ("townId", "buildingId", "userId", delta, note)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id::text AS id`,
-      [r.townId, r.buildingId, r.userId, r.delta, r.note.slice(0, 300)],
+      `INSERT INTO game_fact_requests ("townId", "buildingId", "userId", delta, note, kind, title, link)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id::text AS id`,
+      [r.townId, r.buildingId, r.userId, r.delta, r.note.slice(0, 300), r.kind || 'result', String(r.title || '').slice(0, 120),
+        r.link ? r.link.slice(0, 500) : null],
     );
     const id = rowsOf(ins)[0]?.id;
     const row = id ? await this.factRequest(id) : null;
@@ -707,7 +666,7 @@ export class GameStoreService {
   }
 
   /** Заявки: свои за N дней (userId + sinceDays) или ждущие решения (status) по бизнесам (townIds). */
-  async factRequests(opts: { userId?: string; sinceDays?: number; status?: 'pending'; townIds?: string[] }): Promise<FactRequestRow[]> {
+  async factRequests(opts: { userId?: string; sinceDays?: number; status?: 'pending' | 'approved'; townIds?: string[]; kinds?: string[] }): Promise<FactRequestRow[]> {
     return this.safe('factRequests', [] as FactRequestRow[], async () => {
       const where: string[] = [];
       const params: any[] = [];
@@ -727,6 +686,10 @@ export class GameStoreService {
         if (!opts.townIds.length) return [];
         params.push(opts.townIds);
         where.push(`r."townId" = ANY($${params.length}::text[])`);
+      }
+      if (opts.kinds?.length) {
+        params.push(opts.kinds);
+        where.push(`COALESCE(r.kind, 'result') = ANY($${params.length}::text[])`);
       }
       const rows: any[] = await this.ds.query(
         `${GameStoreService.REQUEST_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -759,22 +722,146 @@ export class GameStoreService {
   ): Promise<'ok' | 'not_found' | 'decided' | 'no_building'> {
     return this.ds.transaction(async m => {
       const req = rowsOf(await m.query(
-        `SELECT "townId", "buildingId", "userId"::text AS "userId", COALESCE(delta, 0)::float AS delta, status
+        `SELECT "townId", "buildingId", "userId"::text AS "userId", COALESCE(delta, 0)::float AS delta, status,
+                COALESCE(kind, 'result') AS kind
            FROM game_fact_requests WHERE id::text = $1 FOR UPDATE`, [id]))[0];
       if (!req) return 'not_found' as const;
       if (req.status !== 'pending') return 'decided' as const;
-      const next = withBuildingFact(await this.lockWorld(m, fallbackWorld), req.townId, req.buildingId, { add: num(req.delta) });
-      if (!next) return 'no_building' as const;
-      await m.query(`UPDATE game_settings SET value = $1::jsonb, "updatedAt" = now() WHERE key = 'world'`, [JSON.stringify(next)]);
+      // v3: здание растёт только у «сделали результат»; «изучил» и «идея» — запись в летописи.
+      if (req.kind === 'result' || (req.buildingId && num(req.delta) > 0)) {
+        const next = withBuildingFact(await this.lockWorld(m, fallbackWorld), req.townId, req.buildingId, { add: num(req.delta) });
+        if (!next) return 'no_building' as const;
+        await m.query(`UPDATE game_settings SET value = $1::jsonb, "updatedAt" = now() WHERE key = 'world'`, [JSON.stringify(next)]);
+      }
       await m.query(
-        `UPDATE game_fact_requests SET status = 'approved', "decidedBy" = $2, "decidedAt" = now() WHERE id::text = $1`,
-        [id, deciderId]);
+        `UPDATE game_fact_requests SET status = 'approved', "decidedBy" = $2, "decidedAt" = now(), xp = $3 WHERE id::text = $1`,
+        [id, deciderId, Math.round(xp)]);
       await m.query(
         `INSERT INTO game_events ("userId", "actorId", kind, amount, text, meta) VALUES ($1, $2, 'result', $3, $4, $5::jsonb)`,
         [req.userId, deciderId, xp, String(text || '').slice(0, 300),
-          JSON.stringify({ requestId: id, townId: req.townId, buildingId: req.buildingId, delta: num(req.delta) })]);
+          JSON.stringify({ requestId: id, townId: req.townId, buildingId: req.buildingId, delta: num(req.delta), kind: req.kind })]);
       return 'ok' as const;
     });
+  }
+
+  /** v3: задача CRM, созданная из одобренной идеи. */
+  async setRequestTask(id: string, taskId: string): Promise<void> {
+    await this.ds.query(`UPDATE game_fact_requests SET "taskId" = $2 WHERE id::text = $1`, [id, taskId]);
+  }
+
+  /** v3: сколько одобренных заявок вида kind с опытом > 0 у автора с дня fromIso (лимит недели). */
+  async approvedWithXp(userId: string, kind: string, fromIso: string): Promise<number> {
+    if (!isDay(fromIso)) return 0;
+    const r: any[] = await this.ds.query(
+      `SELECT COUNT(*)::int AS n FROM game_fact_requests
+        WHERE "userId"::text = $1 AND COALESCE(kind, 'result') = $2 AND status = 'approved' AND COALESCE(xp, 0) > 0
+          AND ("decidedAt" AT TIME ZONE '${TZ}')::date >= $3::date`, [userId, kind, fromIso]);
+    return num(rowsOf(r)[0]?.n);
+  }
+
+  /**
+   * v3: «золото» клана — результаты бизнесов (штуки): одобренные заявки любого вида +
+   * этапы, дошедшие до плана месяца (game_events kind 'goal'), с дня fromIso; всего и за 30 дней.
+   */
+  async gold(fromIso: string): Promise<{ total: number; last30: number } | null> {
+    if (!isDay(fromIso)) return null;
+    return this.safe('gold', null as { total: number; last30: number } | null, async () => {
+      const r: any[] = await this.ds.query(
+        `WITH x AS (
+           SELECT ("decidedAt" AT TIME ZONE '${TZ}')::date AS day FROM game_fact_requests
+            WHERE status = 'approved' AND "decidedAt" IS NOT NULL
+           UNION ALL
+           SELECT ("createdAt" AT TIME ZONE '${TZ}')::date FROM game_events WHERE kind = 'goal'
+         )
+         SELECT COUNT(*) FILTER (WHERE day >= $1::date)::int AS total,
+                COUNT(*) FILTER (WHERE day >= $1::date AND day > (now() AT TIME ZONE '${TZ}')::date - 30)::int AS last30
+           FROM x`, [fromIso]);
+      const row = rowsOf(r)[0];
+      return { total: num(row?.total), last30: num(row?.last30) };
+    });
+  }
+
+  /**
+   * v3: этапы бизнеса, дошедшие до плана месяца — событие goal один раз на здание и месяц
+   * (ключ в meta). Опыт — мэру бизнеса (нет мэра — без опыта). Возвращает, сколько добавлено.
+   */
+  async ensureGoals(items: { key: string; userId: string | null; xp: number; text: string; meta: Record<string, any> }[]): Promise<number> {
+    let added = 0;
+    for (const it of items) {
+      const r: any[] = await this.ds.query(
+        `INSERT INTO game_events ("userId", "actorId", kind, amount, text, meta)
+         SELECT $1::uuid, NULL, 'goal', $2::numeric, $3::varchar, $4::jsonb
+          WHERE NOT EXISTS (SELECT 1 FROM game_events WHERE kind = 'goal' AND meta->>'key' = $5::text)
+         RETURNING id`,
+        [it.userId, it.userId ? it.xp : 0, it.text.slice(0, 300), JSON.stringify({ ...it.meta, key: it.key }), it.key]);
+      added += rowsOf(r).length;
+    }
+    return added;
+  }
+
+  /** v3, мэр: решения по заявкам за 24 часа (по дням решения) с дня fromIso. */
+  async quickDecisions(userIds: string[], fromIso: string): Promise<{ userId: string; day: string }[]> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(fromIso)) return [];
+    return this.safe('quickDecisions', [] as { userId: string; day: string }[], async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT "decidedBy"::text AS uid, to_char(("decidedAt" AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS day
+           FROM game_fact_requests
+          WHERE "decidedBy"::text = ANY($1::text[]) AND "userId" <> "decidedBy" AND "decidedAt" IS NOT NULL
+            AND "decidedAt" - "createdAt" <= interval '24 hours'
+            AND ("decidedAt" AT TIME ZONE '${TZ}')::date >= $2::date
+          LIMIT ${MAX_ROWS}`, [ids, fromIso]);
+      return rows.map(r => ({ userId: r.uid, day: r.day }));
+    });
+  }
+
+  // ── v3: свойства человека ──────────────────────────────────────────────
+
+  /** Отметки основателя: has true/false — поставить, null — снять (вернуть автоопределение). */
+  async setProps(userId: string, items: { id: string; has: boolean | null; note?: string | null }[], by: string): Promise<Record<string, PropMark>> {
+    await this.ensureState(userId);
+    return this.ds.transaction(async m => {
+      const row = rowsOf(await m.query(`SELECT props FROM game_user_state WHERE "userId" = $1 FOR UPDATE`, [userId]))[0];
+      const cur: Record<string, PropMark> = row?.props && typeof row.props === 'object' && !Array.isArray(row.props) ? { ...row.props } : {};
+      const at = new Date().toISOString();
+      for (const it of items) {
+        if (it.has === null) {
+          delete cur[it.id];
+        } else {
+          const note = it.note === undefined ? cur[it.id]?.note ?? null : it.note ? String(it.note).slice(0, 120) : null;
+          cur[it.id] = { has: !!it.has, note, at, by };
+        }
+      }
+      await m.query(`UPDATE game_user_state SET props = $2::jsonb, "updatedAt" = now() WHERE "userId" = $1`, [userId, JSON.stringify(cur)]);
+      return cur;
+    });
+  }
+
+  // ── v3: схема ↔ город ─────────────────────────────────────────────────
+
+  /**
+   * Правка одного бизнеса под блокировкой строки 'world': fn получает текущий город (из базы)
+   * и возвращает новый (или бросает ошибку — тогда ничего не пишется). Нет бизнеса — null.
+   */
+  async mutateTown(townId: string, fn: (town: Town) => Town, fallbackWorld: unknown): Promise<Town | null> {
+    return this.ds.transaction(async m => {
+      const world = await this.lockWorld(m, fallbackWorld);
+      if (!world || !Array.isArray(world.towns)) return null;
+      const i = world.towns.findIndex((t: any) => t && t.id === townId);
+      if (i < 0) return null;
+      const cur = normalizeStoredTowns({ towns: [world.towns[i]] }, [])[0];
+      if (!cur) return null;
+      const next = fn(cur);
+      const towns = [...world.towns];
+      towns[i] = next;
+      await m.query(`UPDATE game_settings SET value = $1::jsonb, "updatedAt" = now() WHERE key = 'world'`, [JSON.stringify({ ...world, towns })]);
+      return next;
+    });
+  }
+
+  /** Этап удалён — задачи CRM остаются, только отвязываются от здания. */
+  async unlinkBuilding(townId: string, buildingId: string): Promise<void> {
+    await this.ds.query(`DELETE FROM game_task_links WHERE "townId" = $1 AND "buildingId" = $2`, [townId, buildingId]);
   }
 
   /** Отклонить: только pending. false — уже решена или нет такой. */

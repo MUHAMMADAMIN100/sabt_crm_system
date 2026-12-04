@@ -1,7 +1,8 @@
 // «Игра» — сборка ответов API на фейковых данных (04.12.2026, docs/GAME_SPEC.md §6–§7):
-// приватность (зарплата, статус CRM, суммы золота), правило «сам себе», энергия команды,
-// портфель основателя, похвала и «закрепить». База не нужна: GameDataService и
-// GameStoreService подменены объектами с готовыми ответами.
+// приватность (статус CRM, «чем занят»), правило «сам себе», энергия команды, портфель
+// основателя, похвала и «закрепить». v3 (05.12.2026): денег в игре нет ни у кого (зарплата,
+// выручка, фонд), заявки «изучил» / «идея», город бизнеса, схема, свойства, ремесло.
+// База не нужна: GameDataService и GameStoreService подменены объектами с готовыми ответами.
 import { clearResponseCache } from '../../common/response-cache';
 import { NotificationType } from '../notifications/notification.entity';
 import { GameService } from './game.service';
@@ -26,12 +27,18 @@ const shift = (status: string, extra: any = {}) => ({
 const by = <T>(ids: string[], f: (id: string) => T | undefined) =>
   Object.fromEntries(ids.map(id => [id, f(id)]).filter(([, v]) => v !== undefined));
 
-function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?: Record<string, any[]>; users?: any[]; requests?: any[]; approve?: string } = {}) {
+function make(opts: {
+  settings?: Record<string, any>; projects?: any[]; closed?: Record<string, any[]>; users?: any[]; requests?: any[]; approve?: string;
+  activity?: Record<string, any>; approvedWithXp?: number; states?: Record<string, any>;
+} = {}) {
   clearResponseCache();
   const calls: Record<string, any[]> = {
     saveSetting: [], addEvent: [], addLink: [], notify: [], telegram: [], create: [], changed: [],
     season: [], bricks: [], events: [], createReq: [], approve: [], reject: [], setFact: [], reqQuery: [],
+    goals: [], setTask: [], setProps: [], mutate: [], unlink: [],
   };
+  // Сохранённая карта (для правки схемы под блокировкой) — последнее, что записали.
+  let storedWorld: any = opts.settings?.world ? JSON.parse(JSON.stringify(opts.settings.world)) : null;
   const people = [...active, ...(opts.users || [])];
   const reqs: any[] = opts.requests || [];
   const dueSoon = (n: number, overdue = 0) => Array.from({ length: n }, (_, i) => ({
@@ -49,11 +56,13 @@ function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?:
     kpi: async (ids: string[]) => by(ids, () => ({ pct: 80, noData: false, items: [] })),
     aiLight: async (ids: string[]) => by(ids, () => ({ allowed: true, lastUsedAt: null, usedLast7: false })),
     telegramLinked: async (ids: string[]) => by(ids, () => true),
-    salary: async (id: string) => ({ ym: '2026-12', salary: 5000, bonus: 0, fine: 0, advance: 1000, vacation: 0, installment: 0, paid: 1000, toPay: 4000, _for: id }),
+    // v3: зарплаты и фонда в игре нет — сервис их не читает (методов нет вовсе).
     bricks: async (o: any) => { calls.bricks.push(o?.fromIso); return { total: 700, last7: 20, last30: 90 }; },
     crystals: async () => ({ total: 10, last7: 1, last30: 4 }),
-    fundBalance: async (acc: string | null) => (acc ? { accountId: acc, name: 'Фонд «Студия»', balance: 50000 } : null),
-    fundMonths: async (acc: string | null) => (acc ? [{ ym: '2026-10', amount: 10000, balance: 30000 }, { ym: '2026-11', amount: 15000, balance: 45000 }, { ym: '2026-12', amount: 5000, balance: 50000 }] : null),
+    activityFacts: async (ids: string[]) => by(ids, id => opts.activity?.[id]),
+    craftItems: async () => [],
+    stepSignals: async () => ({ timeLog: false, card: false, lead: false, ids: [] }),
+    leadSteps: async () => [],
     bricksWeekByUser: async () => ({ u1: 4, u2: 1 }),
     buildingFacts: async () => ({ smm: { a: 12 } }),
     housesSmm: async () => [], housesPrep: async () => [], housesDev: async () => [], housesTasks: async () => [],
@@ -63,10 +72,10 @@ function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?:
   };
   const store: any = {
     settings: async () => opts.settings || { citadel: { accountId: 'acc1' } },
-    saveSetting: async (k: string, v: any) => { calls.saveSetting.push([k, v]); },
-    saveAutoWorld: async (v: any) => { calls.saveSetting.push(['world', v]); },
+    saveSetting: async (k: string, v: any) => { calls.saveSetting.push([k, v]); if (k === 'world') storedWorld = JSON.parse(JSON.stringify(v)); },
+    saveAutoWorld: async (v: any) => { calls.saveSetting.push(['world', v]); storedWorld = JSON.parse(JSON.stringify(v)); },
     crmProjects: async () => opts.projects || [],
-    userStates: async () => ({}),
+    userStates: async () => opts.states || {},
     markLevel: async () => 'same',
     xpEvents: async () => [],
     events: async (o: any) => { calls.events.push(o); return []; },
@@ -94,13 +103,29 @@ function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?:
     founderActions: async () => [{ kind: 'task', projectId: 'p-smm', projectType: 'SMM', linkTown: null, day: '2026-12-02' }],
     openTasksMany: async (ids: string[]) => by(ids, id => (id === 'u2' ? dueSoon(7, 2) : [])),
     houseCounts: async () => ({ u1: { smm: 3, dev: 0, sales: 0, prep: 0, tasks: 1 }, u2: { smm: 0, dev: 2, sales: 0, prep: 0, tasks: 2 } }),
-    salaries: async () => ({ u1: { ym: '2026-12', salary: 5000, bonus: 0, fine: 0, advance: 0, paid: 0, toPay: 5000 }, u2: { ym: '2026-12', salary: 7000, bonus: 0, fine: 0, advance: 0, paid: 0, toPay: 7000 } }),
-    financeMonth: async () => ({ ym: '2026-12', income: 120000, profit: 40000, plans: { smm: 100000, development: 50000 } }),
+    gold: async () => ({ total: 12, last30: 6 }),
+    ensureGoals: async (items: any[]) => { calls.goals.push(...items); return 0; },
+    quickDecisions: async () => [],
+    approvedWithXp: async () => opts.approvedWithXp ?? 0,
+    setRequestTask: async (...a: any[]) => { calls.setTask.push(a); },
+    setProps: async (uid: string, items: any[], by: string) => {
+      calls.setProps.push([uid, items, by]);
+      return Object.fromEntries(items.filter(i => i.has !== null).map(i => [i.id, { has: i.has, note: i.note ?? null, by }]));
+    },
+    mutateTown: async (townId: string, fn: (t: any) => any) => {
+      calls.mutate.push(townId);
+      const w = storedWorld;
+      const i = w.towns.findIndex((t: any) => t.id === townId);
+      if (i < 0) return null;
+      const next = fn(JSON.parse(JSON.stringify(w.towns[i])));
+      w.towns[i] = next;
+      return next;
+    },
+    unlinkBuilding: async (...a: any[]) => { calls.unlink.push(a); },
     jobs: async () => [],
     addEvent: async (e: any) => { calls.addEvent.push(e); },
     addLink: async (l: any) => { calls.addLink.push(l); },
     user: async (id: string) => [FOUNDER, SABRINA, TIMUR, ...(opts.users || [])].find(u => u.id === id) || null,
-    accountExists: async () => true,
     activeUserIds: async () => active.map(u => u.id),
     openChest: async () => true,
   };
@@ -126,39 +151,29 @@ async function rejects(p: Promise<unknown>): Promise<boolean> {
 }
 
 describe('GameService — приватность (ТЗ §7)', () => {
-  it('сотрудник видит свою зарплату и свой статус CRM', async () => {
+  it('v3: зарплаты нет ни у кого — ни себе, ни основателю; свой статус CRM — есть', async () => {
     const { svc } = make();
     const v = await svc.me(SABRINA);
-    expect(v.me.salary!.toPay).toBe(4000);
-    expect(v.me.crm!.status).toBe('working');
-    expect(v.me.energy).toBeTruthy();
-  });
-
-  it('под «Войти как» зарплаты нет', async () => {
-    const { svc } = make();
-    const v = await svc.me({ ...SABRINA, impersonatorId: 'f1' });
     expect(v.me.salary).toBeNull();
+    expect(v.me.crm!.status).toBe('working');
+    expect(v.me.crm!.fined).toBe(0);
+    expect(v.me.energy).toBeTruthy();
+    expect((await svc.me({ ...SABRINA, impersonatorId: 'f1' })).me.salary).toBeNull();
+    expect((await svc.ceo(FOUNDER)).me.salary).toBeNull();
   });
 
-  it('сотруднику — золото только в процентах, без сумм и без фонда', async () => {
+  it('v3: золото — результаты бизнесов (штуки) для всех; фонда нет', async () => {
     const { svc } = make();
-    const c = await svc.city(SABRINA);
-    expect(c.viewer).toBe('employee');
-    const gold = c.resources.find(r => r.key === 'gold')!;
-    expect(gold.value).toBeNull();
-    expect(gold.need).toBeNull();
-    expect(gold.pct).toBeGreaterThan(0);
-    expect(c.citadel.fund).toBeNull();
-    expect(c.citadel.levels.every(l => l.need.gold === null)).toBe(true);
-    expect(c.citadel.req.find(r => r.key === 'gold')!.have).toBeNull();
-  });
-
-  it('основателю — суммы золота и фонд', async () => {
-    const { svc } = make();
-    const c = await svc.city(FOUNDER);
-    expect(c.viewer).toBe('ceo');
-    expect(c.resources.find(r => r.key === 'gold')!.value).toBe(50000);
-    expect(c.citadel.fund!.saved).toBe(50000);
+    for (const who of [SABRINA, FOUNDER]) {
+      const c = await svc.city(who);
+      const gold = c.resources.find(r => r.key === 'gold')!;
+      expect(gold.value).toBe(12);
+      expect(gold.need).toBe(10);
+      expect(gold.rateText).toBe('+6 в месяц');
+      expect(c.citadel.fund).toBeNull();
+      expect(c.citadel.configured).toBe(true);
+      expect(c.citadel.levels.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
+    }
   });
 
   it('в главном городе у чужих домов — только коммуналка и присутствие', async () => {
@@ -208,7 +223,7 @@ describe('GameService — энергия команды', () => {
     expect(t.people.map(p => p.id).sort()).toEqual(['u1', 'u2']);
     const timur = t.people.find(p => p.id === 'u2')!;
     expect(timur.energy!.level).toBe('low');
-    expect(timur.salary!.toPay).toBe(7000);
+    expect(timur.salary).toBeNull();
     expect(timur.crm!.lateMonth).toBe(3);
     expect(timur.houses).toBe(2);
     expect(t.energy.low).toEqual(['Тимур']);
@@ -235,14 +250,12 @@ describe('GameService — портфель основателя', () => {
     expect(w.towns.find(t => t.id === 'cast')!.crm.projectIds).toEqual(['p-namo']);
   });
 
-  it('по записи на каждый город, доли — проценты, деньги только у WeBrand', async () => {
+  it('по записи на каждый город, доли — проценты; v3: денег нет даже у WeBrand', async () => {
     const { svc } = make({ settings, projects: [{ id: 'p-sabt', name: 'Sabt', projectType: null, archived: false }, { id: 'p-namo', name: 'Namo', projectType: null, archived: false }] });
     const w = await svc.world(FOUNDER);
     expect(w.portfolio.map(p => p.townId)).toEqual(['smm', 'dev', 'cast', 'sabt', 'samad']);
     const smm = w.portfolio.find(p => p.townId === 'smm')!;
-    expect(smm.money).toEqual({ revenue: 120000, profit: 40000, ym: '2026-12' });
-    expect(w.portfolio.find(p => p.townId === 'dev')!.money!.revenue).toBe(120000);
-    expect(w.portfolio.find(p => p.townId === 'sabt')!.money).toBeNull();
+    expect(w.portfolio.every(p => p.money === null)).toBe(true);
     expect(smm.momentum.dir).toBe('up');
     expect(smm.attention.points).toBe(3);
     expect(smm.attention.share).toBe(100);
@@ -259,10 +272,10 @@ describe('GameService — портфель основателя', () => {
     expect(w.investedShare).toBe(50);
     expect(w.moves.length).toBeGreaterThan(0);
     expect(w.moves.length).toBeLessThanOrEqual(3);
-    // Факт здания из CRM подставлен, план «Оплаты» с нулём — план дохода направления.
+    // Факт здания из CRM подставлен; «Оплатили» — клиенты штуками, план 11.
     const smmTown = w.towns.find(t => t.id === 'smm')!;
     expect(smmTown.buildings.find(b => b.id === 'a')!.fact).toBe(12);
-    expect(smmTown.buildings.find(b => b.id === 'i')!.plan).toBe(100000);
+    expect(smmTown.buildings.find(b => b.id === 'i')).toMatchObject({ name: 'Оплатили', unit: 'клиентов', plan: 11, source: { type: 'paid_clients', direction: 'smm' } });
   });
 });
 
@@ -311,7 +324,7 @@ describe('GameService — изменения', () => {
 
 // ─── 05.12.2026: сезон с нуля, стартапы v3, мэр, заявки «сделали результат» ───
 
-const ALL_MARKS = { crmAutoAt: '2026-12-04', factsCleanAt: '2026-12-04', startupsV2At: '2026-12-04', startupsV3At: '2026-12-05' };
+const ALL_MARKS = { crmAutoAt: '2026-12-04', factsCleanAt: '2026-12-04', startupsV2At: '2026-12-04', startupsV3At: '2026-12-05', noMoneyAt: '2026-12-05' };
 
 describe('GameService — сезон с нуля (05.12.2026)', () => {
   it('один раз: дата начала 2026-12-05, Цитадель уровень 1, отметка season1At; кирпичи и лента — с даты начала', async () => {
@@ -380,7 +393,7 @@ describe('GameService — заявки «сделали результат» и 
   it('команда подаёт заявку: запись, колокольчик game_request и Telegram мэру', async () => {
     const { svc, calls } = mk();
     const r = await svc.createRequest(asUser(ALI), { townId: 'cast', buildingId: 'b', delta: 1, note: 'новая главная' });
-    expect(calls.createReq[0]).toEqual({ townId: 'cast', buildingId: 'b', userId: ALI.id, delta: 1, note: 'новая главная' });
+    expect(calls.createReq[0]).toEqual({ townId: 'cast', buildingId: 'b', userId: ALI.id, delta: 1, note: 'новая главная', kind: 'result', title: '', link: null });
     expect(r).toMatchObject({ buildingName: 'Сайт', townName: 'Namo', userName: 'Али', status: 'pending' });
     expect(calls.notify[0]).toMatchObject({ userId: SAMAD.id, type: NotificationType.GAME_REQUEST });
     expect(calls.telegram[0][0]).toBe(SAMAD.id);
@@ -415,10 +428,10 @@ describe('GameService — заявки «сделали результат» и 
     expect(calls.changed.some(([u]) => u === ALI.id)).toBe(true);
   });
 
-  it('в ленту — без суммы денег; решает только мэр или основатель; свою — основатель; решённую — нельзя', async () => {
-    const { svc, calls } = mk({ requests: [req({ id: 'r2', buildingId: 'e', delta: 3000 }), req({ id: 'r3', userId: SAMAD.id }), req({ id: 'r4', status: 'approved' })] });
+  it('в ленту — штуки, не деньги; решает только мэр или основатель; свою — основатель; решённую — нельзя', async () => {
+    const { svc, calls } = mk({ requests: [req({ id: 'r2', buildingId: 'e', delta: 2 }), req({ id: 'r3', userId: SAMAD.id }), req({ id: 'r4', status: 'approved' })] });
     await svc.approveRequest(asUser(FOUNDER), 'r2');
-    expect(calls.approve[0][3]).not.toContain('3');
+    expect(calls.approve[0][3]).toBe('Namo · Платящие клиенты: +2 клиентов');
     expect(await rejects(svc.approveRequest(asUser(ALI), 'r2'))).toBe(true);
     expect(await rejects(svc.approveRequest(asUser(SAMAD), 'r3'))).toBe(true);
     expect(await rejects(svc.approveRequest(asUser(SAMAD), 'r4'))).toBe(true);
@@ -451,22 +464,226 @@ describe('GameService — заявки «сделали результат» и 
     expect(calls.setFact).toHaveLength(2);
   });
 
-  it('«Мой город»: бизнес-стройки и заявки; «Оплаты» сотруднику не видны', async () => {
+  it('«Мой город»: бизнес-стройки и заявки; v3 — все здания видны всем, денег нет', async () => {
     const { svc } = mk({ requests: [req(), req({ id: 'r5', townId: 'sabt', buildingId: 'b', userId: TIMUR.id })] });
     const ali = await svc.me(asUser(ALI));
     expect(ali.projects.map(p => p.townId)).toEqual(['cast']);
     expect(ali.projects[0]).toMatchObject({ isMayor: false, mayorName: 'Самад', stage: 'Разработка' });
-    expect(ali.projects[0].buildings.map(b => b.name)).not.toContain('Оплаты');
+    expect(ali.projects[0].buildings.map(b => b.name)).toContain('Платящие клиенты');
+    expect(ali.projects[0].canEdit).toBe(false);
     expect(ali.requests.mine.map(r => r.id)).toEqual(['r1']);
     expect(ali.requests.toReview).toEqual([]);
     const samad = await svc.me(asUser(SAMAD));
     expect(samad.projects[0].isMayor).toBe(true);
-    expect(samad.projects[0].buildings.map(b => b.name)).toContain('Оплаты');
+    expect(samad.projects[0].canEdit).toBe(true);
     expect(samad.requests.toReview.map(r => r.id)).toEqual(['r1']);
     const founder = await svc.me(asUser(FOUNDER));
     expect(founder.projects).toEqual([]);
     expect(founder.requests.toReview.map(r => r.id).sort()).toEqual(['r1', 'r5']);
     const w = await svc.world(asUser(FOUNDER));
     expect(w.requests.map(r => r.id).sort()).toEqual(['r1', 'r5']);
+  });
+});
+
+// ═══ v3 (05.12.2026, отзыв владельца) ═══════════════════════════════════
+
+const MONEY_RE = /\d\s?(с\.|сомони)/;
+
+describe('GameService v3 — денег в игре нет (п.15, п.4)', () => {
+  it('ответы /game/* не содержат сумм в сомони и зарплаты — ни у сотрудника, ни у основателя', async () => {
+    const { svc } = make();
+    const all = [
+      await svc.me(SABRINA), await svc.me(FOUNDER), await svc.city(SABRINA), await svc.city(FOUNDER),
+      await svc.team(FOUNDER), await svc.world(FOUNDER), await svc.ceo(FOUNDER), await svc.rules(SABRINA), await svc.rules(FOUNDER),
+    ];
+    for (const v of all) {
+      const json = JSON.stringify(v);
+      expect(MONEY_RE.test(json)).toBe(false);
+      expect(/"salary":\{/.test(json)).toBe(false);
+      expect(/"revenue"/.test(json)).toBe(false);
+    }
+  });
+
+  it('разовая правка: старая карта с «Оплатами» в сомони → штуки, отметка noMoneyAt; Цитадель без фонда', async () => {
+    const towns = JSON.parse(JSON.stringify(DEFAULT_TOWNS));
+    const smm = towns.find((t: any) => t.id === 'smm');
+    Object.assign(smm.buildings.find((b: any) => b.id === 'i'), { name: 'Оплата', unit: 'с.', plan: 0, source: { type: 'revenue', direction: 'smm' } });
+    Object.assign(towns.find((t: any) => t.id === 'cast').buildings.find((b: any) => b.id === 'e'), { name: 'Оплаты', unit: 'с.', plan: 10000, fact: 3000 });
+    const { noMoneyAt: _n, ...marks } = ALL_MARKS;
+    const citadel = { accountId: 'acc1', need: 180000, level: 2, levels: DEFAULT_TOWNS && [
+      { level: 1, name: 'Котлован', need: { gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: '' },
+      { level: 2, name: 'Фундамент', need: { gold: 45000, bricks: 600, crystals: 8 }, task: null, unlocks: '' },
+      { level: 3, name: 'Стены', need: { gold: 72000, bricks: 1500, crystals: 20 }, task: null, unlocks: '' },
+    ] };
+    const { svc, calls } = make({ settings: { citadel, world: { towns, ...marks, season1At: '2026-12-05' } } });
+    const w = await svc.world(FOUNDER);
+    const saved = calls.saveSetting.filter(([k]) => k === 'world').pop()![1];
+    expect(saved.noMoneyAt).toBe(TODAY);
+    expect(MONEY_RE.test(JSON.stringify(saved))).toBe(false);
+    expect(w.towns.find(t => t.id === 'cast')!.buildings.find(b => b.id === 'e')).toMatchObject({ name: 'Платящие клиенты', plan: 3, fact: 0, unit: 'клиентов' });
+    const cit = calls.saveSetting.filter(([k]) => k === 'citadel').pop()![1];
+    expect(cit).toMatchObject({ accountId: null, need: 0 });
+    expect(cit.levels.map((l: any) => l.need.gold)).toEqual([0, 10, 25]);
+  });
+
+  it('настройки: счёт фонда и сумма игнорируются; золото уровня больше 1000 — 400', async () => {
+    const { svc, calls } = make();
+    await svc.saveSettings(FOUNDER, { accountId: 'acc9', need: 500000 });
+    expect(calls.saveSetting.filter(([k]) => k === 'citadel').every(([, v]) => v.accountId === null)).toBe(true);
+    const levels = [
+      { level: 1, name: 'А', need: { gold: 0, bricks: 0, crystals: 0 }, unlocks: '' },
+      { level: 2, name: 'Б', need: { gold: 45000, bricks: 1, crystals: 1 }, unlocks: '' },
+    ];
+    expect(await rejects(svc.saveSettings(FOUNDER, { levels }))).toBe(true);
+  });
+});
+
+describe('GameService v3 — заявки «изучил» и «идея» (п.5)', () => {
+  const SAMAD = { id: '1b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b', name: 'Завков Самад', role: 'pm_dev', isActive: true, isBlocked: false };
+  const ALI = { id: '2b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b', name: 'Бобоев Али', role: 'developer', isActive: true, isBlocked: false };
+  const users = [SAMAD, ALI].map(u => ({ ...u, secondaryRole: null, isFounder: false, gender: null, avatar: null }));
+  const world = () => ({
+    ...ALL_MARKS, season1At: '2026-12-05',
+    towns: JSON.parse(JSON.stringify(DEFAULT_TOWNS)).map((t: any) => (t.id === 'cast' ? { ...t, team: [ALI.id], mayorId: SAMAD.id, rev: 2 } : t)),
+  });
+  const req = (extra: any = {}) => ({
+    id: 'r1', townId: 'cast', buildingId: '', userId: ALI.id, userName: ALI.name, delta: 0, note: '', status: 'pending',
+    createdAt: '2026-12-04T05:00:00.000Z', decidedAt: null, decidedByName: null, reason: null, kind: 'learning', title: 'Разбор конкурентов', ...extra,
+  });
+  const mk = (o: any = {}) => make({ settings: { citadel: {}, world: world() }, users, ...o });
+  const asUser = (u: any) => ({ ...u, impersonatorId: null });
+
+  it('«изучил» без здания: запись и колокольчик мэру; одобрение +5, лимит недели — 0', async () => {
+    const { svc, calls } = mk();
+    await svc.createRequest(asUser(ALI), { townId: 'cast', kind: 'learning', title: 'Разбор конкурентов', link: 'https://x.tj/a' });
+    expect(calls.createReq[0]).toMatchObject({ kind: 'learning', buildingId: '', delta: 0, title: 'Разбор конкурентов', link: 'https://x.tj/a' });
+    expect(calls.notify[0]).toMatchObject({ userId: SAMAD.id, title: '📚 Заявка «изучил»', link: '/game/town/cast' });
+    const a = mk({ requests: [req()] });
+    await a.svc.approveRequest(asUser(SAMAD), 'r1');
+    expect(a.calls.approve[0][2]).toBe(5);
+    expect(a.calls.approve[0][3]).toBe('Namo: изучил «Разбор конкурентов»');
+    const capped = mk({ requests: [req()], approvedWithXp: 3 });
+    await capped.svc.approveRequest(asUser(SAMAD), 'r1');
+    expect(capped.calls.approve[0][2]).toBe(0);
+  });
+
+  it('идея: при одобрении — задача CRM исполнителю и связь с заявкой; задача не для идеи — 400', async () => {
+    const { svc, calls } = mk({ requests: [req({ kind: 'idea', title: 'Бот для записи', buildingId: 'c' }), req({ id: 'r2' })] });
+    await svc.approveRequest(asUser(FOUNDER), 'r1', { createTask: { assigneeId: ALI.id } });
+    expect(calls.create[0][0]).toMatchObject({ title: 'Бот для записи', assigneeId: ALI.id, scope: 'business' });
+    expect(calls.setTask[0]).toEqual(['r1', 'task-new']);
+    expect(calls.addLink[0]).toMatchObject({ taskId: 'task-new', townId: 'cast', buildingId: 'c' });
+    expect(await rejects(svc.approveRequest(asUser(FOUNDER), 'r2', { createTask: { assigneeId: ALI.id } }))).toBe(true);
+  });
+
+  it('город бизнеса: команда видит без внимания и проектов CRM, чужой — 403', async () => {
+    const { svc } = mk({ requests: [req({ status: 'approved' })], activity: { [ALI.id]: { source: 'task', taskId: 't1', title: 'API бота', projectId: null, projectName: null, projectType: null, linkTown: 'cast', prepStage: null, since: null } } });
+    const v = await svc.townView(asUser(ALI), 'cast');
+    expect(v).toMatchObject({ viewer: 'member', canEdit: false, canDecide: false });
+    expect((v.town as any).attentionTarget).toBeUndefined();
+    expect((v.town as any).crm).toBeUndefined();
+    expect(v.town.rev).toBe(2);
+    expect(v.people.map(p => [p.name, p.isMayor]).sort()).toEqual([['Али', false], ['Самад', true]]);
+    expect(v.people.find(p => p.userId === ALI.id)!.activity.task).toMatchObject({ id: 't1' });
+    expect(v.chronicle.map(r => r.id)).toEqual(['r1']);
+    const mayor = await svc.townView(asUser(SAMAD), 'cast');
+    expect(mayor).toMatchObject({ viewer: 'mayor', canEdit: true });
+    expect(mayor.people.find(p => p.userId === ALI.id)!.activity.task).toBeNull();
+    expect(await rejects(svc.townView(asUser(SABRINA), 'cast'))).toBe(true);
+    expect(MONEY_RE.test(JSON.stringify(v))).toBe(false);
+  });
+
+  it('схема: мэр добавляет этап (дом в городе), чужая версия — 409, команда — 403, удаляет только основатель', async () => {
+    const { svc, calls } = mk();
+    const t = await svc.addStage(asUser(SAMAD), 'cast', { rev: 2, name: 'Отзывы', unit: 'отзывов', plan: 10 } as any);
+    expect(t.rev).toBe(3);
+    expect(t.buildings.find(b => b.id === 'f')).toMatchObject({ name: 'Отзывы', auto: true });
+    expect(t.attentionTarget).toBe(0);
+    let err: any = null;
+    try { await svc.addStage(asUser(SAMAD), 'cast', { rev: 2, name: 'Ещё', unit: 'шт', plan: 1 } as any); } catch (e) { err = e; }
+    expect(!!err).toBe(true);
+    // В jest — настоящий ConflictException (409) со свежим городом; в лёгком прогоне Nest подменён.
+    if (typeof err?.getStatus === 'function' && typeof err.getStatus() === 'number') {
+      expect(err.getStatus()).toBe(409);
+      expect(err.getResponse().town.rev).toBe(3);
+    }
+    expect(await rejects(svc.addStage(asUser(ALI), 'cast', { rev: 3, name: 'X', unit: 'шт', plan: 1 } as any))).toBe(true);
+    expect(await rejects(svc.addStage(asUser(SAMAD), 'cast', { rev: 3, name: 'Оплата', unit: 'с.', plan: 1 } as any))).toBe(true);
+    expect(await rejects(svc.deleteStage(asUser(SAMAD), 'cast', 'f', 3))).toBe(true);
+    const d = await svc.deleteStage(asUser(FOUNDER), 'cast', 'f', 3);
+    expect(d.buildings.some(b => b.id === 'f')).toBe(false);
+    expect(calls.unlink[0]).toEqual(['cast', 'f']);
+    const r = await svc.road(asUser(SAMAD), 'cast', { rev: 4, from: 'a', to: 'e' }, 'add');
+    expect(r.roads.some(x => x[0] === 'a' && x[1] === 'e')).toBe(true);
+  });
+});
+
+describe('GameService v3 — свойства, «чем занят», ремесло, награды', () => {
+  const act = { source: 'timer', taskId: 't9', title: 'Монтаж рилса', projectId: 'p-smm', projectName: 'Салон', projectType: 'SMM', linkTown: null, prepStage: 'edit', since: '2026-12-04T05:00:00.000Z' };
+
+  it('свойства: основатель отмечает «нет интернета» — у человека гаснет свет; себе — без заметок; чужим — без причин', async () => {
+    const states = { u1: { userId: 'u1', chests: {}, decorations: [], restoreUsedAt: null, look: null, lastLevel: null, props: { internet: { has: false, note: 'нет дома' } } } };
+    const { svc, calls } = make({ states });
+    const out = await svc.setPersonProps(FOUNDER, 'u1', { items: [{ id: 'internet', has: false, note: 'нет дома' }] });
+    expect(calls.setProps[0]).toEqual(['u1', [{ id: 'internet', has: false, note: 'нет дома' }], 'f1']);
+    expect(out.find(p => p.id === 'internet')).toMatchObject({ has: false, source: 'founder', note: 'нет дома' });
+    expect(await rejects(svc.setPersonProps(FOUNDER, 'u1', { items: [{ id: 'nope', has: true }] }))).toBe(true);
+    expect(await rejects(svc.setPersonProps(SABRINA as any, 'u2', { items: [{ id: 'internet', has: true }] }))).toBe(true);
+    const me = await svc.me(SABRINA);
+    expect(me.me.util.ai).toBe(false);
+    expect(me.me.util.summary).toBe('нет: интернет');
+    expect(me.me.props!.find(p => p.id === 'internet')).toMatchObject({ has: false, note: null, autoHas: null });
+    const team = await svc.team(FOUNDER);
+    expect(team.propsCatalog!.length).toBeGreaterThan(0);
+    expect(team.people.find(p => p.id === 'u1')!.props!.find(p => p.id === 'internet')!.note).toBe('нет дома');
+    const city = await svc.city({ ...TIMUR, impersonatorId: null } as any);
+    const sab = city.houses.find(h => h.userId === 'u1')!;
+    expect(sab.util.summary).toBe('не всё подключено');
+    expect(sab.util.channels!.every(c => !c.missing.length)).toBe(true);
+    expect((await svc.props(FOUNDER)).people.map(p => p.userId).sort()).toEqual(['u1', 'u2']);
+  });
+
+  it('«чем занят»: своя задача видна себе и основателю, чужим — только вид работы и бизнес', async () => {
+    const { svc } = make({ activity: { u1: act } });
+    const own = await svc.cityActivity(SABRINA);
+    expect(own.people.find(p => p.userId === 'u1')!.activity).toMatchObject({ state: 'work', kind: 'edit', townName: 'WeBrand · СММ', task: { id: 't9' } });
+    const other = await svc.cityActivity({ ...TIMUR, impersonatorId: null } as any);
+    expect(other.people.find(p => p.userId === 'u1')!.activity).toMatchObject({ kind: 'edit', text: 'Монтаж · WeBrand · СММ', task: null, since: null });
+    const city = await svc.city({ ...TIMUR, impersonatorId: null } as any);
+    expect(city.houses.find(h => h.userId === 'u1')!.activity!.task).toBeNull();
+    const w = await svc.world(FOUNDER);
+    expect(w.team.find(p => p.id === 'u1')!.activity!.task!.id).toBe('t9');
+  });
+
+  it('ремесло и правила: у СММ — «Лента», правила сотрудника — 5 фраз, своё ремесло первым', async () => {
+    const { svc } = make();
+    const me = await svc.me(SABRINA);
+    expect(me.craft).toMatchObject({ kind: 'smm', name: 'Лента', stepToday: false });
+    expect((await svc.me(FOUNDER)).craft).toBeUndefined();
+    const r = await svc.rules(SABRINA);
+    expect(r.simple).toHaveLength(5);
+    expect(r.myCraft!.kind).toBe('smm');
+    expect(r.crafts![0].kind).toBe('smm');
+    expect((await svc.rules(FOUNDER)).myCraft).toBeNull();
+  });
+
+  it('крючок наград: монеты в «Моём городе» и у команды, заявки — основателю', async () => {
+    const { svc } = make();
+    const claim: any = { id: 'c1', rewardId: 'lunch', rewardName: 'Обед с командой', status: 'pending' };
+    svc.registerRewards({
+      coins: async (_uid, xp) => ({ balance: Math.floor(xp / 10), held: 0, earnedWeek: 0, recent: [], goal: null }),
+      balances: async items => Object.fromEntries(items.map(i => [i.userId, 7])),
+      pendingClaims: async () => [claim],
+      catalog: async () => [{ id: 'lunch', name: 'Обед с командой', icon: 'lunch', price: 60, note: '', active: true, stockMonth: null, minLevel: null, public: true, order: 1 }],
+    });
+    const me = await svc.me(SABRINA);
+    expect(me.coins).toMatchObject({ balance: 0 });
+    expect(me.me.coins).toBe(0);
+    const team = await svc.team(FOUNDER);
+    expect(team.people.every(p => p.coins === 7)).toBe(true);
+    expect(team.rewardClaims).toEqual([claim]);
+    expect((await svc.world(FOUNDER)).rewardClaims).toEqual([claim]);
+    expect((await svc.rules(SABRINA)).rewards!.map(r => r.id)).toEqual(['lunch']);
+    expect(Object.keys(await svc.seasonXp(['u1', 'u2'])).sort()).toEqual(['u1', 'u2']);
   });
 });

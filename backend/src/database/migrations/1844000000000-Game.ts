@@ -17,7 +17,9 @@ import { addEnumValues } from '../migration-helpers';
  *
  * Кирпичи, кристаллы и опыт НЕ хранятся — считаются из CRM при чтении.
  * game_fact_requests — заявки «сделали результат» (05.12.2026): мэр или основатель
- *                   подтверждает, цифра здания растёт.
+ *                   подтверждает, цифра здания растёт. v3: ещё «изучил» и «идея» (kind),
+ *                   title, link, задача из идеи, опыт автору.
+ * game_user_state.props (v3) — свойства / оснащение человека, отметки основателя.
  * Плюс типы уведомлений: game_praise, game_levelup, game_citadel, game_request (05.12.2026).
  *
  * Всё IF NOT EXISTS: GameService.onModuleInit дублирует эту схему, чтобы
@@ -111,4 +113,17 @@ export const GAME_DDL: string[] = [
      "createdAt" timestamptz DEFAULT now()
    )`,
   `CREATE INDEX IF NOT EXISTS "IDX_game_fact_requests_status_town" ON game_fact_requests (status, "townId")`,
+
+  // v3 (05.12.2026, отзыв владельца). Только ADD COLUMN IF NOT EXISTS — старые строки не меняются.
+  // Свойства / оснащение человека: отметки основателя { [propId]: { has, note, at, by } }.
+  `ALTER TABLE game_user_state ADD COLUMN IF NOT EXISTS props jsonb`,
+  // Заявки по бизнесу трёх видов: result («сделали результат»), learning («изучил»), idea («идея»).
+  // У learning / idea здания может не быть — buildingId = ''.
+  `ALTER TABLE game_fact_requests ADD COLUMN IF NOT EXISTS kind varchar(10) NOT NULL DEFAULT 'result'`,
+  `ALTER TABLE game_fact_requests ADD COLUMN IF NOT EXISTS title varchar(120) NOT NULL DEFAULT ''`,
+  `ALTER TABLE game_fact_requests ADD COLUMN IF NOT EXISTS link varchar(500)`,
+  `ALTER TABLE game_fact_requests ADD COLUMN IF NOT EXISTS "taskId" uuid`,
+  `ALTER TABLE game_fact_requests ADD COLUMN IF NOT EXISTS xp smallint`,
+  // Бонусы ремесла и цели бизнеса идемпотентны: один ключ — одно событие.
+  `CREATE INDEX IF NOT EXISTS "IDX_game_events_key" ON game_events ((meta->>'key')) WHERE meta ? 'key'`,
 ];

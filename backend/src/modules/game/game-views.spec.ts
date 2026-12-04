@@ -8,7 +8,11 @@ import {
   townOfTask, validateWorldTowns, xpOfClosed, utilitiesOf, crmStatusOf, restartStartups, teamByRoles,
   canDecideTown, canRequestTown, defaultMayor, factRequestView, isMoneyBuilding, projectTownsFor, seasonState, startupsV3,
   validateFactRequest, validateFactValue, withBuildingFact,
+  noMoneyTowns, noMoneyCitadel, validateRequestInput, personProps, utilitiesWithProps, validatePropsCatalog, activityOf,
+  activityPublic, addStage, patchStage, deleteStage, roadOp, autoPlace, nextStageId, craftUnits, stepQuest, orderedBuildings,
+  craftWeight, isMoneyUnit,
 } from './game-views';
+import { DEFAULT_CITADEL, DEFAULT_PROPS } from './game-defaults';
 import { attentionOf } from './game.logic';
 import type { Town } from './game.types';
 
@@ -174,15 +178,14 @@ describe('applyPersonPrivacy (ТЗ §7)', () => {
     expect(p.crm).toBeNull();
     expect(p.salary).toBeNull();
   });
-  it('себе — всё, но зарплата скрыта под «Войти как»', () => {
-    expect(applyPersonPrivacy(base, hidden, { id: 'u1', founderView: false, payHidden: false }).salary).toEqual({ toPay: 100 });
-    const imp = applyPersonPrivacy(base, hidden, { id: 'u1', founderView: false, payHidden: true });
-    expect(imp.salary).toBeNull();
-    expect(imp.energy).toEqual({ value: 50 });
+  it('себе — энергия и статус; зарплаты нет (v3: никому, экран могут увидеть другие)', () => {
+    const own = applyPersonPrivacy(base, hidden, { id: 'u1', founderView: false, payHidden: false });
+    expect(own.salary).toBeNull();
+    expect(own.energy).toEqual({ value: 50 });
   });
-  it('основателю — всё', () => {
+  it('основателю — энергия и статус CRM, но не зарплата', () => {
     const p = applyPersonPrivacy(base, hidden, { id: 'f1', founderView: true, payHidden: false });
-    expect(p.salary).toEqual({ toPay: 100 });
+    expect(p.salary).toBeNull();
     expect(p.crm).toEqual({ status: 'working' });
   });
 });
@@ -434,17 +437,21 @@ describe('заявки «сделали результат» и цифра мэ�
     expect(withBuildingFact(null, 'cast', 'e', { add: 1 })).toBeNull();
   });
 
-  it('бизнес-стройки: команда и мэр; «Оплаты» — только мэру и основателю', () => {
+  it('бизнес-стройки v3: команда и мэр видят все здания (денег нет), canEdit — мэру', () => {
     const names = new Map([[MAYOR, 'Самад']]);
     const dev = projectTownsFor(DEV, world(), false, names);
     expect(dev.map(t => t.townId)).toEqual(['cast']);
-    expect(dev[0]).toMatchObject({ isMayor: false, mayorName: 'Самад', stage: 'Разработка' });
-    expect(dev[0].buildings.map(x => x.name)).toEqual(['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал']);
+    expect(dev[0]).toMatchObject({ isMayor: false, mayorName: 'Самад', stage: 'Разработка', canEdit: false });
+    expect(dev[0].buildings.map(x => x.name)).toEqual(['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал', 'Платящие клиенты']);
+    expect(dev[0].buildings[4]).toMatchObject({ unit: 'клиентов', plan: 3, source: 'manual' });
     expect(dev[0].buildings[1]).toMatchObject({ mode: 'level', source: 'manual' });
     expect(dev[0].buildings[0]).toMatchObject({ mode: 'count', source: 'casting_base' });
     const mayor = projectTownsFor(MAYOR, world(), false, names);
-    expect(mayor[0].isMayor).toBe(true);
-    expect(mayor[0].buildings.some(x => isMoneyBuilding({ type: x.type, source: { type: x.source } }))).toBe(true);
+    expect(mayor[0]).toMatchObject({ isMayor: true, canEdit: true });
+    expect(mayor[0].buildings.some(x => isMoneyBuilding({ source: { type: x.source }, unit: x.unit }))).toBe(false);
+    // старое денежное здание до разовой правки не показывается никому
+    const old = world().map(t => (t.id === 'cast' ? { ...t, buildings: [...t.buildings, { ...t.buildings[4], id: 'z', unit: 'с.', plan: 10000 }] } : t));
+    expect(projectTownsFor(MAYOR, old, true, names)[0].buildings.map(x => x.id)).not.toContain('z');
     expect(projectTownsFor('nobody', world(), false, names)).toEqual([]);
   });
 
@@ -455,5 +462,261 @@ describe('заявки «сделали результат» и цифра мэ�
     }, world());
     expect(v).toMatchObject({ townName: 'Namo', buildingName: 'Сайт', unit: 'улучшений', userName: 'Мухаммад', status: 'pending' });
     expect(factRequestView({ ...v, userName: null, townId: 'gone' } as any, world()).townName).toBe('gone');
+  });
+});
+
+// ═══ v3 (05.12.2026, отзыв владельца) ═══════════════════════════════════
+
+describe('v3: денег в игре нет (п.15)', () => {
+  const legacy = (): Town[] => towns().map(t => {
+    if (t.id === 'smm') {
+      return { ...t, districts: [['Клиенты и деньги', 1, 2]], buildings: t.buildings.map(b => (b.id === 'i' ? { ...b, name: 'Оплата', unit: 'с.', plan: 0, source: { type: 'revenue', direction: 'smm' } } : b)) } as Town;
+    }
+    if (t.id === 'samad') return { ...t, buildings: t.buildings.map(b => (b.id === 'd' ? { ...b, name: 'Оплаты', unit: 'с.', plan: 10000, fact: 2500 } : b)) };
+    if (t.id === 'sabt') return { ...t, buildings: [...t.buildings, { ...t.buildings[0], id: 'q', type: 'bank', name: 'Выручка', unit: '', mode: undefined, source: { type: 'manual' } }] };
+    return t;
+  });
+
+  it('разовая правка: «Оплата» с суммой → «Оплатили» штуками (CRM) или «Платящие клиенты» (вручную), без старых сумм', () => {
+    const out = noMoneyTowns(legacy());
+    const smm = out.find(t => t.id === 'smm')!;
+    expect(smm.buildings.find(b => b.id === 'i')).toMatchObject({ name: 'Оплатили', unit: 'клиентов', plan: 11, fact: 0, source: { type: 'paid_clients', direction: 'smm' } });
+    expect(smm.districts[0][0]).toBe('Клиенты');
+    const samad = out.find(t => t.id === 'samad')!.buildings.find(b => b.id === 'd')!;
+    expect(samad).toMatchObject({ name: 'Платящие клиенты', unit: 'клиентов', plan: 1, fact: 0, source: { type: 'manual' }, type: 'bank' });
+    expect(out.find(t => t.id === 'sabt')!.buildings.find(b => b.id === 'q')).toMatchObject({ name: 'Платящие клиенты', plan: 5, unit: 'клиентов' });
+    // идемпотентно и не трогает обычные здания
+    expect(noMoneyTowns(out)).toEqual(out);
+    expect(out.find(t => t.id === 'smm')!.buildings.find(b => b.id === 'a')).toEqual(towns()[0].buildings[0]);
+    expect(JSON.stringify(out)).not.toMatch(/\d\s?(с\.|сомони)/);
+  });
+
+  it('карта по умолчанию уже без денег; валидатор отклоняет revenue и денежные единицы', () => {
+    expect(JSON.stringify(DEFAULT_TOWNS)).not.toMatch(/'revenue'|"revenue"|"с\."|сомони/);
+    const rev = towns().map(x => ({ ...x, crm: { projectIds: [], directions: x.crm.directions } }));
+    (rev[0].buildings[0] as any).source = { type: 'revenue', direction: 'smm' };
+    expect(() => validateWorldTowns(rev)).toThrow(/нет денег/);
+    for (const unit of ['с.', 'сомони', '$', 'руб', 'USD']) {
+      const m = towns().map(x => ({ ...x, crm: { projectIds: [], directions: x.crm.directions } }));
+      m[2].buildings[0].unit = unit;
+      expect(() => validateWorldTowns(m)).toThrow(/нет денег/);
+    }
+    expect(isMoneyUnit('клиентов')).toBe(false);
+    expect(isMoneyUnit('сом.')).toBe(true);
+  });
+
+  it('Цитадель: золото в сомони → результаты бизнесов по уровням 0/10/25/45/80, счёта фонда нет', () => {
+    const old = { ...DEFAULT_CITADEL, accountId: 'acc1', need: 180000, levels: DEFAULT_CITADEL.levels.map((l, i) => ({ ...l, need: { ...l.need, gold: [0, 45000, 72000, 108000, 180000][i] } })) };
+    const c = noMoneyCitadel(old);
+    expect(c.accountId).toBeNull();
+    expect(c.need).toBe(0);
+    expect(c.levels.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
+    expect(c.levels.map(l => l.need.bricks)).toEqual(old.levels.map(l => l.need.bricks));
+    expect(noMoneyCitadel(c)).toEqual(c);
+    expect(DEFAULT_CITADEL.levels.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
+  });
+
+  it('статус CRM: штрафы — 0 (это деньги)', () => {
+    const s = crmStatusOf({ status: 'working', workday: true, startedLabel: '09:00', lateMin: null, excused: false, vacation: null }, { late: 2, fined: 2, forgiven: 1 }, 80, 'm')!;
+    expect(s.fined).toBe(0);
+    expect(s.forgiven).toBe(0);
+    expect(s.lateMonth).toBe(2);
+  });
+});
+
+describe('v3: вес сложности и «чистовик» (п.3)', () => {
+  const row = (extra: any = {}) => ({ deadlineDay: '2026-12-05', factDay: '2026-12-05', selfMade: false, ...extra });
+  it('опыт × вес; чистовик +5 × вес; своя задача — без веса и без бонуса', () => {
+    expect(xpOfClosed([row({ weight: 2 })]).xp).toBe(20);
+    expect(xpOfClosed([row({ weight: 3, clean: true })]).xp).toBe(30 + 15);
+    expect(xpOfClosed([row({ weight: 3, clean: true, factDay: '2026-12-07' })]).xp).toBe(9);
+    expect(xpOfClosed([row({ weight: 3, selfMade: true, clean: true })]).xp).toBe(5);
+    expect(xpOfClosed([row({ weight: 2 })]).bricks).toBe(1);
+    expect(craftWeight(undefined)).toBe(1);
+    expect(craftWeight(7)).toBe(3);
+  });
+});
+
+describe('v3: заявки по бизнесу — result / learning / idea (п.5)', () => {
+  const cast = () => towns().find(t => t.id === 'cast')!;
+  it('result — здание и delta обязательны; learning / idea — title обязателен, здание по желанию', () => {
+    expect(validateRequestInput(cast(), { buildingId: 'b', delta: 1 })).toMatchObject({ kind: 'result', buildingId: 'b', delta: 1 });
+    expect(() => validateRequestInput(cast(), { delta: 1 })).toThrow(/здание/);
+    expect(validateRequestInput(cast(), { kind: 'learning', title: 'Разбор конкурентов', link: 'https://x.tj/a' }))
+      .toEqual({ kind: 'learning', buildingId: '', delta: 0, title: 'Разбор конкурентов', note: '', link: 'https://x.tj/a' });
+    expect(() => validateRequestInput(cast(), { kind: 'idea' })).toThrow();
+    expect(() => validateRequestInput(cast(), { kind: 'idea', title: 'Бот', link: 'javascript:alert(1)' })).toThrow(/http/);
+    expect(validateRequestInput(cast(), { kind: 'idea', title: 'Бот', buildingId: 'c' }).buildingId).toBe('c');
+    expect(() => validateRequestInput(cast(), { kind: 'idea', title: 'Бот', buildingId: 'zz' })).toThrow();
+    expect(() => validateRequestInput(cast(), { kind: 'gift', title: 'x' })).toThrow();
+  });
+  it('заявка для экрана: вид, заголовок; без здания — пустое имя здания', () => {
+    const v = factRequestView({
+      id: 'r1', townId: 'cast', buildingId: '', userId: 'u', userName: 'Али Бобоев', delta: 0, note: '', status: 'approved',
+      createdAt: '2026-12-05T06:00:00.000Z', decidedAt: null, decidedByName: null, reason: null, kind: 'learning', title: 'Урок', link: null, xp: 5,
+    }, towns());
+    expect(v).toMatchObject({ kind: 'learning', title: 'Урок', buildingName: '', xp: 5, userName: 'Али' });
+  });
+});
+
+describe('v3: свойства и приборы дома (п.10)', () => {
+  const auto = { ai: true, tg: false, shift: true, rest: null };
+  it('ручная отметка важнее автоопределения; не нужно роли — null; без отметки ручное — null', () => {
+    const p = personProps(DEFAULT_PROPS, { internet: { has: false, note: 'нет дома' }, tg: { has: true } }, auto, 'smm_specialist', 'founder');
+    const by = (id: string) => p.find(x => x.id === id)!;
+    expect(by('internet')).toMatchObject({ has: false, source: 'founder', note: 'нет дома' });
+    expect(by('tg')).toMatchObject({ has: true, source: 'founder', autoHas: false });
+    expect(by('ai')).toMatchObject({ has: true, source: 'auto' });
+    expect(by('subs')).toMatchObject({ has: null, source: 'none' });
+    expect(by('camera')).toMatchObject({ has: null, source: 'none' });
+    const self = personProps(DEFAULT_PROPS, { internet: { has: false, note: 'нет дома' } }, auto, 'smm_specialist', 'self');
+    expect(self.every(x => x.note === null && x.autoHas === null)).toBe(true);
+  });
+  it('прибор гаснет только от явного «нет»; себе — причины, чужим — «не всё подключено»; оснащение — значки', () => {
+    const props = personProps(DEFAULT_PROPS, { internet: { has: false }, laptop: { has: true } }, auto, 'videographer', 'founder');
+    const base: any = { ai: true, tg: false, shift: true, rest: null, weekHours: 30, summary: '', offCount: 0 };
+    const own = utilitiesWithProps(base, props, 'self');
+    expect(own.ai).toBe(false);
+    expect(own.tg).toBe(false);
+    expect(own.shift).toBe(true);
+    expect(own.rest).toBeNull();
+    expect(own.summary).toBe('нет: интернет, telegram');
+    expect(own.channels!.find(c => c.key === 'light')!.missing).toEqual(['Интернет']);
+    expect(own.gear).toEqual([{ id: 'laptop', name: 'Ноутбук', icon: 'laptop' }]);
+    const other = utilitiesWithProps(base, props, 'other');
+    expect(other.summary).toBe('не всё подключено');
+    expect(other.channels!.every(c => !c.missing.length)).toBe(true);
+  });
+  it('каталог: встроенные удалить нельзя, можно переименовать; лишние поля встроенных не меняются', () => {
+    const renamed = DEFAULT_PROPS.map(p => (p.id === 'subs' ? { ...p, name: 'Подписка Instagram', utility: 'water', auto: 'tg' } : p));
+    const ok = validatePropsCatalog([...renamed, { id: 'mic', name: 'Микрофон', icon: 'mic', utility: null, auto: null, roles: ['videographer'], builtIn: true }], DEFAULT_PROPS);
+    expect(ok.find(p => p.id === 'subs')).toMatchObject({ name: 'Подписка Instagram', utility: 'light', auto: null, builtIn: true });
+    expect(ok.find(p => p.id === 'mic')).toMatchObject({ builtIn: false, roles: ['videographer'] });
+    expect(() => validatePropsCatalog(DEFAULT_PROPS.filter(p => p.id !== 'internet'), DEFAULT_PROPS)).toThrow(/удалить нельзя/);
+  });
+});
+
+describe('v3: «чем занят сейчас» (п.7, 8)', () => {
+  const tw = towns();
+  const work = { source: 'task' as const, taskId: 't1', title: 'Рилс для салона', projectName: 'Салон', since: '2026-12-05T05:00:00.000Z', townId: 'smm', kind: 'edit' as const };
+  const base = { shiftStatus: 'working', work, roleCraft: 'edit' as const, towns: tw, mayorOf: [], full: true, gender: 'm' as const };
+  it('на смене — вид работы и бизнес; задача и время — только полному виду', () => {
+    const a = activityOf({ ...base, presence: 'working' });
+    expect(a).toMatchObject({ state: 'work', place: 'office', kind: 'edit', kindLabel: 'Монтаж', townName: 'WeBrand · СММ', text: 'Монтаж · WeBrand · СММ', source: 'task' });
+    expect(a.task).toEqual({ id: 't1', title: 'Рилс для салона', projectName: 'Салон' });
+    const pub = activityPublic(a);
+    expect(pub.task).toBeNull();
+    expect(pub.since).toBeNull();
+    expect(activityOf({ ...base, presence: 'working', full: false }).task).toBeNull();
+  });
+  it('съёмка — на выезде; встреча — переговорная; нет работы — «В офисе»', () => {
+    expect(activityOf({ ...base, presence: 'working', work: { ...work, source: 'shoot', kind: 'shoot' } })).toMatchObject({ place: 'field', text: 'На выезде · WeBrand · СММ' });
+    expect(activityOf({ ...base, presence: 'working', work: { ...work, source: 'meeting', kind: 'meeting' } }).place).toBe('meeting');
+    expect(activityOf({ ...base, presence: 'working', work: null })).toMatchObject({ state: 'work', place: 'office', text: 'В офисе', kind: null });
+  });
+  it('не на смене: дома спит, выходной, отпуск (чужим — «Отдыхает»), перерыв', () => {
+    expect(activityOf({ ...base, presence: 'away' })).toMatchObject({ state: 'sleep', place: 'home', text: 'Дома, спит', task: null });
+    expect(activityOf({ ...base, presence: 'off', shiftStatus: 'off' })).toMatchObject({ state: 'off', text: 'Выходной' });
+    expect(activityOf({ ...base, presence: 'vacation', shiftStatus: 'sick' }).text).toBe('Больничный');
+    expect(activityOf({ ...base, presence: 'vacation', shiftStatus: 'sick', full: false }).text).toBe('Отдыхает');
+    expect(activityOf({ ...base, presence: 'break' })).toMatchObject({ state: 'break', place: 'office' });
+  });
+  it('мэр по своему бизнесу без особого вида работы — «Управление»', () => {
+    const a = activityOf({ ...base, presence: 'working', roleCraft: 'dev', mayorOf: ['smm'], work: { ...work, kind: null } });
+    expect(a.kind).toBe('pm');
+    expect(a.kindLabel).toBe('Управление');
+  });
+});
+
+describe('v3: схема ↔ город (п.12)', () => {
+  const hasRoad = (roads: [string, string][], a: string, b: string) => roads.some(r => r[0] === a && r[1] === b);
+  const sabt = () => ({ ...towns().find(t => t.id === 'sabt')!, rev: 4 });
+  it('новый этап: следующий id, тип по источнику, цвет города, авто-место, дорога от конца цепочки', () => {
+    const { town, id } = addStage(sabt(), { rev: 4, name: 'Отзывы', unit: 'отзывов', plan: 10 }, { founder: false });
+    expect(id).toBe('e');
+    const b = town.buildings.find(x => x.id === 'e')!;
+    expect(b).toMatchObject({ type: 'office', color: '#38BDF8', fact: 0, level: 1, auto: true, source: { type: 'manual' } });
+    expect(hasRoad(town.roads, 'd', 'e')).toBe(true);
+    expect(town.rev).toBe(5);
+    // свободный участок: не задевает ни здания, ни ратушу
+    for (const o of [...sabt().buildings, { x: sabt().hall.x, y: sabt().hall.y }]) {
+      expect(Math.abs(o.x - b.x) >= 152 || Math.abs(o.y - b.y) >= 152).toBe(true);
+    }
+  });
+  it('вставка в разрыв, CRM-источник — только основателю, деньги — 400', () => {
+    const ins = addStage(sabt(), { rev: 4, name: 'Демо', unit: 'демо', plan: 2, afterId: 'b', insert: true }, { founder: true }).town;
+    expect(hasRoad(ins.roads, 'b', 'e')).toBe(true);
+    expect(hasRoad(ins.roads, 'e', 'c')).toBe(true);
+    expect(hasRoad(ins.roads, 'b', 'c')).toBe(false);
+    expect(() => addStage(sabt(), { rev: 4, name: 'Лиды', unit: 'лидов', plan: 5, source: { type: 'new_leads' } }, { founder: false })).toThrow(/основател/);
+    const crm = addStage(sabt(), { rev: 4, name: 'Оплатили', unit: 'клиентов', plan: 5, source: { type: 'paid_clients' } }, { founder: true }).town;
+    expect(crm.buildings.find(x => x.id === 'e')!.type).toBe('bank');
+    expect(() => addStage(sabt(), { rev: 4, name: 'Оплата', unit: 'с.', plan: 5 }, { founder: true })).toThrow(/нет денег/);
+    expect(() => addStage(sabt(), { rev: 4, name: 'Оплата', unit: 'шт', plan: 5, source: { type: 'revenue' } }, { founder: true })).toThrow(/нет денег/);
+  });
+  it('правка: x/y → auto = false; источник — только основатель; удалить этап — вместе с дорогами', () => {
+    const p = patchStage(sabt(), 'b', { rev: 4, name: 'Instagram и TikTok', x: 420, y: 130 }, { founder: false });
+    expect(p.buildings.find(x => x.id === 'b')).toMatchObject({ name: 'Instagram и TikTok', x: 420, y: 130, auto: false });
+    expect(() => patchStage(sabt(), 'b', { rev: 4, source: { type: 'new_leads' } }, { founder: false })).toThrow();
+    const d = deleteStage(sabt(), 'b');
+    expect(d.buildings.map(x => x.id)).toEqual(['a', 'c', 'd']);
+    expect(d.roads).toEqual([['c', 'd']]);
+    expect(() => deleteStage(sabt(), 'zz')).toThrow();
+  });
+  it('дороги: соединить, повтор — ошибка, разъединить', () => {
+    const r = roadOp(sabt(), 'a', 'd', 'add');
+    expect(hasRoad(r.roads, 'a', 'd')).toBe(true);
+    expect(() => roadOp(r, 'a', 'd', 'add')).toThrow();
+    expect(hasRoad(roadOp(r, 'a', 'd', 'remove').roads, 'a', 'd')).toBe(false);
+    expect(() => roadOp(sabt(), 'a', 'a', 'add')).toThrow();
+    expect(() => roadOp(sabt(), 'a', 'zz', 'add')).toThrow();
+  });
+  it('id: a…z, потом s1; авто-место ближе к якорю; порядок зданий по цепочке', () => {
+    const all = Array.from({ length: 26 }, (_, i) => ({ id: String.fromCharCode(97 + i) }));
+    expect(nextStageId(all)).toBe('s1');
+    expect(nextStageId([{ id: 'a' }, { id: 'c' }])).toBe('b');
+    expect(autoPlace({ buildings: [], roads: [], hall: { x: 2000, y: 2000 } }, null)).toEqual({ x: 90, y: 70 });
+    expect(orderedBuildings({ buildings: [{ id: 'c' }, { id: 'a' }, { id: 'b' }], roads: [['a', 'b'], ['b', 'c']] }).map(b => b.id)).toEqual(['a', 'b', 'c']);
+  });
+  it('карта хранит auto и rev', () => {
+    const t = towns().map(x => ({ ...x, crm: { projectIds: [], directions: x.crm.directions }, rev: 3 }));
+    t[0].buildings[0].auto = true;
+    const clean = validateWorldTowns(t);
+    expect(clean[0].rev).toBe(3);
+    expect(clean[0].buildings[0].auto).toBe(true);
+    expect(clean[0].buildings[1].auto).toBeUndefined();
+  });
+});
+
+describe('v3: ремесло роли (п.3, 14)', () => {
+  const idx = buildTownIndex(towns());
+  const now = new Date('2026-12-05T06:00:00Z');
+  const item = (extra: any = {}) => ({
+    id: 'c1', title: 'Открытие салона', projectId: 'p-smm', projectName: 'Салон', projectType: 'SMM', stage: 'edit', status: 'in_production',
+    deadlineAt: '2026-12-06T10:00:00.000Z', deadlineDay: '2026-12-06', weight: 2, rework: false, movedToday: false, ...extra,
+  });
+  const base = { items: [] as any[], houses: [] as any[], tasks: [] as any[], mayorTowns: [] as any[], idx, towns: towns(), moved: new Set<string>(), now };
+  it('монтаж: карточки «В работе → На проверке → Сдан», правки гасят чистовик, опыт — для подсказки', () => {
+    const u = craftUnits({ ...base, kind: 'edit', items: [item(), item({ id: 'c2', status: 'on_review', rework: true, weight: 3, deadlineAt: '2026-12-04T10:00:00.000Z' })] });
+    expect(u.map(x => x.id)).toEqual(['c2', 'c1']);
+    expect(u[0]).toMatchObject({ stage: 1, clean: false, late: true, weight: 3, xpIfOnTime: 30, townName: 'WeBrand · СММ' });
+    expect(u[1]).toMatchObject({ title: 'Ролик: Открытие салона', stage: 0, clean: null, xpIfOnTime: 30, stages: ['В работе', 'На проверке', 'Сдан'] });
+  });
+  it('съёмка: выезд = проект + день', () => {
+    const u = craftUnits({ ...base, kind: 'shoot', items: [item({ stage: 'shoot', status: 'planned' }), item({ id: 'c3', stage: 'shoot', status: 'preparing', weight: 3 })] });
+    expect(u).toHaveLength(1);
+    expect(u[0]).toMatchObject({ id: 'p-smm:2026-12-06', title: 'Выезд: Салон', weight: 3, stage: 1, xpIfOnTime: 50 });
+  });
+  it('мэр: бизнесы по цепочке зданий; нет единиц — открытые задачи', () => {
+    const cast = towns().find(t => t.id === 'cast')!;
+    const pm = craftUnits({ ...base, kind: 'pm', mayorTowns: [cast] });
+    expect(pm[0]).toMatchObject({ id: 'cast', stages: ['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал', 'Платящие клиенты'], stage: 0 });
+    const t = craftUnits({ ...base, kind: 'dev', tasks: [{ taskId: 't1', title: 'API', status: 'in_progress', deadlineAt: null, overdue: false, projectId: null, projectName: null, weight: 2 }] });
+    expect(t[0]).toMatchObject({ id: 't1', stage: 1, weight: 2, xpIfOnTime: 20 });
+  });
+  it('шаг дня: квест по самой старой работе, done — было движение', () => {
+    const u = craftUnits({ ...base, kind: 'edit', items: [item({ movedToday: true })] });
+    expect(stepQuest(u, false)).toMatchObject({ kind: 'step', unitId: 'c1', done: true, title: 'Двинуть «Ролик: Открытие салона»' });
+    expect(stepQuest([], true)).toBeNull();
   });
 });
