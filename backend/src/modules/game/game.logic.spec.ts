@@ -497,9 +497,11 @@ describe('Цитадель', () => {
     expect(JSON.stringify(v)).not.toMatch(/\d\s?(с\.|сомони)/);
   });
 
-  it('строители: сотруднику 2, с Цитадели ур. 3 — 3', () => {
-    expect(employeeBuilders(2, LEVELS)).toBe(2);
-    expect(employeeBuilders(3, LEVELS)).toBe(3);
+  it('строители: сотруднику 2; v3.1 — в уровнях по умолчанию строителей нет, старые employeeBuilders считаются', () => {
+    expect(employeeBuilders(3, LEVELS)).toBe(2);
+    const old = LEVELS.map(l => (l.level === 3 ? { ...l, employeeBuilders: 3 } : l));
+    expect(employeeBuilders(2, old)).toBe(2);
+    expect(employeeBuilders(3, old)).toBe(3);
     expect(buildersText(1, 3, 'ceo')).toBe('Строители: 1 из 3 заняты (= приоритеты недели)');
     expect(buildersText(2, 2, 'employee')).toBe('Строители: 2 из 2 заняты');
     expect(buildersText(4, 2, 'employee')).toBe('Строители: 4 из 2 заняты — больше 2 задач сразу, фокус теряется');

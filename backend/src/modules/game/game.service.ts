@@ -90,6 +90,7 @@ import {
   activityOf, activityPublic, addStage, patchStage, deleteStage, roadOp, craftUnits, stepQuest, mergeWorldSave,
 } from './game-views';
 import type { ActivityWork, AutoProps, FactRequestRow, PersonAllocation, PersonViewer, PropMark, TownIndex } from './game-views';
+import { moneyFreeText } from './game-rewards.logic';
 import type {
   ActivityView, CeoTownView, CitadelView, CityActivityView, CityHouse, CityView, CoinsView, CraftKind, CraftView, CrmStatus, EnergyView,
   FactRequest, FeedItem, GamePerson, GamePropertyDef, House, Job, MyGameView, NpcLook, OwnedHouseView, PersonPropertyView, PortfolioTown, PropsView,
@@ -1178,7 +1179,8 @@ export class GameService implements OnModuleInit {
       const ws = weekStart(today);
       const users = this.withGameNames((await this.data.activeUsers()) || []);
       const ids = users.map(u => u.id);
-      const [shifts, ai, tg, hours, states, bricksWeek, act, devHouses, owned] = await Promise.all([
+      const founderIds = users.filter(u => u.isFounder).map(u => u.id);
+      const [shifts, ai, tg, hours, states, bricksWeek, act, devHouses, owned, levels] = await Promise.all([
         this.data.shiftToday(ids),
         this.data.aiLight(ids),
         this.data.telegramLinked(ids),
@@ -1188,6 +1190,7 @@ export class GameService implements OnModuleInit {
         this.data.activityFacts(ids),
         this.devHouseCounts(ids),
         this.ownedOf(ids),
+        this.levelsOf(ids, founderIds, cfg.startDate, today),
       ]);
       const gender: Record<string, 'm' | 'f'> = {};
       for (const u of users) gender[u.id] = this.genderOf(u.fullName, states[u.id]);
@@ -1199,7 +1202,10 @@ export class GameService implements OnModuleInit {
         return {
           userId: u.id,
           name: u.name,
+          role,
           roleLabel: roleLabel(role),
+          // v3.1: уровень — стадия дома на главном городе (тот же расчёт, что в «Моём городе»).
+          level: levels[u.id] ?? 1,
           gender: gender[u.id],
           look: this.lookOf(u.id, role, gender[u.id], states[u.id]),
           util: this.utilWithProps(cfg, base, u.role, states[u.id]?.props, 'founder').util,
@@ -1213,6 +1219,30 @@ export class GameService implements OnModuleInit {
       });
       return { houses, members: users.length };
     });
+  }
+
+  /**
+   * v3.1: уровни людей для главного города — как в «Моём городе»: сотрудник — опыт задач и
+   * событий (employeeXp), основатель — отправленные недели «Кабинета CEO» (founderXp).
+   */
+  private async levelsOf(ids: string[], founderIds: string[], fromIso: string, today: string): Promise<Record<string, number>> {
+    if (!ids.length) return {};
+    const ws = weekStart(today);
+    const [facts, xpEv, craft, ceo] = await Promise.all([
+      this.data.taskFacts(ids, fromIso, today),
+      this.store.xpEvents(ids, fromIso),
+      this.craftXpRows(ids.filter(id => !founderIds.includes(id)), fromIso),
+      Promise.all(founderIds.map(async id => [id, await this.data.ceoWeeks(id, fromIso)] as const)),
+    ]);
+    const weeks = new Map(ceo);
+    const out: Record<string, number> = {};
+    for (const id of ids) {
+      const xp = weeks.has(id)
+        ? this.founderXp(weeks.get(id) ?? null, null, xpEv.filter(e => e.userId === id), ws).xp
+        : this.employeeXp(facts[id]?.closed || [], [...xpEv, ...craft].filter(e => e.userId === id), ws).xp;
+      out[id] = levelOf(xp, null).level;
+    }
+    return out;
   }
 
   private async buildCity(user: GameViewer, today: string): Promise<CityView> {
@@ -1646,7 +1676,8 @@ export class GameService implements OnModuleInit {
       })),
     });
     const priorities = (week?.priorities || []).map(p => ({
-      id: p.id, title: p.title, done: p.done, taskId: p.taskId, keyResultTitle: p.keyResult?.title ?? null,
+      // v3.1: денег в игре нет — ключевой результат «Компаса» с суммой или «выручкой» не показываем.
+      id: p.id, title: p.title, done: p.done, taskId: p.taskId, keyResultTitle: moneyFreeText(p.keyResult?.title),
     }));
     const parts = this.citadelParts(cfg, clan);
     const lateByTown = new Map<string, number>();

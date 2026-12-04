@@ -353,7 +353,7 @@ export const DEFAULT_CITADEL: GameCitadelSettings = {
       unlocks: 'Украшения: фонари и сад во всех городах' },
     { level: 3, name: 'Стены', need: { coins: 3000 },
       task: 'Найти помещение для студии — 3 варианта к 20 декабря',
-      unlocks: 'Квартал «Студия» в каждом городе', employeeBuilders: 3 },
+      unlocks: 'Квартал «Студия» в каждом городе' },
     { level: 4, name: 'Башни', need: { coins: 6000 }, task: 'Купить свет, камеры и фон',
       unlocks: 'Здания 5-го уровня, праздник команды (решает основатель)' },
     { level: 5, name: 'Флаг', need: { coins: 10000 }, task: 'Открыть студию',

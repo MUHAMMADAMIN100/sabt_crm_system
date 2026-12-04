@@ -22,7 +22,11 @@ export const REWARD_ICONS: RewardIcon[] = [
 ];
 
 /** Ключи game_settings: каталог (RewardDef[]), цели-копилки ({ userId: rewardId }), магазин зданий (ShopItem[]). */
-export const REWARD_SETTING_KEYS = { catalog: 'rewards', goals: 'reward_goals', shop: 'shop' } as const;
+export const REWARD_SETTING_KEYS = {
+  catalog: 'rewards', goals: 'reward_goals', shop: 'shop',
+  /** v3.1: метка перехода на монеты «за результат в срок» — память пиков v3 (опыт ÷ 10) раньше неё не читается. */
+  coinsV31: 'coins_v31_at',
+} as const;
 
 /** События game_events (kind — varchar, без миграции): бонус монетами и вручённая награда. */
 export const REWARD_EVENT_KINDS = { coins: 'coins', reward: 'reward' } as const;
@@ -63,6 +67,19 @@ const MONEY_RES: RegExp[] = [
 export function hasMoney(text: string | null | undefined): boolean {
   const s = String(text ?? '');
   return MONEY_RES.some(re => re.test(s));
+}
+
+/** Денежные слова без суммы: «Выручка», «прибыль», «доход», «оборот», «маржа», «бюджет», «зарплата». */
+const MONEY_WORDS_RE = /выручк|прибыл|доход|оборот|марж|бюджет|зарплат|преми[яиюей]/i;
+
+/**
+ * v3.1: чужой текст CRM для экрана игры (например ключевой результат «Компаса компании»):
+ * с суммой или денежным словом — null (строку не показывать), иначе — как есть.
+ */
+export function moneyFreeText(text: string | null | undefined): string | null {
+  const s = String(text ?? '').trim();
+  if (!s || hasMoney(s) || MONEY_WORDS_RE.test(s)) return null;
+  return s;
 }
 
 /** Короткий текст: обрезать пробелы, проверить длину и деньги. Ошибка — Error с текстом для 400. */

@@ -537,6 +537,24 @@ describe('v3: денег в игре нет (п.15)', () => {
     expect(() => validateCitadelLevels([{ level: 1, name: 'А', need: { coins: -1 }, unlocks: '' }, { level: 2, name: 'Б', need: {}, unlocks: '' }])).toThrow();
   });
 
+  it('v3.1: строителей нет — старые «что открывает» со строителями и деньгами → по умолчанию; employeeBuilders не хранится', () => {
+    const saved = DEFAULT_CITADEL.levels.map(l => ({ ...l }));
+    saved[2] = { ...saved[2], unlocks: 'Квартал «Студия» в каждом городе, у сотрудников 3 строителя вместо 2', employeeBuilders: 3 };
+    saved[3] = { ...saved[3], unlocks: 'Премия 500 с. каждому' };
+    saved.push({ level: 6, name: 'Шпиль', need: { coins: 15000 }, task: null, unlocks: 'Свой свет, 4 строителя' } as any);
+    const n = normalizeCitadel({ level: 3, levels: saved }, DEFAULT_CITADEL);
+    expect(n.levels[2].unlocks).toBe('Квартал «Студия» в каждом городе');
+    expect(n.levels[3].unlocks).toBe(DEFAULT_CITADEL.levels[3].unlocks);
+    expect(n.levels[5].unlocks).toBe('Свой свет');
+    expect(n.levels[1].unlocks).toBe(DEFAULT_CITADEL.levels[1].unlocks);
+    expect(JSON.stringify(n)).not.toMatch(/строител|employeeBuilders/);
+    const lv = validateCitadelLevels([
+      { level: 1, name: 'А', need: { coins: 0 }, unlocks: 'Клан', employeeBuilders: 3 },
+      { level: 2, name: 'Б', need: { coins: 10 }, unlocks: 'Фонари' },
+    ]);
+    expect(lv.some(l => 'employeeBuilders' in l)).toBe(false);
+  });
+
   it('v3.1: монеты за события — только результат в срок', () => {
     expect(eventCoins({ kind: 'chest', amount: 20 })).toBe(COIN_POINTS.chest);
     expect(eventCoins({ kind: 'result', amount: 10, sub: 'result' })).toBe(COIN_POINTS.result);

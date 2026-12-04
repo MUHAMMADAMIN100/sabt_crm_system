@@ -1,11 +1,12 @@
 import { GameRewardsService } from './game-rewards.service';
 import {
-  DEFAULT_REWARDS, buildCoinsView, claimBlock, claimView, coinBalance, coinsWord, goalOf, hasMoney, normalizeCatalog,
+  DEFAULT_REWARDS, buildCoinsView, claimBlock, claimView, coinBalance, coinsWord, goalOf, hasMoney, moneyFreeText, normalizeCatalog,
   rewardFeedItem, validateGrant, validateRewardCatalog,
 } from './game-rewards.logic';
 import { DEFAULT_SHOP, SHOP_STYLES, keptEarned, normalizeShop, validateShopCatalog } from './game-rewards.logic';
 import { GAME_REWARDS_DDL, GAME_REWARD_NOTIFICATION_TYPES } from './game-rewards.ddl';
 import { NotificationType } from '../notifications/notification.entity';
+import { START_DATE } from './game-defaults';
 import type { RewardDef } from './game.types';
 
 /**
@@ -37,7 +38,7 @@ function make(opts: { coins?: Record<string, number>; level?: Record<string, num
   const claims: any[] = [];
   const events: any[] = [];
   const purchases: any[] = [];
-  const peaks: Record<string, { start: string; coins: number }> = {};
+  const peaks: Record<string, { start: string; coins: number; at?: string }> = {};
   const calls = { bells: [] as any[], tg: [] as any[], changed: [] as string[], sql: [] as string[] };
   let seq = 0;
   const now = () => new Date().toISOString();
@@ -82,11 +83,14 @@ function make(opts: { coins?: Record<string, number>; level?: Record<string, num
       }
       if (sql.includes('FROM game_purchases')) return purchases.filter(x => x.userId === p[0]).map(x => ({ ...x }));
       if (sql.includes('FROM game_coin_peaks')) {
-        return (p[0] as string[]).filter(id => peaks[id]?.start === p[1]).map(id => ({ uid: id, coins: peaks[id].coins }));
+        return (p[0] as string[]).filter(id => peaks[id]?.start === p[1] && (!p[2] || (peaks[id].at ?? now()) >= p[2]))
+          .map(id => ({ uid: id, coins: peaks[id].coins }));
       }
       if (sql.includes('INSERT INTO game_coin_peaks')) {
         (p[0] as string[]).forEach((id, k) => {
-          if (peaks[id]?.start !== p[2] || peaks[id].coins < p[1][k]) peaks[id] = { start: p[2], coins: p[1][k] };
+          if (peaks[id]?.start !== p[2] || peaks[id].coins < p[1][k] || (p[3] && (peaks[id].at ?? '') < p[3])) {
+            peaks[id] = { start: p[2], coins: p[1][k], at: now() };
+          }
         });
         return [];
       }
@@ -159,6 +163,12 @@ describe('Награды — без денег', () => {
   it('суммы денег распознаются, обычные слова — нет', () => {
     for (const s of ['500 с.', 'Премия 500 с', '100 сомони', '$20', '20$', '300 руб', '1 000 с.']) expect(hasMoney(s)).toBe(true);
     for (const s of ['Обед с командой', '1:1 с основателем о росте', 'Уйти на 2 часа раньше', 'Выходной день', '15 сек']) expect(hasMoney(s)).toBe(false);
+  });
+
+  it('v3.1: текст CRM в игре (ключевой результат «Компаса») — с суммой или выручкой не показывается', () => {
+    for (const s of ['Выручка 300 000 с.', 'Выручка', 'Прибыль за месяц', 'Оборот 1 млн', '500 сомони', '', null]) expect(moneyFreeText(s)).toBeNull();
+    expect(moneyFreeText(' 10 новых клиентов ')).toBe('10 новых клиентов');
+    expect(moneyFreeText('Запустить сайт Namo')).toBe('Запустить сайт Namo');
   });
 
   it('каталог по умолчанию — 8 неденежных наград, цены из LOGIC', () => {
@@ -488,6 +498,16 @@ describe('Монеты не пропадают при пересчёте рез�
     // Заработанное снова выше памяти — монеты растут.
     expect((await svc.coinsFor('u1', { coins: 70 })).balance).toBe(40);
     expect(peaks.u1.coins).toBe(70);
+  });
+
+  it('v3.1: память пиков v3 (опыт ÷ 10), записанная до перехода, не завышает баланс', async () => {
+    const { svc, peaks, settings } = make();
+    peaks.u1 = { start: START_DATE, coins: 500, at: '2026-12-01T00:00:00.000Z' };
+    expect((await svc.coinsFor('u1', { coins: 40 })).balance).toBe(40);
+    expect(settings.coins_v31_at?.at).toBeTruthy();
+    expect(peaks.u1.coins).toBe(40);
+    // Дальше память v3.1 работает как прежде: результаты вниз — монеты остаются.
+    expect((await svc.coinsFor('u1', { coins: 20 })).balance).toBe(40);
   });
 
   it('новый сезон — память с нуля', async () => {

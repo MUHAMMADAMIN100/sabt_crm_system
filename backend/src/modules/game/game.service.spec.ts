@@ -218,6 +218,21 @@ describe('GameService — приватность (ТЗ §7)', () => {
     expect(c.houses.find(h => h.userId === 'u1')!.isMe).toBe(true);
   });
 
+  it('v3.1: дом в главном городе — ключ роли и уровень, как в «Моём городе» (стадия дома и стиль)', async () => {
+    const t = (i: number) => ({
+      taskId: `t${i}`, title: `t${i}`, projectId: null, fromFounder: false, selfMade: false,
+      deadlineDay: '2026-12-04', deadlineAt: null, factDay: '2026-12-04', factAt: '', weight: 3,
+    });
+    const { svc } = make({ closed: { u1: Array.from({ length: 30 }, (_, i) => t(i)) } });
+    const me = (await svc.me(SABRINA)).me;
+    const c = await svc.city(SABRINA);
+    const mine = c.houses.find(h => h.userId === 'u1')!;
+    expect(me.level.level).toBeGreaterThan(1);
+    expect(mine.level).toBe(me.level.level);
+    expect(mine.role).toBe(me.role);
+    expect(c.houses.find(h => h.userId === 'u2')!.level).toBe(1);
+  });
+
   it('города команды, карта и город основателя — только основателю', async () => {
     const { svc } = make();
     expect(await rejects(svc.team(SABRINA))).toBe(true);

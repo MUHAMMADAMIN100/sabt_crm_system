@@ -18,6 +18,7 @@ import {
   STARTUP_PATH, STARTUP_TEAM_ROLES, STARTUP_TOWN_IDS, STARTUP_V2_GOALS, UTILITY_CHANNELS, WORKDAY_HOURS, XP_POINTS, defaultCitadelCoins,
 } from './game-defaults';
 import type { CitadelLevelDef, GameCitadelSettings } from './game-defaults';
+import { hasMoney } from './game-rewards.logic';
 import {
   buildUtilities, energyOf, expectedByNow, firstName, funnelView, houseStage, houseState, normRole, paceText, pctOf, shiftMood,
   shiftStatusText, taskTiming, townPlanPct,
@@ -900,12 +901,22 @@ export function validateCitadelLevels(input: unknown): CitadelLevelDef[] {
       task: text(raw.task, 200, `${w}, задача`) || null,
       unlocks: text(raw.unlocks, 200, `${w}, что открывает`),
     };
-    if (raw.employeeBuilders !== undefined && raw.employeeBuilders !== null) {
-      def.employeeBuilders = Math.round(numIn(raw.employeeBuilders, 1, 5, `${w}, строители`));
-    }
+    // v3.1: строителей в игре нет — employeeBuilders не принимается.
     return def;
   });
   return out.sort((a, b) => a.level - b.level);
+}
+
+const UNLOCKS_STALE_RE = /строител/i;
+
+/** «Что открывает» уровня Цитадели без строителей и денег (старые сохранённые уровни). */
+export function cleanUnlocks(unlocks: unknown, level: number, defaults: CitadelLevelDef[]): string {
+  const s = typeof unlocks === 'string' ? unlocks : '';
+  const bad = (t: string) => UNLOCKS_STALE_RE.test(t) || hasMoney(t);
+  if (!bad(s)) return s;
+  const def = defaults.find(d => d.level === level)?.unlocks;
+  if (def && !bad(def)) return def;
+  return s.split(/[,;]/).map(x => x.trim()).filter(x => x && !bad(x)).join(', ');
 }
 
 /** Сохранённые настройки Цитадели → полные (пусто — по умолчанию). */
@@ -913,9 +924,16 @@ export function normalizeCitadel(value: unknown, fallback: GameCitadelSettings):
   if (!isObj(value)) return fallback;
   const raw = Array.isArray(value.levels) && value.levels.length ? (value.levels as CitadelLevelDef[]) : fallback.levels;
   // v3.1: старые уровни (золото / кирпичи / кристаллы) → монеты команды по уровню по умолчанию.
+  // v3.1: строителей нет — старые employeeBuilders не читаются, «что открывает» со строителями или
+  // деньгами — текст по умолчанию для этого уровня (иначе без этой части).
   const levels = raw.map(l => {
     const c = Number((l?.need as any)?.coins);
-    return { ...l, need: { coins: Number.isFinite(c) && c >= 0 ? Math.round(c) : defaultCitadelCoins(Number(l?.level)) } };
+    const { employeeBuilders: _b, ...rest } = (l || {}) as CitadelLevelDef;
+    return {
+      ...rest,
+      need: { coins: Number.isFinite(c) && c >= 0 ? Math.round(c) : defaultCitadelCoins(Number(l?.level)) },
+      unlocks: cleanUnlocks(rest.unlocks, Number(rest.level), fallback.levels),
+    };
   });
   return {
     title: typeof value.title === 'string' && value.title ? value.title : fallback.title,

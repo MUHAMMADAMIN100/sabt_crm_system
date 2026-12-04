@@ -90,6 +90,7 @@ const RETURNING = `RETURNING id::text AS id, "userId"::text AS "userId", "reward
 export class GameRewardsService implements OnModuleInit {
   private readonly logger = new Logger(GameRewardsService.name);
   private xpSource: RewardsXpSource | null = null;
+  private v31At: Promise<string | null> | null = null;
 
   constructor(
     private ds: DataSource,
@@ -687,11 +688,14 @@ export class GameRewardsService implements OnModuleInit {
     const ids = Object.keys(earnedByUser || {});
     if (!ids.length) return {};
     let peak: Record<string, number> = {};
+    // v3.1: строки, записанные до перехода (память v3 «опыт ÷ 10»), не читаются и перезаписываются.
+    const v31 = await this.coinsV31At();
     try {
       const r = await this.ds.query(
         `SELECT "userId"::text AS uid, coins FROM game_coin_peaks
-          WHERE "userId"::text = ANY($1::text[]) AND "seasonStart" = $2::date`,
-        [ids, start],
+          WHERE "userId"::text = ANY($1::text[]) AND "seasonStart" = $2::date
+            AND ($3::timestamptz IS NULL OR "updatedAt" >= $3::timestamptz)`,
+        [ids, start, v31],
       );
       peak = Object.fromEntries(rowsOf(r).map((x: any) => [String(x.uid), num(x.coins)]));
     } catch (e: any) {
@@ -706,11 +710,36 @@ export class GameRewardsService implements OnModuleInit {
          SELECT t.uid::uuid, $3::date, t.coins FROM unnest($1::text[], $2::int[]) AS t(uid, coins)
          ON CONFLICT ("userId") DO UPDATE
            SET "seasonStart" = EXCLUDED."seasonStart", coins = EXCLUDED.coins, "updatedAt" = now()
-         WHERE game_coin_peaks."seasonStart" <> EXCLUDED."seasonStart" OR game_coin_peaks.coins < EXCLUDED.coins`,
-        [up, up.map(id => coinsOf(earnedByUser[id])), start],
+         WHERE game_coin_peaks."seasonStart" <> EXCLUDED."seasonStart" OR game_coin_peaks.coins < EXCLUDED.coins
+            OR ($4::timestamptz IS NOT NULL AND game_coin_peaks."updatedAt" < $4::timestamptz)`,
+        [up, up.map(id => coinsOf(earnedByUser[id])), start, v31],
       ).catch((e: any) => this.logger.warn(`game coin peaks save failed: ${String(e?.message || e).slice(0, 160)}`));
     }
     return peak;
+  }
+
+  /**
+   * v3.1: момент перехода на монеты «за результат в срок» (game_settings, ставится один раз).
+   * Память пиков старше него — от v3 (опыт ÷ 10) и завысила бы баланс. Сбой — null (как раньше).
+   */
+  private coinsV31At(): Promise<string | null> {
+    if (!this.v31At) {
+      const key = REWARD_SETTING_KEYS.coinsV31;
+      this.v31At = (async () => {
+        await this.ds.query(
+          `INSERT INTO game_settings (key, value, "updatedAt") VALUES ($1, jsonb_build_object($2::text, $3::text), now())
+           ON CONFLICT (key) DO NOTHING`,
+          [key, 'at', new Date().toISOString()],
+        );
+        const at = (await this.setting(key))?.at;
+        return typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? at : null;
+      })().catch((e: any) => {
+        this.logger.warn(`game coins v3.1 mark failed: ${String(e?.message || e).slice(0, 160)}`);
+        this.v31At = null;
+        return null;
+      });
+    }
+    return this.v31At;
   }
 
   /** Бонусы монетами от основателя с начала сезона. */

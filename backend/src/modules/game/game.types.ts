@@ -427,7 +427,12 @@ export interface WarItem {
 export interface CityHouse {
   userId: string;
   name: string;
+  /** v3.1: роль — ключ UserRole (как GamePerson.role). Стиль дома (houseStyleFor) и сцену роли
+   *  выбирать по ключу, а не по подписи — тогда дом в главном городе тот же, что в «Моём городе». */
+  role?: string;
   roleLabel: string;
+  /** v3.1: уровень человека (тот же расчёт, что в «Моём городе») — стадия дома на главном городе. */
+  level?: number;
   gender: 'm' | 'f';
   look: NpcLook;
   util: Utilities;
