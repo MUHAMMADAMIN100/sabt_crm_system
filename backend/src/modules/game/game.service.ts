@@ -62,7 +62,7 @@ import type { GameUser } from './game-access';
 import {
   achievementViews, attentionOf, buildersText, ceoWeekXp, chestReady, citadelLevelsView, citadelReq, dayLabel,
   employeeBuilders, fmtNum, fundEtaText, guessGender, levelOf, levelThresholds, momentumOf, nextDecoration, normRole,
-  pickQuests, portfolioMoves, presenceOf, resourceViews, restoreAllowed, restoreText, streakOf, townPlanPct, trendOf,
+  firstName, gameNames, pickQuests, portfolioMoves, presenceOf, resourceViews, restoreAllowed, restoreText, streakOf, townPlanPct, trendOf,
   warNextText, warStars,
 } from './game.logic';
 import type { CeoWeekXpInput, CitadelResources, QuestCandidate } from './game.logic';
@@ -135,7 +135,8 @@ interface PeopleCore {
 }
 
 interface PersonInput {
-  user: { id: string; name: string; role: string };
+  /** name — имя для игры (без фамилии); fullName — полное, только чтобы угадать пол. */
+  user: { id: string; name: string; role: string; fullName?: string };
   state?: UserStateRow;
   xp: number;
   weekXp: number;
@@ -397,6 +398,12 @@ export class GameService implements OnModuleInit {
 
   // ─── Человек ───────────────────────────────────────────────────────────
 
+  /** Люди CRM → для игры: name — только имя (у тёзок + буква фамилии), fullName — полное (для пола). */
+  private withGameNames<T extends { id: string; name: string }>(users: T[]): (T & { fullName: string })[] {
+    const names = gameNames(users);
+    return users.map(u => ({ ...u, fullName: u.name, name: names.get(u.id) || u.name }));
+  }
+
   private genderOf(name: string, state?: UserStateRow): 'm' | 'f' {
     const g = state?.look?.gender;
     return g === 'm' || g === 'f' ? g : guessGender(name);
@@ -412,7 +419,7 @@ export class GameService implements OnModuleInit {
 
   private person(p: PersonInput, viewer: PersonViewer): GamePerson {
     const role = normRole(p.user.role);
-    const gender = this.genderOf(p.user.name, p.state);
+    const gender = this.genderOf(p.user.fullName || p.user.name, p.state);
     return applyPersonPrivacy({
       id: p.user.id,
       name: p.user.name,
@@ -603,7 +610,7 @@ export class GameService implements OnModuleInit {
     });
 
     const me = this.person({
-      user: { id: uid, name: String(user.name || ''), role: String(user.role || '') },
+      user: { id: uid, name: firstName(user.name), fullName: String(user.name || ''), role: String(user.role || '') },
       state,
       xp,
       weekXp: fx ? fx.weekXp : ex.weekXp,
@@ -641,7 +648,7 @@ export class GameService implements OnModuleInit {
         level: me.level.level,
         ...(founder ? this.ceoAchievementStats(ceoWeeks, today) : {}),
       }, founder ? 'ceo' : 'employee'),
-      praise: praise.map(p => ({ id: p.id, fromName: p.actorName || 'Основатель', text: p.text || '', createdAt: p.createdAt })),
+      praise: praise.map(p => ({ id: p.id, fromName: firstName(p.actorName) || 'Основатель', text: p.text || '', createdAt: p.createdAt })),
       builders: { total, busy },
       bricksWeek: bricksWeek[uid] ?? 0,
       citadelPct: parts.pct,
@@ -699,7 +706,7 @@ export class GameService implements OnModuleInit {
   private cityCore(today: string) {
     return cachedResponse(`game:cityCore:${today}:${gameGen}`, TTL, async () => {
       const ws = weekStart(today);
-      const users = (await this.data.activeUsers()) || [];
+      const users = this.withGameNames((await this.data.activeUsers()) || []);
       const ids = users.map(u => u.id);
       const [shifts, ai, tg, hours, states, bricksWeek] = await Promise.all([
         this.data.shiftToday(ids),
@@ -711,7 +718,7 @@ export class GameService implements OnModuleInit {
       ]);
       const houses = users.map(u => {
         const shift = shifts[u.id] ?? null;
-        const gender = this.genderOf(u.name, states[u.id]);
+        const gender = this.genderOf(u.fullName, states[u.id]);
         const role = normRole(u.role);
         return {
           userId: u.id,
@@ -775,12 +782,12 @@ export class GameService implements OnModuleInit {
   private feedItem(e: { userId: string | null; userName: string | null; actorName: string | null; kind: string; amount: number; text: string | null; createdAt: string }): FeedItem | null {
     if (e.kind === 'praise') {
       return {
-        userId: e.userId, name: e.userName || 'Сотрудник', kind: 'praise', amount: XP_POINTS.praise,
-        text: `звезда от ${e.actorName || 'основателя'}${e.text ? `: «${e.text}»` : ''}`, at: e.createdAt,
+        userId: e.userId, name: firstName(e.userName) || 'Сотрудник', kind: 'praise', amount: XP_POINTS.praise,
+        text: `звезда от ${firstName(e.actorName) || 'основателя'}${e.text ? `: «${e.text}»` : ''}`, at: e.createdAt,
       };
     }
     if (e.kind === 'levelup') {
-      return { userId: e.userId, name: e.userName || 'Сотрудник', kind: 'levelup', amount: e.amount, text: `новый уровень: ${fmtNum(e.amount)}`, at: e.createdAt };
+      return { userId: e.userId, name: firstName(e.userName) || 'Сотрудник', kind: 'levelup', amount: e.amount, text: `новый уровень: ${fmtNum(e.amount)}`, at: e.createdAt };
     }
     if (e.kind === 'citadel') {
       return { userId: null, name: 'Цитадель', kind: 'citadel', amount: e.amount, text: e.text || `уровень ${fmtNum(e.amount)}`, at: e.createdAt };
@@ -795,7 +802,7 @@ export class GameService implements OnModuleInit {
       const ws = weekStart(today);
       const ym = ymOf(today);
       const [users0, wt] = await Promise.all([this.data.activeUsers(), this.weekTasks(ws)]);
-      const users = users0 || [];
+      const users = this.withGameNames(users0 || []);
       const ids = users.map(u => u.id);
       const [open, shifts, late, hours, states] = await Promise.all([
         this.store.openTasksMany(ids),
@@ -810,7 +817,7 @@ export class GameService implements OnModuleInit {
       const gender: Record<string, 'm' | 'f'> = {};
       for (const u of users) {
         const shift = shifts[u.id] ?? null;
-        gender[u.id] = this.genderOf(u.name, states[u.id]);
+        gender[u.id] = this.genderOf(u.fullName, states[u.id]);
         energy[u.id] = energyFor({
           open: open ? (open[u.id] || []) : null,
           today,
@@ -990,9 +997,12 @@ export class GameService implements OnModuleInit {
       towns: towns.map(t => ({ ...t, jobs: jobsByTown.get(t.id) || [] })),
       team: core.users.map(u => {
         const role = normRole(u.role);
+        const shift = core.shifts[u.id] ?? null;
         return {
           id: u.id, name: nameOf.get(u.id) || u.name, role, roleLabel: roleLabel(role), gender: core.gender[u.id],
           look: this.lookOf(u.id, role, core.gender[u.id], core.states[u.id]),
+          presence: shift ? presenceOf(shift.status) : 'off',
+          statusText: crmStatusOf(shift, core.late[u.id], null, core.gender[u.id])?.statusText ?? null,
         };
       }),
       startupPath: [...STARTUP_PATH],
@@ -1048,7 +1058,7 @@ export class GameService implements OnModuleInit {
     const gender = this.genderOf(String(user.name || ''), states[uid]);
     const alloc = allocationByUser(wt, buildTownIndex(cfg.towns));
     const me = this.person({
-      user: { id: uid, name: String(user.name || ''), role: String(user.role || '') },
+      user: { id: uid, name: firstName(user.name), fullName: String(user.name || ''), role: String(user.role || '') },
       state: states[uid], xp: fx.xp, weekXp: fx.weekXp, lastWeekXp: fx.lastWeekXp, streak: st.streak, bestStreak: st.best,
       util: utilitiesOf({ ai: ai[uid], tg: tg[uid], shift: null, weekHours: null }),
       energy: energyFor({
@@ -1087,7 +1097,7 @@ export class GameService implements OnModuleInit {
       growth: idx(week?.growth),
       priorities,
       fires: (week?.auto?.fires?.items || []).filter(i => !i.excluded).map(i => ({
-        taskId: i.id, title: i.title, fromUserId: null, fromName: i.person || '', priority: 'high',
+        taskId: i.id, title: i.title, fromUserId: null, fromName: firstName(i.person), priority: 'high',
       })),
       oneOnOnes: (week?.auto?.oneOnOnePlanned?.items || []).map(i => ({
         taskId: i.id, userId: null, name: i.person || '', at: i.at || '', held: !!i.held,

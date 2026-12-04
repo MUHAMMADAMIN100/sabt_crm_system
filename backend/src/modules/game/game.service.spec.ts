@@ -193,8 +193,9 @@ describe('GameService — энергия команды', () => {
     expect(timur.houses).toBe(2);
     expect(t.energy.low).toEqual(['Тимур']);
     expect(t.energy.avg).toBeGreaterThan(0);
-    expect(t.free).toEqual(['Сабрина Каримова']);
-    expect(t.utilities.noLight).toEqual(['Сабрина Каримова', 'Тимур']);
+    // в игре только имена, без фамилий (04.12.2026)
+    expect(t.free).toEqual(['Сабрина']);
+    expect(t.utilities.noLight).toEqual(['Сабрина', 'Тимур']);
     nowSpy.mockRestore();
   });
 });

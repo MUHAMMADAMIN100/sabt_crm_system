@@ -157,6 +157,25 @@ export function guessGender(name: string | null | undefined): 'm' | 'f' {
   return 'm';
 }
 
+/** Имя в игре — только имя, без фамилии и должности (04.12.2026, владелец). */
+export function firstName(name: string | null | undefined): string {
+  return String(name || '').trim().split(/\s+/)[0] || '';
+}
+
+/** Имена людей для игры: только имя; у тёзок — плюс первая буква фамилии («Азам К.»). */
+export function gameNames(users: { id: string; name: string }[]): Map<string, string> {
+  const count = new Map<string, number>();
+  for (const u of users) {
+    const f = firstName(u.name).toLowerCase();
+    count.set(f, (count.get(f) || 0) + 1);
+  }
+  return new Map(users.map(u => {
+    const parts = String(u.name || '').trim().split(/\s+/);
+    const f = parts[0] || '';
+    return [u.id, (count.get(f.toLowerCase()) || 0) > 1 && parts[1] ? `${f} ${parts[1][0]}.` : f];
+  }));
+}
+
 // ─── Уровни и звания ────────────────────────────────────────────────────
 
 /** Опыт на начало уровня n: 100·n(n−1)/2 → 1:0, 2:100, 3:300, 4:600, 5:1000… */
@@ -582,10 +601,11 @@ export function shiftMood(status: CrmStatus['status'], lateMin: number | null): 
   return pos(lateMin) > 0 ? 'late' : 'ok';
 }
 
-/** Что видят чужие у дома (без опозданий): работает / ушёл или не отметился /
- *  в отпуске / выходной. */
+/** Что видят чужие у дома (без опозданий): на работе / перерыв / дома (ушёл или
+ *  ещё не отметился) / в отпуске / выходной. */
 export function presenceOf(status: CrmStatus['status']): CityHouse['presence'] {
-  if (status === 'working' || status === 'paused') return 'working';
+  if (status === 'working') return 'working';
+  if (status === 'paused') return 'break';
   if (status === 'vacation' || status === 'sick') return 'vacation';
   if (status === 'off') return 'off';
   return 'away';

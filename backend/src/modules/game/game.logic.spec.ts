@@ -7,7 +7,7 @@ import {
   citadelReq, dayLabel, dayLabelLong, daysText, dayWord, dushanbeDayOf, employeeBuilders, expectedByNow,
   fmtHours, fmtMinutes, fmtNum, fundEtaText, funnelView, genderize, guessGender, houseLevel, houseStage,
   houseState, levelOf, levelStart, levelThresholds, money, nextDecoration, normRole, paceText, pctOf,
-  pickQuests, plural, presenceOf, QuestCandidate, resourceViews, restOk, restoreAllowed, restoreText,
+  firstName, gameNames, pickQuests, plural, presenceOf, QuestCandidate, resourceViews, restOk, restoreAllowed, restoreText,
   shiftMood, shiftStatusText, streakOf, taskTiming, titleOf, townPlanPct, trendOf, utilitiesSummary,
   warNextText, warStars, xpOfCeoWeeks, xpOfTasks,
   energyOf, momentumOf, attentionOf, portfolioMoves,
@@ -432,7 +432,7 @@ describe('смена', () => {
     expect(shiftMood('working', 0)).toBe('ok');
     expect(shiftMood('vacation', null)).toBe('vacation');
     expect(shiftMood('absent', null)).toBe('absent');
-    expect(presenceOf('paused')).toBe('working');
+    expect(presenceOf('paused')).toBe('break');
     expect(presenceOf('sick')).toBe('vacation');
     expect(presenceOf('absent')).toBe('away');
     expect(presenceOf('closed')).toBe('away');
@@ -712,3 +712,14 @@ describe('фокус основателя: энергия, движение, в�
   });
 });
 
+
+describe('имена в игре (04.12.2026)', () => {
+  it('только имя; у тёзок — буква фамилии', () => {
+    expect(firstName('  Сабрина  Каримова ')).toBe('Сабрина');
+    expect(firstName(null)).toBe('');
+    const m = gameNames([
+      { id: '1', name: 'Азам Каримов' }, { id: '2', name: 'Азам Набиев' }, { id: '3', name: 'Тимур' }, { id: '4', name: 'Нигина Саидова' },
+    ]);
+    expect([...m.values()]).toEqual(['Азам К.', 'Азам Н.', 'Тимур', 'Нигина']);
+  });
+});
