@@ -29,7 +29,7 @@ import { gameApi, gameKeys } from '@/services/game.api'
 import type { EnergyView, GamePerson, House, MyGameView } from '@/types/game'
 import MyTownDesignView from './design/me/MyTownDesignView'
 import {
-  STAGE_RU, findBuild, firstName, houseColorAt, isSales, mainQuest, questTime, salesFloors, shiftView, taskLink, type PickKind,
+  STAGE_RU, findBuild, firstName, gameNorms, houseColorAt, isSales, mainQuest, questTime, salesFloors, shiftView, taskLink, type PickKind,
 } from './design/me/meLogic'
 import { useIsPhone } from './design/me/meUi'
 import MyTownList from './MyTownList'
@@ -212,9 +212,9 @@ function HousePop({ house: h, color, norms }: { house: House; color: string; nor
         </ol>
       )}
       {h.risk && <span className="text-xs font-semibold text-[color:var(--g-late)]">Риск: {h.risk}</span>}
-      {sales && norms && norms.length > 0 && (
+      {sales && gameNorms(norms).length > 0 && (
         <span className="text-xs text-surface-300">
-          Нормы месяца: {norms.map(n => `${n.label.toLowerCase()} ${n.value}/${n.target}`).join(' · ')}
+          Нормы месяца: {gameNorms(norms).map(n => `${n.label.toLowerCase()} ${n.value}/${n.target}`).join(' · ')}
         </span>
       )}
       {h.link && (

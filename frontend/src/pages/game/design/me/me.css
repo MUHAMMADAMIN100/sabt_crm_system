@@ -170,3 +170,32 @@ html:not(.dark) .gm-root.gm-mob {
   .gm-desk-body { flex-direction: column; }
   .gm-desk-aside { flex: none; border-left: 0; border-top: 1px solid var(--gm-line); }
 }
+
+/* ---------- v3 (05.12.2026, п.2, п.6): панель «Задачи и награды» (StageSide id="me") и полный экран ---------- */
+.gm-desk-body { position: relative; }
+.gm-desk-aside.g-side--inline .g-side-head { background: var(--gm-card); border-bottom-color: var(--gm-line); }
+/* «Мои цели» в узкой колонке и в листе — две карточки в ряд */
+.gm-goals > ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* компьютер, полный экран: карта на всю высоту, панель — слой поверх (карта не перестраивается) */
+.gm-root.gm--full { flex: 1 1 auto; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.gm--full .gm-desk-body { flex: 1 1 0; min-height: 0; display: block; }
+.gm--full .gm-desk-map { position: relative; height: 100%; }
+.gm--full .gm-desk-list { overflow-y: auto; overscroll-behavior: contain; }
+.gm--full .gm-desk-body:has(> .g-side--overlay.is-open) .gm-desk-list { padding-right: 404px; }
+.gm--full .gm-desk-body:has(> .g-side--overlay.is-open) .gm-zoom { right: 416px; }
+.gm-map.gm-map--full { position: absolute; inset: 0; }
+
+/* телефон, полный экран: карта на весь экран, чипы сверху, нижний лист StageSide */
+.gm-root.gm-mfull { position: relative; flex: 1 1 auto; height: 100%; min-height: 0; overflow: hidden; background: var(--gm-water); }
+.gm-mchips {
+  position: absolute; z-index: 12; top: 8px; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right));
+  display: flex; align-items: center; gap: 6px; pointer-events: none;
+}
+.gm-mchips > * { pointer-events: auto; }
+.gm-mchips [role='group'] > span { min-height: 32px !important; padding: 0 10px !important; background: rgba(25, 28, 34, .86) !important; font-size: 14px !important; }
+.gm-mchip-hint { width: 32px; height: 32px; margin-left: auto; border-radius: 10px; background: rgba(25, 28, 34, .86); color: var(--gm-text); opacity: 1; }
+.gm-mfull .gm-zoom { right: max(12px, env(safe-area-inset-right)); bottom: calc(72px + 12px + env(safe-area-inset-bottom)); }
+.gm-msheet.g-sheet { background: var(--gm-bg); }
+.gm-msheet .g-sheet-body { gap: 12px; }
+.gm-mfull .gm-hit, .gm-mfull [data-tip] { -webkit-touch-callout: none; }

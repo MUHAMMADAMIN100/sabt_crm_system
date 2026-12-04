@@ -4,7 +4,8 @@
  *   три вещи — монеты, серия, сундук; энергия — только значок-батарейка с подсказкой.
  *   «Строители», смена, причины энергии сотруднику не показываются (п.14).
  * - MyTownPanel (по умолчанию) — правая колонка: «Сегодня» (до 3 задач и большой сундук), ремесло
- *   роли, «Награды» (ближайшая цель и магазин), «Подробнее» (неделя, оснащение дома, полка, звёзды).
+ *   роли, «Награды» (ближайшая цель и магазин), «Мои цели» (личное развитие, goals/GoalsPanel),
+ *   «Подробнее» (неделя, оснащение дома, полка, звёзды). Оболочку (скрыть/показать) даёт StageSide.
  * Зарплаты и сумм денег в игре нет (п.4, п.15). «Открыть» ведёт на задачу в CRM — игра ничего не
  * закрывает за человека.
  */
@@ -20,6 +21,7 @@ import { RewardGoalCard, RewardsShopSheet } from '../../rewards/RewardsShop'
 import { PropIco, TIP_ENERGY, TIP_LEVEL, TIP_UTILS, tp } from '../../rewards/rewardUi'
 import { firstName, taskLink, weekDeltaText, UTIL_ORDER, type UtilKey } from './meLogic'
 import { CraftCard, TodayQuests, TopStrip } from './meV3'
+import GoalsPanel from '../../goals/GoalsPanel'
 import { GBar, ICON, Ico } from './meUi'
 import './me.css'
 
@@ -228,18 +230,20 @@ export function MoreDetails({ data, extra, showUtil = true }: { data: MyGameView
 // Правая колонка (компьютер)
 // =====================================================================================
 
-function Panel({ data, onOpenChest, chestPending }: { data: MyGameView; onOpenChest: () => void; chestPending: boolean }) {
+function Panel({ data, onOpenChest, chestPending, extra }: { data: MyGameView; onOpenChest: () => void; chestPending: boolean; extra?: ReactNode }) {
   const [shop, setShop] = useState(false)
   return (
-    <aside aria-label="Сегодня, ремесло и награды" style={{ boxSizing: 'border-box', background: 'var(--gm-bg)', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ boxSizing: 'border-box', background: 'var(--gm-bg)', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <TodayQuests data={data} onOpenChest={onOpenChest} chestPending={chestPending} />
       {data.coins && <RewardGoalCard coins={data.coins} onOpen={() => setShop(true)} />}
       <CraftCard craft={data.craft} />
+      <GoalsPanel className="gm-goals" isFounder={data.me.role === 'founder'} />
+      {extra}
       <MoreDetails data={data} />
       <RewardsShopSheet open={shop} onClose={() => setShop(false)} canClaim={data.me.role !== 'founder'} />
-    </aside>
+    </div>
   )
 }
 
-/** Правая колонка «Моего города» (компьютер). */
+/** Правая колонка «Моего города» (компьютер): содержимое панели StageSide id="me". */
 export default memo(Panel)

@@ -26,6 +26,15 @@ vi.mock('@/services/game.api', () => ({
   },
 }))
 
+// «Мои цели» / «Цели на одобрение» (goals/*): без сети — пустой список.
+vi.mock('@/services/game-goals.api', async (importOriginal) => {
+  const m = await importOriginal<typeof import('@/services/game-goals.api')>()
+  return {
+    ...m,
+    useGoals: () => ({ data: { mine: [], toApprove: [] }, isLoading: false, isError: false, isSuccess: true, refetch: vi.fn() }),
+  }
+})
+
 import TeamTownsPage from './TeamTownsPage'
 
 const look = { skin: '#F1C9A5', hair: '#4A2F23', hairStyle: 'long', shirt: '#FB7185', acc: 'phone' }

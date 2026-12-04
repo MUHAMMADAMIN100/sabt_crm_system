@@ -21,6 +21,19 @@ export function findBuild(data: MyGameView, key: string): { town: MyProjectTown;
   return null
 }
 
+/** Деньги в игре не показываем (п.15): единица «с.», «сомони», «$», «руб»… или выручка. */
+const MONEY_RE = /сомон|somon|tjs|руб|rub|доллар|usd|евро|eur|тенге|\$|€|₽|деньг|выручк|revenue|сумм/
+export function isMoneyUnit(u: string | null | undefined): boolean {
+  const s = String(u || '').trim().toLowerCase().replace(/ё/g, 'е')
+  return !!s && (/^(с|c)\.?$/.test(s) || MONEY_RE.test(s))
+}
+/** Здание бизнеса считает деньги (старое revenue или денежная единица) — цифр не показываем, только %. */
+export const isMoneyBuild = (b: { source?: string | null; unit?: string | null }) => b.source === 'revenue' || isMoneyUnit(b.unit)
+/** Норма продаж про деньги (выручка, сумма) — в игре её нет. */
+export const isMoneyNorm = (n: { key: string; label: string }) => MONEY_RE.test(`${n.key} ${n.label}`.toLowerCase())
+/** Нормы продаж без денежных. */
+export const gameNorms = (norms: MyGameView['norms']) => (norms ?? []).filter(n => !isMoneyNorm(n))
+
 /** Свой дом растёт с уровнем игрока (05.12.2026, сезон с нуля): 1 — фундамент, 2 — стены, 3+ — дом с крышей, 5+ — флаг. */
 export function homeStage(level: number): 1 | 2 | 3 {
   const L = Math.trunc(Number(level) || 1)

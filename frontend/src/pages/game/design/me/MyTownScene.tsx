@@ -23,9 +23,10 @@ import { OY, SCENE_H, SCENE_W, citadelArt, groundGeo, layoutTown, walkerRoute } 
 import { MINI_H, MINI_HOME_STAGE, MINI_W, miniHomeArt, miniLayout } from './meMiniArt'
 import {
   DECO_NAMES, STAGE_RU, firstName, houseAria, houseColorAt, houseOfQuest, housePill, isDarkTheme, isSales, mainQuest,
-  homeStage, plural, questTime, salesFloors, stateColor, taskLink, type PickFn, type PickKind,
+  gameNorms, homeStage, plural, questTime, salesFloors, stateColor, taskLink, type PickFn, type PickKind,
 } from './meLogic'
 import { ICON, IC } from './meUi'
+import { TIP, tip } from '@/lib/game/tips'
 import '@/lib/game/motion.css'
 import './me.css'
 
@@ -65,6 +66,27 @@ function normKind(key: string, label: string): BuildingKind {
 // Компьютер: EmployeeTown
 // =====================================================================================
 
+/** Раскладка сцены — одна для самой сцены и для «как было» с центром на своём доме (MyTownMap). */
+export function sceneLayout(data: Pick<MyGameView, 'houses' | 'quests' | 'norms' | 'praise'>) {
+  const houses = data.houses
+  const qHouse: Record<string, House | null> = {}
+  data.quests.forEach((q) => { qHouse[q.taskId] = houseOfQuest(q, houses) })
+  const goals = gameNorms(data.norms).slice(0, 3)
+  const lay = layoutTown({
+    houses,
+    sites: data.quests.map((q) => ({ id: q.taskId, houseId: qHouse[q.taskId]?.id ?? null, fromFounder: q.fromFounder })),
+    hasStar: data.praise.length > 0,
+    goals: goals.length,
+  })
+  return { lay, qHouse, goals }
+}
+
+/** Середина своего дома в координатах сцены (SCENE_W × SCENE_H): дом стоит в слое со сдвигом −OY. */
+export function homeCenter(data: Pick<MyGameView, 'houses' | 'quests' | 'norms' | 'praise'>): { x: number; y: number } {
+  const h = sceneLayout(data).lay.home
+  return { x: h.X + 10, y: h.Y - 40 - OY }
+}
+
 function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
   const me = data.me
   const U = me.util
@@ -75,15 +97,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
 
   const M = useMemo(() => {
     const houses = data.houses
-    const qHouse: Record<string, House | null> = {}
-    data.quests.forEach((q) => { qHouse[q.taskId] = houseOfQuest(q, houses) })
-    const goals = (data.norms || []).slice(0, 3)
-    const lay = layoutTown({
-      houses,
-      sites: data.quests.map((q) => ({ id: q.taskId, houseId: qHouse[q.taskId]?.id ?? null, fromFounder: q.fromFounder })),
-      hasStar: data.praise.length > 0,
-      goals: goals.length,
-    })
+    const { lay, qHouse, goals } = sceneLayout(data)
     const walls: Record<string, boolean> = {}
     houses.forEach((h) => { walls[h.id] = projectHouseArt(h).hasWalls })
     return { lay, qHouse, goals, walls, geo: groundGeo(), cit: citadelArt(data.citadelPct) }
@@ -109,6 +123,9 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
     const done = sales ? h.state === 'done' : (h.stage === 'done' || h.pct >= 100)
     const aria = houseAria(h)
     const pick = (e: MouseEvent<HTMLElement>) => onPick('house', h.id, objEl(e))
+    const nums = sales ? `Этаж ${sf.floors} из ${sf.max}` : `${h.done} из ${h.plan}`
+    // Подсказка дома: имя, цифры месяца и чьи они (считает CRM).
+    const houseTip = tip([h.name, `${nums} · ${h.stateText}. ${TIP['num.crm'][1]}`])
     ents.push({
       key: pos.x + pos.y, id: 'h' + h.id, node: (
         <div data-gm-obj="" style={abs(pos.X - 55, pos.Y - 128, 110, 150)}>
@@ -121,17 +138,17 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
           <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0 }}>
             <ProjectHouse house={h} color={color} light={light} busy={busy.has(h.id)} night={night} />
           </span>
-          <button type="button" className="gm-hit" onClick={pick} aria-label={aria} aria-pressed={on}
+          <button type="button" className="gm-hit" onClick={pick} aria-label={aria} aria-pressed={on} {...houseTip}
             style={{ left: 10, top: 20, width: 90, height: 128, borderRadius: 16 }} />
-          <div aria-hidden="true" onClick={pick}
+          <div aria-hidden="true" onClick={pick} {...houseTip}
             style={plaque(on ? 'var(--gm-ring)' : done ? 'var(--gm-gold-line)' : 'transparent', { left: -15, top: 148, width: 140, padding: '6px 8px 7px', gap: 3, cursor: 'pointer' })}>
             {pill && <span style={chip(pill[1], pill[2], { position: 'absolute', left: 8, top: -12, padding: '0 8px' })}>{pill[0]}</span>}
             {!sales && (h.level || 0) > 0 && (
-              <span style={chip('var(--gm-card-2)', 'var(--gm-gold-text)', { position: 'absolute', right: 8, top: -12, border: '1px solid var(--gm-line)' })}>ур. {h.level}</span>
+              <span {...tip('level.house')} style={chip('var(--gm-card-2)', 'var(--gm-gold-text)', { position: 'absolute', right: 8, top: -12, border: '1px solid var(--gm-line)' })}>ур. {h.level}</span>
             )}
             <b className="gm-clamp2" style={{ fontSize: 13, lineHeight: '17px', fontWeight: 600 }}>{h.name}</b>
             <span style={{ display: 'flex', alignItems: 'baseline', gap: 4, fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)', whiteSpace: 'nowrap' }}>
-              <b style={{ color: 'var(--gm-text)', fontWeight: 700 }}>{sales ? sf.floors : h.done}</b>{sales ? ` из ${sf.max} этажей` : ` из ${h.plan}`}
+              <span {...tip('num.crm')} style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4 }}><b style={{ color: 'var(--gm-text)', fontWeight: 700 }}>{sales ? sf.floors : h.done}</b>{sales ? ` из ${sf.max} этажей` : ` из ${h.plan}`}</span>
               <span style={{ marginLeft: 'auto', color: 'var(--gm-text)', fontWeight: 600 }}>{sales ? (h.funnel?.find((f) => f.now)?.name ?? '') : STAGE_RU[h.stage]}</span>
             </span>
             <span style={{ display: 'block', height: 5, borderRadius: 3, background: 'var(--gm-track)', overflow: 'hidden' }}>
@@ -157,9 +174,10 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
     const color = '#60A5FA'
     ents.push({
       key: pos.x + pos.y, id: 'g' + g.key, node: (
-        <div role="img" aria-label={`Норма месяца «${g.label}»: ${g.value} из ${g.target}`} style={abs(pos.X - 36, pos.Y - 58, 72, 72)}>
+        <div role="img" aria-label={`Норма месяца «${g.label}»: ${g.value} из ${g.target}`} {...tip(['Норма месяца', `«${g.label}»: ${g.value} из ${g.target}. ${TIP['num.crm'][1]}`])}
+          style={abs(pos.X - 36, pos.Y - 58, 72, 72)}>
           <Building kind={kind} color={color} level={level} lit={light} late={false} ready={ready} night={night} smoke={false} size={72} />
-          <div aria-hidden="true" style={plaque('transparent', { left: -34, top: 72, width: 140, padding: '9px 8px 6px', gap: 2, pointerEvents: 'none' })}>
+          <div aria-hidden="true" style={plaque('transparent', { left: -34, top: 72, width: 140, padding: '9px 8px 6px', gap: 2 })}>
             <span style={chip('var(--gm-card-2)', 'var(--gm-text)', { position: 'absolute', left: 8, top: -11, padding: '0 8px 0 6px', gap: 4, border: '1px solid var(--gm-line)' })}>
               <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" style={{ color, fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d={ICON.dot} /></svg>
               норма месяца
@@ -220,7 +238,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
     const text = `${firstName(st.fromName)}: ${st.text}`
     ents.push({
       key: mo.x + mo.y, id: 'mon', node: (
-        <div role="img" aria-label={'Памятник: звезда от основателя. ' + text} style={abs(mo.X - 40, mo.Y - 88, 80, 100)}>
+        <div role="img" aria-label={'Памятник: звезда от основателя. ' + text} {...tip('stars')} style={abs(mo.X - 40, mo.Y - 88, 80, 100)}>
           <svg aria-hidden="true" width="80" height="100" viewBox="0 0 80 100" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
             <g className="bld-glow"><circle cx="40" cy="26" r="24" style={{ fill: '#FBBF24', opacity: 0.12 }} /><circle cx="40" cy="26" r="16" style={{ fill: '#FBBF24', opacity: 0.16 }} /></g>
             <ellipse cx="40" cy="91" rx="32" ry="11" style={{ fill: 'var(--gm-tree-shadow)' }} />
@@ -233,7 +251,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
             <path d="M24 80 L36 86" style={{ fill: 'none', stroke: '#FBBF24', strokeWidth: 1.6, strokeLinecap: 'round' }} />
             <polygon points="40,6 44.5,18 57.5,18.6 47.3,26.6 50.8,39 40,32 29.2,39 32.7,26.6 22.5,18.6 35.5,18" style={{ fill: '#FBBF24', stroke: '#D97706', strokeWidth: 1.4, strokeLinejoin: 'round' }} />
           </svg>
-          <div aria-hidden="true" style={plaque('var(--gm-gold-line)', { left: -38, top: 98, width: 156, padding: '5px 8px 6px', gap: 1, pointerEvents: 'none' })}>
+          <div aria-hidden="true" style={plaque('var(--gm-gold-line)', { left: -38, top: 98, width: 156, padding: '5px 8px 6px', gap: 1 })}>
             <b style={{ fontSize: 12, lineHeight: '16px', fontWeight: 700, color: 'var(--gm-gold-text)' }}>Звезда от основателя</b>
             <span className="gm-clamp2" style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-text)' }}>{text}</span>
           </div>
@@ -283,6 +301,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
   const crm = me.crm
   const lateNow = crm?.mood === 'late'
   const npcAria = `${name}${main ? '. Сейчас: ' + main.title : '. Все задачи сделаны'}${lateNow ? `. Сегодня опоздание ${crm?.lateMin ?? 0} мин` : ''}`
+  const citTip = tip(['Цитадель', `Готово ${data.citadelPct}%. ${TIP['level.citadel'][1]}`])
 
   return (
     <div className="gm-scene" style={{ width: SCENE_W, height: SCENE_H }}>
@@ -304,7 +323,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
         </svg>
 
         {/* Цитадель на горизонте — только процент (суммы видит основатель). */}
-        <div role="img" aria-label={`Цитадель — наша общая цель: построена на ${data.citadelPct}%`} style={abs(736, 132, 240, 170)}>
+        <div role="img" aria-label={`Цитадель — наша общая цель: построена на ${data.citadelPct}%`} {...citTip} style={abs(736, 132, 240, 170)}>
           <svg aria-hidden="true" width="240" height="170" viewBox="0 0 240 170" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
             <ellipse cx="120" cy="134" rx="118" ry="34" style={{ fill: 'var(--gm-sea-hi)' }} />
             <path d="M8 130 L120 166 L232 130 L232 138 L120 174 L8 138 Z" style={{ fill: 'var(--gm-slab-l)' }} />
@@ -322,9 +341,9 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
           </svg>
         </div>
         {/* Табличка Цитадели — рядом с ней, как в макете (двигается вместе с картой). */}
-        <div aria-hidden="true" style={{
+        <div aria-hidden="true" {...citTip} style={{
           position: 'absolute', left: 566, top: OY + 8, width: 172, boxSizing: 'border-box', padding: '8px 10px 9px', borderRadius: 14,
-          border: '1px solid var(--gm-gold-line)', background: 'var(--gm-hud)', boxShadow: '0 10px 26px rgba(0,0,0,.3)', display: 'flex', flexDirection: 'column', gap: 3, pointerEvents: 'none',
+          border: '1px solid var(--gm-gold-line)', background: 'var(--gm-hud)', boxShadow: '0 10px 26px rgba(0,0,0,.3)', display: 'flex', flexDirection: 'column', gap: 3,
         }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, lineHeight: '16px', fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--gm-gold-text)' }}>
             <svg width="13" height="13" viewBox="0 0 24 24" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d={ICON.flag} /></svg>наша общая цель
@@ -334,7 +353,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
           <span style={{ display: 'block', height: 6, borderRadius: 3, background: 'var(--gm-track)', overflow: 'hidden' }}>
             <span style={{ display: 'block', height: '100%', width: `${Math.max(0, Math.min(100, data.citadelPct))}%`, borderRadius: 3, background: 'var(--gm-gold)' }} />
           </span>
-          <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>ваш вклад за неделю: {data.bricksWeek} {plural(data.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}</span>
+          <span {...tip('bricks')} style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>ваш вклад за неделю: {data.bricksWeek} {plural(data.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}</span>
         </div>
 
         {ents.map((e) => <Ent key={e.id}>{e.node}</Ent>)}
@@ -344,7 +363,7 @@ function MyTownScene({ data, onPick, selected }: MyTownSceneProps) {
           <span aria-hidden="true" style={{ position: 'absolute', left: 5, bottom: 0, width: 30, height: 12, borderRadius: '50%', background: 'var(--gm-tree-shadow)' }} />
           <span aria-hidden="true" className="gm-walking" style={{ position: 'absolute', left: 3, bottom: 3, display: 'block' }}><Npc look={me.look} size={44} walk label={name} /></span>
           <span aria-hidden="true" className="gm-working" style={{ position: 'absolute', left: 3, bottom: 3, display: 'block' }}><Npc look={me.look} size={44} act label={name} /></span>
-          <button type="button" onClick={(e) => onPick('npc', me.id, objEl(e))} aria-label={npcAria} title={main ? main.title : 'Все задачи сделаны'}
+          <button type="button" onClick={(e) => onPick('npc', me.id, objEl(e))} aria-label={npcAria} {...tip([name, main ? `Сейчас: ${main.title}` : 'Все задачи сделаны'])}
             aria-pressed={isSel('npc', me.id)}
             style={{
               pointerEvents: 'auto', cursor: 'pointer', position: 'absolute', left: '50%', bottom: 50, transform: 'translateX(-50%)', height: 22, padding: '0 8px', border: 0,
@@ -396,6 +415,7 @@ function Site({ x, y, color, q, isMain, house, onPick }: {
     </>
   )
   const plq = plaque(border, { left: -18, top: 93, width: 136, padding: '5px 8px 6px', gap: 4, cursor: 'pointer', color: 'var(--gm-text)' })
+  const siteTip = tip([isMain ? 'Главный ход' : q.fromFounder ? 'Указ основателя' : 'Стройка дня', `${q.title}. Закроете в срок — опыт и монеты.`])
   return (
     <div data-gm-obj="" style={abs(x, y, 100, 100)}>
       {isMain && (
@@ -447,12 +467,12 @@ function Site({ x, y, color, q, isMain, house, onPick }: {
       )}
       {house ? (
         <>
-          <button type="button" className="gm-hit" onClick={(e) => onPick('house', house.id, objEl(e))} aria-label={`${aria}. Дом «${house.name}»`}
+          <button type="button" className="gm-hit" onClick={(e) => onPick('house', house.id, objEl(e))} aria-label={`${aria}. Дом «${house.name}»`} {...siteTip}
             style={{ left: 8, top: 18, width: 84, height: 82, borderRadius: 14 }} />
-          <div aria-hidden="true" onClick={(e) => onPick('house', house.id, objEl(e))} style={plq}>{body}</div>
+          <div aria-hidden="true" onClick={(e) => onPick('house', house.id, objEl(e))} {...siteTip} style={plq}>{body}</div>
         </>
       ) : (
-        <Link to={taskLink(q.taskId)} aria-label={`${aria}. Открыть задачу в CRM`} style={plq}>{body}</Link>
+        <Link to={taskLink(q.taskId)} aria-label={`${aria}. Открыть задачу в CRM`} {...siteTip} style={plq}>{body}</Link>
       )}
     </div>
   )
@@ -461,7 +481,7 @@ function Site({ x, y, color, q, isMain, house, onPick }: {
 /** Готовый квест — маленький готовый домик «Готово · +N». */
 function DoneSite({ x, y, color, light, q }: { x: number; y: number; color: string; light: boolean; q: QuestTask }) {
   return (
-    <div style={abs(x, y, 100, 100)}>
+    <div {...tip(['Готово', `${q.title}. Опыт: +${q.xp}.`])} style={abs(x, y, 100, 100)}>
       <span aria-hidden="true" style={abs(-20, 50, 140, 70, { borderRadius: '50%', background: 'radial-gradient(closest-side, var(--gm-warm), transparent)' })} />
       <svg role="img" aria-label={`Готово: ${q.title}, +${q.xp} опыта`} width="100" height="100" viewBox="0 0 112 112" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
         <ellipse cx="56" cy="92" rx="38" ry="14" style={{ fill: 'var(--gm-tree-shadow)' }} />
@@ -548,14 +568,25 @@ function HomeEnt({ x, y, level, roof, light, water, heat, garden, hours, summary
         <path d="M124 82 V92 M121 92 h6 v4 h-6 Z" style={{ fill: 'none', stroke: 'var(--gm-lamp-post)', strokeWidth: 1.2 }} />
       </svg>
       {hours != null && (
-        <span aria-hidden="true" style={chip('var(--gm-plaque)', 'var(--gm-gold-text)', { position: 'absolute', left: 4, top: 66, border: '1px solid var(--gm-gold-line)' })}>{hours} ч</span>
+        <span aria-hidden="true" {...tip(['Сад завял', `${hours} ч за неделю. ${TIP['util.rest'][1]}`])}
+          style={chip('var(--gm-plaque)', 'var(--gm-gold-text)', { position: 'absolute', left: 4, top: 66, border: '1px solid var(--gm-gold-line)' })}>{hours} ч</span>
       )}
-      <button type="button" className="gm-hit" onClick={pick} aria-label={aria} aria-pressed={on} style={{ left: 14, top: 30, width: 130, height: 90, borderRadius: 18 }} />
-      <div aria-hidden="true" onClick={pick} style={plaque(on ? 'var(--gm-ring)' : 'transparent', { left: 2, top: 118, width: 136, padding: '5px 8px 6px', gap: 1, cursor: 'pointer' })}>
+      <button type="button" className="gm-hit" onClick={pick} aria-label={aria} aria-pressed={on} {...tip(['Мой дом', `${summary}. ${TIP.utils[1]}`])}
+        style={{ left: 14, top: 30, width: 130, height: 90, borderRadius: 18 }} />
+      <div aria-hidden="true" onClick={pick} {...tip('utils')} style={plaque(on ? 'var(--gm-ring)' : 'transparent', { left: 2, top: 118, width: 136, padding: '5px 8px 6px', gap: 1, cursor: 'pointer' })}>
         <b style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, lineHeight: '17px', fontWeight: 700 }}>
           <svg width="13" height="13" viewBox="0 0 24 24" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d={ICON.home} /></svg>Мой дом
         </b>
         <span className="gm-clamp1" style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600, color: allOn ? 'var(--gm-ok)' : 'var(--gm-gold-text)' }}>{summary}</span>
+        {/* Значки оснащения: горит — есть, тёмный — нет; что это — в подсказке у каждого. */}
+        <span style={{ display: 'flex', gap: 6, marginTop: 3 }}>
+          {([['util.ai', light, ICON.bulb, '#FBBF24'], ['util.tg', water, ICON.drop, '#60A5FA'], ['util.shift', heat, ICON.heat, '#FB923C'], ['util.rest', garden, ICON.leaf, '#4ADE80']] as const).map(([k, v, d, c]) => (
+            <span key={k} {...tip([TIP[k][0], `${v ? 'Есть' : 'Нет'}. ${TIP[k][1]}`])}
+              style={{ width: 22, height: 22, borderRadius: 7, background: 'var(--gm-card-2)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" style={{ fill: 'none', stroke: v ? c : 'var(--gm-muted)', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', opacity: v ? 1 : 0.6 }}><path d={d} /></svg>
+            </span>
+          ))}
+        </span>
       </div>
     </div>
   )
@@ -564,7 +595,7 @@ function HomeEnt({ x, y, level, roof, light, water, heat, garden, hours, summary
 /** Украшение из сундука (фонтан). До первой награды его нет совсем. */
 function FxEnt({ x, y, label }: { x: number; y: number; label: string }) {
   return (
-    <div style={abs(x, y, 120, 80)}>
+    <div {...tip([label, 'Украшение из сундука дня.'])} style={abs(x, y, 120, 80)}>
       <svg role="img" aria-label={label} width="120" height="80" viewBox="0 0 120 80" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
           <ellipse cx="60" cy="64" rx="54" ry="18" style={{ fill: 'var(--gm-tree-shadow)' }} />
           <path d="M12 56 A48 21 0 0 0 108 56 V63 A48 21 0 0 1 12 63 Z" style={{ fill: 'var(--gm-stone-d)' }} />
@@ -678,7 +709,7 @@ function MiniScene({ data, onPick, selected }: MyTownSceneProps) {
                 <path d={a.flagNew} style={{ fill: 'var(--gm-new)' }} />
                 <path d={a.flagTop} style={{ fill: a.cA }} />
               </svg>
-              <button type="button" className="gm-hit" onClick={(e) => onPick('house', p.h.id, objEl(e))} aria-label={houseAria(p.h)} aria-pressed={on}
+              <button type="button" className="gm-hit" onClick={(e) => onPick('house', p.h.id, objEl(e))} aria-label={houseAria(p.h)} aria-pressed={on} {...tip([p.h.name, `${isSales(p.h) ? `Этаж ${salesFloors(p.h).floors} из ${salesFloors(p.h).max}` : `${p.h.done} из ${p.h.plan}`} · ${p.h.stateText}. ${TIP['num.crm'][1]}`])}
                 style={{ left: p.box.x - p.left, top: p.box.y - p.top, width: p.box.w, height: p.box.h, borderRadius: 10 }} />
             </span>
           )
@@ -743,7 +774,7 @@ function MiniScene({ data, onPick, selected }: MyTownSceneProps) {
       {L.plates.map((b) => {
         const tone = PLATE_TONE[b.tone]
         return (
-          <span key={'pl' + b.id} aria-hidden="true" onClick={(e) => onPick('house', b.id, e.currentTarget)}
+          <span key={'pl' + b.id} aria-hidden="true" onClick={(e) => onPick('house', b.id, e.currentTarget)} {...tip('num.crm')}
             style={{
               position: 'absolute', left: b.x, top: b.y, boxSizing: 'border-box', padding: '2px 8px 2px 6px', borderRadius: 9, border: `1px solid ${tone.line}`,
               background: 'var(--gm-plate)', color: 'var(--gm-text)', display: 'flex', flexDirection: 'column', fontSize: 12, lineHeight: '15px', whiteSpace: 'nowrap',

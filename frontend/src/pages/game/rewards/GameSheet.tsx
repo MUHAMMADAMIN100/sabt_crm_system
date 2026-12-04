@@ -56,7 +56,8 @@ export default function GameSheet({ open, onClose, title, label, head, children,
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); closeRef.current() }
+      // Esc сначала гасит подсказку (GameTip ставит defaultPrevented) — лист тогда не закрываем.
+      if (e.key === 'Escape') { if (e.defaultPrevented) return; e.stopPropagation(); closeRef.current(); return }
       if (e.key === 'Tab' && panel.current) {
         const list = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(x => x.offsetParent !== null || x === document.activeElement)
         if (!list.length) return

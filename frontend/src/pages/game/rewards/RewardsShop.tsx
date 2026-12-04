@@ -10,7 +10,7 @@ import toast from 'react-hot-toast'
 import { gameApiV3, gameKeys, gameKeysV3 } from '@/services/game.api'
 import { Salute } from '@/lib/game/gameMotion'
 import type { CoinsView, RewardClaim, RewardsView } from '@/types/game'
-import { errorText } from '../gameUi'
+import { Hint, errorText } from '../gameUi'
 import GameSheet from './GameSheet'
 import { Coin, RewardIco, TIP_COINS, TIP_REWARDS, coinsWord, dateShort, tp } from './rewardUi'
 import './rewards.css'
@@ -44,6 +44,7 @@ export function RewardGoalCard({ coins, onOpen, compact = false }: { coins: Coin
         <h2 {...TIP_REWARDS} style={{ margin: 0, flex: 1, fontSize: compact ? 16 : 15, lineHeight: '20px', fontWeight: 700, cursor: 'help' }}>
           Награды
         </h2>
+        {compact && <Hint k="rewards" size={16} />}
         <button type="button" onClick={onOpen} className="gsh-btn gsh-btn-sm" aria-label="Все награды: открыть магазин">Все награды</button>
       </div>
       {g ? (

@@ -95,9 +95,6 @@ export function TeamEnergy({ team, max = 4 }: { team: PortfolioTown['team']; max
   )
 }
 
-const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
-/** «12 300 с.» */
-export const somoni = (n: number) => `${nf.format(Math.round(Number(n) || 0))} с.`
 /** «за декабрь» по ym «2026-12». */
 export function monthOf(ym: string): string {
   const m = Number(ym.slice(5, 7))

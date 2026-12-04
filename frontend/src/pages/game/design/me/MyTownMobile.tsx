@@ -6,26 +6,36 @@
  * (идея, «изучил», результат), мои проекты, «Подробнее» (свёрнуто): Цитадель, неделя, полка, звёзды.
  * На 390×844 без прокрутки видны монеты, серия, сундук, первая задача дня и ближайшая награда.
  * Зарплаты и сумм денег нет. Нижнюю навигацию макета не повторяем — у CRM своя.
+ * v3 (05.12.2026, п.6): в полном экране — большая карта своего города на весь экран (MyTownMap,
+ * «как было» — «заполнить», центр — свой дом), сверху чипы «монеты · серия · сундук», всё остальное —
+ * в нижнем листе StageSide id="me" (строка «Сегодня», тянется пальцем: строка / половина / весь).
  */
 import { memo, useRef, useState, type CSSProperties } from 'react'
 import Npc from '@/components/game/art/NpcArt'
+import { useStageFull } from '@/components/game/GameStage'
+import StageSide, { useInsetsRef } from '@/components/game/StageSide'
 import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
 import GameLink from '@/lib/game/GameLink'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import type { House, MyGameView } from '@/types/game'
-import { useFitScale } from '../../gameUi'
+import { Hint, useFitScale } from '../../gameUi'
 import { RewardGoalCard, RewardsShopSheet } from '../../rewards/RewardsShop'
 import { TIP_ENERGY, TIP_LEVEL, TIP_UTILS, tp } from '../../rewards/rewardUi'
 import { MINI_H, MINI_W, MiniHome, MyTownMiniScene, miniHomeGlow } from './MyTownScene'
 import ProjectBuilds from './ProjectBuilds'
+import MyTownMap from './MyTownMap'
 import { HomeEquip, MoreDetails } from './MyTownPanel'
+import GoalsPanel from '../../goals/GoalsPanel'
 import {
   expectedPct, firstName, houseColorAt, housesSummary, isSales, plural, salesFloors, type PickFn, type PickKind,
 } from './meLogic'
 import { CraftCard, TodayQuests, TopStrip } from './meV3'
 import { GBar, IC, Ico } from './meUi'
 import './me.css'
+
+/** «?» у полосы сверху: что такое монеты, серия и сундук (тап — подсказка). */
+const STRIP_TIP = ['Монеты, серия, сундук', 'Монеты — за задачи в срок. Серия — дни без просрочек. Сундук — закройте все задачи дня.'] as const
 
 const cardM: CSSProperties = { boxSizing: 'border-box', borderRadius: 18, border: '1px solid var(--gm-line)', background: 'var(--gm-card)' }
 
@@ -38,7 +48,46 @@ export interface MyTownMobileProps {
   chestPending?: boolean
 }
 
-function MyTownMobile({ data, onPick, selected, onOpenChest, chestPending = false }: MyTownMobileProps) {
+function MyTownMobile(props: MyTownMobileProps) {
+  return useStageFull() ? <MobileFull {...props} /> : <MobileFlow {...props} />
+}
+
+/** Полный экран телефона: карта на весь экран, чипы сверху, остальное — в нижнем листе. */
+function MobileFull({ data, onPick, selected, onOpenChest, chestPending = false }: MyTownMobileProps) {
+  const [insets, setInsets] = useInsetsRef()
+  const [shop, setShop] = useState(false)
+  const done = data.quests.filter(q => q.done).length
+  const peek = (
+    <span className="g-sheet-peek-row">
+      <b>Сегодня</b>
+      <span className="g-sheet-peek-sub">
+        {data.quests.length ? `сделано ${done} из ${data.quests.length}${data.chestOpened ? ' · сундук открыт' : ''}` : 'задач нет'}
+      </span>
+    </span>
+  )
+  return (
+    <div className="gm-root gm-mob gm-mfull">
+      <MyTownMap data={data} onPick={onPick} selected={selected} mode="phone-full" insets={insets} zoomClassName="gm-zoom" />
+      <div className="gm-mchips" data-pz-skip="">
+        <TopStrip data={data} />
+        <Hint k={STRIP_TIP} size={18} className="gm-mchip-hint" />
+      </div>
+      <StageSide id="me" title="Сегодня" peek={peek} onInsets={setInsets} className="gm-msheet">
+        {data.coins && <RewardGoalCard coins={data.coins} onOpen={() => setShop(true)} compact />}
+        <TodayQuests data={data} onOpenChest={onOpenChest} chestPending={chestPending} phone />
+        <CraftCard craft={data.craft} phone />
+        <GoalsPanel className="gm-goals" isFounder={data.me.role === 'founder'} />
+        <HomeCard data={data} onPick={onPick} selected={selected} />
+        <ProjectBuilds data={data} onPick={onPick} selected={selected} phone />
+        <Projects data={data} onPick={onPick} />
+        <MoreDetails data={data} showUtil={false} extra={<CitadelCard data={data} />} />
+      </StageSide>
+      <RewardsShopSheet open={shop} onClose={() => setShop(false)} canClaim={data.me.role !== 'founder'} />
+    </div>
+  )
+}
+
+function MobileFlow({ data, onPick, selected, onOpenChest, chestPending = false }: MyTownMobileProps) {
   const me = data.me
   const lv = me.level
   const name = firstName(me.name)
@@ -78,7 +127,10 @@ function MyTownMobile({ data, onPick, selected, onOpenChest, chestPending = fals
             </span>
           </div>
         </div>
-        <TopStrip data={data} size="lg" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <TopStrip data={data} size="lg" />
+          <Hint k={STRIP_TIP} size={18} style={{ marginLeft: 'auto' }} />
+        </div>
       </header>
 
       <div style={{ boxSizing: 'border-box', padding: '12px 16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -86,6 +138,7 @@ function MyTownMobile({ data, onPick, selected, onOpenChest, chestPending = fals
         {data.coins && <RewardGoalCard coins={data.coins} onOpen={() => setShop(true)} compact />}
         <TodayQuests data={data} onOpenChest={onOpenChest} chestPending={chestPending} phone />
         <CraftCard craft={data.craft} phone />
+        <GoalsPanel className="gm-goals" isFounder={me.role === 'founder'} />
         <TownSection data={data} onPick={onPick} selected={selected} />
         <ProjectBuilds data={data} onPick={onPick} selected={selected} phone />
         <Projects data={data} onPick={onPick} />
@@ -105,8 +158,6 @@ function TownSection({ data, onPick, selected }: Pick<MyTownMobileProps, 'data' 
   usePauseWhenHidden(vp)
   const { scale } = useFitScale(vp, MINI_W, 0.8)
   const pz = usePanZoom(vp, layer, { storageKey: 'game:view:me:mini', bounds: () => ({ x: 0, y: 0, w: MINI_W * scale, h: MINI_H * scale }) })
-  const me = data.me
-  const u = me.util
   const houses = data.houses
   const aria = `Мой город: ${houses.length} ${plural(houses.length, 'дом-проект', 'дома-проекта', 'домов-проектов')}. ` + houses.map((h) => {
     const nums = isSales(h) ? `этаж ${salesFloors(h).floors} из ${salesFloors(h).max}` : `${h.done} из ${h.plan}`
@@ -130,6 +181,16 @@ function TownSection({ data, onPick, selected }: Pick<MyTownMobileProps, 'data' 
         </div>
         <PanZoomControls api={pz} />
       </div>
+      <HomeCard data={data} onPick={onPick} selected={selected} />
+    </section>
+  )
+}
+
+/** Свой дом и его оснащение (что горит, чего нет). */
+function HomeCard({ data, onPick, selected }: Pick<MyTownMobileProps, 'data' | 'onPick' | 'selected'>) {
+  const me = data.me
+  const u = me.util
+  return (
       <div role="group" aria-label="Оснащение моего дома" style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 12px', borderRadius: 16, border: '1px solid var(--gm-line)', background: 'var(--gm-card)' }}>
         <button type="button" data-gm-obj="" onClick={(e) => onPick('home', 'home', e.currentTarget)} aria-label={`Мой дом: ${u.summary}`} aria-pressed={!!selected && selected.kind === 'home'}
           style={{
@@ -139,11 +200,10 @@ function TownSection({ data, onPick, selected }: Pick<MyTownMobileProps, 'data' 
           <MiniHome data={data} />
         </button>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span {...TIP_UTILS} style={{ fontSize: 14, lineHeight: '19px', fontWeight: 700 }}>Мой дом</span>
+          <span {...TIP_UTILS} tabIndex={0} className="g-term" style={{ alignSelf: 'flex-start', fontSize: 14, lineHeight: '19px', fontWeight: 700 }}>Мой дом</span>
           <HomeEquip me={me} />
         </div>
       </div>
-    </section>
   )
 }
 
@@ -163,7 +223,7 @@ function Projects({ data, onPick }: { data: MyGameView; onPick: PickFn }) {
   return (
     <section aria-labelledby="gm-pr-h" style={{ ...cardM, padding: '12px 12px 4px', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <h2 id="gm-pr-h" title={sales ? 'Дом — это сделка: этажи — этапы от заявки до оплаты' : 'Дом строится заново каждый месяц по плану. Черта на полосе — сколько нужно к сегодня'}
+        <h2 id="gm-pr-h" {...tp(sales ? 'Мои сделки' : 'Мои проекты', sales ? 'Дом — это сделка: этажи — этапы от заявки до оплаты.' : 'Дом строится заново каждый месяц по плану. Черта на полосе — сколько нужно к сегодня.')}
           style={{ margin: 0, flex: 1, fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{sales ? 'Мои сделки' : 'Мои проекты'}</h2>
         <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>{housesSummary(houses)}</span>
       </div>
@@ -229,7 +289,7 @@ function CitadelCard({ data }: { data: MyGameView }) {
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <b style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>Строим студию: готово {pct}%</b>
         <GBar pct={pct} color="var(--gm-gold)" height={6} radius={3} label={`Цитадель: готово ${pct}%`} />
-        <span {...tp('Кирпичи', 'Кирпич — задача, закрытая в срок.')} style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>Мой вклад за неделю: {b} {plural(b, 'кирпич', 'кирпича', 'кирпичей')}</span>
+        <span {...tp('Кирпичи', 'Кирпич — задача, закрытая в срок.')} className="g-term" style={{ alignSelf: 'flex-start', fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)' }}>Мой вклад за неделю: {b} {plural(b, 'кирпич', 'кирпича', 'кирпичей')}</span>
       </span>
     </section>
   )

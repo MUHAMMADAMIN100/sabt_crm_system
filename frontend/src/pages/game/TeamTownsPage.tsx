@@ -18,6 +18,7 @@ import { GameTabs } from './gameUi'
 import TeamDesignView, { TEAM_FILTER_KEYS, type TeamFilter } from './design/team/TeamDesignView'
 import PersonSheet from './design/team/PersonSheet'
 import { RewardsAdminButton } from './rewards/RewardsAdmin'
+import GoalsApproval from './goals/GoalsApproval'
 
 type Person = TeamView['people'][number]
 
@@ -72,6 +73,8 @@ function TeamTowns() {
       <PersonSheet person={picked} catalog={data.propsCatalog ?? NO_PROPS} people={data.people}
         free={picked ? isFree(picked) : false} starred={picked ? !!starred[picked.id] : false}
         onClose={closeSheet} onPraise={openPraise} />
+      {/* Личное развитие: цели команды ждут одобрения основателя (пусто — блока нет). */}
+      <GoalsApproval />
       <PraiseDialog target={praise} onClose={closePraise} onSent={markSent} />
     </div>
   )

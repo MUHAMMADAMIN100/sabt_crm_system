@@ -10,6 +10,7 @@ import { gameApi, gameKeys } from '@/services/game.api'
 import type { FactRequest, MyProjectTown } from '@/types/game'
 import { Bar, FOCUS, errorText } from './gameUi'
 import { requestAmount } from './RequestsInbox'
+import { isMoneyBuild } from './design/me/meLogic'
 
 type Build = MyProjectTown['buildings'][number]
 
@@ -37,14 +38,23 @@ export default function ProjectBuildPop({ town, b, mine }: { town: MyProjectTown
   const pct = plan > 0 ? Math.min(100, Math.round(fact / plan * 100)) : fact > 0 ? 100 : 0
   const [open, setOpen] = useState(false)
   const own = mine.filter(r => r.townId === town.townId && r.buildingId === b.id)
+  // Денежное здание (старое «выручка», единица «с.»): в игре без сумм — только процент, цифры не вписываются (п.15).
+  const money = isMoneyBuild(b)
   return (
     <div className="flex flex-col gap-1.5">
       <span className="flex min-w-0 flex-col">
         <b className="truncate text-[15px] font-semibold">{b.name}</b>
         <span className="truncate text-xs text-surface-300">{town.name}</span>
       </span>
-      {town.isMayor ? (
+      {town.isMayor && !money ? (
         <MayorFact town={town} b={b} pct={pct} />
+      ) : money ? (
+        <>
+          <span className="flex items-baseline gap-1 text-[13px] text-surface-300">
+            Готово<span className="ml-auto font-semibold text-surface-50">{pct}%</span>
+          </span>
+          <Bar pct={pct} color={town.color} height={6} label={`${b.name}: ${pct}%`} />
+        </>
       ) : (
         <>
           <span className="flex items-baseline gap-1 text-[13px] text-surface-300">
@@ -54,7 +64,7 @@ export default function ProjectBuildPop({ town, b, mine }: { town: MyProjectTown
           <Bar pct={pct} color={town.color} height={6} label={`${b.name}: ${fact} из ${plan}`} />
         </>
       )}
-      {!town.isMayor && (open
+      {!town.isMayor && !money && (open
         ? <ReportForm town={town} b={b} onDone={() => setOpen(false)} />
         : (
           <button type="button" onClick={() => setOpen(true)} title={town.mayorName ? `Заявку подтвердит ${town.mayorName}` : 'Заявку подтвердит основатель'}

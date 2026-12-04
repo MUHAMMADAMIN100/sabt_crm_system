@@ -13,12 +13,15 @@ import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
 import { gameApi, gameApiV3, gameKeys } from '@/services/game.api'
 import type { FactRequest } from '@/types/game'
 import { FOCUS, errorText } from './gameUi'
+import { isMoneyUnit } from './design/me/meLogic'
 import './game.css'
 
 const KIND_LABEL: Record<'learning' | 'idea', string> = { learning: '📚 Изучил', idea: '💡 Идея' }
 
 /** «+3 рилса», у дома-продукта — «+1 улучш.» (единицу присылает сервер). */
 export function requestAmount(r: Pick<FactRequest, 'delta' | 'unit'>): string {
+  // денег в игре нет (п.15): денежная единица — без суммы
+  if (isMoneyUnit(r.unit)) return 'результат'
   const d = Math.round(Number(r.delta) * 100) / 100
   return `${d > 0 ? '+' : ''}${d}${r.unit ? ' ' + r.unit : ''}`
 }

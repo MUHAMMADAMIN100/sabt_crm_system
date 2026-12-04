@@ -195,3 +195,9 @@
   .gtm-grid { grid-template-columns: minmax(0, 1fr); }
   .gtm-main { margin: 10px 10px 2px; }
 }
+
+/* ─── v3 (05.12.2026, п.2): «Ходы руководителя» — StageSide id="team": скрыть/показать, колонка схлопывается ─── */
+.gtm-body { position: relative; }
+.gtm-body:has(> .gtm-side.is-gone) { grid-template-columns: minmax(0, 1fr); }
+.gtm-body:has(> .gtm-side.is-gone) .gtm-filters { padding-right: 52px; }
+.gtm-side .gtm-ph .g-side-btn { margin: -6px 0 -6px -8px; }

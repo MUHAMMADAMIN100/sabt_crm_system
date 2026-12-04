@@ -13,7 +13,7 @@ import { Link } from 'react-router-dom'
 import Building from '@/components/game/art/BuildingArt'
 import { buildingLook } from '@/lib/game/compute'
 import type { FactRequest, MyGameView, MyProjectTown } from '@/types/game'
-import { buildKey, isDarkTheme, type PickFn, type PickKind } from './meLogic'
+import { buildKey, isDarkTheme, isMoneyBuild, type PickFn, type PickKind } from './meLogic'
 import BusinessNote, { type NoteKind } from './BusinessNote'
 import { tp } from '../../rewards/rewardUi'
 import './me.css'
@@ -135,13 +135,18 @@ function TownRow({ t, size, night, pending, onPick, selected, notes, onNote }: {
             const key = buildKey(t.townId, b.id)
             const look = buildingLook({ ...b, level: 0 }, true)
             const fact = num(b.fact), plan = num(b.plan)
+            // денежное здание (п.15) — без сумм, только процент
+            const money = isMoneyBuild(b)
+            const nums = money
+              ? `${plan > 0 ? Math.min(100, Math.round(fact / plan * 100)) : fact > 0 ? 100 : 0}%`
+              : `${fact} из ${plan}${b.unit ? ' ' + b.unit : ''}`
             const on = selected?.kind === 'build' && selected.id === key
             const wait = pending.has(key)
             const pick = (e: MouseEvent<HTMLElement>) => onPick('build', key, e.currentTarget)
-            const aria = `${b.name}: ${fact} из ${plan}${b.unit ? ' ' + b.unit : ''}${look.empty ? ', пустой участок' : `, уровень ${look.level}`}${wait ? ', заявка ждёт решения' : ''}`
+            const aria = `${b.name}: ${nums}${look.empty ? ', пустой участок' : `, уровень ${look.level}`}${wait ? ', заявка ждёт решения' : ''}`
             return (
               <li key={b.id} style={{ width: size + 24 }}>
-                <button type="button" onClick={pick} aria-label={aria} aria-pressed={on} {...tp(b.name, `${fact} из ${plan}${b.unit ? ' ' + b.unit : ''}. Нажмите — сообщить о результате.`)} style={{
+                <button type="button" onClick={pick} aria-label={aria} aria-pressed={on} {...tp(b.name, `${nums}. Нажмите — сообщить о результате.`)} style={{
                   position: 'relative', width: '100%', boxSizing: 'border-box', padding: '4px 2px 6px', border: `1.5px solid ${on ? 'var(--gm-ring)' : 'transparent'}`,
                   borderRadius: 14, background: 'transparent', color: 'var(--gm-text)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
                 }}>
@@ -157,7 +162,7 @@ function TownRow({ t, size, night, pending, onPick, selected, notes, onNote }: {
                   )}
                   <b className="gm-clamp1" style={{ maxWidth: '100%', fontSize: 12, lineHeight: '16px', fontWeight: 600 }}>{b.name}</b>
                   <span className="gm-tnum" style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gm-muted)', whiteSpace: 'nowrap' }}>
-                    <b style={{ color: 'var(--gm-text)' }}>{fact}</b> из {plan}
+                    {money ? <b style={{ color: 'var(--gm-text)' }}>{nums}</b> : <><b style={{ color: 'var(--gm-text)' }}>{fact}</b> из {plan}</>}
                   </span>
                 </button>
               </li>

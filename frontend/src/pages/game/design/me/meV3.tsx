@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom'
 import { useRise } from '@/lib/game/gameMotion'
 import type { CraftUnit, CraftView, MyGameView, QuestTask } from '@/types/game'
 import { Coin, TIP_CHEST, TIP_COINS, TIP_STREAK, tp } from '../../rewards/rewardUi'
+import { Hint } from '../../gameUi'
 import '../../rewards/rewards.css'
 import { days, houseColorAt, houseOfQuest, houseShort, questTime, restoreOpen, taskLink, weekday } from './meLogic'
 import { ChestMob, ICON, Ico } from './meUi'
@@ -95,6 +96,7 @@ export function TodayQuests({ data, onOpenChest, chestPending, phone = false }: 
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <h2 id="gm-today-h" {...tp('Задачи дня', 'До трёх задач: просроченные, на сегодня и от основателя. Закройте все — откроется сундук.')}
           style={{ margin: 0, fontSize: phone ? 17 : 16, lineHeight: '22px', fontWeight: 700 }}>Сегодня</h2>
+        {phone && <Hint k="quests" size={16} style={{ alignSelf: 'center' }} />}
         <span style={{ fontSize: 12, color: 'var(--gm-muted)' }}>{weekday()}</span>
       </div>
       {quests.length === 0 && (
@@ -179,7 +181,7 @@ export function BigChest({ open, ready, done, total, onOpen, pending }: {
         )}
       </span>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <b style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{open ? 'Сундук открыт!' : ready ? 'Сундук готов!' : 'Сундук дня'}</b>
+        <b className={open || ready ? undefined : 'g-term'} style={{ alignSelf: 'flex-start', fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{open ? 'Сундук открыт!' : ready ? 'Сундук готов!' : 'Сундук дня'}</b>
         {open ? (
           <span style={{ fontSize: 13, color: 'var(--gm-muted)' }}>До завтра</span>
         ) : ready ? (
@@ -250,6 +252,7 @@ export function CraftCard({ craft, phone = false }: { craft: CraftView | undefin
           style={{ margin: 0, flex: 1, fontSize: phone ? 16 : 15, lineHeight: '20px', fontWeight: 700, textDecoration: 'underline dotted 1px', textUnderlineOffset: 3, cursor: 'help' }}>
           {craft.name}
         </h2>
+        {phone && <Hint k={[craft.name, craft.line] as const} size={16} />}
         <span {...tp('Месяц', `Сдано работ: ${m.done}${m.clean != null ? `, без правок: ${m.clean}` : ''}. Опыт ремесла: ${m.xp}.`)}
           style={pill('var(--gm-ok-soft)', 'var(--gm-ok)')}>{sum}</span>
       </div>

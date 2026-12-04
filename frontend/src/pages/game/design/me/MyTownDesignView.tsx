@@ -6,6 +6,9 @@
  * usePanZoom (двигается мышью/пальцем, колесо и щипок — масштаб, вид запоминается),
  * поверх окна — «Главный ход» и подпись карты; справа — MyTownPanel («Сегодня» с сундуком, награды,
  * ремесло роли, «Подробнее»). Уже 1100 px правая колонка уходит под карту. Зарплаты нет (v3, п.4).
+ * v3 (05.12.2026, п.2, п.6): правая колонка — StageSide id="me" (кнопка скрыть/показать, помнится).
+ * В полном экране (GameStage → useStageFull) карта на всю высоту, колонка — слой поверх карты,
+ * бизнес-стройки переезжают в неё; на телефоне — большая карта и нижний лист (MyTownMobile).
  *
  * onPick(kind, id, el) — нажали на дом-проект ('house'), персонажа ('npc'), свой дом ('home')
  * или здание бизнес-стройки ('build', зона ProjectBuilds под картой):
@@ -14,12 +17,11 @@
  * listView — формат «Список» (компьютер): если передан, стоит на месте карты; на телефоне
  * не нужен — список проектов и так под мини-картой.
  */
-import { memo, useRef, type CSSProperties, type ReactNode } from 'react'
-import { usePauseWhenHidden } from '@/lib/game/gameMotion'
-import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
+import { memo, type CSSProperties, type ReactNode } from 'react'
+import { useStageFull } from '@/components/game/GameStage'
+import StageSide, { useInsetsRef } from '@/components/game/StageSide'
 import type { MyGameView } from '@/types/game'
-import { useFitScale } from '../../gameUi'
-import MyTownScene, { SCENE_H, SCENE_W } from './MyTownScene'
+import MyTownMap from './MyTownMap'
 import MyTownPanel, { DoneLink, MyTownHud } from './MyTownPanel'
 import MyTownMobile from './MyTownMobile'
 import ProjectBuilds from './ProjectBuilds'
@@ -53,41 +55,39 @@ export default function MyTownDesignView({ data, onPick, selected = null, onOpen
 const Desk = memo(function MyTownDesk({ data, onPick, selected, onOpenChest, chestPending, listView }: {
   data: MyGameView; onPick: PickFn; selected: MyTownDesignViewProps['selected']; onOpenChest: () => void; chestPending: boolean; listView: ReactNode
 }) {
+  const full = useStageFull()
+  const [insets, setInsets] = useInsetsRef()
+  const done = data.quests.filter(q => q.done).length
   return (
-    <div className="gm-root" style={{ background: 'var(--gm-bg)', color: 'var(--gm-text)', borderRadius: 16, border: '1px solid var(--gm-line)', overflow: 'hidden' }}>
+    <div className={['gm-root', full ? 'gm--full' : ''].filter(Boolean).join(' ')}
+      style={full
+        ? { background: 'var(--gm-bg)', color: 'var(--gm-text)' }
+        : { background: 'var(--gm-bg)', color: 'var(--gm-text)', borderRadius: 16, border: '1px solid var(--gm-line)', overflow: 'hidden' }}>
       <MyTownHud data={data} />
       <div className="gm-desk-body">
-        <div className="gm-desk-map">
+        <div className={listView != null ? 'gm-desk-map gm-desk-list' : 'gm-desk-map'}>
           {listView != null
             ? <div style={{ boxSizing: 'border-box', padding: 12 }}>{listView}</div>
-            : <MapWindow data={data} onPick={onPick} selected={selected} />}
+            : <MapWindow data={data} onPick={onPick} selected={selected} full={full} insets={insets} />}
         </div>
-        <div className="gm-desk-aside">
-          <MyTownPanel data={data} onOpenChest={onOpenChest} chestPending={chestPending} />
-        </div>
+        <StageSide id="me" title="Задачи и награды" side="right" width={392} className="gm-desk-aside" onInsets={setInsets}
+          badge={data.quests.length ? `Сегодня ${done} из ${data.quests.length}` : null} alert={data.quests.some(q => !q.done && q.late)}>
+          <MyTownPanel data={data} onOpenChest={onOpenChest} chestPending={chestPending}
+            extra={full ? <ProjectBuilds data={data} onPick={onPick} selected={selected} phone /> : null} />
+        </StageSide>
       </div>
-      <ProjectBuilds data={data} onPick={onPick} selected={selected} />
+      {!full && <ProjectBuilds data={data} onPick={onPick} selected={selected} />}
     </div>
   )
 })
 const MyTownDesk = Desk
 
-/** Окно карты: сцена в слое usePanZoom + «Главный ход» и подпись поверх (не двигаются). */
-function MapWindow({ data, onPick, selected }: { data: MyGameView; onPick: PickFn; selected: MyTownDesignViewProps['selected'] }) {
-  const vp = useRef<HTMLDivElement>(null)
-  const layer = useRef<HTMLDivElement>(null)
-  usePauseWhenHidden(vp)
-  // Сцена 976×694 вписывается по ширине окна (не мельче 0,62); дальше — масштаб и сдвиг жестами.
-  const { scale } = useFitScale(vp, SCENE_W, 0.62)
-  const pz = usePanZoom(vp, layer, { storageKey: 'game:view:me:design', bounds: () => ({ x: 0, y: 0, w: SCENE_W * scale, h: SCENE_H * scale }) })
+/** Окно карты (MyTownMap) + «Главный ход» и подпись поверх (не двигаются). */
+function MapWindow({ data, onPick, selected, full, insets }: {
+  data: MyGameView; onPick: PickFn; selected: MyTownDesignViewProps['selected']; full: boolean; insets: ReturnType<typeof useInsetsRef>[0]
+}) {
   return (
-    <div ref={vp} tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта моего города. ${PZ_HINT}`} className="gm-map g-pz"
-      style={{ height: Math.round(SCENE_H * scale) }}>
-      <div ref={layer} className="g-pz-layer">
-        <div style={{ position: 'absolute', left: 0, top: 0, width: SCENE_W, height: SCENE_H, transform: `scale(${scale})`, transformOrigin: '0 0' }}>
-          <MyTownScene data={data} onPick={onPick} selected={selected} />
-        </div>
-      </div>
+    <MyTownMap data={data} onPick={onPick} selected={selected} mode={full ? 'desk-full' : 'desk'} insets={insets} zoomClassName="gm-zoom">
       <MainMoveOverlay data={data} />
       {data.houses.length > 0 && <div data-pz-skip="" {...tp('Мои дома', legendText(data.houses))} style={{
         position: 'absolute', left: 12, bottom: 10, height: 28, maxWidth: 'calc(100% - 90px)', boxSizing: 'border-box', padding: '0 12px 0 9px', borderRadius: 999,
@@ -96,8 +96,7 @@ function MapWindow({ data, onPick, selected }: { data: MyGameView; onPick: PickF
         <Ico d={ICON.home} size={14} sw={2.2} style={{ color: 'var(--gm-gold-text)' }} />
         <span className="gm-clamp1" style={{ minWidth: 0 }}>{housesSummary(data.houses)}</span>
       </div>}
-      <PanZoomControls api={pz} />
-    </div>
+    </MyTownMap>
   )
 }
 

@@ -18,6 +18,7 @@ import Npc from '@/components/game/art/NpcArt'
 import Building, { BUILDING_NAMES } from '@/components/game/art/BuildingArt'
 import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
 import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
+import StageSide, { StageSideToggle } from '@/components/game/StageSide'
 import type { AllocationItem, BuildingKind, TeamView, UtilityKey } from '@/types/game'
 import './team.css'
 
@@ -247,9 +248,11 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter, actions }: Team
             )}
         </div>
 
-        <aside className="gtm-side" aria-label="Подсказки основателю">
+        {/* v3 (п.2): колонка скрывается кнопкой в шапке «Ходов» (StageSide, помнится game:panel:team). */}
+        <StageSide id="team" title="Ходы руководителя" side="right" width={348} head={false} className="gtm-side"
+          fabStyle={{ top: 0, right: 0 }}>
           <Moves data={data} isFree={isFree} isLow={isLow} onPick={onPick} />
-        </aside>
+        </StageSide>
       </div>
 
       <TeamMore data={data} />
@@ -651,7 +654,7 @@ function Moves({ data, isFree, isLow, onPick }: {
 
   return (
     <section className="gtm-panel" aria-labelledby="gtm-moves-h">
-      <div className="gtm-ph"><h2 id="gtm-moves-h">Ходы руководителя</h2><span>{moves.length ? `${moves.length} ${plural(moves.length, 'ход', 'хода', 'ходов')}` : ''}</span></div>
+      <div className="gtm-ph"><StageSideToggle /><h2 id="gtm-moves-h">Ходы руководителя</h2><span>{moves.length ? `${moves.length} ${plural(moves.length, 'ход', 'хода', 'ходов')}` : ''}</span></div>
       <div style={{ paddingBottom: 10 }}>
         {main?.main ? (
           <div className="gtm-main">
