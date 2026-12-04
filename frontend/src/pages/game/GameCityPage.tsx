@@ -16,6 +16,11 @@
 //   (RoleScene: монтаж, съёмка, СММ, продажи, разработка, управление; перерыв — кофе, дома — спит).
 // - п.15: денег в игре нет — кнопки «Счёт фонда» и формы фонда больше нет (фонд — в CRM «Финансы»).
 //
+// v3.1 (владелец 05.12.2026): игра — на весь экран в оболочке (GameShell): заголовка страницы нет,
+// карта на всё место, под картой ничего. Одна валюта — монеты: «Своя студия» (Цитадель) растёт от
+// монет всей команды, без сумм. В окне человека — где он, что делает, сцена роли; без кирпичей и
+// «коммуналки». Лист Студии (CitadelDialog) — GameSheet.
+//
 // Страница отвечает за данные, права и окна: маленькое окно над объектом карты (GamePopover)
 // и большое окно Цитадели (CitadelDialog: что нужно, все уровни, «Улучшить» — только основатель,
 // когда всё собрано). Полный экран и формат «Город / Список» — обёртка GameStage; «Список»
@@ -29,6 +34,7 @@ import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Castle } from 'lucide-react'
 import Npc from '@/components/game/Npc'
+import { useInGameShell } from '@/components/game/GameHud'
 import PresenceDot from '@/components/game/PresenceDot'
 import RoleScene, { presenceToSceneState } from '@/components/game/roles/RoleScene'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
@@ -40,9 +46,11 @@ import type { PickKind } from './design/city/CityScene'
 import {
   activityOf, cityActivityKey, doingIcon, doingText, fetchCityActivity, mergeActivity, placeWord, sinceText, spotOf, stateWord,
 } from './design/city/cityActivity'
+import { houseExtra, houseExtraText, studioOf, teamCoins } from './design/city/cityCoins'
+import { CoinGlyph } from './design/city/CityTopBar'
 import CityList from './CityList'
 import { PraiseDialog, type PraiseTarget } from './founderKit'
-import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, UtilIcon, citadelPct, plural, utilItems } from './gameUi'
+import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, fmtN } from './gameUi'
 import './game.css'
 import '@/lib/game/motion.css'
 
@@ -78,12 +86,12 @@ export default function GameCityPage() {
     () => (q.data ? (act.data && act.dataUpdatedAt >= q.dataUpdatedAt ? mergeActivity(q.data, act.data) : q.data) : null),
     [q.data, q.dataUpdatedAt, act.data, act.dataUpdatedAt],
   )
+  const shell = useInGameShell()
   return (
-    <div className="game-root mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <header className="flex flex-col gap-2">
-        <GameTabs />
-        <h1 className="page-title">Главный город</h1>
-      </header>
+    // В оболочке игры — всё место под её панелью (карта на весь экран); вне её — как раньше, с вкладками.
+    <div className={shell ? 'game-root flex min-h-0 w-full flex-1 flex-col' : 'game-root mx-auto flex w-full max-w-7xl flex-col gap-4'}>
+      <h1 className="sr-only">Главный город</h1>
+      {!shell && <GameTabs />}
       {q.isPending
         ? <GameSkeleton label="Загружаем главный город" />
         : q.isError || !city
@@ -99,6 +107,7 @@ type Picked = { kind: PickKind; id: string }
 const FORMATS: StageFormat[] = ['city', 'list']
 
 function CityBody({ city }: { city: CityView }) {
+  const shell = useInGameShell()
   const [dlg, setDlg] = useState(false)
   // Окно Цитадели монтируется при первом открытии (код — отдельный кусок) и дальше живёт.
   const [dlgUsed, setDlgUsed] = useState(false)
@@ -131,21 +140,21 @@ function CityBody({ city }: { city: CityView }) {
     if (anchor) open(anchor, { kind: 'npc', id })
   }, [open, pop?.el])
   const popLabel = sel?.kind === 'citadel'
-    ? `Цитадель «${c.title || 'Своя студия'}»`
+    ? c.title || 'Своя студия'
     : sel?.kind === 'office' ? 'Офис'
       : house ? (house.isMe ? 'Вы' : house.name) : 'Человек'
 
   return (
     <>
-      <div className="min-w-0" onPointerEnter={warmDlg}>
-        <GameStage title="Главный город" formats={FORMATS} format={format} onFormat={setFormat}>
+      <div className={shell ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'min-w-0'} onPointerEnter={warmDlg}>
+        <GameStage title="Главный город" formats={FORMATS} format={format} onFormat={setFormat} className={shell ? 'min-h-0 flex-1' : undefined}>
           <CityDesignView data={city} isFounder={isCeo} onPick={onPick} onOpenCitadel={openDlg} listView={list} />
         </GameStage>
       </div>
 
       <GamePopover anchor={pop?.el ?? null} onClose={closePop} className="game-root" label={popLabel} width={sel?.kind === 'office' ? 300 : 280}>
         {sel?.kind === 'citadel'
-          ? <CitadelPop citadel={c} onMore={citadelMore} onWarm={warmDlg} />
+          ? <CitadelPop citadel={c} coins={teamCoins(city)} onMore={citadelMore} onWarm={warmDlg} />
           : sel?.kind === 'office'
             ? <OfficePop houses={city.houses} onPerson={openPerson} />
             : house && <PersonPop house={house} isCeo={isCeo} onPraise={(t) => { closePop(); setPraise(t) }} />}
@@ -155,33 +164,35 @@ function CityBody({ city }: { city: CityView }) {
 
       {dlgUsed && (
         <Suspense fallback={null}>
-          <CitadelDialog citadel={c} viewer={city.viewer} open={dlg} onClose={closeDlg} />
+          <CitadelDialog citadel={c} viewer={city.viewer} open={dlg} onClose={closeDlg} coins={teamCoins(city)} />
         </Suspense>
       )}
     </>
   )
 }
 
-/** Окно над Цитаделью: уровень, готовность к следующему (только проценты), когда — и «Подробнее». */
-function CitadelPop({ citadel: c, onMore, onWarm }: { citadel: CitadelView; onMore: () => void; onWarm: () => void }) {
-  const next = c.nextLevel
-  const pct = citadelPct(c)
+/** Окно над Цитаделью: «Своя студия», полоса до следующего уровня из монет команды — и «Подробнее». */
+function CitadelPop({ citadel: c, coins, onMore, onWarm }: { citadel: CitadelView; coins: number | null; onMore: () => void; onWarm: () => void }) {
+  const s = studioOf(c)
   return (
     <div className="flex flex-col gap-1.5">
       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--g-gold-text)]">
-        <Castle aria-hidden="true" className="h-4 w-4" />
-        {next ? `Цитадель ур. ${c.level} → ${next}` : `Цитадель ур. ${c.level}`}
+        <Castle aria-hidden="true" className="h-4 w-4" />{s.title} · ур. {s.level}
       </span>
-      <b className="text-[15px] font-semibold">{next ? `«${c.name}» → «${c.nextName ?? ''}»` : `«${c.name}» — построена`}</b>
-      {next != null && (
+      <b className="text-[15px] font-semibold">{s.next ? `Дальше «${s.nextName ?? ''}»` : `«${s.name}» — построена`}</b>
+      {s.next != null && (
         <div className="flex items-center gap-2">
-          <Bar pct={pct} height={6} label={`Готовность к ур. ${next}`} className="flex-1" />
-          <b className="text-[13px] tabular-nums text-surface-50">{pct}%</b>
+          <Bar pct={s.pct} height={6} label={`К ур. ${s.next}: ${s.pct}%`} className="flex-1" />
+          <b className="text-[13px] tabular-nums text-surface-50">{s.pct}%</b>
         </div>
       )}
-      <span className="text-[13px] text-surface-300">
-        {!next ? 'Открыта' : c.ready ? 'Всё собрано' : c.etaText}
-      </span>
+      {(s.have != null && s.need != null && s.next != null) || coins != null ? (
+        <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-surface-200">
+          <CoinGlyph size={16} />
+          {s.have != null && s.need != null && s.next != null ? `${fmtN(s.have)} из ${fmtN(s.need)}` : `${fmtN(coins ?? 0)} у команды`}
+        </span>
+      ) : null}
+      {s.ready && <span className="text-[13px] font-semibold text-[color:var(--g-gold-text)]">Можно улучшать</span>}
       <button type="button" onClick={onMore} onPointerEnter={onWarm} onFocus={onWarm}
         className={`inline-flex min-h-[44px] items-center self-start rounded text-[13px] font-semibold text-primary-300 underline underline-offset-2 lg:min-h-[32px] ${FOCUS}`}>
         Подробнее
@@ -205,7 +216,7 @@ function DoingIcon({ d, color, size = 14 }: { d: string; color: string; size?: n
 /**
  * Окно человека (п.7–8, UX f3.3): имя, статус словом, где он, что делает сейчас (задача целиком —
  * себе и основателю; остальным — вид работы и бизнес), с какого времени (себе и основателю),
- * вклад недели и чего не хватает дома. Основателю — «Открыть задачу», «Дать задачу», «Похвалить».
+ * уровень дома и дома развития (без названий целей). Без кирпичей и «коммуналки» (v3.1). Основателю — «Открыть задачу», «Дать задачу», «Похвалить».
  */
 function PersonPop({ house: h, isCeo, onPraise }: { house: CityHouse; isCeo: boolean; onPraise: (t: PraiseTarget) => void }) {
   const a = activityOf(h)
@@ -213,7 +224,7 @@ function PersonPop({ house: h, isCeo, onPraise }: { house: CityHouse; isCeo: boo
   const working = a.state === 'work'
   const doing = working ? doingText(a) : null
   const since = own ? sinceText(a.since) : null
-  const off = utilItems(h.util).filter(i => i.state === false)
+  const home = houseExtraText(houseExtra(h))
   const color = a.color || '#8DB0D2'
   return (
     <div className="flex flex-col gap-2">
@@ -228,7 +239,7 @@ function PersonPop({ house: h, isCeo, onPraise }: { house: CityHouse; isCeo: boo
       </div>
       {/* человечек за делом по роли; название задачи — только себе и основателю */}
       <RoleScene role={h.roleLabel} userId={h.userId} name={h.isMe ? 'Вы' : h.name} look={h.look} gender={h.gender}
-        state={presenceToSceneState(a.state)} task={own ? a.task?.title ?? null : null} size={232} className="self-center" />
+        state={presenceToSceneState(a.state)} task={own ? a.task?.title ?? null : null} size={200} className="self-center" />
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
         <dt className="text-surface-400">Где</dt>
         <dd className="m-0">{placeWord(a, own)}</dd>
@@ -260,14 +271,13 @@ function PersonPop({ house: h, isCeo, onPraise }: { house: CityHouse; isCeo: boo
             <dd className="m-0 tabular-nums">{since}</dd>
           </>
         )}
-        <dt className="text-surface-400">Неделя</dt>
-        <dd className="m-0"><b className="tabular-nums">{h.bricksWeek}</b> {plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}</dd>
+        {home && (
+          <>
+            <dt className="text-surface-400">Дом</dt>
+            <dd className="m-0">{home}</dd>
+          </>
+        )}
       </dl>
-      {off.length > 0 && (
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" style={{ color: 'var(--g-late)' }}>
-          {off.map(i => <span key={i.key} className="inline-flex items-center gap-1"><UtilIcon k={i.key} size={12} color="var(--g-late)" />{i.name.toLowerCase()}: нет</span>)}
-        </span>
-      )}
       {(own && a.task) || (isCeo && !h.isMe) ? (
         <div className="flex flex-wrap gap-1.5">
           {own && a.task && (

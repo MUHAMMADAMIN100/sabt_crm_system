@@ -19,6 +19,12 @@
  * Дома разные (владелец 05.12.2026: «не одного формата»): HouseVariant — свой стиль у каждого
  * (houseStyleFor по id и роли), колодец (Telegram) и сад (без переработок) — поверх, как раньше.
  *
+ * v3.1 (владелец 05.12.2026): дом — HouseVariant, стадия по уровню человека; рядом дома развития
+ * (личные цели: строится — леса, готов — флаг) и купленные в магазине здания (cityCoins). Без
+ * «коммуналки», кирпичей, часов и значка должности на доме; строителей с кирпичами нет (аудит A1, A10).
+ * Районы бизнесов — здания и название, без звёзд и плана (A12). Вывеска Цитадели — «Своя студия»
+ * из монет команды, без сумм (A11). Денег в игре нет вообще.
+ *
  * Плавность: React.memo, геометрия в useMemo; движение — классы gc-* (city.css), только
  * transform и opacity; ходоки идут transform-ключевыми кадрами по точкам пути.
  */
@@ -26,20 +32,21 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CS
 import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import Building from '@/components/game/art/BuildingArt'
-import { HouseVariant, houseStyleFor } from '@/components/game/houses/HouseVariants'
+import { HouseVariant, houseStyleFor, type HouseStage } from '@/components/game/houses/HouseVariants'
 import Citadel from '@/components/game/Citadel'
-import PresenceDot, { PRESENCE_META } from '@/components/game/PresenceDot'
+import PresenceDot from '@/components/game/PresenceDot'
 import { Salute, prefersReducedMotion, useRise } from '@/lib/game/gameMotion'
 import { tip } from '@/lib/game/tips'
-import type { CityHouse, CityView, NpcLook } from '@/types/game'
+import type { BuildingKind, CityView, NpcLook } from '@/types/game'
 import {
-  BRICK_PATHS, CASTLE_PATH, CX, CY, DISTRICTS, LAMPS, STAR_PATH, STUDIO, STUDIO_RING, TREES,
-  alpha, builderPath, deskGround, deskLayout, deskRoads, dia, houseArt, officeRoad, officeTrip, pathLen,
-  placeHouses, pointAt, r1, roleIconPath, shiftDistrict, tripCss, walkKeyframes, type Placed, type Pt,
+  CASTLE_PATH, CX, CY, DISTRICTS, LAMPS, STUDIO, STUDIO_RING, TREES,
+  alpha, deskGround, deskLayout, deskRoads, dia, officeRoad, officeTrip, pathLen,
+  placeHouses, r1, shiftDistrict, tripCss, type Placed, type Pt,
 } from './cityArt'
+import { coinsWord, houseExtra, houseExtraText, studioOf, type OwnedThing } from './cityCoins'
 import { activityOf, inOffice, spotOf, type Spot } from './cityActivity'
 import { FieldVan, Office, WK_H, WK_W, Zzz, useOfficePlaces, type OfficePlaces, type Worker } from './CityOffice'
-import { plural } from '../../gameUi'
+import { fmtN } from '../../gameUi'
 import './city.css'
 import '@/lib/game/motion.css'
 
@@ -51,8 +58,6 @@ export interface CitySceneProps {
   /** Ночные цвета рисунков (тёмная тема CRM). */
   night: boolean
   isFounder: boolean
-  /** Подсветить дома (основатель: «где нет света»). */
-  highlight?: ReadonlySet<string> | null
   onPick: PickFn
   onOpenCitadel: () => void
 }
@@ -69,34 +74,8 @@ export function unlockLevel(levels: CityView['citadel']['levels'], re: RegExp): 
   return l ? l.level : null
 }
 
-export const presenceWord = (h: CityHouse) => (PRESENCE_META[h.presence] ?? PRESENCE_META.away).word
 
-const BUILDER_LOOKS: (NpcLook & { name: string })[] = [
-  { name: 'Строитель', skin: '#E0AC83', hair: '#3A2E24', hairStyle: 'cap', shirt: '#F59E0B', pants: '#2B3445', acc: 'none', tie: false },
-  { name: 'Строитель', skin: '#C98E66', hair: '#1B1B1F', hairStyle: 'cap', shirt: '#FB923C', pants: '#334155', acc: 'none', tie: false },
-]
-
-export function BrickIcon({ size = 15, w, h }: { size?: number; w?: number; h?: number }) {
-  return (
-    <svg aria-hidden="true" width={w ?? size} height={h ?? size} viewBox="0 0 24 24" style={{ flex: 'none', display: 'block' }}>
-      {BRICK_PATHS.map((p, i) => <path key={i} d={p.d} style={{ fill: p.f }} />)}
-    </svg>
-  )
-}
-
-export function StarsRow({ n, size = 14, label }: { n: number; size?: number; label: string }) {
-  return (
-    <span className="gc-stars" role="img" aria-label={label}>
-      {[0, 1, 2].map((i) => (
-        <svg key={i} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24">
-          <path d={STAR_PATH} style={{ fill: i < n ? '#FBBF24' : 'transparent', stroke: i < n ? '#B45309' : 'var(--gc-muted)', strokeWidth: 1.5 }} />
-        </svg>
-      ))}
-    </span>
-  )
-}
-
-function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }: CitySceneProps) {
+function CityScene({ data, night, isFounder, onPick, onOpenCitadel }: CitySceneProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
   const c = data.citadel
   const L = useMemo(() => deskLayout(data.houses.length), [data.houses.length])
@@ -125,51 +104,24 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
   const studioOpen = studioAt != null && c.level >= studioAt
   const lampAt = unlockLevel(c.levels, /фонар/i)
   const lampsOn = lampAt == null || c.level >= lampAt
-  const bricksPct = c.req.find((r) => r.key === 'bricks')?.pct ?? 100
+  const st = studioOf(c)
   const levelUp = useRise(c.level, 1100)
 
   const trees = useMemo(() => TREES.filter(([x, y]) => !placed.some((p) => Math.abs(p.X - x) < 70 && Math.abs(p.Y - y) < 80)), [placed])
 
-  // Строители клана несут кирпичи по дорогам к воротам — столько, сколько строек сейчас (до двух, как в макете).
-  const walkers = useMemo(() => {
-    const n = Math.min(2, Math.max(0, Math.round(data.builders.busy || 0)))
-    const smm = districts[0]?.p, namo = districts[2]?.p
-    const defs = [
-      { pts: builderPath(namo ? [namo.end[0], namo.end[1] - 22] : null, DISTRICTS[2].ring, true), dur: 26, delay: -4 },
-      { pts: builderPath(smm ? [smm.end[0] + 18, smm.end[1] + 8] : null, DISTRICTS[0].ring, false), dur: 30, delay: -15 },
-    ]
-    return defs.slice(0, n).map((w, i) => {
-      const name = `gc-walk-${uid}-${i}`
-      const rest = pointAt(w.pts, 0.12 + i * 0.4)
-      return { ...w, name, look: BUILDER_LOOKS[i], rest, css: walkKeyframes(name, w.pts, 12, 42) }
-    })
-  }, [data.builders.busy, districts, uid])
-  const walkCss = walkers.map((w) => w.css).join('') +
-    (walkers.length ? '@media (prefers-reduced-motion:no-preference){' + walkers.map((w) => `.${w.name}{animation:${w.name} ${w.dur}s linear ${w.delay}s infinite}`).join('') + '}' : '')
-
   const next = c.nextLevel
-  const avgPct = c.req.length ? Math.round(c.req.reduce((a, q) => a + (Number(q.pct) || 0), 0) / c.req.length) : 100
-  const worst = c.req.reduce<CityView['citadel']['req'][number] | null>((w, q) => (!w || q.days > w.days ? q : w), null)
-  const bn = c.bottleneck ? c.bottleneck.toLowerCase() : ''
+  // Вывеска «Своей студии»: уровень, полоса из монет команды; цифры — в подсказке (аудит A11)
+  const coinsLine = st.have != null && st.need != null ? `${fmtN(st.have)} из ${fmtN(st.need)} ${coinsWord(st.need)}` : null
   const csign = next
-    ? {
-      head: `Цитадель ур. ${c.level} → ${next}`,
-      title: `«${c.name}» → «${c.nextName ?? ''}»`,
-      pct: Math.min(100, avgPct),
-      // «узкое место» — кухня основателя (п.14); сотруднику — только когда
-      sub: c.ready ? 'Всё собрано — можно улучшать!'
-        : worst && worst.days > 0 ? worst.etaText + (bn && isFounder ? ' · узкое место: ' + bn : '')
-          : bn && isFounder ? 'узкое место: ' + bn : c.etaText,
-      ready: c.ready,
-    }
-    : { head: `Цитадель ур. ${c.level}`, title: `«${c.name}» — построена`, pct: 100, sub: `${c.title || 'Своя студия'} открыта`, ready: true }
-  const citAria = `Цитадель «${c.title || 'Своя студия'}», уровень ${c.level} «${c.name}»${next ? `, улучшение до ${next} — ${csign.pct}%` : ''}. Подробнее`
+    ? { head: `${st.title} · ур. ${c.level}`, title: `Дальше «${c.nextName ?? ''}»`, pct: st.pct, sub: st.ready ? 'Можно улучшать' : coinsLine ?? `${st.pct}% собрано`, ready: st.ready }
+    : { head: `${st.title} · ур. ${c.level}`, title: `«${c.name}» — построена`, pct: 100, sub: 'Открыта', ready: true }
+  const citAria = `${st.title}, уровень ${c.level} «${c.name}»${next ? `, к уровню ${next} — ${st.pct}%` : ''}. Подробнее`
 
   // Всё по глубине (z = Y «ног»): дома, здания районов, «Студия», Цитадель — как ents макета.
   type Ent = { z: number; key: string; node: JSX.Element }
   const ents: Ent[] = []
   placed.forEach((p, i) => ents.push({ z: p.Y, key: 'h' + p.h.userId, node: (
-    <HouseEnt key={'h' + p.h.userId} p={p} i={i} night={night} hl={!!highlight?.has(p.h.userId)} onPick={onPick}
+    <HouseEnt key={'h' + p.h.userId} p={p} i={i} night={night} onPick={onPick}
       spot={spots.get(p.h.userId) ?? 'sleep'} moving={moving.has(p.h.userId)} />
   ) }))
   ents.push({ z: 268, key: 'office', node: (
@@ -180,7 +132,7 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
     const lit = w.planPct > 0
     ents.push({ z: b.y, key: `b${w.townId}${bi}`, node: (
       <div key={`b${w.townId}${bi}`} className="gc-bld" aria-hidden="true" style={{ left: b.x - 42, top: b.y - 67, zIndex: b.y, pointerEvents: 'none' }}>
-        <Building kind={b.kind} color={b.color} level={Math.max(1, Math.min(3, 1 + w.stars))} lit={lit} late={false} ready={false}
+        <Building kind={b.kind} color={b.color} level={2} lit={lit} late={false} ready={false}
           night={night} size={84} warm={lit} label={w.name} />
       </div>
     ) })
@@ -200,7 +152,7 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
         <span aria-hidden="true" className="gc-abs gc-glow" style={{ left: 20, top: 60, width: 320, height: 280, borderRadius: '50%', background: 'radial-gradient(closest-side, var(--gc-glow-gold), transparent)' }} />
       )}
       <span aria-hidden="true" className="gc-abs">
-        <Citadel level={c.level} wallsPct={bricksPct} size={360} night={night} label={citAria} />
+        <Citadel level={c.level} wallsPct={next ? st.pct : 100} size={360} night={night} label={citAria} />
       </span>
       <button type="button" className="gc-cbtn" onClick={(e) => onPick('citadel', 'citadel', e.currentTarget)} aria-label={citAria} />
     </div>
@@ -284,25 +236,18 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
 
         {districts.map(({ w, p }) => {
           const inner = (
-            <>
-              <span className="gc-dsign-h">
-                <i aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: w.color, display: 'inline-block' }} />{w.name}
-              </span>
-              <span className="gc-dsign-s">
-                <StarsRow n={w.stars} label={`Битва месяца: ${w.stars} ${plural(w.stars, 'звезда', 'звезды', 'звёзд')} из 3`} />
-                план {w.planPct}%
-              </span>
-            </>
+            <span className="gc-dsign-h">
+              <i aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: w.color, display: 'inline-block' }} />{w.name}
+            </span>
           )
-          const title = `${w.name}: план ${w.planPct}%${w.nextText ? ', ' + w.nextText : ''}`
-          const st: CSSProperties = { left: p.sign[0], top: p.sign[1], zIndex: 300 }
+          const pos: CSSProperties = { left: p.sign[0], top: p.sign[1], zIndex: 300 }
           return isFounder
-            ? <Link key={w.townId} to={`/game/town/${w.townId}`} className="gc-dsign" {...tip([w.name, title.slice(w.name.length + 2) + '. Войти в город'])} style={st}>{inner}</Link>
-            : <div key={w.townId} className="gc-dsign" {...tip([w.name, title.slice(w.name.length + 2)])} style={st}>{inner}</div>
+            ? <Link key={w.townId} to={`/game/town/${w.townId}`} className="gc-dsign" {...tip([w.name, 'Войти в город бизнеса'])} style={pos}>{inner}</Link>
+            : <div key={w.townId} className="gc-dsign" {...tip([w.name, 'Район бизнеса'])} style={pos}>{inner}</div>
         })}
 
         <button type="button" className="gc-csign" onClick={onOpenCitadel}
-          aria-label={`${csign.head}, ${csign.title}, ${csign.pct}%. ${csign.sub}. Открыть окно Цитадели`}
+          aria-label={`${csign.head}, ${csign.title}, ${csign.pct}%. ${csign.sub}. Открыть «${st.title}»`}
           style={{ zIndex: 310, borderColor: csign.ready ? 'var(--gc-gold)' : 'var(--gc-gold-line)' }}>
           <span className="gc-csign-h"><LineIcon d={CASTLE_PATH} size={14} w={2.2} />{csign.head}</span>
           <span className="gc-csign-t">{csign.title}</span>
@@ -312,15 +257,6 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
           </span>
           <span className="gc-csign-s" style={{ color: csign.ready ? 'var(--gc-gold-text)' : 'var(--gc-muted)' }}>{csign.sub}</span>
         </button>
-
-        {walkCss && <style>{walkCss}</style>}
-        {walkers.map((w) => (
-          <div key={w.name} className={`gc-walker ${w.name}`} aria-hidden="true"
-            style={{ zIndex: 640, transform: `translate(${r1(w.rest[0] - 12)}px, ${r1(w.rest[1] - 42)}px)` }}>
-            <span style={{ position: 'absolute', left: 0, top: 12 }}><Npc look={w.look} size={30} walk label="Строитель клана несёт кирпичи в Цитадель" /></span>
-            <span style={{ position: 'absolute', left: 4, top: 0 }}><BrickIcon w={16} h={14} /></span>
-          </div>
-        ))}
 
         <div className="gc-cloud" aria-hidden="true" style={{ top: 236, zIndex: 650 }}>
           <svg width="230" height="70" viewBox="0 0 230 70"><path d="M20 52 C0 52 2 30 22 32 C24 14 52 10 62 24 C72 4 110 4 118 26 C132 14 160 18 160 36 C182 30 196 50 176 54 Z" style={{ fill: 'var(--gc-cloud)' }} /></svg>
@@ -352,66 +288,39 @@ export function LineIcon({ d, size = 14, w = 2.2, color }: { d: string; size?: n
   )
 }
 
-/** Дом сотрудника на доске (div 96×80, «ноги» в (X, Y)) — как .mc-house макета. */
-const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving }: {
-  p: Placed; i: number; night: boolean; hl: boolean; onPick: PickFn
+/** Дом сотрудника на доске (div 96×80, «ноги» в (X, Y)): свой стиль, стадия по уровню, рядом — развитие и купленное. */
+const HouseEnt = memo(function HouseEnt({ p, i, night, onPick, spot, moving }: {
+  p: Placed; i: number; night: boolean; onPick: PickFn
   /** v3: где человек сейчас — дома (sleep/home/vacation) или в офисе / на выезде. */
   spot: Spot
   /** Идёт из дома или домой — zzz подождут. */
   moving: boolean
 }) {
-  const h = p.h, u = h.util
-  const vacation = h.presence === 'vacation'
-  const home = h.presence === 'away' || h.presence === 'off'
-  const working = h.presence === 'working'
+  const h = p.h
+  const vacation = spot === 'vacation'
   // человечек у дома — только если он дома и не спит (работает из дома); спящих не видно — над крышей zzz
   const atHome = spot === 'home'
   const sleeping = spot === 'sleep'
-  const light = u.ai === true, water = u.tg === true, garden = u.rest !== false
-  const heat = u.shift === true && !vacation
-  const art = useMemo(() => houseArt({ roof: h.look?.shirt, light, water, garden, away: vacation, night }), [h.look?.shirt, light, water, garden, vacation, night])
+  const away = sleeping || vacation
+  const x = useMemo(() => houseExtra(h), [h])
   const style = useMemo(() => houseStyleFor(h.userId, h.roleLabel), [h.userId, h.roleLabel])
-  const d = art.d, c = art.c
   const name = h.isMe ? 'Вы' : h.name
-  const word = presenceWord(h)
-  const hours = u.rest === false && u.weekHours ? Math.round(u.weekHours) : 0
-  const aria = `${h.isMe ? 'Ваш дом' : h.name}: ${word}. Вклад недели: ${h.bricksWeek} ${plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}. Дом: ${u.summary || 'всё подключено'}.`
-  // «дома» — весь дом и человечек приглушены; окна при этом не «работают» (без мерцания и ореола)
-  const dim = home ? 0.62 : 1
-  const pth = (k: keyof typeof d, style: CSSProperties, cls?: string) => d[k] ? <path d={d[k]} style={style} className={cls} /> : null
+  const extra = houseExtraText(x)
+  const aria = `${h.isMe ? 'Ваш дом' : h.name}: ${houseTipText(spot)}${extra ? '. ' + extra : ''}. Подробнее`
+  // дома / в отпуске — дом приглушён, окна тёмные; на смене — свет и дым
+  const dim = away ? 0.62 : 1
   return (
-    <div className="gc-house" style={{ left: p.X - 48, top: p.Y - 60, zIndex: p.Y }}>
-      {hl && <span className="gc-hl gc-ring" aria-hidden="true" />}
-      {!hl && h.isMe && <span className="gc-hl gc-hl-me" aria-hidden="true" />}
-      <svg className="gc-hsvg" aria-hidden="true" width="96" height="80" viewBox="0 0 96 80" style={{ opacity: dim }}>
-        {pth('pad', { fill: 'var(--gc-pad)', stroke: 'var(--gc-pad-line)', strokeWidth: 1 })}
-      </svg>
+    <div className="gc-house" data-hid={h.userId} style={{ left: p.X - 48, top: p.Y - 60, zIndex: p.Y }}>
+      {h.isMe && <span className="gc-hl gc-hl-me" aria-hidden="true" />}
+      <HouseExtras x={x} night={night} dim={dim} />
       {/* сам дом — свой стиль у каждого («ноги» рисунка в 48,76 — рамку поднимаем на 16 px) */}
       <span className="gc-hsvg" aria-hidden="true" style={{ top: -16, opacity: dim }}>
-        <HouseVariant style={style} stage={4} color={h.look?.shirt} lit={light && !home && !vacation}
-          smoke={heat} night={night} ground={false} size={96} />
+        <HouseVariant style={style} stage={x.stage} color={h.look?.shirt} lit={!away}
+          smoke={!away && spot !== 'home'} night={night} ground size={96} />
       </span>
-      {/* колодец (вода = Telegram) и сад (без переработок) — поверх, как раньше */}
-      <svg className="gc-hsvg" aria-hidden="true" width="96" height="80" viewBox="0 0 96 80" style={{ opacity: dim }}>
-        {pth('wellBody', { fill: c.stoneD })}
-        {pth('wellTop', { fill: c.stone })}
-        {pth('wellIn', { fill: c.wellIn }, water ? 'gc-water' : undefined)}
-        {pth('wellPost', { fill: 'none', stroke: '#7A5A3A', strokeWidth: 1.4, strokeLinecap: 'round' })}
-        {pth('wellRoof', { fill: c.roofB })}
-        {pth('soil', { fill: c.soil })}
-        {pth('bush', { fill: c.bush })}
-        {pth('bloom', { fill: c.bloom })}
-        {pth('bloom2', { fill: c.bloom2 })}
-        {pth('stem', { fill: 'none', stroke: c.stem, strokeWidth: 1.2, strokeLinecap: 'round' })}
-      </svg>
-      <span className="gc-sign" aria-hidden="true" style={{ opacity: dim }}>
-        <LineIcon d={roleIconPath(h.roleLabel)} size={13} w={2.3} />
-      </span>
-      <span className="gc-bricks" aria-hidden="true"><BrickIcon />{h.bricksWeek}</span>
-      {hours > 0 && <span className="gc-hours" aria-hidden="true">{hours} ч</span>}
       {atHome && (
         <span className="gc-npc" aria-hidden="true">
-          <Npc look={h.look} size={34} act work={working} delay={`${(i * 0.37).toFixed(2)}s`} label={h.name} />
+          <Npc look={h.look} size={34} act work delay={`${(i * 0.37).toFixed(2)}s`} label={h.name} />
         </span>
       )}
       {sleeping && !moving && <Zzz style={{ left: 60, top: -6 }} />}
@@ -428,9 +337,9 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving 
         <PresenceDot presence={h.presence} size={9} />
       </span>
       <button type="button" className="gc-hbtn" onClick={(e) => onPick('house', h.userId, e.currentTarget)} aria-label={aria}
-        {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot, h)])} />
+        {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot) + (extra ? '. ' + extra : '')])} />
       {atHome && (
-        <button type="button" className="gc-npcbtn" tabIndex={-1} aria-hidden="true"
+        <button type="button" className="gc-npcbtn" tabIndex={-1} aria-hidden="true" data-wk={h.userId}
           onClick={(e) => onPick('npc', h.userId, e.currentTarget)} />
       )}
       <span className="gc-hlabel" aria-hidden="true">{name}</span>
@@ -438,11 +347,99 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving 
   )
 })
 
-/** Одна строка подсказки дома: где человек сейчас и вклад недели. */
-export function houseTipText(spot: Spot, h: CityHouse): string {
-  const where = spot === 'sleep' ? 'Дома, спит' : spot === 'vacation' ? 'Отдыхает' : spot === 'home' ? 'Работает из дома'
-    : spot === 'field' ? 'На выезде' : 'В офисе'
-  return `${where}. Вклад недели: ${h.bricksWeek} ${plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}.`
+/** Где человек сейчас — одной фразой (подсказка дома и окна). */
+export function houseTipText(spot: Spot): string {
+  return spot === 'sleep' ? 'Дома, спит' : spot === 'vacation' ? 'Отдыхает' : spot === 'home' ? 'Работает из дома'
+    : spot === 'field' ? 'На выезде' : spot === 'coffee' ? 'Перерыв' : spot === 'meeting' ? 'На встрече' : 'В офисе'
+}
+
+/** Ключ купленного здания → рисунок BuildingArt (неизвестный — мастерская). */
+const SHOP_KIND: Record<string, BuildingKind> = {
+  studio: 'studio', office: 'office', workshop: 'workshop', library: 'library', tower: 'tower', bank: 'bank', lab: 'lab', hall: 'hall',
+  cube: 'office', loft: 'workshop', tile: 'post', tent: 'crossroad', balcony: 'hall',
+}
+
+/** Украшение из магазина: дерево, фонтан, фонарь, цветы (28×28, «ноги» внизу по центру). */
+export function DecorArt({ k, size = 28, night }: { k: string; size?: number; night: boolean }) {
+  const key = k.replace(/s$/, '')
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 28 28" style={{ display: 'block', overflow: 'visible' }}>
+      <ellipse cx="14" cy="25" rx="9" ry="3" style={{ fill: 'rgba(0,0,0,.28)' }} />
+      {key === 'fountain' ? (
+        <>
+          <path d="M4 20 Q14 26 24 20 L24 22 Q14 28 4 22 Z" style={{ fill: night ? '#6B7380' : '#A9AFB7' }} />
+          <ellipse cx="14" cy="20" rx="10" ry="4" style={{ fill: '#5CC3F0' }} />
+          <path d="M13 20 V11 h2 V20 Z" style={{ fill: night ? '#878D96' : '#C3C8CE' }} />
+          <path d="M14 6 q-4 3 -5 9 M14 6 q4 3 5 9" style={{ fill: 'none', stroke: '#A5F3FC', strokeWidth: 1.4, strokeLinecap: 'round' }} />
+        </>
+      ) : key === 'lamp' ? (
+        <>
+          <circle cx="14" cy="6" r="7" style={{ fill: 'rgba(253,214,140,.28)' }} />
+          <path d="M13 24 V8 h2 V24 Z" style={{ fill: '#4B5568' }} />
+          <circle cx="14" cy="6.5" r="3" style={{ fill: '#FDE68A' }} />
+        </>
+      ) : key === 'flower' || key === 'garden' ? (
+        <>
+          <ellipse cx="14" cy="22" rx="9" ry="4" style={{ fill: '#3A2E24' }} />
+          <circle cx="9" cy="19" r="2.6" style={{ fill: '#F9A8D4' }} />
+          <circle cx="14" cy="17" r="2.6" style={{ fill: '#FDE68A' }} />
+          <circle cx="19" cy="19" r="2.6" style={{ fill: '#A78BFA' }} />
+          <path d="M9 21 v2 M14 19 v4 M19 21 v2" style={{ fill: 'none', stroke: '#2F8A40', strokeWidth: 1.2 }} />
+        </>
+      ) : key === 'statue' ? (
+        <>
+          <path d="M8 24 h12 v-4 H8 Z" style={{ fill: night ? '#6B7380' : '#A9AFB7' }} />
+          <circle cx="14" cy="8" r="3" style={{ fill: '#FBBF24' }} />
+          <path d="M11 20 l1 -9 h4 l1 9 Z" style={{ fill: '#F59E0B' }} />
+        </>
+      ) : (
+        <>
+          <path d="M13 25 V16 h2 V25 Z" style={{ fill: '#3A2E24' }} />
+          <circle cx="14" cy="11" r="8" style={{ fill: night ? '#2E5A45' : '#4CAF5A' }} />
+          <circle cx="11.5" cy="8.5" r="4" style={{ fill: night ? '#3E7A5C' : '#6FCF7C' }} />
+        </>
+      )}
+    </svg>
+  )
+}
+
+/**
+ * Рядом с домом (в рамке дома 96×80): слева — дома развития (личные цели: строится — стены,
+ * готов — с флагом), справа — купленные здания и украшения. Видно до двух каждого вида, остальное
+ * — «+N». Только рисунок: подробности — в окне человека.
+ */
+const HouseExtras = memo(function HouseExtras({ x, night, dim }: { x: ReturnType<typeof houseExtra>; night: boolean; dim: number }) {
+  const dev: HouseStage[] = [
+    ...Array.from({ length: Math.min(2, x.dev.built) }, () => 5 as HouseStage),
+    ...Array.from({ length: Math.min(2, x.dev.building) }, () => 2 as HouseStage),
+  ].slice(0, 2)
+  const devMore = x.dev.built + x.dev.building - dev.length
+  const own: OwnedThing[] = x.owned.slice(0, 2)
+  const ownMore = x.owned.length - own.length
+  if (!dev.length && !own.length) return null
+  return (
+    <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, width: 96, height: 80, pointerEvents: 'none', opacity: dim }}>
+      {dev.map((st, k) => (
+        <span key={'d' + k} style={{ position: 'absolute', left: -18 + k * 14, top: 30 + k * 12 }}>
+          <HouseVariant style={k ? 'aframe' : 'cottage'} stage={st} color="#A78BFA" night={night} ground={false} size={34} />
+        </span>
+      ))}
+      {devMore > 0 && <span className="gc-xmore" style={{ left: -16, top: 64 }}>+{devMore}</span>}
+      {own.map((o, k) => (
+        <span key={'o' + k} style={{ position: 'absolute', left: 78 - k * 12, top: o.kind === 'decor' ? 46 + k * 12 : 30 + k * 12 }}>
+          {o.kind === 'decor'
+            ? <DecorArt k={o.key} night={night} />
+            : <Building kind={SHOP_KIND[o.key] ?? 'workshop'} color="#FBBF24" level={1} lit late={false} ready={false} night={night} size={36} />}
+        </span>
+      ))}
+      {ownMore > 0 && <span className="gc-xmore" style={{ left: 96, top: 64 }}>+{ownMore}</span>}
+    </span>
+  )
+})
+
+/** То же для домика телефона (рамка 104, «ноги» в 52,82 — на 4 и 22 px правее и ниже, чем у компьютера). */
+export function HouseExtrasMini(props: { x: ReturnType<typeof houseExtra>; night: boolean; dim: number }) {
+  return <span aria-hidden="true" style={{ position: 'absolute', left: 4, top: 22, pointerEvents: 'none' }}><HouseExtras {...props} /></span>
 }
 
 interface Trip { key: string; id: string; name: string; css: string; rest: Pt; look: NpcLook; label: string }

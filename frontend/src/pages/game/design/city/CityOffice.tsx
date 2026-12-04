@@ -370,8 +370,8 @@ export const OfficeList = memo(function OfficeList({ houses, onPick, toggle = fa
     <section className="gc-panel" aria-labelledby={hid}>
       <div className="gc-ph">
         {toggle && <StageSideToggle />}
-        <h2 id={hid} {...tip('office')}>Кто чем занят</h2>
-        <span>{rows.length} на смене</span>
+        <h2 id={hid} {...tip('office')}>На смене</h2>
+        <span>{rows.length}</span>
       </div>
       <ul className="gc-feed gc-olist">
         {rows.map(({ h, a, spot }) => {

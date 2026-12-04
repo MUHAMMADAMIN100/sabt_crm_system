@@ -1,271 +1,162 @@
-// «Игра» (04.12.2026): окно Цитадели «Своя студия» — по макету MainCity
-// (mc-dlg): что нужно для следующего уровня, узкое место, задача основателя,
-// что откроется, все уровни. «Улучшить» — только основателю и только когда
-// всё собрано (сервер проверяет то же). Родной <dialog>: фокус, Esc и затемнение
-// даёт браузер.
-// v3 (владелец 05.12.2026, п.15): в игре нет денег — золото больше не фонд, а результаты
-// бизнесов (штуки, видят все); фонд и его настройка из окна убраны (счета — в «Финансах»).
-//
-// Скорость (04.12.2026): само окно грузится лениво (GameCityPage — lazy). Окно появляется
-// плавно (g-dialog в motion.css), процент готовности докручивается при смене.
-import { useEffect, useRef } from 'react'
+// «Игра» v3.1 (владелец 05.12.2026): лист «Своей студии» (Цитадели) — общая цель команды.
+// Одна валюта — монеты: Студия растёт от монет всей команды (без денег, сумм, фонда и счетов).
+// На экране: уровень, одна полоса до следующего, монеты команды, что откроется, все уровни;
+// основателю — его задача уровня и «Улучшить» (только когда всё собрано — сервер проверяет то же).
+// Убраны три ресурса, «узкое место» и сроки по каждому ресурсу (аудит A1, A11).
+// Лист — GameSheet (справа на компьютере, снизу на телефоне); сам код грузится лениво (GameCityPage).
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { ArrowUp, ClipboardCheck, AlertTriangle, X } from 'lucide-react'
+import { ArrowUp, ClipboardCheck } from 'lucide-react'
 import Citadel from '@/components/game/Citadel'
 import { gameApi, gameKeys } from '@/services/game.api'
 import { CountUp } from '@/lib/game/gameMotion'
 import type { CitadelView } from '@/types/game'
-import { Bar, FOCUS, Hint, RES_COLOR, ResourceIcon, citadelPct, errorText, fmtN, plural, tip } from './gameUi'
+import { coinsWord, levelCoins, studioOf } from './design/city/cityCoins'
+import { CoinGlyph } from './design/city/CityTopBar'
+import GameSheet from './rewards/GameSheet'
+import { Bar, FOCUS, citadelPct, errorText, fmtN, tip } from './gameUi'
 
 // Средний процент требований — в gameUi (его берут карта и карточка без загрузки окна).
 export { citadelPct }
 
-/** Почему тормозит — человеческим языком по ключу узкого места. */
-function neckKey(c: CitadelView): 'gold' | 'bricks' | 'crystals' | null {
-  const q = c.req.find(r => r.name === c.bottleneck)
-  return q ? q.key : null
-}
-const NECK_SHORT: Record<'gold' | 'bricks' | 'crystals', string> = { gold: 'золото', bricks: 'кирпичи', crystals: 'кристаллы' }
-const NECK: Record<'gold' | 'bricks' | 'crystals', string> = {
-  gold: 'золото — нужны результаты бизнесов: заявки и этапы по плану',
-  bricks: 'кирпичи — закрывайте задачи в срок',
-  crystals: 'кристаллы — нужны выигранные сделки',
-}
-
-export default function CitadelDialog({ citadel: c, viewer, open, onClose }: {
+export default function CitadelDialog({ citadel: c, viewer, open, onClose, coins = null }: {
   citadel: CitadelView
   viewer: 'ceo' | 'employee'
   open: boolean
   onClose: () => void
+  /** Монеты всей команды (null — сервер ещё не считает). */
+  coins?: number | null
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
   const qc = useQueryClient()
   const isCeo = viewer === 'ceo'
-
-  useEffect(() => {
-    const d = ref.current
-    if (!d) return
-    if (open && !d.open) {
-      // jsdom и старые браузеры без showModal — просто показываем.
-      if (typeof d.showModal === 'function') d.showModal()
-      else d.setAttribute('open', '')
-    } else if (!open && d.open) {
-      if (typeof d.close === 'function') d.close()
-      else d.removeAttribute('open')
-    }
-  }, [open])
+  const s = studioOf(c)
+  const next = s.next
 
   const upgrade = useMutation({
     mutationFn: () => gameApi.upgradeCitadel(),
     onSuccess: data => {
       qc.setQueryData(gameKeys.city, data)
       qc.invalidateQueries({ queryKey: gameKeys.all, refetchType: 'none' })
-      toast.success(`Цитадель улучшена до ур. ${data.citadel.level} «${data.citadel.name}»`)
+      toast.success(`${s.title}: ур. ${data.citadel.level} «${data.citadel.name}»`)
     },
-    onError: (e: unknown) => toast.error(errorText(e, 'Не удалось улучшить Цитадель. Обновите страницу и попробуйте ещё раз.')),
+    onError: (e: unknown) => toast.error(errorText(e, 'Не удалось улучшить. Обновите страницу и попробуйте ещё раз.')),
   })
 
-  const next = c.nextLevel
-  const pct = citadelPct(c)
-  const nk = neckKey(c)
-  const canUp = isCeo && c.ready && !!next
-  const bricksPct = c.req.find(r => r.key === 'bricks')?.pct ?? 100
-  const lacking = c.req.filter(q => q.days > 0).map(q => {
-    if (q.have == null || q.need == null || (q.key === 'gold' && q.need > 1000)) return q.name.toLowerCase()
-    const n = q.need - q.have
-    const w = q.key === 'gold' ? plural(n, 'результат', 'результата', 'результатов')
-      : q.key === 'bricks' ? plural(n, 'кирпич', 'кирпича', 'кирпичей') : plural(n, 'кристалл', 'кристалла', 'кристаллов')
-    return `${fmtN(n)} ${w}`
-  })
-  const upNote = !next || canUp ? ''
-    : !isCeo ? 'Улучшает основатель'
-    : lacking.length ? `Нужно: ${lacking.join(', ')}` : 'Не всё собрано'
+  const canUp = isCeo && s.ready
+  const left = s.have != null && s.need != null ? Math.max(0, s.need - s.have) : null
+  const upNote = !next || canUp ? '' : !isCeo ? 'Улучшает основатель' : left ? `Ещё ${fmtN(left)} ${coinsWord(left)}` : 'Ещё не всё собрано'
 
   return (
-    <dialog
-      ref={ref}
-      className="g-dialog"
-      aria-labelledby="g-cit-title"
-      onClose={onClose}
-    >
-      {open && (
-        <div className="flex flex-col gap-4 p-4 sm:p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
-            <div aria-hidden="true" className="hidden flex-none items-end justify-center overflow-hidden rounded-2xl border border-surface-200 dark:border-surface-700 sm:flex"
-              style={{ width: 200, height: 180, background: 'radial-gradient(ellipse 70% 55% at 50% 70%, var(--g-warm), transparent 75%), var(--g-ground)' }}>
-              <Citadel level={c.level} wallsPct={bricksPct} size={190} night />
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="flex items-start gap-2">
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--g-gold-text)]">
-                    Цитадель «{c.title}» · сейчас ур. {c.level} «{c.name}»
-                    {next && <Hint t="Цитадель" text={`Общая цель — ${c.title.toLowerCase()}. Золото — результаты бизнесов, кирпичи — задачи в срок, кристаллы — сделки.`} />}
-                  </span>
-                  <h2 id="g-cit-title" className="text-xl font-bold leading-tight sm:text-2xl">
-                    {next ? `Улучшение до ур. ${next} «${c.nextName}»` : 'Цитадель построена'}
-                  </h2>
-                </div>
-                <button type="button" autoFocus onClick={onClose} aria-label="Закрыть окно Цитадели"
-                  className={`btn-ghost min-h-[44px] min-w-[44px] px-2 ${FOCUS}`}>
-                  <X aria-hidden="true" className="h-5 w-5" />
-                </button>
-              </div>
-              {next && (
-                <>
-                  <div className="flex items-center gap-3">
-                    <Bar pct={pct} height={10} label={`Готовность к ур. ${next}: ${pct}%`} className="flex-1" />
-                    <b className="text-base tabular-nums"><CountUp value={pct} />%</b>
-                  </div>
-                  <span className="text-sm font-semibold" style={{ color: c.ready ? 'var(--g-ok)' : 'var(--g-late)' }}>
-                    {c.ready ? 'Всё собрано — можно улучшать' : c.etaText}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_290px]">
-            <div className="flex min-w-0 flex-col gap-3">
-              {next && c.req.length > 0 && (
-                <section aria-labelledby="g-cit-req" className="flex flex-col gap-2">
-                  <h3 id="g-cit-req" className="text-sm font-semibold">Что нужно для ур. {next}</h3>
-                  <ul className="flex flex-col gap-2">
-                    {c.req.map(q => {
-                      const ready = q.days === 0
-                      const neck = !ready && q.name === c.bottleneck
-                      // старый сервер мог прислать сумму фонда (большие числа) — тогда только процент
-                      const nums = q.have != null && q.need != null && !(q.key === 'gold' && q.need > 1000)
-                        ? `${fmtN(q.have)} из ${fmtN(q.need)}`
-                        : `${q.pct}% собрано`
-                      return (
-                        <li key={q.key} className="grid grid-cols-[30px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-xl bg-surface-100 p-2.5 dark:bg-surface-700/50 sm:grid-cols-[30px_minmax(0,1fr)_auto]"
-                          style={{ boxShadow: `inset 3px 0 0 ${ready ? 'var(--g-ok)' : neck ? 'var(--g-late)' : 'transparent'}` }}>
-                          <span className="flex" {...tip(q.key)}><ResourceIcon kind={q.key} size={28} /></span>
-                          <span className="flex min-w-0 flex-col gap-1">
-                            <span className="flex flex-wrap items-baseline gap-x-2">
-                              <b className="text-sm font-semibold">{q.name}</b>
-                              <span className="text-sm tabular-nums text-surface-500 dark:text-surface-400">{nums}</span>
-                            </span>
-                            <Bar pct={q.pct} color={RES_COLOR[q.key]} label={`${q.name}: ${q.pct}%`} height={7} />
-                          </span>
-                          <span className="col-start-2 flex items-center gap-2 sm:col-start-auto sm:flex-col sm:items-end sm:gap-0.5">
-                            <span className="inline-flex h-6 items-center whitespace-nowrap rounded-full px-2.5 text-xs font-bold"
-                              style={{
-                                background: ready ? 'var(--g-ok-soft)' : neck ? 'var(--g-late-soft)' : 'rgb(var(--surf-800) / .6)',
-                                color: ready ? 'var(--g-ok)' : neck ? 'var(--g-late)' : 'inherit',
-                              }}>
-                              {ready ? 'готово' : q.etaText}
-                            </span>
-                          </span>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </section>
-              )}
-
-              {next && !c.ready && c.bottleneck && (
-                <div className="flex flex-col gap-1.5 rounded-2xl border-[1.5px] p-3" style={{ borderColor: 'var(--g-late-line)', background: 'var(--g-late-soft)' }}>
-                  <b className="inline-flex items-center gap-1.5 text-[15px] font-bold" {...(nk ? tip(['Узкое место', NECK[nk]]) : {})}>
-                    <AlertTriangle aria-hidden="true" className="h-4 w-4 text-[color:var(--g-late)]" />Узкое место: {nk ? NECK_SHORT[nk] : c.bottleneck.toLowerCase()}
-                  </b>
-                </div>
-              )}
-
-              {c.task && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-surface-200 p-3 dark:border-surface-700">
-                  <ClipboardCheck aria-hidden="true" className="mt-0.5 h-5 w-5 flex-none text-[color:var(--g-accent-text)]" />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-xs text-surface-500 dark:text-surface-400">Задача основателя</span>
-                    <b className="text-sm font-semibold">{c.task}</b>
-                  </span>
-                </div>
-              )}
-
-              {c.unlocks && (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs text-surface-500 dark:text-surface-400">Откроется на ур. {next ?? c.level}</span>
-                  <ul className="flex flex-wrap gap-1.5">
-                    {c.unlocks.split(', ').map(t => (
-                      <li key={t} className="inline-flex h-7 items-center rounded-full px-2.5 text-xs font-semibold"
-                        style={{ background: 'var(--g-gold-soft)', color: 'var(--g-gold-text)' }}>{t}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                {next ? (
-                  <button
-                    type="button"
-                    onClick={() => upgrade.mutate()}
-                    disabled={!canUp || upgrade.isPending}
-                    aria-describedby={upNote ? 'g-cit-upnote' : undefined}
-                    {...(canUp ? tip(['Улучшить', 'Всем в клане придёт сообщение.']) : {})}
-                    className={`inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 text-[15px] font-semibold disabled:cursor-not-allowed ${FOCUS}`}
-                    style={canUp
-                      ? { background: 'var(--g-gold)', color: 'var(--g-gold-ink)' }
-                      : { background: 'rgb(var(--surf-700) / .6)', color: 'rgb(var(--surf-300))' }}
-                  >
-                    <ArrowUp aria-hidden="true" className="h-5 w-5" />
-                    {upgrade.isPending ? 'Улучшаем…' : `Улучшить до ур. ${next}`}
-                  </button>
-                ) : (
-                  <span className="inline-flex min-h-[46px] items-center rounded-xl px-5 text-[15px] font-semibold"
-                    style={{ background: 'var(--g-gold-soft)', color: 'var(--g-gold-text)' }}>Построено</span>
-                )}
-                {upNote && <span id="g-cit-upnote" className="text-sm text-surface-500 dark:text-surface-400">{upNote}</span>}
-              </div>
-
-            </div>
-
-            <section aria-labelledby="g-cit-levels" className="flex min-w-0 flex-col gap-2.5">
-              <h3 id="g-cit-levels" className="text-sm font-semibold">Все уровни Цитадели</h3>
-              <ol className="flex flex-col">
-                {c.levels.map((l, i) => {
-                  const isNext = l.level === next
-                  const nd = l.need
-                  const parts: string[] = []
-                  // золото — результаты бизнесов (штуки); старое значение фонда (большая сумма) не показываем
-                  if (nd.gold != null && nd.gold > 0 && nd.gold <= 1000) parts.push(`${fmtN(nd.gold)} ${plural(nd.gold, 'результат', 'результата', 'результатов')}`)
-                  if (nd.bricks > 0) parts.push(`${fmtN(nd.bricks)} ${plural(nd.bricks, 'кирпич', 'кирпича', 'кирпичей')}`)
-                  if (nd.crystals > 0) parts.push(`${fmtN(nd.crystals)} ${plural(nd.crystals, 'кристалл', 'кристалла', 'кристаллов')}`)
-                  const needText = parts.length ? parts.join(', ') : 'без требований'
-                  const nextDone = c.levels[i + 1]?.done
-                  return (
-                    <li key={l.level} aria-current={l.current ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
-                      {i < c.levels.length - 1 && (
-                        <span aria-hidden="true" className="absolute bottom-0 left-[14px] top-[30px] w-0.5"
-                          style={{ background: l.done && nextDone ? 'var(--g-gold)' : 'rgb(var(--surf-700))' }} />
-                      )}
-                      <span aria-hidden="true" className="relative z-[1] flex h-[30px] w-[30px] flex-none items-center justify-center rounded-full border-2 text-[13px] font-bold"
-                        style={{
-                          background: l.done ? 'var(--g-gold)' : 'rgb(var(--surf-800))',
-                          color: l.done ? 'var(--g-gold-ink)' : isNext ? 'var(--g-gold-text)' : 'rgb(var(--surf-400))',
-                          borderColor: l.done || isNext ? 'var(--g-gold)' : 'rgb(var(--surf-700))',
-                        }}>{l.level}</span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs text-surface-500 dark:text-surface-400">
-                        <b className="text-sm font-semibold text-surface-900 dark:text-surface-50">
-                          <span className="sr-only">Уровень {l.level}: </span>{l.name}{' '}
-                          {(l.current || l.done || isNext) && (
-                            <span className="text-xs font-semibold" style={{ color: l.current ? 'var(--g-gold-text)' : l.done ? 'var(--g-ok)' : 'var(--g-accent-text)' }}>
-                              {l.current ? 'сейчас' : l.done ? 'построено' : 'следующий'}
-                            </span>
-                          )}
-                        </b>
-                        <span>{needText}</span>
-                        {l.unlocks && <span className="text-surface-800 dark:text-surface-100">{l.unlocks}</span>}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ol>
-            </section>
-          </div>
+    <GameSheet open={open} onClose={onClose} title={s.title} label={`${s.title}, уровень ${s.level}`}
+      head={<span className="text-xs font-semibold text-[color:var(--g-gold-text)]">ур. {s.level}</span>}>
+      <div className="flex flex-col gap-4">
+        <div aria-hidden="true" className="flex items-end justify-center overflow-hidden rounded-2xl border border-surface-200 dark:border-surface-700"
+          style={{ height: 170, background: 'radial-gradient(ellipse 70% 55% at 50% 70%, var(--g-warm), transparent 75%), var(--g-ground)' }}>
+          <Citadel level={c.level} wallsPct={next ? s.pct : 100} size={180} night />
         </div>
-      )}
-    </dialog>
+
+        <div className="flex flex-col gap-2">
+          <h2 className="text-lg font-bold leading-tight">
+            {next ? `Ур. ${s.level} «${s.name}» → «${s.nextName ?? ''}»` : `«${s.name}» — построена`}
+          </h2>
+          {next != null && (
+            <>
+              <div className="flex items-center gap-3" {...tip(['Монеты команды', 'Каждый зарабатывает монеты своими делами в срок. Все монеты команды вместе строят Студию.'])}>
+                <Bar pct={s.pct} height={10} label={`К ур. ${next}: ${s.pct}%`} className="flex-1" />
+                <b className="text-base tabular-nums"><CountUp value={s.pct} />%</b>
+              </div>
+              {s.have != null && s.need != null && (
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums">
+                  <CoinGlyph size={18} />{fmtN(s.have)} из {fmtN(s.need)}
+                </span>
+              )}
+            </>
+          )}
+          {coins != null && (s.have == null || !next) && (
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums"
+              {...tip(['Монеты команды', 'Все монеты, заработанные командой за сезон.'])}>
+              <CoinGlyph size={18} />{fmtN(coins)} {coinsWord(coins)} у команды
+            </span>
+          )}
+        </div>
+
+        {s.unlocks && next != null && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-surface-500 dark:text-surface-400">Откроется на ур. {next}</span>
+            <ul className="flex flex-wrap gap-1.5">
+              {s.unlocks.split(/,\s*/).filter(Boolean).map(t => (
+                <li key={t} className="inline-flex min-h-[28px] items-center rounded-full px-2.5 text-xs font-semibold"
+                  style={{ background: 'var(--g-gold-soft)', color: 'var(--g-gold-text)' }}>{t}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {isCeo && c.task && next != null && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-surface-200 p-3 dark:border-surface-700">
+            <ClipboardCheck aria-hidden="true" className="mt-0.5 h-5 w-5 flex-none text-[color:var(--g-accent-text)]" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-xs text-surface-500 dark:text-surface-400">Ваша задача уровня</span>
+              <b className="text-sm font-semibold">{c.task}</b>
+            </span>
+          </div>
+        )}
+
+        {next != null && (
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => upgrade.mutate()} disabled={!canUp || upgrade.isPending}
+              aria-describedby={upNote ? 'g-cit-upnote' : undefined}
+              {...(canUp ? tip(['Улучшить', 'Всей команде придёт сообщение.']) : {})}
+              className={`inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 text-[15px] font-semibold disabled:cursor-not-allowed ${FOCUS}`}
+              style={canUp
+                ? { background: 'var(--g-gold)', color: 'var(--g-gold-ink)' }
+                : { background: 'rgb(var(--surf-700) / .6)', color: 'rgb(var(--surf-300))' }}>
+              <ArrowUp aria-hidden="true" className="h-5 w-5" />
+              {upgrade.isPending ? 'Улучшаем…' : `Улучшить до ур. ${next}`}
+            </button>
+            {upNote && <span id="g-cit-upnote" className="text-sm text-surface-500 dark:text-surface-400">{upNote}</span>}
+          </div>
+        )}
+
+        <section aria-labelledby="g-cit-levels" className="flex min-w-0 flex-col gap-2.5">
+          <h3 id="g-cit-levels" className="text-sm font-semibold">Все уровни</h3>
+          <ol className="flex flex-col">
+            {c.levels.map((l, i) => {
+              const isNext = l.level === next
+              const need = levelCoins(l)
+              const nextDone = c.levels[i + 1]?.done
+              return (
+                <li key={l.level} aria-current={l.current ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
+                  {i < c.levels.length - 1 && (
+                    <span aria-hidden="true" className="absolute bottom-0 left-[14px] top-[30px] w-0.5"
+                      style={{ background: l.done && nextDone ? 'var(--g-gold)' : 'rgb(var(--surf-700))' }} />
+                  )}
+                  <span aria-hidden="true" className="relative z-[1] flex h-[30px] w-[30px] flex-none items-center justify-center rounded-full border-2 text-[13px] font-bold"
+                    style={{
+                      background: l.done ? 'var(--g-gold)' : 'rgb(var(--surf-800))',
+                      color: l.done ? 'var(--g-gold-ink)' : isNext ? 'var(--g-gold-text)' : 'rgb(var(--surf-400))',
+                      borderColor: l.done || isNext ? 'var(--g-gold)' : 'rgb(var(--surf-700))',
+                    }}>{l.level}</span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs text-surface-500 dark:text-surface-400">
+                    <b className="text-sm font-semibold text-surface-900 dark:text-surface-50">
+                      <span className="sr-only">Уровень {l.level}: </span>{l.name}{' '}
+                      {(l.current || l.done || isNext) && (
+                        <span className="text-xs font-semibold" style={{ color: l.current ? 'var(--g-gold-text)' : l.done ? 'var(--g-ok)' : 'var(--g-accent-text)' }}>
+                          {l.current ? 'сейчас' : l.done ? 'построено' : 'следующий'}
+                        </span>
+                      )}
+                    </b>
+                    {need != null && need > 0 && (
+                      <span className="inline-flex items-center gap-1 tabular-nums"><CoinGlyph size={13} />{fmtN(need)} {coinsWord(need)}</span>
+                    )}
+                    {l.unlocks && <span className="text-surface-800 dark:text-surface-100">{l.unlocks}</span>}
+                  </span>
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+      </div>
+    </GameSheet>
   )
 }

@@ -1,18 +1,16 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CityView } from '@/types/game'
 
-// «Игра» · главный город (04.12.2026, вид по макету MainCity — design/city/CityDesignView):
-// рендер, только имена без должностей, суммы золота только основателю, «Улучшить» — только
-// основателю и только когда всё собрано. Лента клана — справа от карты (пустой нет вовсе),
-// вклад недели и битва месяца — в свёрнутом «Подробнее». Вывеска Цитадели и ресурсы открывают
-// окно Цитадели; Цитадель на карте — окошко над ней с «Подробнее». Формат «Список» — на месте карты.
-// v3 (05.12.2026): денег нет ни у кого (золото — штуки), счёта фонда в игре нет; офис — кто на смене
-// сидит там с пузырём «чем занят», клик — окно человека; опрос /game/city/activity дополняет город.
-// Окно Цитадели грузится лениво (lazy) — его ждём через findBy….
+// «Игра» · главный город v3.1 (05.12.2026, вид design/city/CityDesignView): карта на всё место,
+// под картой ничего — чип «Своя студия» с монетами команды сверху, «Кто чем занят» — кнопкой снизу
+// (лист с офисом и лентой). Только имена; денег нет ни у кого (ни «с.», ни фонда); одна валюта —
+// монеты. Дома разные: стадия по уровню, рядом дома развития и купленное. «Улучшить» — только
+// основателю и только когда всё собрано. Офис — кто на смене, с пузырём «чем занят», клик — окно
+// человека; опрос /game/city/activity дополняет город. Лист Студии грузится лениво — ждём findBy….
 // В jsdom нет matchMedia — вид рисуется как на компьютере.
 const mocks = vi.hoisted(() => ({
   city: vi.fn(), upgrade: vi.fn(), settings: vi.fn(), activity: vi.fn(),
@@ -49,22 +47,23 @@ function city(viewer: 'ceo' | 'employee', over: Partial<CityView['citadel']> = {
       { key: 'bricks', name: 'Кирпичи', what: 'задачи в срок', value: 420, need: 600, pct: 70, rateText: '+40 в неделю' },
       { key: 'crystals', name: 'Кристаллы', what: 'выигранные сделки', value: 6, need: 8, pct: 75, rateText: null },
     ],
+    // старые поля (fund, configured, gold/bricks/crystals) — пока их отдаёт старый сервер; форма v3.1 их убирает
     citadel: {
       title: 'Своя студия', level: 2, name: 'Фундамент', nextLevel: 3, nextName: 'Стены',
       req: [
         { key: 'gold', name: 'Золото', have: 12, need: 30, pct: 40, days: 60, etaText: 'через 2 мес.' },
         { key: 'bricks', name: 'Кирпичи', have: 420, need: 600, pct: 70, days: 30, etaText: 'через 4 нед.' },
       ],
-      ready: false, bottleneck: 'Золото', etaText: 'Цитадель ур. 3 — через 2 мес.', task: null, unlocks: 'третий строитель',
+      ready: false, bottleneck: 'Золото', etaText: 'Цитадель ур. 3 — через 2 мес.', task: null, unlocks: 'Квартал «Студия»',
       fund: null,
       levels: [
-        { level: 1, name: 'Котлован', need: { gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: '', done: true, current: false },
-        { level: 2, name: 'Фундамент', need: { gold: 10, bricks: 300, crystals: 4 }, task: null, unlocks: 'вывеска', done: true, current: true },
-        { level: 3, name: 'Стены', need: { gold: 30, bricks: 600, crystals: 8 }, task: null, unlocks: 'третий строитель', done: false, current: false },
+        { level: 1, name: 'Котлован', need: { coins: 0, gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: '', done: true, current: false },
+        { level: 2, name: 'Фундамент', need: { coins: 600, gold: 10, bricks: 300, crystals: 4 }, task: null, unlocks: 'вывеска', done: true, current: true },
+        { level: 3, name: 'Стены', need: { coins: 1500, gold: 30, bricks: 600, crystals: 8 }, task: null, unlocks: 'Квартал «Студия»', done: false, current: false },
       ],
       configured: true,
       ...over,
-    },
+    } as unknown as CityView['citadel'],
     builders: { total: 2, busy: 1, text: 'ур. 3 даст третьего' },
     houses: [
       { userId: 'u1', name: 'Мадина', roleLabel: 'СММ-специалист', gender: 'f', look, util, presence: 'working', bricksWeek: 7, isMe: !ceo },
@@ -88,17 +87,16 @@ const WORK = {
   task: { id: 't1', title: 'Монтаж рилса про коллекцию', projectName: 'Namo' } as { id: string; title: string; projectName: string | null } | null,
 }
 
-/** Открыть свёрнутый блок «Подробнее» (<details>: вклад недели, битва месяца). */
-async function openMore() {
-  const summary = (await screen.findByText('Подробнее', { selector: 'summary span' })).closest('summary')!
-  const details = summary.closest('details')!
-  await act(async () => {
-    fireEvent.click(summary)
-    // jsdom без поведения <summary> — открыть атрибутом (браузер так же присылает событие toggle)
-    if (!details.open) details.open = true
-  })
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'Вклад недели' })).toBeInTheDocument())
+/** Ждём карту (данные пришли). */
+const findMap = () => screen.findByRole('group', { name: /^Карта главного города/ })
+
+/** Открыть лист «Кто чем занят» (кнопка снизу поверх карты). */
+async function openShift(user: ReturnType<typeof userEvent.setup>) {
+  await act(async () => { await user.click(screen.getByRole('button', { name: /^(На смене: \d+|Никого на смене)\. Кто чем занят$/ })) })
+  await screen.findByRole('heading', { name: 'Кто чем занят' })
 }
+
+const RECT = { x: 300, y: 300, left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100, toJSON: () => ({}) } as DOMRect
 
 const renderPage = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -119,91 +117,95 @@ describe('GameCityPage', () => {
     try { localStorage.clear() } catch { /* нет localStorage */ }
   })
 
-  it('рисует клан, карту и дома — только имена; лента справа, битва месяца — в «Подробнее»', async () => {
+  it('карта на всё место: дома — только имена, где человек; под картой ничего, список — в листе', async () => {
+    const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('employee'))
     renderPage()
-    expect(await screen.findByText('Клан WeBrand')).toBeInTheDocument()
+    await findMap()
     expect(screen.getByRole('heading', { level: 1, name: 'Главный город' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: /^Карта главного города/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Ваш дом: на работе\. Вклад недели: 7 кирпичей/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Тимур: в отпуске\. Вклад недели: 3 кирпича/ })).toBeInTheDocument()
-    // без должностей (владелец 04.12.2026)
-    expect(screen.queryByRole('button', { name: /специалист|разработчик/i })).not.toBeInTheDocument()
-    // вкладки игры (на телефоне): сотруднику — «Мой город» и «Главный город»
+    expect(screen.getByRole('button', { name: /^Ваш дом: В офисе\. Подробнее/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Тимур: Отдыхает\. Подробнее/ })).toBeInTheDocument()
+    // без должностей, без кирпичей и «коммуналки»
+    expect(screen.queryByRole('button', { name: /специалист|разработчик|кирпич|коммунал/i })).not.toBeInTheDocument()
+    // вне оболочки игры — вкладки: сотруднику «Мой город» и «Главный город»
     expect(screen.getByRole('link', { name: 'Мой город' })).toHaveAttribute('href', '/game/me')
     expect(screen.getByRole('link', { name: 'Главный город' })).toHaveAttribute('aria-current', 'page')
-    // лента клана — справа от карты, сразу
-    expect(screen.getByRole('heading', { name: 'Лента клана' })).toBeInTheDocument()
+    // полосы клана, битвы месяца и ленты под картой нет
+    expect(screen.queryByText('Клан WeBrand')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Битва месяца|Строители|Кристаллы/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Лента' })).not.toBeInTheDocument()
+    // лента — в листе «Кто чем занят»: событие словами, без цифр ресурсов
+    await openShift(user)
+    expect(screen.getByRole('heading', { name: 'Лента' })).toBeInTheDocument()
     expect(screen.getByText('отчёт клиенту в срок', { exact: false })).toBeInTheDocument()
-    // второстепенное закрыто
-    expect(screen.queryByRole('heading', { name: 'Битва месяца' })).not.toBeInTheDocument()
-    await openMore()
-    expect(screen.getByRole('heading', { name: 'Битва месяца' })).toBeInTheDocument()
+    expect(screen.queryByText(/\+2 золота|\+1 кирпич/)).not.toBeInTheDocument()
   })
 
-  it('пустая лента клана не показывается вовсе', async () => {
-    mocks.city.mockResolvedValue({ ...city('employee'), feed: [] })
+  it('дома разные: уровень, дома развития и купленное — в подписи дома', async () => {
+    const data = city('employee')
+    data.houses[1] = { ...data.houses[1], level: 7, devHouses: { building: 1, built: 1 }, owned: [{ itemId: 'f', styleKey: 'fountain', kind: 'decor', name: 'Фонтан' }] } as unknown as typeof data.houses[1]
+    mocks.city.mockResolvedValue(data)
     renderPage()
-    await screen.findByText('Клан WeBrand')
-    expect(screen.queryByRole('heading', { name: 'Лента клана' })).not.toBeInTheDocument()
-    await openMore()
-    expect(screen.getByRole('heading', { name: 'Битва месяца' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Лента клана' })).not.toBeInTheDocument()
+    await findMap()
+    expect(screen.getByRole('button', { name: /^Тимур: Отдыхает\. Уровень 7 · развитие: 1 готово, 1 строится · куплено: 1\. Подробнее/ })).toBeInTheDocument()
   })
 
-  it('денег нет ни у кого: золото — штуки, без «с.» и без счёта фонда', async () => {
-    mocks.city.mockResolvedValue(city('employee'))
+  it('одна валюта — монеты: чип Студии с монетами команды; денег нет ни у кого', async () => {
+    const data = { ...city('employee', { coins: { have: 120, need: 300, pct: 40 } } as unknown as Partial<CityView['citadel']>), coins: { team: 340 } } as unknown as CityView
+    mocks.city.mockResolvedValue(data)
     renderPage()
-    await screen.findByText('Клан WeBrand')
-    expect(screen.getByRole('button', { name: /^Золото: 12, из 30/ })).toBeInTheDocument()
-    expect(screen.getByText('+2 золота')).toBeInTheDocument()
-    await openMore()
-    expect(document.body.textContent).not.toMatch(/\d[\s\u00a0]?с\./)
+    await findMap()
+    expect(screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3 — 40%\. Монеты команды: 340\. Подробнее/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /120 из 300 монет\. Открыть «Своя студия»$/ })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\d[\s ]?с\.|сомони|фонд/i)
     expect(screen.queryByRole('button', { name: 'Счёт фонда' })).not.toBeInTheDocument()
   })
 
-  it('сотруднику «Улучшить» недоступно даже при готовности (окно — с вывески Цитадели)', async () => {
+  it('без монет от сервера — только проценты Студии, без падений', async () => {
+    mocks.city.mockResolvedValue(city('employee'))
+    renderPage()
+    await findMap()
+    // (40 + 70) / 2 = 55 — среднее старых требований
+    expect(screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3 — 55%\. Подробнее$/ })).toBeInTheDocument()
+  })
+
+  it('сотруднику «Улучшить» недоступно даже при готовности (лист — с чипа Студии)', async () => {
     const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('employee', { ready: true }))
     renderPage()
-    // findBy — вне act: внутри act страница не перерисуется ответом сервера, пока колбэк не закончится.
-    const sign = await screen.findByRole('button', { name: /Открыть окно Цитадели$/ })
-    await act(async () => { await user.click(sign) })
+    await findMap()
+    await act(async () => { await user.click(screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3/ })) })
     const up = await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })
     expect(up).toBeDisabled()
-    expect(screen.queryByText(/18\s000\s*с\./)).not.toBeInTheDocument()
+    expect(screen.getByText('Улучшает основатель')).toBeInTheDocument()
   })
 
-  it('основатель улучшает, когда всё собрано (окно — с ресурса); сумм нет и у него', async () => {
+  it('основатель улучшает, когда всё собрано (лист — с вывески на карте)', async () => {
     const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('ceo', { ready: true }))
     mocks.upgrade.mockResolvedValue(city('ceo', { level: 3, name: 'Стены', nextLevel: 4, nextName: 'Башни', ready: false }))
     renderPage()
-    await screen.findByText('Клан WeBrand')
-    expect(screen.getByRole('button', { name: /^Золото: 12, из 30/ })).toBeInTheDocument()
-    expect(document.body.textContent).not.toMatch(/\d[\s\u00a0]?с\./)
-    expect(screen.queryByRole('button', { name: 'Счёт фонда' })).not.toBeInTheDocument()
-    await act(async () => { await user.click(screen.getByRole('button', { name: /^Кирпичи:/ })) })
+    await findMap()
+    await act(async () => { await user.click(screen.getByRole('button', { name: /Открыть «Своя студия»$/ })) })
     const up = await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })
     expect(up).toBeEnabled()
     await act(async () => { await user.click(up) })
     expect(mocks.upgrade).toHaveBeenCalledTimes(1)
   })
 
-  it('Цитадель на карте — окошко над ней, «Подробнее» открывает окно Цитадели', async () => {
+  it('Цитадель на карте — окошко над ней, «Подробнее» открывает лист Студии', async () => {
     // В jsdom у элементов нет размеров — окошко решило бы, что объект ушёл с экрана.
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
-      { x: 300, y: 300, left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100, toJSON: () => ({}) } as DOMRect,
-    )
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(RECT)
     try {
       const user = userEvent.setup()
       mocks.city.mockResolvedValue(city('employee'))
       renderPage()
-      const citadel = await screen.findByRole('button', { name: /^Цитадель «Своя студия», уровень 2/ })
+      await findMap()
+      const citadel = screen.getByRole('button', { name: /^Своя студия, уровень 2 «Фундамент»/ })
       await act(async () => { await user.click(citadel) })
-      const pop = await screen.findByRole('dialog', { name: 'Цитадель «Своя студия»' })
-      expect(pop).toHaveTextContent('Цитадель ур. 2 → 3')
-      expect(pop).toHaveTextContent('Цитадель ур. 3 — через 2 мес.')
+      const pop = await screen.findByRole('dialog', { name: 'Своя студия' })
+      expect(pop).toHaveTextContent('Своя студия · ур. 2')
+      expect(pop).toHaveTextContent('55%')
       await act(async () => { await user.click(screen.getByRole('button', { name: 'Подробнее' })) })
       expect(await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })).toBeInTheDocument()
     } finally {
@@ -211,29 +213,25 @@ describe('GameCityPage', () => {
     }
   })
 
-  it('формат «Список» — люди строками на месте карты, полоса клана остаётся', async () => {
+  it('формат «Список» — люди строками на месте карты', async () => {
     const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('employee'))
     renderPage()
-    await screen.findByText('Клан WeBrand')
+    await findMap()
     await act(async () => { await user.click(screen.getByRole('radio', { name: 'Список' })) })
-    expect(screen.getByRole('list', { name: 'Люди клана' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Люди' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: /^Карта главного города/ })).not.toBeInTheDocument()
-    expect(screen.getByText('Клан WeBrand')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Золото: 12, из 30/ })).toBeInTheDocument()
+    expect(screen.queryByText(/кирпич/i)).not.toBeInTheDocument()
   })
 
-  it('офис: кто на смене — там, с пузырём «чем занят»; клик — окно с задачей и временем', async () => {
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
-      { x: 300, y: 300, left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100, toJSON: () => ({}) } as DOMRect,
-    )
+  it('офис: кто на смене — там, с пузырём «чем занят»; клик — окно с задачей и сценой роли', async () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(RECT)
     try {
       const user = userEvent.setup()
       const data = city('employee')
       data.houses[0] = { ...data.houses[0], activity: WORK }
       mocks.city.mockResolvedValue(data)
       renderPage()
-      // человечек в офисе — кнопка с тем, чем занят
       const me = await screen.findByRole('button', { name: /^Вы: на смене\. Монтаж рилса про коллекцию/ })
       expect(screen.getAllByRole('button', { name: /^Офис: 1 на смене/ }).length).toBeGreaterThan(0)
       await act(async () => { await user.click(me) })
@@ -241,6 +239,7 @@ describe('GameCityPage', () => {
       expect(pop).toHaveTextContent('В офисе')
       expect(pop).toHaveTextContent('Монтаж рилса про коллекцию')
       expect(pop).toHaveTextContent('Namo')
+      expect(pop).not.toHaveTextContent(/кирпич|нет: /)
       expect(screen.getByRole('link', { name: 'Открыть задачу' })).toHaveAttribute('href', '/tasks/t1')
       // сотруднику — без «Дать задачу» и «Похвалить»
       expect(screen.queryByRole('link', { name: 'Дать задачу' })).not.toBeInTheDocument()
@@ -249,22 +248,19 @@ describe('GameCityPage', () => {
     }
   })
 
-  it('основатель: в окне человека — «Дать задачу» и «Похвалить»; окно офиса — список на смене', async () => {
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
-      { x: 300, y: 300, left: 300, top: 300, right: 400, bottom: 400, width: 100, height: 100, toJSON: () => ({}) } as DOMRect,
-    )
+  it('основатель: лист «Кто чем занят» → окно человека с «Дать задачу» и «Похвалить»; окно офиса', async () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(RECT)
     try {
       const user = userEvent.setup()
       const data = city('ceo')
       data.houses[0] = { ...data.houses[0], activity: WORK }
       mocks.city.mockResolvedValue(data)
       renderPage()
-      const madina = await screen.findByRole('button', { name: /^Мадина: на смене\./ })
-      // «Кто чем занят» — открыт сразу, без нажатий (п.8); панель скрывается кнопкой
-      expect(screen.getByRole('heading', { name: 'Кто чем занят' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /^Мадина — Монтаж рилса про коллекцию/ })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Скрыть панель «Офис и лента»' })).toBeInTheDocument()
-      await act(async () => { await user.click(madina) })
+      await screen.findByRole('button', { name: /^Мадина: на смене\./ })
+      expect(screen.getByRole('button', { name: /^На смене: 1\. Кто чем занят$/ })).toBeInTheDocument()
+      await openShift(user)
+      const row = screen.getByRole('button', { name: /^Мадина — Монтаж рилса про коллекцию/ })
+      await act(async () => { await user.click(row) })
       await screen.findByRole('dialog', { name: 'Мадина' })
       expect(screen.getByRole('link', { name: 'Дать задачу' })).toHaveAttribute('href', '/employees/week?issue=1&assignee=u1')
       expect(screen.getByRole('button', { name: 'Похвалить' })).toBeInTheDocument()

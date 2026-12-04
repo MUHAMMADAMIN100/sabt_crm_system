@@ -341,3 +341,42 @@ html:not(.dark) .gc-mob{
 /* телефон: пузырь без текста, офис мельче */
 .gc-mob .gc-bub{height:18px;padding:0 3px}
 .gc-mob .gc-bub-on{padding:0 7px 0 4px}
+
+/* ===================== v3.1 (05.12.2026): карта на всё место, всё прочее — поверх ===================== */
+/* Вне оболочки игры вид — окно фиксированной высоты; в оболочке / на весь экран — всё место под панелью.
+   Под картой ничего (аудит B1, B2): чип Студии и кнопка «Кто чем занят» — слоем GameHud, списки — в GameSheet. */
+.gc-root.gc-v31{display:block;position:relative;overflow:hidden;height:clamp(480px,calc(100dvh - 190px),928px);min-height:0;background:var(--gc-bg)}
+.g-stage-full .gc-root.gc-v31,.gc-root.gc-v31.gc--full{height:100%;flex:1 1 auto;border:0;border-radius:0}
+.gc-v31 > .gc-map,.gc-v31 > .gc-mmap{position:absolute;inset:0;height:auto}
+.gc-root.gc-v31.gc-listmode{height:auto;overflow:visible;background:transparent}
+.gc-mob.gc-v31 .gc-scrim{height:64px}
+.gc-empty{position:absolute;left:0;right:0;bottom:76px;margin:0;text-align:center;font-size:14px}
+
+/* чип «Своя студия» + монеты команды */
+.gc-hchip{position:relative;min-height:48px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:5px 12px 5px 5px;border-radius:14px;border:1px solid var(--gc-line);background:var(--gc-hud);color:var(--gc-text);box-shadow:0 8px 22px rgba(0,0,0,.28);cursor:pointer;font:inherit;text-align:left;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.gc-hchip:hover{border-color:var(--gc-gold-line)}
+.gc-hchip:focus-visible{outline:2px solid var(--gc-ring);outline-offset:2px}
+.gc-hchip--ready{border-color:var(--gc-gold)}
+.gc-hchip-ico{flex:none;width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:var(--gc-gold-soft,rgba(251,191,36,.16));color:var(--gc-gold-text)}
+.gc-hchip-main{display:flex;flex-direction:column;gap:5px;min-width:0}
+.gc-hchip-row{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+.gc-hchip-t{font-size:14px;line-height:18px;font-weight:700}
+.gc-hchip-lv{font-size:12px;line-height:16px;color:var(--gc-muted)}
+.gc-hchip-pct{margin-left:auto;padding-left:6px;font-size:13px;line-height:16px;font-weight:700;font-variant-numeric:tabular-nums}
+.gc-hchip-bar{width:132px;height:6px}
+.gc-mob .gc-hchip-bar{width:84px}
+.gc-hchip-coins{flex:none;display:inline-flex;align-items:center;gap:5px;padding-left:10px;border-left:1px solid var(--gc-line);font-size:15px;line-height:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* кнопка «Кто чем занят» снизу */
+.gc-hudbtn{position:relative;min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;padding:0 18px;border-radius:999px;border:1px solid var(--gc-line);background:var(--gc-hud);color:var(--gc-text);box-shadow:0 8px 22px rgba(0,0,0,.28);font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.gc-hudbtn:hover{border-color:var(--gc-ring)}
+.gc-hudbtn:focus-visible{outline:2px solid var(--gc-ring);outline-offset:2px}
+.gc-hudbtn b{font-variant-numeric:tabular-nums}
+.gc-hudbtn-dot{width:8px;height:8px;border-radius:50%;background:var(--gc-ok)}
+
+/* содержимое листа «Кто чем занят» (GameSheet рисуется вне вида — свои цвета --gc-*) */
+.gc-root.gc-insheet{position:static;display:flex;flex-direction:column;gap:10px;height:auto;border:0;border-radius:0;overflow:visible;background:transparent}
+.gc-insheet .gc-panel{background:transparent}
+
+/* рядом с домом: «+N» домов развития / купленного */
+.gc-xmore{position:absolute;height:16px;padding:0 5px;border-radius:8px;background:var(--gc-label-bg,rgba(30,34,41,.92));color:var(--gc-text);font-size:11px;line-height:16px;font-weight:700;white-space:nowrap}

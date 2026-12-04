@@ -15,19 +15,22 @@
  * у основателя пузыри лесенкой — каждый на своей высоте, не наползают; издалека — только значки);
  * перерыв — у кофе, на выезде / на встрече — тоже у офиса со своим значком. Дома — человечка
  * нет, над крышей «z z z»; отпуск — чемодан. Касание человечка — окно с деталями.
+ *
+ * v3.1 (владелец 05.12.2026): дома разные — HouseVariant (стиль по id, стадия по уровню), рядом дома
+ * развития и купленное (как на компьютере). Без «коммуналки», часов, строителей с кирпичами и
+ * значков должности на табличках — только имена. Табличка Цитадели — «Своя студия» из монет.
  */
-import { memo, useId, useMemo, type CSSProperties } from 'react'
+import { memo, useMemo, type CSSProperties } from 'react'
 import Npc from '@/components/game/art/NpcArt'
 import PresenceDot from '@/components/game/PresenceDot'
 import { segDist, type RoadSegment } from '@/lib/game/iso'
 import { tip } from '@/lib/game/tips'
-import type { CityHouse, CityView, NpcLook } from '@/types/game'
-import {
-  MICON, mobileHouseArt, mobileLayout, mobileOfficeArt, mobileRoleIconPath, mobileRoute, pointAt, r1, walkKeyframes,
-  type MobileLayout, type Pt,
-} from './cityArt'
+import { HouseVariant, houseStyleFor } from '@/components/game/houses/HouseVariants'
+import type { CityHouse, CityView } from '@/types/game'
+import { MICON, mobileLayout, mobileOfficeArt, mobileRoute, r1, type MobileLayout, type Pt } from './cityArt'
 import MobileCitadelSvg, { useMobileCitadel } from './CitadelArt'
-import { BrickIcon, LineIcon, houseTipText, presenceWord, unlockLevel, type PickFn } from './CityScene'
+import { HouseExtrasMini, LineIcon, houseTipText, unlockLevel, type PickFn } from './CityScene'
+import { houseExtra, houseExtraText, studioOf } from './cityCoins'
 import { activityOf, doingText, spotOf, type Spot } from './cityActivity'
 import { Bubble, Zzz, useStableSlots, workerAria, type Worker } from './CityOffice'
 import './city.css'
@@ -68,30 +71,15 @@ export function mobileFocusPoint(houses: CityHouse[], what: 'me' | 'office' | 'c
   return { x: c.x, y: c.y - 39 }
 }
 
-const HS = 104, NPC = 30, NPCW = Math.round(NPC * 40 / 52), WALK = 26, WALKW = Math.round(WALK * 40 / 52)
+const HS = 104, NPC = 30, NPCW = Math.round(NPC * 40 / 52)
 /** Человечек в офисе телефона. */
 const ONPC = 24, ONPCW = Math.round(ONPC * 40 / 52)
-
-const BUILDERS: (NpcLook & { name: string })[] = [
-  { name: 'Строитель', skin: '#E0AC83', hair: '#3A2E24', hairStyle: 'cap', shirt: '#F59E0B', pants: '#2B3445', acc: 'none', tie: false },
-  { name: 'Строитель', skin: '#C98E66', hair: '#1B1B1F', hairStyle: 'cap', shirt: '#FB923C', pants: '#334155', acc: 'none', tie: false },
-]
-
-/** Коммуналка словами (UK макета телефона). */
-const UK = {
-  ai: ['свет есть', 'нет света'], tg: ['вода есть', 'нет воды'], shift: ['тепло есть', 'нет тепла'], rest: ['сад цветёт', 'сад завял'],
-} as const
-function utilChips(h: CityHouse): string {
-  const u = h.util
-  return (['ai', 'tg', 'shift', 'rest'] as const).map((k) => u[k] == null ? `${k === 'shift' ? 'тепло' : k === 'rest' ? 'сад' : k === 'ai' ? 'свет' : 'вода'}: не сегодня` : UK[k][u[k] ? 0 : 1]).join(', ')
-}
 
 type Box = { x: number; y: number; w: number; h: number }
 const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 const mod = (v: number, m: number) => ((v % m) + m) % m
 
 function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: MobileCitySceneProps) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
   const c = data.citadel
   // +1 клетка — офис (следующая свободная после домов)
   const L: MobileLayout = useMemo(() => mobileLayout(data.houses.length + 1), [data.houses.length])
@@ -110,13 +98,12 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
   const seatOf = useStableSlots(atWork.map((w) => w.h.userId), 6, me?.h.userId ?? null)
   const oart = useMemo(() => mobileOfficeArt(L, og, night), [L, og[0], og[1], night]) // eslint-disable-line react-hooks/exhaustive-deps
   const onShift = people.filter((w) => w.a.state === 'work' || w.a.state === 'break').length
-  const bq = c.req.find((r) => r.key === 'bricks')
-  const prog = bq ? (bq.have != null && bq.need ? bq.have / bq.need : (Number(bq.pct) || 0) / 100) : 0.5
+  const st = studioOf(c)
+  const prog = st.pct / 100
   const built = !c.nextLevel
   const cz = useMobileCitadel(L, prog, built)
   const lampAt = unlockLevel(c.levels, /фонар/i)
   const lampsOn = lampAt == null || c.level >= lampAt
-  const nWalk = Math.min(2, Math.max(0, Math.round(data.builders.busy || 0)))
 
   const geo = useMemo(() => {
     const { P, E } = L
@@ -130,8 +117,6 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
     const routes = [...houses.map((x) => mobileRoute(x.g)), mobileRoute(og)]
     const segs: RoadSegment[] = [[345, 345, 655, 345], [655, 345, 655, 655], [655, 655, 345, 655], [345, 655, 345, 345]]
     routes.forEach((r) => { for (let i = 1; i < r.length; i++) segs.push([r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]]) })
-    const extra: string[] = []
-    if (nWalk >= 2) { extra.push(line([P(655, 820), P(655, 655)])); segs.push([655, 820, 655, 655]) }
     let myRoad = ''
     if (me) {
       const r = mobileRoute(me.g)
@@ -148,10 +133,10 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
       lots: houses.map((x) => quad(x.g[0] - 62, x.g[1] - 62, x.g[0] + 62, x.g[1] + 62)).join(' '),
       // участок офиса рисует сам офис (плитка террасы)
       myLot: me ? quad(me.g[0] - 62, me.g[1] - 62, me.g[0] + 62, me.g[1] + 62) : '',
-      roads: [ring, ...routes.map((r) => line(r.map((q) => P(q[0], q[1])))), ...extra].join(' '),
+      roads: [ring, ...routes.map((r) => line(r.map((q) => P(q[0], q[1]))))].join(' '),
       myRoad, segs,
     }
-  }, [L, houses, me, nWalk, og])
+  }, [L, houses, me, og])
 
   // Спрайты по глубине (x + y земли), как sprites макета; рамки — чтобы деревья и фонари ничего не закрывали.
   const scene = useMemo(() => {
@@ -167,11 +152,7 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
       const t1 = x.h.isMe ? 'Ваш дом' : x.h.name
       const tw = t1.length * 7 + 34
       boxes.push({ x: p.x - tw / 2, y: p.y + 16, w: tw, h: 22 })
-      const hours = x.h.util.rest === false && x.h.util.weekHours ? Math.round(x.h.util.weekHours) : 0
-      // табличка часов — слева от дома (макет); у домов справа от Цитадели и выше её низа — справа, чтобы не лечь на стены
-      const hx = p.x > cc.x && p.y < cc.y + 70 ? r1(p.x + 52) : r1(p.x - 52)
-      if (hours) boxes.push({ x: hx - 30, y: p.y - 8, w: 60, h: 22 })
-      return { ...x, X: p.x, Y: p.y, depth: x.g[0] + x.g[1], i, t1, hours, hx }
+      return { ...x, X: p.x, Y: p.y, depth: x.g[0] + x.g[1], i, t1 }
     })
     const lamps: { x: number; y: number; depth: number }[] = []
     if (lampsOn) {
@@ -204,26 +185,9 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
     return { placed, lamps, trees }
   }, [L, houses, cz.cc, lampsOn, geo.segs, og])
 
-  // строители идут к воротам Цитадели по дорожкам (walker макета; здесь — transform по точкам)
-  const walkers = useMemo(() => {
-    const defs = [
-      { pts: [[500, 705], [500, 655], [655, 655], [655, 520], [644, 520]] as Pt[], dur: 17, delay: -2, rest: 0.3 },
-      { pts: [[655, 820], [655, 655], [655, 480], [644, 480]] as Pt[], dur: 15, delay: -9, rest: 0.25 },
-    ]
-    return defs.slice(0, nWalk).map((w, i) => {
-      const pts = w.pts.map((q) => { const p = L.P(q[0], q[1]); return [p.x, p.y] as Pt })
-      const name = `gc-mwalk-${uid}-${i}`
-      return { name, look: BUILDERS[i], dur: w.dur, delay: w.delay, rest: pointAt(pts, w.rest), css: walkKeyframes(name, pts, WALKW / 2, WALK) }
-    })
-  }, [nWalk, L, uid])
-  const walkCss = walkers.map((w) => w.css).join('') +
-    (walkers.length ? '@media (prefers-reduced-motion:no-preference){' + walkers.map((w) => `.${w.name}{animation:${w.name} ${w.dur}s linear ${w.delay}s infinite}`).join('') + '}' : '')
-
   const cc = cz.cc
   const next = c.nextLevel
-  const worst = c.req.reduce<CityView['citadel']['req'][number] | null>((w, q) => (!w || q.days > w.days ? q : w), null)
-  const etaShort = c.ready ? 'можно улучшать' : worst && worst.days > 0 ? worst.etaText.replace(/^через\s+/, '') : (c.bottleneck ? 'узкое место — ' + c.bottleneck.toLowerCase() : 'можно улучшать')
-  const citAria = `Цитадель, ур. ${c.level} «${c.name}»${next ? `. Стройка ур. ${next} «${c.nextName ?? ''}» — ${etaShort}` : ' — построена'}. Подробнее`
+  const citAria = `${st.title}, ур. ${c.level} «${c.name}»${next ? `. К ур. ${next} — ${st.pct}%` : ' — построена'}. Подробнее`
 
   type Sp = { depth: number; key: string; node: JSX.Element }
   const sprites: Sp[] = []
@@ -334,9 +298,6 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
         )}
       </svg>
 
-      {scene.placed.filter((x) => x.h.util.ai === true && x.h.presence !== 'vacation').map((x) => (
-        <span key={'pool' + x.h.userId} aria-hidden="true" style={{ position: 'absolute', left: r1(x.X - 56), top: r1(x.Y - 28), width: 112, height: 56, borderRadius: '50%', background: 'radial-gradient(closest-side, var(--gc-pool), transparent)', pointerEvents: 'none' }} />
-      ))}
       {scene.placed.map((x) => {
         const hl = !!highlight?.has(x.h.userId)
         if (!hl && !x.h.isMe) return null
@@ -349,38 +310,22 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
 
       {sprites.map((s) => s.node)}
 
-      {walkCss && <style>{walkCss}</style>}
-      {walkers.map((w) => (
-        <span key={w.name} aria-hidden="true" className={`gc-walker ${w.name}`}
-          style={{ width: WALKW, height: WALK, transform: `translate(${r1(w.rest[0] - WALKW / 2)}px, ${r1(w.rest[1] - WALK)}px)` }}>
-          <Npc look={w.look} size={WALK} walk label="Строитель клана несёт кирпичи в Цитадель" />
-          <span style={{ position: 'absolute', left: WALKW / 2 - 6, top: -9 }}><BrickIcon w={12} h={11} /></span>
-        </span>
-      ))}
-
       {scene.placed.map((x) => (
         <span key={'pl' + x.h.userId} aria-hidden="true">
           <span className="gc-mplate" style={{ left: x.X, top: r1(x.Y + 16), padding: '2px 8px 3px', border: x.h.isMe ? '1.5px solid var(--gc-gold)' : '1px solid var(--gc-line)' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, lineHeight: '16px', fontWeight: x.h.isMe ? 700 : 600, color: x.h.isMe ? 'var(--gc-gold-text)' : 'var(--gc-text)' }}>
-              <LineIcon d={x.h.isMe ? MICON.home : mobileRoleIconPath(x.h.roleLabel)} size={12} w={2.3} />{x.t1}
+              {x.h.isMe && <LineIcon d={MICON.home} size={12} w={2.3} />}{x.t1}
             </span>
           </span>
-          {x.hours > 0 && (
-            <span className="gc-mplate" style={{ left: x.hx, top: r1(x.Y - 8), padding: '2px 8px', border: '1px solid var(--gc-care-line)' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, lineHeight: '16px', fontWeight: 700, color: 'var(--gc-care)' }}>
-                <LineIcon d={MICON.leaf} size={12} w={2.3} />{x.hours} ч
-              </span>
-            </span>
-          )}
         </span>
       ))}
 
       <div aria-hidden="true" className="gc-mplate" style={{ left: cc.x, top: r1(cc.y - 182), padding: '3px 11px 4px', borderRadius: 12, border: '1px solid var(--gc-gold-line)', boxShadow: '0 4px 12px var(--gc-shadow)' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, lineHeight: '17px', fontWeight: 700 }}>
-          <LineIcon d={MICON.castle} size={14} w={2.2} color="var(--gc-gold-text)" />Цитадель · ур. {c.level}
+          <LineIcon d={MICON.castle} size={14} w={2.2} color="var(--gc-gold-text)" />{st.title} · ур. {c.level}
         </span>
         <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gc-muted)' }}>
-          {next ? `стройка ур. ${next} «${c.nextName ?? ''}» · ${etaShort}` : `«${c.name}» — построена`}
+          {next ? (st.ready ? 'можно улучшать' : `${st.pct}% до ур. ${next}`) : `«${c.name}» — построена`}
         </span>
       </div>
     </div>
@@ -389,55 +334,26 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
 
 export default memo(MobileCityScene)
 
-/** Домик телефона: кнопка 104×104, рисунок viewBox 120 (sprites.isH макета). */
+/** Домик телефона: кнопка 104×104, HouseVariant (свой стиль, стадия по уровню), рядом — развитие и купленное. */
 const MHouse = memo(function MHouse({ x, night, onPick, spot }: {
   x: { h: CityHouse; X: number; Y: number }; night: boolean; onPick: PickFn; spot: Spot
 }) {
-  const h = x.h, u = h.util
-  const vacation = h.presence === 'vacation'
-  const home = h.presence === 'away' || h.presence === 'off'
-  const light = u.ai === true && !vacation, water = u.tg === true, garden = u.rest !== false
-  const heat = u.shift === true && !vacation
-  const art = useMemo(() => mobileHouseArt({ floors: 1, roof: h.look?.shirt, light, water, heat, garden, night }), [h.look?.shirt, light, water, heat, garden, night])
-  const d = art.d, c = art.c
-  const p = (k: keyof typeof d, fill: string, extra?: Record<string, string | number>) => d[k] ? <path d={d[k]} fill={fill} {...extra} /> : null
-  const aria = `${h.isMe ? 'Ваш дом' : 'Дом: ' + h.name}: ${presenceWord(h)}. ${utilChips(h)}. Подробнее`
+  const h = x.h
+  const vacation = spot === 'vacation'
+  const away = spot === 'sleep' || vacation
+  const ex = useMemo(() => houseExtra(h), [h])
+  const style = useMemo(() => houseStyleFor(h.userId, h.roleLabel), [h.userId, h.roleLabel])
+  const extra = houseExtraText(ex)
+  const aria = `${h.isMe ? 'Ваш дом' : 'Дом: ' + h.name}: ${houseTipText(spot)}${extra ? '. ' + extra : ''}. Подробнее`
   return (
-    <button type="button" className="gc-mhouse" aria-label={aria} onClick={(e) => onPick('house', h.userId, e.currentTarget)}
-      {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot, h)])}
+    <button type="button" className="gc-mhouse" data-hid={h.userId} aria-label={aria} onClick={(e) => onPick('house', h.userId, e.currentTarget)}
+      {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot) + (extra ? '. ' + extra : '')])}
       style={{ left: r1(x.X - HS / 2), top: r1(x.Y - HS * 0.8) }}>
-      <svg aria-hidden="true" width={HS} height={HS} viewBox="0 0 120 120" style={{ display: 'block', overflow: 'visible', opacity: home ? 0.62 : 1 }}>
-        <ellipse cx="60" cy="98" rx="36" ry="18" fill="#000000" opacity={night ? 0.3 : 0.15} />
-        {p('wL', c.wL)}
-        {p('wR', c.wR)}
-        {p('door', c.door)}
-        <g className={light && h.presence === 'working' ? 'gc-win' : undefined}>
-          {!home && art.haloOp > 0 && d.win && <path d={d.win} fill="none" stroke="#FCD34D" strokeWidth="4" strokeLinejoin="round" opacity={art.haloOp} />}
-          {p('win', vacation ? '#7A5A3A' : c.win)}
-        </g>
-        {p('roofA', c.roofA)}
-        {p('roofB', c.roofB)}
-        {p('chL', c.chL)}
-        {p('chR', c.chR)}
-        {p('chT', c.chT)}
-        {d.smoke && <path className="gc-smoke" d={d.smoke} fill={c.smoke} />}
-        {d.smoke && <path className="gc-smoke gc-smoke-2" d={d.smoke} fill={c.smoke} />}
-        {d.smoke && <path className="gc-smoke gc-smoke-3" d={d.smoke} fill={c.smoke} />}
-        {p('soil', c.soil)}
-        {p('dry', c.dry)}
-        {d.stem && <path d={d.stem} fill="none" stroke={c.stem} strokeWidth="0.9" strokeLinecap="round" />}
-        {p('bush', c.bush)}
-        {p('bushH', c.bushH)}
-        {p('flA', '#F9A8D4')}
-        {p('flB', '#FDE68A')}
-        {p('wTop', c.wTop)}
-        {p('wIn', c.wIn)}
-        {p('wHi', '#FFFFFF', { opacity: 0.6 })}
-        {d.crack && <path d={d.crack} fill="none" stroke="#2A2018" strokeWidth="0.8" strokeLinecap="round" />}
-        {p('wBand', c.wBand)}
-        {d.wPost && <path d={d.wPost} fill="none" stroke="#6B4F35" strokeWidth="1.3" strokeLinecap="round" />}
-        {p('wRoof', c.wRoof)}
-      </svg>
+      {/* «ноги» рисунка — (52, 82) в рамке 104: совпадают с точкой дома (X, Y) */}
+      <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: 1, opacity: away ? 0.62 : 1 }}>
+        <HouseVariant style={style} stage={ex.stage} color={h.look?.shirt} lit={!away} smoke={!away && spot !== 'home'} night={night} size={HS} />
+      </span>
+      <HouseExtrasMini x={ex} night={night} dim={away ? 0.62 : 1} />
       {spot === 'sleep' && <Zzz style={{ left: 66, top: 2 }} />}
       {vacation && (
         <span aria-hidden="true" style={{ position: 'absolute', left: 74, top: 70, width: 22, height: 20 }}>

@@ -6,6 +6,8 @@
  *
  * v3 (05.12.2026, п.15): денег в игре нет — золото считается штуками (результаты бизнесов),
  * числа видят все; если value = null (старый сервер) — только проценты и «готово / не готово».
+ * v3.1 (05.12.2026): одна валюта — монеты (key = 'coins', когда сервер её отдаёт): свой цвет и
+ * значок монеты; три старых ресурса остаются для совместимости, пока их отдаёт сервер.
  */
 import { memo } from 'react'
 import type { ResourceView } from '@/types/game'
@@ -13,12 +15,20 @@ import { useCountUp } from '@/lib/game/gameMotion'
 import '@/lib/game/motion.css'
 
 export type ResourceKey = ResourceView['key']
+/** Ключи значков: ресурсы сервера + монеты (v3.1, одна валюта). */
+type IconKey = ResourceKey | 'coins'
 
 /** Цвет полосы ресурса (как в макете). */
-export const RES_COLOR: Record<ResourceKey, string> = { gold: '#FBBF24', bricks: '#E57A4E', crystals: '#22D3EE' }
+export const RES_COLOR: Record<IconKey, string> = { gold: '#FBBF24', bricks: '#E57A4E', crystals: '#22D3EE', coins: '#F59E0B' }
 
 /** Иконки ресурсов: 4 слоя заливки, viewBox 0 0 24 24 (resIcon макета). */
-export const RES_ICON: Record<ResourceKey, { d: string; f: string }[]> = {
+export const RES_ICON: Record<IconKey, { d: string; f: string }[]> = {
+  coins: [
+    { d: 'M12 2.6a9.6 9.6 0 1 0 0 19.2a9.6 9.6 0 1 0 0-19.2z', f: '#B45309' },
+    { d: 'M12 2.4a9.2 9.2 0 1 0 0 18.4a9.2 9.2 0 1 0 0-18.4z', f: '#FBBF24' },
+    { d: 'M12 5.2a6.4 6.4 0 1 0 0 12.8a6.4 6.4 0 1 0 0-12.8z M12 6.6a5 5 0 1 1 0 10a5 5 0 1 1 0-10z', f: '#F59E0B' },
+    { d: 'M11.1 8.2h1.8v7.4h-1.8z', f: '#B45309' },
+  ],
   gold: [
     { d: 'M12 2.4a9.6 9.6 0 1 0 0 19.2a9.6 9.6 0 1 0 0-19.2z', f: '#B45309' },
     { d: 'M12 3.9a8.1 8.1 0 1 0 0 16.2a8.1 8.1 0 1 0 0-16.2z', f: '#FBBF24' },
@@ -40,7 +50,7 @@ export const RES_ICON: Record<ResourceKey, { d: string; f: string }[]> = {
 }
 
 /** Значок ресурса (декоративный: подпись рядом). */
-export function ResourceIcon({ kind, size = 32, className }: { kind: ResourceKey; size?: number; className?: string }) {
+export function ResourceIcon({ kind, size = 32, className }: { kind: IconKey; size?: number; className?: string }) {
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className={className} style={{ flex: 'none' }}>
       {(RES_ICON[kind] || RES_ICON.gold).map((l, i) => <path key={i} d={l.d} fillRule="evenodd" style={{ fill: l.f }} />)}
