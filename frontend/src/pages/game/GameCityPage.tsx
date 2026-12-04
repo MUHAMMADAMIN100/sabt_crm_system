@@ -12,7 +12,8 @@
 //   GET /game/city/activity раз в 60 с (старый сервер без него — активность из «Смен»).
 //   Клик по человечку или дому — окно: имя, статус, где, что сейчас (задача — себе и основателю),
 //   с какого времени (себе и основателю); основателю — «Открыть задачу», «Дать задачу», «Похвалить».
-//   Клик по офису — кто на смене и чем занят.
+//   Клик по офису — кто на смене и чем занят. В окне человека — сцена «человечек за делом» по роли
+//   (RoleScene: монтаж, съёмка, СММ, продажи, разработка, управление; перерыв — кофе, дома — спит).
 // - п.15: денег в игре нет — кнопки «Счёт фонда» и формы фонда больше нет (фонд — в CRM «Финансы»).
 //
 // Страница отвечает за данные, права и окна: маленькое окно над объектом карты (GamePopover)
@@ -29,6 +30,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Castle } from 'lucide-react'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
+import RoleScene, { presenceToSceneState } from '@/components/game/roles/RoleScene'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
 import GameStage, { useStageFormat, type StageFormat } from '@/components/game/GameStage'
 import { gameApi, gameKeys } from '@/services/game.api'
@@ -224,6 +226,9 @@ function PersonPop({ house: h, isCeo, onPraise }: { house: CityHouse; isCeo: boo
           <PresenceDot presence={h.presence} />{stateWord(a, own)}
         </span>
       </div>
+      {/* человечек за делом по роли; название задачи — только себе и основателю */}
+      <RoleScene role={h.roleLabel} userId={h.userId} name={h.isMe ? 'Вы' : h.name} look={h.look} gender={h.gender}
+        state={presenceToSceneState(a.state)} task={own ? a.task?.title ?? null : null} size={232} className="self-center" />
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
         <dt className="text-surface-400">Где</dt>
         <dd className="m-0">{placeWord(a, own)}</dd>

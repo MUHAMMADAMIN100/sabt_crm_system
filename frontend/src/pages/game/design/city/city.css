@@ -124,11 +124,48 @@ html:not(.dark) .gc-mob{
 .gc-mob .gc-more-body{grid-template-columns:minmax(0,1fr);padding:0 12px 12px}
 
 /* ===================== тело: карта + колонка ===================== */
-.gc-body{display:flex;min-height:0}
+.gc-body{position:relative;display:flex;min-height:0}
 .gc-mapwrap{position:relative;flex:1 1 0;min-width:0}
 .gc-map{position:relative;isolation:isolate;overflow:hidden;contain:layout paint;height:clamp(520px,calc(100vh - 230px),928px);background-color:var(--gc-water);background-image:radial-gradient(ellipse 70% 60% at 50% 46%,var(--gc-sea-hi),transparent 70%)}
 .gc-side{flex:0 0 352px;box-sizing:border-box;max-height:clamp(520px,calc(100vh - 230px),928px);overflow-y:auto;border-left:1px solid var(--gc-line);background:var(--gc-bg);padding:12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin}
 @media (max-width:1199px){.gc-body{flex-direction:column}.gc-side{flex:none;max-height:none;border-left:0;border-top:1px solid var(--gc-line)}}
+/* панель «Офис и лента» (StageSide id city): кнопка «скрыть» — в шапке первой панели, отступ как у «Бизнесов» */
+.gc-side .gc-ph .g-side-btn{margin:-6px 0 -6px -8px}
+.gc-root .g-side,.gc-root .g-sheet{--g-side-bg:var(--gc-bg);--g-side-head:var(--gc-panel-head,var(--gc-card-2));--g-side-line:var(--gc-line);--g-side-text:var(--gc-text);--g-side-muted:var(--gc-muted);--g-side-ring:var(--gc-ring)}
+/* «Кто чем занят»: строка — кнопка на всю ширину, окно человека */
+.gc-olist > li{padding:0}
+.gc-orow{width:100%;min-height:44px;box-sizing:border-box;display:flex;align-items:flex-start;gap:8px;padding:7px 12px;border:0;background:transparent;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.gc-orow:hover{background:var(--gc-card-2)}
+.gc-orow:focus-visible{outline:2px solid var(--gc-ring);outline-offset:-2px}
+.gc-ftxt small.gc-oline{display:flex;align-items:center;gap:4px;min-width:0}
+.gc-oline > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ===================== v3: полный экран (GameStage, п.2 и п.6) ===================== */
+.g-stage-full .gc-root{flex:1 1 auto;min-height:0;height:100%}
+.gc-root.gc--full{border:0;border-radius:0}
+/* компьютер: карта на всю высоту, панель — слоем поверх (StageSide overlay), карта не перестраивается */
+.gc-desk.gc--full .gc-body{flex:1 1 0;min-height:0;display:block}
+.gc-desk.gc--full .gc-mapwrap{height:100%;display:flex;flex-direction:column}
+.gc-desk.gc--full .gc-map{flex:1 1 0;height:auto;min-height:0}
+.gc-desk.gc--full .gc-side{max-height:none;padding:8px;border:1px solid var(--gc-line);background:var(--gc-bg)}
+.gc-desk.gc--full .gc-body:has(> .gc-side.is-open) .gc-zoom{right:calc(min(352px, 100% - 24px) + 24px)}
+/* телефон: карта на весь экран, ресурсы — чипами поверх, остальное — в нижнем листе */
+.gc-mob.gc--full{height:100%}
+.gc-mob.gc--full .gc-mmap{position:absolute;inset:0;height:auto}
+.gc-mob.gc--full .gc-scrim{height:56px}
+.gc-mob.gc--full .gc-chips{top:8px;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.gc-mob.gc--full .gc-chips::-webkit-scrollbar{display:none}
+.gc-mob.gc--full .gc-chips > li{flex:none}
+.gc-mob.gc--full .gc-chip{width:auto;height:32px;padding:0 10px 0 4px;gap:5px;border-radius:10px;box-shadow:0 4px 10px var(--gc-shadow);-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.gc-mob.gc--full .gc-chip-ico{width:24px;height:24px;border-radius:7px}
+.gc-mob.gc--full .gc-chip-bar,.gc-mob.gc--full .gc-chip-name{display:none}
+.gc-mob.gc--full .gc-info{top:48px}
+.gc-mob.gc--full .g-pz{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.gc-mob .gc-zoom-sheet{top:auto;right:max(8px,env(safe-area-inset-right));bottom:calc(72px + 12px + env(safe-area-inset-bottom))}
+.gc-mob.gc--full .g-side--overlay{top:48px}
+.gc-mob .g-sheet .g-sheet-body{gap:14px}
+.gc-root .g-sheet{background:var(--gc-card);border-top-color:var(--gc-line);box-shadow:0 -16px 40px var(--gc-sheet-shadow,rgba(0,0,0,.5))}
+
 /* формат «Список» (страница передаёт listView) — на месте карты; на телефоне лист заходит на него на 16 px */
 .gc-list{box-sizing:border-box;padding:12px}
 .gc-mob .gc-list{padding:12px 12px 28px}
@@ -215,6 +252,10 @@ html:not(.dark) .gc-mob{
 .gc-chips{position:absolute;left:12px;right:12px;top:8px;margin:0;padding:0;list-style:none;display:flex;gap:8px;z-index:3}
 .gc-chips > li{position:relative;flex:1;min-width:0}
 .gc-chip{width:100%;height:52px;box-sizing:border-box;padding:0 8px 0 7px;border-radius:14px;border:1px solid var(--gc-line);background:var(--gc-hud);display:flex;align-items:center;gap:7px;cursor:pointer;box-shadow:0 6px 16px var(--gc-shadow)}
+.gc-chip-ico{flex:none;width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center}
+.gc-chip-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:3px;text-align:left}
+.gc-chip-bar{display:block;height:4px;border-radius:2px;background:var(--gc-track);overflow:hidden}
+.gc-chip-name{font-size:12px;line-height:14px;color:var(--gc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gc-info{position:absolute;left:12px;right:12px;top:68px;z-index:4;box-sizing:border-box;padding:10px 4px 10px 12px;border-radius:16px;border:1px solid var(--gc-line);background:var(--gc-hud);box-shadow:0 12px 28px var(--gc-sheet-shadow);display:flex;gap:10px;align-items:flex-start}
 .gc-sheet{position:relative;margin-top:-16px;box-sizing:border-box;padding:8px 16px 20px;border-radius:22px 22px 0 0;border-top:1px solid var(--gc-line);background:var(--gc-card);box-shadow:0 -16px 40px var(--gc-sheet-shadow);display:flex;flex-direction:column;gap:16px}
 .gc-mplate{position:absolute;transform:translateX(-50%);box-sizing:border-box;border-radius:10px;background:var(--gc-plate);display:flex;flex-direction:column;align-items:center;white-space:nowrap;box-shadow:0 2px 8px var(--gc-shadow);pointer-events:none}
@@ -273,10 +314,10 @@ html:not(.dark) .gc-mob{
 .gc-wk-cup{position:absolute;left:14px;top:-6px;font-size:11px;line-height:12px;pointer-events:none}
 .gc-wkbtn{position:absolute;left:-4px;top:-4px;width:31px;height:38px;border:0;padding:0;margin:0;background:transparent;border-radius:8px;cursor:pointer;pointer-events:auto}
 .gc-wkbtn:focus-visible{outline:2px solid var(--gc-ring);outline-offset:1px}
-/* пузырь «чем занят»: значок в цвете бизнеса; название — у себя, при наведении/фокусе или если людей мало */
+/* пузырь «чем занят»: значок в цвете бизнеса; название — у себя, у основателя, при наведении/фокусе или если людей мало */
 .gc-bubw{pointer-events:none}
-.gc-bub{position:absolute;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:4px;height:20px;box-sizing:border-box;padding:0 4px;border-radius:999px;background:rgba(18,22,29,.92);border:1.5px solid var(--gc-bc,#8DB0D2);color:#F3F5F8;font-size:11px;line-height:14px;font-weight:600;white-space:nowrap;cursor:pointer;pointer-events:auto;box-shadow:0 3px 8px rgba(0,0,0,.28);transition:opacity .2s}
-.gc-bub-t{display:none;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.gc-bub{position:absolute;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:4px;max-width:140px;height:20px;box-sizing:border-box;padding:0 4px;border-radius:999px;background:rgba(18,22,29,.92);border:1.5px solid var(--gc-bc,#8DB0D2);color:#F3F5F8;font-size:11px;line-height:14px;font-weight:600;white-space:nowrap;cursor:pointer;pointer-events:auto;box-shadow:0 3px 8px rgba(0,0,0,.28);transition:opacity .2s}
+.gc-bub-t{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .gc-bub-on{padding:0 8px 0 5px}
 .gc-bub-on .gc-bub-t{display:inline}
 .gc-bub-me{border-color:var(--gc-gold);box-shadow:0 0 0 2px rgba(251,191,36,.25),0 3px 8px rgba(0,0,0,.28)}

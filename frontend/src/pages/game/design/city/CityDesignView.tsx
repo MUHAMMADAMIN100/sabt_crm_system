@@ -20,19 +20,27 @@
  * v3 (05.12.2026): офис и пузыри «чем занят» — в сценах (CityOffice); издалека (масштаб карты < 0.9)
  * у корня карты класс gc-far — названия в пузырях прячутся, остаются значки. Денег нет (п.15):
  * золото Цитадели — штуки (результаты бизнесов) для всех.
+ * Панель «Офис и лента» (StageSide id city): «Кто чем занят» открыт сразу (п.8) и лента клана;
+ * кнопка скрыть/показать, помнится. Полный экран (п.2, п.6): карта на всю высоту; на компьютере
+ * панель — слоем поверх карты; на телефоне — нижний лист (peek «N на смене» / половина / весь),
+ * ресурсы — чипами 32 px поверх карты, «как было» — «заполнить» с центром на офисе (основателю)
+ * или своём доме (вид помнится отдельно: …:m-full).
  */
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import useNarrow from '@/hooks/useNarrow'
 import PresenceDot, { presenceSummary } from '@/components/game/PresenceDot'
+import { useStageFull } from '@/components/game/GameStage'
+import StageSide, { useInsetsRef, useSideMode, type SideInsets } from '@/components/game/StageSide'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { tip } from '@/lib/game/tips'
 import type { CityHouse, CityView } from '@/types/game'
 import { Hint, UTIL_META, fmtN, plural, type UtilKey } from '../../gameUi'
-import { MICON, UIC } from './cityArt'
+import { CX, CY, MICON, UIC } from './cityArt'
 import CityScene, { LineIcon, deskSceneSize, type PickFn } from './CityScene'
-import MobileCityScene, { mobileSceneSize } from './MobileCityScene'
+import MobileCityScene, { mobileFocusPoint, mobileSceneSize } from './MobileCityScene'
+import { OfficeList, officeRows } from './CityOffice'
 import CityTopBar, { CityMoreDetails, FeedPanel, MobileResourceChips } from './CityTopBar'
 import './city.css'
 import '@/lib/game/motion.css'
@@ -83,16 +91,29 @@ const DesktopView = memo(function DesktopView({ data, isFounder, onPick, onOpenC
   const nl = noLight.length
   const meOff = data.houses.find((h) => h.isMe)?.util.ai === false
   const bricks = data.houses.reduce((a, h) => a + (h.bricksWeek || 0), 0)
+  // полный экран: карта на всю высоту, панель — слоем поверх (в формате «Список» — колонкой)
+  const full = useStageFull()
+  const fullMap = full && listView == null
+  const [insets, setInsets] = useInsetsRef()
+  const onShift = useMemo(() => officeRows(data.houses).length, [data.houses])
+  const hasSide = onShift > 0 || data.feed.length > 0
+  const side = (
+    <>
+      <OfficeList houses={data.houses} onPick={onPick} toggle />
+      <FeedPanel data={data} isFounder={isFounder} toggle={onShift === 0} />
+    </>
+  )
 
   return (
-    <div className="gc-root gc-desk">
+    <div className={'gc-root gc-desk' + (fullMap ? ' gc--full' : '')}>
       <CityTopBar data={data} isFounder={isFounder} onOpenCitadel={onOpenCitadel} extra={hudExtra} />
       <CityMoreDetails data={data} />
       <div className="gc-body">
         <section className="gc-mapwrap" aria-label="Главный город">
           {listView != null ? <div className="gc-list">{listView}</div> : (
             <>
-              <DeskMap data={data} night={night} isFounder={isFounder} highlight={highlight} onPick={onPick} onOpenCitadel={onOpenCitadel} />
+              <DeskMap data={data} night={night} isFounder={isFounder} highlight={highlight} onPick={onPick} onOpenCitadel={onOpenCitadel}
+                full={fullMap} insets={hasSide ? insets : null} />
 
               <div className="gc-card gc-intro" {...tip(['Главный город', isFounder ? 'Общий город клана — его видят все. Слева офис: кто на смене и чем занят.' : 'Общий город клана. Слева офис: кто на смене и чем занят.'])}>
                 <p className="gc-h1">Главный город</p>
@@ -127,27 +148,44 @@ const DesktopView = memo(function DesktopView({ data, isFounder, onPick, onOpenC
             </>
           )}
         </section>
-        {data.feed.length > 0 && (
-          <aside className="gc-side" aria-label="Клан: лента">
-            <FeedPanel data={data} isFounder={isFounder} />
-          </aside>
-        )}
+        {hasSide && (full && listView != null
+          ? <aside className="gc-side" aria-label="Офис и лента">{side}</aside>
+          : (
+            <StageSide id="city" title="Офис и лента" side="right" width={352} head={false}
+              badge={onShift ? `${onShift} на смене` : null} onInsets={setInsets} className="gc-side">
+              {side}
+            </StageSide>
+          ))}
       </div>
     </div>
   )
 })
 
 /** Окно карты компьютера: сцена в слое usePanZoom (только в формате «Город»). */
-function DeskMap({ data, night, isFounder, highlight, onPick, onOpenCitadel }: {
+function DeskMap({ data, night, isFounder, highlight, onPick, onOpenCitadel, full, insets }: {
   data: CityView; night: boolean; isFounder: boolean; highlight: ReadonlySet<string> | null; onPick: PickFn; onOpenCitadel: () => void
+  /** Полный экран: «как было» — Цитадель в середине видимой части, крупнее, если окно большое. */
+  full: boolean
+  /** Сколько карты закрывает панель (StageSide поверх карты); null — панели нет. */
+  insets: MutableRefObject<SideInsets> | null
 }) {
   const vp = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   usePauseWhenHidden(vp)
   const size = useMemo(() => deskSceneSize(data.houses.length), [data.houses.length])
   const pz = usePanZoom(vp, layer, {
-    storageKey: 'game:view:city-design',
+    storageKey: full ? 'game:view:city-design:full' : 'game:view:city-design',
     bounds: () => ({ x: 0, y: 0, w: size.w, h: size.h }),
+    insets: () => insets?.current ?? null,
+    // не мельче 1: издалека (< 0.9) названия в пузырях прячутся
+    fitZoom: () => {
+      const el = vp.current
+      if (!full || !el) return 1
+      const i = insets?.current
+      const w = el.clientWidth - (i?.left ?? 0) - (i?.right ?? 0), h = el.clientHeight - (i?.top ?? 0) - (i?.bottom ?? 0)
+      return w > 120 && h > 120 ? Math.max(1, Math.min(1.3, Math.min(w / size.w, h / size.h))) : 1
+    },
+    fitCenter: () => (full ? { x: CX, y: CY - 40 } : null),
     onFrame: (v) => { vp.current?.classList.toggle('gc-far', v.z < FAR) },
   })
   return (
@@ -156,7 +194,7 @@ function DeskMap({ data, night, isFounder, highlight, onPick, onOpenCitadel }: {
       <div ref={layer} className="g-pz-layer">
         <CityScene data={data} night={night} isFounder={isFounder} highlight={highlight} onPick={onPick} onOpenCitadel={onOpenCitadel} />
       </div>
-      <PanZoomControls api={pz} />
+      <PanZoomControls api={pz} className="gc-zoom" />
       {!data.houses.length && (
         <p className="gc-note" {...tip(['Домов пока нет', 'Дома появятся, когда команда начнёт работать в CRM.'])} style={{ position: 'absolute', left: 0, right: 0, bottom: 64, textAlign: 'center', fontSize: 14 }}>
           Домов пока нет
@@ -179,26 +217,57 @@ const RES_LINE: Record<'gold' | 'bricks' | 'crystals', { icon: string; color: st
 
 const MobileView = memo(function MobileView({ data, isFounder, onPick, onOpenCitadel, night, listView = null, hudExtra = null }: CityDesignViewProps & { night: boolean }) {
   const me = data.houses.find((h) => h.isMe) ?? null
+  // полный экран: карта на весь экран, всё остальное — в нижнем листе (тянется пальцем)
+  const full = useStageFull()
+  const mode = useSideMode()
+  const fullMap = full && listView == null
+  const sheet = fullMap && mode === 'sheet'
+  const [insets, setInsets] = useInsetsRef()
+  const onShift = useMemo(() => officeRows(data.houses).length, [data.houses])
+  const office = <OfficeList houses={data.houses} onPick={onPick} />
+  const content = (
+    <>
+      {!fullMap && <span aria-hidden="true" style={{ alignSelf: 'center', width: 40, height: 5, borderRadius: 3, background: 'var(--gc-line)' }} />}
+      {hudExtra}
+      {/* основателю «кто чем занят» — первым (п.8) */}
+      {isFounder && office}
+      <CitadelCard data={data} isFounder={isFounder} onOpenCitadel={onOpenCitadel} />
+      {me && <MyContribution house={me} />}
+      {me && <MyHouse house={me} />}
+      {!isFounder && office}
+      <FeedPanel data={data} isFounder={isFounder} />
+      <CityMoreDetails data={data} mobile />
+    </>
+  )
+  const peek = (
+    <span className="g-sheet-peek-row" aria-live="polite">
+      <i aria-hidden="true" style={{ alignSelf: 'center', flex: 'none', width: 8, height: 8, borderRadius: '50%', background: onShift ? 'var(--gc-ok)' : 'var(--gc-muted)' }} />
+      <b>{onShift ? `${onShift} на смене` : 'Никого на смене'}</b>
+      <span className="g-sheet-peek-sub">Цитадель ур. {data.citadel.level}</span>
+    </span>
+  )
   return (
-    <div className="gc-root gc-mob">
+    <div className={'gc-root gc-mob' + (fullMap ? ' gc--full' : '')}>
       {listView != null
         ? <div className="gc-list">{listView}</div>
-        : <MobileMap data={data} isFounder={isFounder} night={night} onPick={onPick} />}
-      <div className="gc-sheet">
-        <span aria-hidden="true" style={{ alignSelf: 'center', width: 40, height: 5, borderRadius: 3, background: 'var(--gc-line)' }} />
-        {hudExtra}
-        <CitadelCard data={data} isFounder={isFounder} onOpenCitadel={onOpenCitadel} />
-        {me && <MyContribution house={me} />}
-        {me && <MyHouse house={me} />}
-        <FeedPanel data={data} isFounder={isFounder} />
-        <CityMoreDetails data={data} mobile />
-      </div>
+        : <MobileMap data={data} isFounder={isFounder} night={night} onPick={onPick} full={fullMap} sheet={sheet}
+            insets={insets} focus={isFounder ? 'office' : me ? 'me' : 'citadel'} />}
+      {fullMap
+        ? <StageSide id="city-m" title="Главный город" side="right" width={300} peek={peek} onInsets={setInsets} className="gc-mside">{content}</StageSide>
+        : <div className="gc-sheet">{content}</div>}
     </div>
   )
 })
 
-/** Карта телефона 446 px: сцена в слое usePanZoom, ресурсы-проценты поверх (только в формате «Город»). */
-function MobileMap({ data, isFounder, night, onPick }: { data: CityView; isFounder: boolean; night: boolean; onPick: PickFn }) {
+/**
+ * Карта телефона 446 px: сцена в слое usePanZoom, ресурсы-проценты поверх (только в формате «Город»).
+ * Полный экран: карта на весь экран, ресурсы — чипами 32 px, кнопки масштаба — над листом;
+ * «как было» — «заполнить» (не мельче 1) с центром на офисе / своём доме / Цитадели.
+ */
+function MobileMap({ data, isFounder, night, onPick, full, sheet, insets, focus }: {
+  data: CityView; isFounder: boolean; night: boolean; onPick: PickFn
+  full: boolean; sheet: boolean; insets: MutableRefObject<SideInsets>; focus: 'me' | 'office' | 'citadel'
+}) {
   const vp = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   usePauseWhenHidden(vp)
@@ -206,24 +275,36 @@ function MobileMap({ data, isFounder, night, onPick }: { data: CityView; isFound
   // «Как было» — как в макете: центр Цитадели на 39 px ниже середины окна карты (262 из 446).
   // Рамка симметрична вокруг этой точки, поэтому usePanZoom.fit ставит её в середину.
   const pz = usePanZoom(vp, layer, {
-    storageKey: 'game:view:city-design-m',
+    storageKey: full ? 'game:view:city-design-m:m-full' : 'game:view:city-design-m',
     onFrame: (v) => { vp.current?.classList.toggle('gc-far', v.z < FAR) },
     bounds: () => {
+      if (full) return { x: 0, y: 0, w: size.w, h: size.h }
       const fx = size.cx, fy = size.cy - 39
       const hx = Math.max(fx, size.w - fx), hy = Math.max(fy, size.h - fy)
       return { x: fx - hx, y: fy - hy, w: 2 * hx, h: 2 * hy }
     },
+    // лист снизу (peek) закрывает низ карты — «как было» считается по видимой части
+    insets: () => (full ? insets.current : null),
+    fitZoom: () => {
+      const el = vp.current
+      if (!full || !el) return 1
+      const i = insets.current
+      const w = el.clientWidth - i.left - i.right, h = el.clientHeight - i.top - i.bottom
+      return w > 120 && h > 120 ? Math.max(1, Math.min(1.3, Math.max(w / size.w, h / size.h) * 0.9)) : 1
+    },
+    fitCenter: () => (full ? mobileFocusPoint(data.houses, focus) : null),
   })
   return (
     <div className="gc-mmap">
       <div ref={vp} className="g-pz" tabIndex={0} role="group" aria-roledescription="карта" aria-label={`Карта главного города. ${PZ_HINT}`}>
         <div ref={layer} className="g-pz-layer">
-          <MobileCityScene data={data} night={night} onPick={onPick} />
+          <MobileCityScene data={data} night={night} isFounder={isFounder} onPick={onPick} />
         </div>
         <div className="gc-vignette" aria-hidden="true" />
         {/* Справа сверху, под ресурсами (8 + 52 + 8 px), с краем как у ресурсов: внизу справа кнопки
-            закрывали дома. Слой ниже пояснения ресурса (z 4) — его «Закрыть» не перекрывают. */}
-        <PanZoomControls api={pz} className="!bottom-auto !right-3 !top-[68px] !z-[2]" />
+            закрывали дома. Слой ниже пояснения ресурса (z 4) — его «Закрыть» не перекрывают.
+            Полный экран: справа над листом (лист — peek 72 px); пейзаж — слева внизу (справа панель). */}
+        <PanZoomControls api={pz} className={sheet ? 'gc-zoom-sheet' : full ? '!bottom-3 !left-3 !right-auto !top-auto !z-[2]' : '!bottom-auto !right-3 !top-[68px] !z-[2]'} />
       </div>
       <div className="gc-scrim" aria-hidden="true" />
       <MobileResourceChips data={data} isFounder={isFounder} />

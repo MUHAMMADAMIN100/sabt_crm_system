@@ -11,7 +11,8 @@
  * usePanZoom. Размер — mobileSceneSize(число домов). Клики — как на компьютере: onPick.
  *
  * v3 (05.12.2026, п.7–8): офис — на следующей свободной клетке решётки после домов. Кто на
- * смене — там (до 6 мест, «печатает»), над ним значок «чем занят» (название — у себя);
+ * смене — там (до 6 мест, «печатает»), над ним значок «чем занят» (название — у себя и у основателя;
+ * у основателя пузыри лесенкой — каждый на своей высоте, не наползают; издалека — только значки);
  * перерыв — у кофе, на выезде / на встрече — тоже у офиса со своим значком. Дома — человечка
  * нет, над крышей «z z z»; отпуск — чемодан. Касание человечка — окно с деталями.
  */
@@ -26,7 +27,7 @@ import {
   type MobileLayout, type Pt,
 } from './cityArt'
 import MobileCitadelSvg, { useMobileCitadel } from './CitadelArt'
-import { BrickIcon, LineIcon, presenceWord, unlockLevel, type PickFn } from './CityScene'
+import { BrickIcon, LineIcon, houseTipText, presenceWord, unlockLevel, type PickFn } from './CityScene'
 import { activityOf, doingText, spotOf, type Spot } from './cityActivity'
 import { Bubble, Zzz, useStableSlots, workerAria, type Worker } from './CityOffice'
 import './city.css'
@@ -34,6 +35,8 @@ import './city.css'
 export interface MobileCitySceneProps {
   data: CityView
   night: boolean
+  /** Основатель: названия в пузырях офиса видны (при масштабе ≥ 0.9). */
+  isFounder?: boolean
   highlight?: ReadonlySet<string> | null
   onPick: PickFn
 }
@@ -43,6 +46,26 @@ export function mobileSceneSize(houses: number): { w: number; h: number; cx: num
   const L = mobileLayout(houses + 1)
   const c = L.P(500, 500)
   return { w: L.w, h: L.h, cx: c.x, cy: c.y }
+}
+
+/**
+ * Точка сцены телефона в центре «как было» (полный экран): свой дом, офис или Цитадель.
+ * Повторяет раскладку MobileCityScene: ваш дом — первая клетка, офис — следующая после домов.
+ */
+export function mobileFocusPoint(houses: CityHouse[], what: 'me' | 'office' | 'citadel'): { x: number; y: number } {
+  const L = mobileLayout(houses.length + 1)
+  const n = Math.min(houses.length, Math.max(0, L.slots.length - 1))
+  if (what === 'me' && houses.slice(0, n).some((h) => h.isMe) && L.slots[0]) {
+    const p = L.P(L.slots[0][0], L.slots[0][1])
+    return { x: p.x, y: p.y - 30 }
+  }
+  if (what === 'office') {
+    const g = L.slots[n] ?? [500, 140]
+    const p = L.P(g[0], g[1])
+    return { x: p.x, y: p.y - 40 }
+  }
+  const c = L.P(500, 500)
+  return { x: c.x, y: c.y - 39 }
 }
 
 const HS = 104, NPC = 30, NPCW = Math.round(NPC * 40 / 52), WALK = 26, WALKW = Math.round(WALK * 40 / 52)
@@ -67,7 +90,7 @@ type Box = { x: number; y: number; w: number; h: number }
 const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 const mod = (v: number, m: number) => ((v % m) + m) % m
 
-function MobileCityScene({ data, night, highlight, onPick }: MobileCitySceneProps) {
+function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: MobileCitySceneProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
   const c = data.citadel
   // +1 клетка — офис (следующая свободная после домов)
@@ -252,9 +275,10 @@ function MobileCityScene({ data, night, highlight, onPick }: MobileCitySceneProp
               <span className="gc-wk-s"><Npc look={w.h.look} size={ONPC} act={w.spot !== 'coffee'} work={w.spot === 'desk'} bob={w.spot !== 'desk'} delay={`${(i * 0.31).toFixed(2)}s`} label={w.h.name} /></span>
               {w.spot === 'coffee' && <span className="gc-wk-cup" aria-hidden="true">☕</span>}
               {w.spot !== 'coffee' && doingText(w.a) && (
-                <Bubble a={w.a} me={w.h.isMe} on={w.h.isMe} level={i % 2} h={ONPC} onClick={(el) => onPick('npc', w.h.userId, el)} />
+                <Bubble a={w.a} me={w.h.isMe} on={w.h.isMe || isFounder} level={isFounder ? i : i % 2} step={isFounder ? 19 : undefined} h={ONPC} onClick={(el) => onPick('npc', w.h.userId, el)} />
               )}
               <button type="button" className="gc-wkbtn" data-wk={w.h.userId} aria-label={workerAria(w.h, w.a)}
+                {...tip([w.h.isMe ? 'Вы' : w.h.name, doingText(w.a) ?? 'На смене'])}
                 style={{ left: -10, top: -10, width: ONPCW + 20, height: ONPC + 14 }}
                 onClick={(e) => onPick('npc', w.h.userId, e.currentTarget)} />
             </span>
@@ -380,6 +404,7 @@ const MHouse = memo(function MHouse({ x, night, onPick, spot }: {
   const aria = `${h.isMe ? 'Ваш дом' : 'Дом: ' + h.name}: ${presenceWord(h)}. ${utilChips(h)}. Подробнее`
   return (
     <button type="button" className="gc-mhouse" aria-label={aria} onClick={(e) => onPick('house', h.userId, e.currentTarget)}
+      {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot, h)])}
       style={{ left: r1(x.X - HS / 2), top: r1(x.Y - HS * 0.8) }}>
       <svg aria-hidden="true" width={HS} height={HS} viewBox="0 0 120 120" style={{ display: 'block', overflow: 'visible', opacity: home ? 0.62 : 1 }}>
         <ellipse cx="60" cy="98" rx="36" ry="18" fill="#000000" opacity={night ? 0.3 : 0.15} />

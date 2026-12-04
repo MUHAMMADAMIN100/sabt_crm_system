@@ -16,6 +16,8 @@
  * в работе. Дома — человечка нет, над крышей «z z z»; отпуск — ставни и чемодан. Пришёл на смену
  * при открытой странице — идёт от дома по кольцу в офис; ушёл — обратно домой (только если
  * движение не выключено в системе). Подпись — только имя (владелец 04.12.2026: без должности).
+ * Дома разные (владелец 05.12.2026: «не одного формата»): HouseVariant — свой стиль у каждого
+ * (houseStyleFor по id и роли), колодец (Telegram) и сад (без переработок) — поверх, как раньше.
  *
  * Плавность: React.memo, геометрия в useMemo; движение — классы gc-* (city.css), только
  * transform и opacity; ходоки идут transform-ключевыми кадрами по точкам пути.
@@ -24,6 +26,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CS
 import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import Building from '@/components/game/art/BuildingArt'
+import { HouseVariant, houseStyleFor } from '@/components/game/houses/HouseVariants'
 import Citadel from '@/components/game/Citadel'
 import PresenceDot, { PRESENCE_META } from '@/components/game/PresenceDot'
 import { Salute, prefersReducedMotion, useRise } from '@/lib/game/gameMotion'
@@ -170,9 +173,9 @@ function CityScene({ data, night, isFounder, highlight, onPick, onOpenCitadel }:
       spot={spots.get(p.h.userId) ?? 'sleep'} moving={moving.has(p.h.userId)} />
   ) }))
   ents.push({ z: 268, key: 'office', node: (
-    <Office key="office" workers={office} places={places} onShift={onShift} night={night} uid={uid} away={moving} onPick={onPick} />
+    <Office key="office" workers={office} places={places} onShift={onShift} night={night} uid={uid} away={moving} isFounder={isFounder} onPick={onPick} />
   ) })
-  if (field.length) ents.push({ z: 560, key: 'field', node: <FieldVan key="field" workers={field} night={night} away={moving} onPick={onPick} /> })
+  if (field.length) ents.push({ z: 560, key: 'field', node: <FieldVan key="field" workers={field} night={night} away={moving} isFounder={isFounder} onPick={onPick} /> })
   districts.forEach(({ w, p }) => p.bs.forEach((b, bi) => {
     const lit = w.planPct > 0
     ents.push({ z: b.y, key: `b${w.townId}${bi}`, node: (
@@ -367,6 +370,7 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving 
   const light = u.ai === true, water = u.tg === true, garden = u.rest !== false
   const heat = u.shift === true && !vacation
   const art = useMemo(() => houseArt({ roof: h.look?.shirt, light, water, garden, away: vacation, night }), [h.look?.shirt, light, water, garden, vacation, night])
+  const style = useMemo(() => houseStyleFor(h.userId, h.roleLabel), [h.userId, h.roleLabel])
   const d = art.d, c = art.c
   const name = h.isMe ? 'Вы' : h.name
   const word = presenceWord(h)
@@ -381,19 +385,14 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving 
       {!hl && h.isMe && <span className="gc-hl gc-hl-me" aria-hidden="true" />}
       <svg className="gc-hsvg" aria-hidden="true" width="96" height="80" viewBox="0 0 96 80" style={{ opacity: dim }}>
         {pth('pad', { fill: 'var(--gc-pad)', stroke: 'var(--gc-pad-line)', strokeWidth: 1 })}
-        <ellipse cx="49" cy="63" rx="30" ry="12" style={{ fill: '#000000', opacity: night ? 0.26 : 0.12 }} />
-        {pth('wallR', { fill: c.wallR })}
-        {pth('wallL', { fill: c.wallL })}
-        {pth('door', { fill: c.door })}
-        {!home && art.haloOp > 0 && pth('win', { fill: 'none', stroke: '#FCD34D', strokeWidth: 4, strokeLinejoin: 'round', opacity: art.haloOp })}
-        {pth('win', { fill: c.win }, light && working ? 'gc-win' : undefined)}
-        {pth('shut', { fill: 'none', stroke: c.shut, strokeWidth: 1 })}
-        {pth('roofB', { fill: c.roofB })}
-        {pth('chL', { fill: c.chL })}
-        {pth('chR', { fill: c.chR })}
-        {pth('chT', { fill: c.chT })}
-        {pth('roofF', { fill: c.roofF })}
-        {pth('ridge', { fill: 'none', stroke: c.ridge, strokeWidth: 1.4, strokeLinecap: 'round' })}
+      </svg>
+      {/* сам дом — свой стиль у каждого («ноги» рисунка в 48,76 — рамку поднимаем на 16 px) */}
+      <span className="gc-hsvg" aria-hidden="true" style={{ top: -16, opacity: dim }}>
+        <HouseVariant style={style} stage={4} color={h.look?.shirt} lit={light && !home && !vacation}
+          smoke={heat} night={night} ground={false} size={96} />
+      </span>
+      {/* колодец (вода = Telegram) и сад (без переработок) — поверх, как раньше */}
+      <svg className="gc-hsvg" aria-hidden="true" width="96" height="80" viewBox="0 0 96 80" style={{ opacity: dim }}>
         {pth('wellBody', { fill: c.stoneD })}
         {pth('wellTop', { fill: c.stone })}
         {pth('wellIn', { fill: c.wellIn }, water ? 'gc-water' : undefined)}
@@ -404,13 +403,6 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving 
         {pth('bloom', { fill: c.bloom })}
         {pth('bloom2', { fill: c.bloom2 })}
         {pth('stem', { fill: 'none', stroke: c.stem, strokeWidth: 1.2, strokeLinecap: 'round' })}
-        {heat && (
-          <>
-            <circle className="gc-smoke" cx="62" cy="21" r="3.4" style={{ fill: 'var(--gc-smoke)' }} />
-            <circle className="gc-smoke gc-smoke-2" cx="62.5" cy="20.5" r="3.4" style={{ fill: 'var(--gc-smoke)' }} />
-            <circle className="gc-smoke gc-smoke-3" cx="61.5" cy="21" r="3.4" style={{ fill: 'var(--gc-smoke)' }} />
-          </>
-        )}
       </svg>
       <span className="gc-sign" aria-hidden="true" style={{ opacity: dim }}>
         <LineIcon d={roleIconPath(h.roleLabel)} size={13} w={2.3} />
@@ -447,7 +439,7 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, hl, onPick, spot, moving 
 })
 
 /** Одна строка подсказки дома: где человек сейчас и вклад недели. */
-function houseTipText(spot: Spot, h: CityHouse): string {
+export function houseTipText(spot: Spot, h: CityHouse): string {
   const where = spot === 'sleep' ? 'Дома, спит' : spot === 'vacation' ? 'Отдыхает' : spot === 'home' ? 'Работает из дома'
     : spot === 'field' ? 'На выезде' : 'В офисе'
   return `${where}. Вклад недели: ${h.bricksWeek} ${plural(h.bricksWeek, 'кирпич', 'кирпича', 'кирпичей')}.`

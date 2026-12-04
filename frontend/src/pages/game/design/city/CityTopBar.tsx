@@ -13,6 +13,7 @@
 import { memo, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import Npc from '@/components/game/art/NpcArt'
+import { StageSideToggle } from '@/components/game/StageSide'
 import { BuilderHut, RES_COLOR, RES_ICON, resourceTexts, type ResourceKey } from '@/components/game/ResourceBar'
 import { useRise } from '@/lib/game/gameMotion'
 import type { CityHouse, CityView, FeedItem, ResourceView } from '@/types/game'
@@ -109,8 +110,8 @@ function ResItem({ x, nextLevel, isFounder, onOpen }: { x: ResourceView; nextLev
 
 // ─────────────────────────── Панели (правая колонка макета) ───────────────────────────
 
-const panelHead = (id: string, title: string, note?: string) => (
-  <div className="gc-ph"><h2 id={id}>{title}</h2>{note && <span>{note}</span>}</div>
+const panelHead = (id: string, title: string, note?: string, toggle = false) => (
+  <div className="gc-ph">{toggle && <StageSideToggle />}<h2 id={id}>{title}</h2>{note && <span>{note}</span>}</div>
 )
 
 /** Что показать в строке ленты рядом с именем (штуки; денег нет — п.15). */
@@ -123,13 +124,14 @@ function feedAmount(f: FeedItem, isFounder: boolean): { text: string; color: str
 }
 
 /** «Лента клана» — кто что принёс (пустая — не рисуется вовсе). */
-export const FeedPanel = memo(function FeedPanel({ data, isFounder, limit = 5 }: { data: CityView; isFounder: boolean; limit?: number }) {
+/** toggle — кнопка «скрыть панель» (StageSide) в шапке, если лента первая в панели. */
+export const FeedPanel = memo(function FeedPanel({ data, isFounder, limit = 5, toggle = false }: { data: CityView; isFounder: boolean; limit?: number; toggle?: boolean }) {
   const byId = useMemo(() => new Map(data.houses.map((h) => [h.userId, h])), [data.houses])
   const items = data.feed.slice(0, limit)
   if (!items.length) return null
   return (
     <section className="gc-panel" aria-labelledby="gc-feed-h">
-      {panelHead('gc-feed-h', 'Лента клана')}
+      {panelHead('gc-feed-h', 'Лента клана', undefined, toggle)}
       <ul className="gc-feed">
         {items.map((f, i) => {
           const h: CityHouse | undefined = f.userId ? byId.get(f.userId) : undefined
@@ -289,19 +291,20 @@ export const MobileResourceChips = memo(function MobileResourceChips({ data, isF
           return (
             <li key={x.key}>
               <button type="button" className="gc-chip" aria-expanded={on} onClick={() => setOpen(on ? null : x.key)}
+                {...tip([x.name, `${pct}% до ${lvl} Цитадели`])}
                 aria-label={`${x.name}: ${pct}% до ${lvl} Цитадели${done ? ', готово' : ', не готово'}. Что это`}
                 style={{ borderColor: on ? 'var(--gc-ring)' : 'var(--gc-line)' }}>
-                <span aria-hidden="true" style={{ flex: 'none', width: 30, height: 30, borderRadius: 10, background: s.tint, color: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span aria-hidden="true" className="gc-chip-ico" style={{ background: s.tint, color: s.color }}>
                   <LineIcon d={s.icon} size={18} w={2} />
                 </span>
-                <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 3, textAlign: 'left' }}>
+                <span className="gc-chip-main">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 15, lineHeight: '18px', fontWeight: 700, whiteSpace: 'nowrap' }}>
                     {pct}%{done && <LineIcon d={MICON.check} size={13} w={3} color="var(--gc-ok)" />}
                   </span>
-                  <span aria-hidden="true" style={{ display: 'block', height: 4, borderRadius: 2, background: 'var(--gc-track)', overflow: 'hidden' }}>
+                  <span aria-hidden="true" className="gc-chip-bar">
                     <span style={{ display: 'block', height: '100%', borderRadius: 2, background: s.color, transform: `translateX(${pct - 100}%)` }} />
                   </span>
-                  <span style={{ fontSize: 12, lineHeight: '14px', color: 'var(--gc-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.name}</span>
+                  <span className="gc-chip-name">{x.name}</span>
                 </span>
               </button>
             </li>

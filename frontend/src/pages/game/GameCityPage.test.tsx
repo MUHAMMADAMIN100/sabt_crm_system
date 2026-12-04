@@ -146,7 +146,6 @@ describe('GameCityPage', () => {
     renderPage()
     await screen.findByText('Клан WeBrand')
     expect(screen.queryByRole('heading', { name: 'Лента клана' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Клан: лента' })).not.toBeInTheDocument()
     await openMore()
     expect(screen.getByRole('heading', { name: 'Битва месяца' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Лента клана' })).not.toBeInTheDocument()
@@ -261,6 +260,10 @@ describe('GameCityPage', () => {
       mocks.city.mockResolvedValue(data)
       renderPage()
       const madina = await screen.findByRole('button', { name: /^Мадина: на смене\./ })
+      // «Кто чем занят» — открыт сразу, без нажатий (п.8); панель скрывается кнопкой
+      expect(screen.getByRole('heading', { name: 'Кто чем занят' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^Мадина — Монтаж рилса про коллекцию/ })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Скрыть панель «Офис и лента»' })).toBeInTheDocument()
       await act(async () => { await user.click(madina) })
       await screen.findByRole('dialog', { name: 'Мадина' })
       expect(screen.getByRole('link', { name: 'Дать задачу' })).toHaveAttribute('href', '/employees/week?issue=1&assignee=u1')
