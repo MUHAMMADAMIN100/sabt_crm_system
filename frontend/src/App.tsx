@@ -5,7 +5,8 @@ import Layout from '@/components/layout/Layout'
 import { PageLoader } from '@/components/ui'
 import PageErrorBoundary from '@/components/layout/PageErrorBoundary'
 import { canAccessRoute, canSeeCeo, userCan } from '@/lib/permissions'
-import toast from 'react-hot-toast'
+import toast, { Toaster } from 'react-hot-toast'
+import useNarrow from '@/hooks/useNarrow'
 
 const AuthPage          = lazy(() => import('@/pages/auth/AuthPage'))
 const DashboardPage     = lazy(() => import('@/pages/dashboard/DashboardPage'))
@@ -186,6 +187,30 @@ function RoleGuard({ children }: { children: React.ReactNode }) {
     return <HomeWithNotice message="У вас нет доступа к этому разделу" />
   }
   return <>{children}</>
+}
+
+const TOAST_STYLE: React.CSSProperties = { borderRadius: '12px', fontSize: '14px' }
+/** Игра — тёмные, как её панели (то же — GAME_TOAST в GameStage). */
+const GAME_TOAST_STYLE: React.CSSProperties = {
+  ...TOAST_STYLE, background: 'rgb(var(--surf-800))', color: 'rgb(var(--surf-50))',
+  border: '1px solid rgb(var(--surf-600))', boxShadow: '0 12px 32px rgba(0, 0, 0, .45)',
+}
+
+/**
+ * Уведомления (Toaster из main.tsx). В CRM — справа сверху. В игре (/game/*, оболочка GameShell на весь
+ * экран) — тёмные и по центру: на телефоне снизу над вкладками, на компьютере сверху под панелью —
+ * не закрывают панель оболочки («Город / Схема / Список», «⤢», правку карты) и крестик листа GameSheet.
+ */
+export function AppToaster() {
+  const { pathname } = useLocation()
+  const phone = useNarrow(767)
+  const game = pathname === '/game' || pathname.startsWith('/game/')
+  if (!game) return <Toaster position="top-right" toastOptions={{ style: TOAST_STYLE }} />
+  return (
+    <Toaster position={phone ? 'bottom-center' : 'top-center'}
+      containerStyle={phone ? { bottom: 'calc(60px + env(safe-area-inset-bottom))' } : { top: 'calc(60px + env(safe-area-inset-top))' }}
+      toastOptions={{ style: GAME_TOAST_STYLE }} />
+  )
 }
 
 export default function App() {

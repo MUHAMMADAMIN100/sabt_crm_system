@@ -43,6 +43,8 @@
   color: rgb(var(--surf-200));
 }
 .g-shell-crm:hover { background: rgb(var(--surf-800)); color: rgb(var(--surf-50)); }
+/* телефон: только стрелка 44×44 — место панели отдаём сцене */
+.g-shell[data-phone] .g-shell-crm { width: 44px; padding: 0; justify-content: center; }
 
 .g-shell-tabs {
   display: flex;
@@ -83,12 +85,9 @@
 }
 .g-shell-stage:empty,
 .g-shell-slot:empty { display: none; }
-.g-shell[data-phone] .g-shell-stage {
-  flex: 0 1 auto;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.g-shell[data-phone] .g-shell-stage::-webkit-scrollbar { display: none; }
+/* Телефон: панель вбок не прокручивается — сцена кладёт сюда меньше (формат и «На весь экран» —
+   одной кнопкой с меню, у действий — значок с числом), всё помещается в 360 px. */
+.g-shell[data-phone] .g-shell-stage { flex: 0 1 auto; gap: 4px; }
 
 .g-shell-iconbtn {
   flex: none;

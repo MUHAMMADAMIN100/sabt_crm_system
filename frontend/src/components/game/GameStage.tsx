@@ -18,6 +18,10 @@
  * v3.1 (05.12.2026, оболочка игры GameShell): внутри оболочки сцена всегда «на весь экран» для видов
  * (useStageFull() = true, StageSide — оверлей/лист), занимает всё место под панелью, своей шапки нет —
  * формат, actions и «На весь экран» уходят порталом в панель оболочки. Нативный полный экран — опция.
+ *
+ * v3.1 правки после тестов: на телефоне (оболочка или свой полный экран) формат — одна кнопка 44×44
+ * (значок текущего), по нажатию — меню: «Город / Схема / Список» и «На весь экран» (панель оболочки
+ * не прокручивается вбок). Кнопки формата на компьютере и планшете — не ниже 44 px до lg.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -25,6 +29,7 @@ import { ArrowLeft, Building2, List, Maximize2, Workflow, type LucideIcon } from
 import { Toaster } from 'react-hot-toast'
 import useNarrow from '@/hooks/useNarrow'
 import { radioKeyDown, rovingTab } from '@/pages/game/town/townUi'
+import GamePopover, { useGamePopover } from './GamePopover'
 import { GameShellContext } from './GameHud'
 
 export type StageFormat = 'city' | 'schema' | 'list'
@@ -38,6 +43,12 @@ export const FORMAT_LABEL: Record<StageFormat, string> = {
 const FORMAT_ICON: Record<StageFormat, LucideIcon> = { city: Building2, schema: Workflow, list: List }
 
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500'
+
+/** Уведомление в игре — тёмное, как панели игры (то же — AppToaster в App.tsx). */
+const GAME_TOAST: CSSProperties = {
+  borderRadius: '12px', fontSize: '14px', background: 'rgb(var(--surf-800))', color: 'rgb(var(--surf-50))',
+  border: '1px solid rgb(var(--surf-600))', boxShadow: '0 12px 32px rgba(0, 0, 0, .45)',
+}
 
 /** Подсказка игры (слой GameTip): заголовок и одна-две строки. */
 const tipOf = (t: string, d: string) => ({ 'data-tip-t': t, 'data-tip': d })
@@ -68,10 +79,8 @@ export function useStageFormat(key: string, formats: StageFormat[], def: StageFo
   return [allowed.split(',').includes(f) ? f : def, set]
 }
 
-function FormatSwitch({ formats, format, onFormat, label, icons }: {
+function FormatSwitch({ formats, format, onFormat, label }: {
   formats: StageFormat[]; format: StageFormat; onFormat: (f: StageFormat) => void; label: string
-  /** Только значки (телефон в полном экране): 40×36, подпись — в подсказке и для скринридера. */
-  icons?: boolean
 }) {
   if (formats.length < 2) return null
   const cur = formats.indexOf(format)
@@ -80,19 +89,67 @@ function FormatSwitch({ formats, format, onFormat, label, icons }: {
       className="inline-flex flex-none items-center gap-0.5 rounded-xl border border-surface-700 bg-surface-800 p-0.5">
       {formats.map((f, i) => {
         const on = f === format
-        const Icon = FORMAT_ICON[f]
         return (
           <button key={f} type="button" role="radio" aria-checked={on}
             tabIndex={rovingTab(on, i, cur >= 0)}
             onClick={() => onFormat(f)}
             onKeyDown={e => radioKeyDown(e, i, formats.length, k => onFormat(formats[k]))}
-            {...(icons ? tipOf(FORMAT_LABEL[f], `Показать как «${FORMAT_LABEL[f].toLowerCase()}».`) : {})}
-            className={`inline-flex items-center justify-center rounded-[10px] text-[13px] font-semibold ${icons ? 'h-9 w-10' : 'min-h-[40px] px-3 lg:min-h-[32px]'} ${on ? 'bg-primary-600 text-white' : 'text-surface-300 hover:text-surface-50'} ${FOCUS}`}>
-            {icons ? <><Icon size={18} aria-hidden="true" /><span className="sr-only">{FORMAT_LABEL[f]}</span></> : FORMAT_LABEL[f]}
+            className={`inline-flex min-h-[44px] items-center justify-center rounded-[10px] px-3 text-[13px] font-semibold lg:min-h-[32px] ${on ? 'bg-primary-600 text-white' : 'text-surface-300 hover:text-surface-50'} ${FOCUS}`}>
+            {FORMAT_LABEL[f]}
           </button>
         )
       })}
     </div>
+  )
+}
+
+/**
+ * Телефон: формат — одна кнопка 44×44 со значком текущего, меню — форматы (radiogroup со стрелками)
+ * и «На весь экран» (onFull; в своём полном экране его нет — там «Выйти» слева).
+ */
+function FormatMenu({ formats, format, onFormat, label, onFull }: {
+  formats: StageFormat[]; format: StageFormat; onFormat: (f: StageFormat) => void; label: string
+  onFull?: () => void
+}) {
+  const pop = useGamePopover<true>()
+  const Icon = FORMAT_ICON[format]
+  const cur = formats.indexOf(format)
+  const item = `flex min-h-[44px] w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-[14px] font-semibold ${FOCUS}`
+  return (
+    <>
+      <button type="button" aria-haspopup="dialog" aria-expanded={!!pop.pop}
+        aria-label={`${label}: ${FORMAT_LABEL[format].toLowerCase()}`}
+        {...tipOf('Вид', `Сейчас — «${FORMAT_LABEL[format].toLowerCase()}». Город, схема или список.`)}
+        onClick={e => pop.toggle(e.currentTarget, true)}
+        className={`inline-flex h-11 w-11 flex-none items-center justify-center rounded-xl border border-surface-700 bg-surface-800 text-surface-100 hover:bg-surface-700 ${FOCUS}`}>
+        <Icon size={18} aria-hidden="true" />
+      </button>
+      {pop.pop && (
+        <GamePopover anchor={pop.pop.el} onClose={pop.close} label={label} width={216}>
+          <div role="radiogroup" aria-label={label} className="flex flex-col gap-0.5">
+            {formats.map((f, i) => {
+              const on = f === format
+              const FIcon = FORMAT_ICON[f]
+              return (
+                <button key={f} type="button" role="radio" aria-checked={on}
+                  tabIndex={rovingTab(on, i, cur >= 0)}
+                  onClick={() => { onFormat(f); pop.close() }}
+                  onKeyDown={e => radioKeyDown(e, i, formats.length, k => onFormat(formats[k]))}
+                  className={`${item} ${on ? 'bg-primary-600 text-white' : 'text-surface-100 hover:bg-surface-700'}`}>
+                  <FIcon size={18} aria-hidden="true" />{FORMAT_LABEL[f]}
+                </button>
+              )
+            })}
+          </div>
+          {onFull && (
+            <button type="button" onClick={() => { pop.close(); onFull() }} {...tipOf('На весь экран', 'Esc — выйти.')}
+              className={`${item} mt-1 border-t border-surface-700 text-surface-100 hover:bg-surface-700`}>
+              <Maximize2 size={18} aria-hidden="true" />На весь экран
+            </button>
+          )}
+        </GamePopover>
+      )}
+    </>
   )
 }
 
@@ -164,7 +221,11 @@ export default function GameStage({ title, formats, format, onFormat, children, 
   // одно значение на режим — виды не перерисовываются зря
   const ctx = useMemo(() => ({ full }), [full])
 
-  const switcher = <FormatSwitch formats={formats} format={format} onFormat={onFormat} label={`Вид: ${title}`} icons={(own || shell) && phone} />
+  // телефон: формат и «На весь экран» — одной кнопкой с меню (панель не прокручивается вбок)
+  const menu = phone && (own || shell) && formats.length > 1
+  const switcher = menu
+    ? <FormatMenu formats={formats} format={format} onFormat={onFormat} label={`Вид: ${title}`} onFull={own ? undefined : () => { void enter() }} />
+    : <FormatSwitch formats={formats} format={format} onFormat={onFormat} label={`Вид: ${title}`} />
   const btnBase = `inline-flex min-h-[44px] flex-none items-center justify-center gap-1.5 rounded-xl border border-surface-700 bg-surface-800 text-[13px] font-semibold text-surface-100 hover:bg-surface-700 lg:min-h-[36px] ${FOCUS}`
 
   return (
@@ -190,10 +251,12 @@ export default function GameStage({ title, formats, format, onFormat, children, 
         <>
           {switcher}
           {actions}
-          <button type="button" onClick={() => { void enter() }} aria-label="На весь экран" {...tipOf('На весь экран', 'Esc — выйти.')}
-            className={`${btnBase} w-11 lg:w-10`}>
-            <Maximize2 size={16} aria-hidden="true" />
-          </button>
+          {!menu && (
+            <button type="button" onClick={() => { void enter() }} aria-label="На весь экран" {...tipOf('На весь экран', 'Esc — выйти.')}
+              className={`${btnBase} w-11 lg:w-10`}>
+              <Maximize2 size={16} aria-hidden="true" />
+            </button>
+          )}
         </>,
         shellCtx!.stageEl!,
       ) : shell && !own ? null : (
@@ -227,8 +290,9 @@ export default function GameStage({ title, formats, format, onFormat, children, 
           {children}
         </StageCtx.Provider>
       </div>
-      {/* В настоящем полном экране общий Toaster (в body) не виден — свой, только на это время. */}
-      {native && <Toaster position="top-right" toastOptions={{ style: { borderRadius: '12px', fontSize: '14px' } }} />}
+      {/* В настоящем полном экране общий Toaster (в body) не виден — свой, только на это время:
+          тёмный, сверху по центру под шапкой (справа в ней — кнопки). */}
+      {native && <Toaster position="top-center" containerStyle={{ top: 'calc(56px + env(safe-area-inset-top))' }} toastOptions={{ style: GAME_TOAST }} />}
     </div>
   )
 }

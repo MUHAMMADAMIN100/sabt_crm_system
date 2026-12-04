@@ -77,6 +77,11 @@
 @keyframes g-fab-in { from { opacity: 0; } }
 
 /* ───── нижний лист (телефон в полном экране) ───── */
+/* Обёртка на месте листа (тот же блок-контейнер): обрезает опущенный лист, чтобы он не добавлял
+   прокрутку сцене (.g-stage-body). clip — не контейнер прокрутки: фокус внутри её не сдвигает.
+   Лист с position: fixed (как в «Моём дне») обрезка не задевает. */
+.g-sheet-clip { position: absolute; inset: 0; z-index: 20; overflow: hidden; overflow: clip; pointer-events: none; }
+.g-sheet-clip > .g-sheet { pointer-events: auto; }
 .g-sheet {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
   height: calc(100% - 24px); display: flex; flex-direction: column;

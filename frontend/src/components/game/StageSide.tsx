@@ -333,7 +333,10 @@ function Sheet({ sheetRef, pid, title, badge, pos, setPos, peek, className, styl
     if (pos === 'peek') setPos('half')
   }
 
+  // Обёртка-обрезка: опущенный лист (translateY вниз) не растягивает прокрутку сцены —
+  // иначе колесо или фокус в листе уводят карту вверх за экран.
   return (
+    <div className="g-sheet-clip">
     <section ref={sheetRef} id={pid} aria-label={title} data-pos={pos}
       className={['g-sheet', className].filter(Boolean).join(' ')} style={style}>
       <div className="g-sheet-head" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
@@ -353,6 +356,7 @@ function Sheet({ sheetRef, pid, title, badge, pos, setPos, peek, className, styl
       </div>
       <div className="g-sheet-body">{children}</div>
     </section>
+    </div>
   )
 }
 

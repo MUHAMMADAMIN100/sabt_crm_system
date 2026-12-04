@@ -5,8 +5,10 @@
  * Весь экран (fixed inset-0, 100dvh), страница не прокручивается. Сверху тонкая панель:
  * «← CRM», вкладки игры (GAME_SUBNAV + gameLinkVisible), слот сцены (GameStage кладёт туда формат,
  * свои кнопки и «на весь экран»), слот GameBar (монеты, сундук дня) и «Сообщить о проблеме».
- * На телефоне (< 768 px) сверху — «← CRM» и слоты, снизу — вкладки 52 px + safe-area
- * (вкладки tab:true, остальные — в «Ещё»; один лишний пункт — сразу вкладкой).
+ * На телефоне (< 768 px) сверху — «←» (в CRM) и слоты, снизу — вкладки 52 px + safe-area
+ * (вкладки tab:true, остальные — в «Ещё»; один лишний пункт — сразу вкладкой; подпись — short, если есть).
+ * Панель на телефоне не прокручивается вбок: формат и «На весь экран» — одной кнопкой (GameStage).
+ * Уведомления в игре — тёмные, по центру (AppToaster в App.tsx).
  * Страница — в <main>: карта занимает всё место (flex-1), страницы без карты прокручиваются внутри main.
  * Сохраняет то же, что Layout: сокет, «жив» сессии, отпуск → профиль, баннер «Войти как»,
  * поздравления, смену пароля, границу ошибок и ленивые страницы. API для страниц — SHELL.md.
@@ -121,7 +123,8 @@ export default function GameShell() {
       <header className="g-shell-bar">
         <Link to="/" className={`g-shell-crm ${FOCUS}`} aria-label="Выйти в CRM" {...tipOf('← CRM', 'Вернуться в CRM.')}>
           <ArrowLeft size={18} aria-hidden="true" />
-          <span aria-hidden="true">CRM</span>
+          {/* телефон: только стрелка (место панели — сцене), подпись — в подсказке */}
+          {!phone && <span aria-hidden="true">CRM</span>}
         </Link>
         {!phone && (
           <nav aria-label="Разделы игры" className="g-shell-tabs">
@@ -161,9 +164,10 @@ export default function GameShell() {
             const Icon = l.icon
             const on = gameLinkActive(l, pathname)
             return (
-              <GameLink key={l.to} to={l.to} aria-current={on ? 'page' : undefined} className={`g-shell-tab ${on ? 'is-on' : ''} ${FOCUS}`}>
+              <GameLink key={l.to} to={l.to} aria-current={on ? 'page' : undefined} aria-label={l.short ? l.label : undefined}
+                className={`g-shell-tab ${on ? 'is-on' : ''} ${FOCUS}`}>
                 <Icon size={20} aria-hidden="true" />
-                <span>{l.label}</span>
+                <span>{l.short ?? l.label}</span>
               </GameLink>
             )
           })}

@@ -14,6 +14,8 @@ import type { User } from '@/store/auth.store'
 export interface GameNavLink {
   to: string
   label: string
+  /** Короткая подпись для нижней вкладки телефона (полная не влезает в 1/5 ширины). */
+  short?: string
   icon: typeof Castle
   /** Кому пункт: только основателю, только сотрудникам (не основателю), сотрудникам из команды
    *  какого-нибудь бизнеса (member) или всем. */
@@ -36,7 +38,7 @@ export const GAME_SUBNAV: GameNavLink[] = [
   { to: '/game/team', label: 'Команда', icon: Users, who: 'founder', tab: true },
   { to: '/game/me', label: 'Мой город', icon: Home, who: 'staff', tab: true },
   { to: '/game/town', label: 'Бизнесы', icon: MapIcon, who: 'member', tab: true, activePrefix: '/game/town' },
-  { to: '/game/city', label: 'Главный город', icon: Castle, tab: true },
+  { to: '/game/city', label: 'Главный город', short: 'Город', icon: Castle, tab: true },
   { to: '/game/ceo', label: 'Мой день', icon: Sun, who: 'founder' },
   { to: '/game/week', label: 'Итоги недели', icon: CalendarCheck, who: 'founder' },
   { to: '/game/rules', label: 'Правила', icon: BookOpen },
