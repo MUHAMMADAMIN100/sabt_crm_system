@@ -217,3 +217,21 @@ export function compute(team: GameTeamMember[], towns: TownWithJobs[], opts: Com
   })
   return { towns: outTowns, workers, fmt, day, H }
 }
+
+/**
+ * Как рисовать здание (05.12.2026, «с нуля, дом строят сами»).
+ * fromZero — бизнес-стройка (Namo, Sabt, Samad; town.kind !== 'agency'): ничего не сделано →
+ * пустой участок; дом-продукт (mode 'level') растёт на уровень за каждое подтверждённое
+ * улучшение; обычная цифра — уровень по доле плана (1–5). У WeBrand — уровень из карты.
+ */
+export function buildingLook(
+  b: { fact: number; plan: number; level: number; mode?: 'count' | 'level' },
+  fromZero: boolean,
+): { empty: boolean; level: number } {
+  if (!fromZero) return { empty: false, level: Math.max(1, Math.min(5, Math.round(Number(b.level) || 1))) }
+  const fact = Math.max(0, Number(b.fact) || 0)
+  if (fact <= 0) return { empty: true, level: 0 }
+  if (b.mode === 'level') return { empty: false, level: Math.min(5, Math.ceil(fact)) }
+  const share = b.plan > 0 ? fact / b.plan : 1
+  return { empty: false, level: Math.max(1, Math.min(5, Math.ceil(share * 5))) }
+}

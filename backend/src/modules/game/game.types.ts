@@ -266,6 +266,10 @@ export interface CityView {
 
 export interface MyGameView {
   me: GamePerson;
+  /** Бизнес-стройки человека (Namo, Sabt, Samad…), пусто — нет таких. */
+  projects: MyProjectTown[];
+  /** mine — свои заявки за 30 дней; toReview — ждут решения (только мэру и основателю). */
+  requests: { mine: FactRequest[]; toReview: FactRequest[] };
   houses: House[];
   quests: QuestTask[];
   questBonus: number;
@@ -284,7 +288,8 @@ export interface MyGameView {
 
 // ---- Бизнесы (города) ----
 export interface BuildingSource {
-  type: 'manual' | 'tasks_done' | 'won_deals' | 'new_leads' | 'revenue' | 'content_published';
+  /** casting_base — сколько анкет в базе кастинга CRM (Namo «База лиц»), 04.12.2026. */
+  type: 'manual' | 'tasks_done' | 'won_deals' | 'new_leads' | 'revenue' | 'content_published' | 'casting_base';
   direction?: 'smm' | 'development';
 }
 
@@ -301,6 +306,10 @@ export interface TownBuilding {
   x: number;
   y: number;
   source: BuildingSource;
+  /** 'level' — дом-продукт (сайт, бот, канал, MVP, прототип): fact = сколько улучшений
+   *  подтверждено; 0 — пустой участок, каждое подтверждённое улучшение достраивает дом.
+   *  Нет поля — 'count' (обычная цифра «сделано из плана»). 05.12.2026. */
+  mode?: 'count' | 'level';
 }
 
 export interface Town {
@@ -324,6 +333,40 @@ export interface Town {
   /** Команда бизнеса — наши же люди (id пользователей). Для Namo, Sabt, Samad задаётся
    *  в настройках бизнеса; пусто — команда считается по задачам. (04.12.2026) */
   team: string[];
+  /** «Мэр» бизнеса — подтверждает результаты команды и сам вписывает цифры (владелец 05.12:
+   *  PM Самад для Namo, Sabt, Samad). null — только основатель. */
+  mayorId: string | null;
+}
+
+/** Заявка сотрудника «сделали результат» — мэр (или основатель) подтверждает, и здание растёт. */
+export interface FactRequest {
+  id: string;
+  townId: string;
+  townName: string;
+  buildingId: string;
+  buildingName: string;
+  unit: string;
+  userId: string;
+  userName: string;
+  /** На сколько вырос результат (для 'level' — 1 улучшение). */
+  delta: number;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  reason: string | null;
+}
+
+/** Бизнес-стройка в «Моём городе»: бизнесы, где человек в команде или мэр. */
+export interface MyProjectTown {
+  townId: string;
+  name: string;
+  color: string;
+  stage: string;
+  isMayor: boolean;
+  mayorName: string | null;
+  buildings: { id: string; type: BuildingKind; name: string; unit: string; fact: number; plan: number; mode: 'count' | 'level'; source: BuildingSource['type'] }[];
 }
 
 /** Задача CRM, привязанная к зданию («закрепить»). */
@@ -363,6 +406,8 @@ export interface PortfolioTown {
 
 export interface WorldView {
   portfolio: PortfolioTown[];
+  /** Заявки «сделали результат», ждущие решения (основателю — все). */
+  requests: FactRequest[];
   /** Три главных хода основателя по всему портфелю: где нужен его ход прямо сейчас. */
   moves: { text: string; townId: string | null; userId: string | null; kind: 'attention' | 'energy' | 'stalled' | 'overdue' | 'free' }[];
   /** Часы команды, ушедшие на проекты кроме WeBrand, за неделю (по задачам) — «сколько WeBrand отдаёт проектам». */
