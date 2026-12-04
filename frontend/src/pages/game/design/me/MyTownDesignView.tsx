@@ -4,8 +4,8 @@
  *
  * Компьютер: полоса «Мои показатели» (MyTownHud), слева карта — сцена MyTownScene в окне
  * usePanZoom (двигается мышью/пальцем, колесо и щипок — масштаб, вид запоминается),
- * поверх окна — «Главный ход» и подпись карты; справа — MyTownPanel (квесты, серия, зарплата,
- * «Подробнее»). Уже 1100 px правая колонка уходит под карту.
+ * поверх окна — «Главный ход» и подпись карты; справа — MyTownPanel («Сегодня» с сундуком, награды,
+ * ремесло роли, «Подробнее»). Уже 1100 px правая колонка уходит под карту. Зарплаты нет (v3, п.4).
  *
  * onPick(kind, id, el) — нажали на дом-проект ('house'), персонажа ('npc'), свой дом ('home')
  * или здание бизнес-стройки ('build', зона ProjectBuilds под картой):
@@ -25,6 +25,7 @@ import MyTownMobile from './MyTownMobile'
 import ProjectBuilds from './ProjectBuilds'
 import { housesSummary, legendText, mainQuest, houseOfQuest, questGain, questTime, type PickFn, type PickKind } from './meLogic'
 import { ICON, Ico, useIsPhone } from './meUi'
+import { tp } from '../../rewards/rewardUi'
 import '@/lib/game/motion.css'
 import './me.css'
 
@@ -88,7 +89,7 @@ function MapWindow({ data, onPick, selected }: { data: MyGameView; onPick: PickF
         </div>
       </div>
       <MainMoveOverlay data={data} />
-      {data.houses.length > 0 && <div data-pz-skip="" title={legendText(data.houses)} style={{
+      {data.houses.length > 0 && <div data-pz-skip="" {...tp('Мои дома', legendText(data.houses))} style={{
         position: 'absolute', left: 12, bottom: 10, height: 28, maxWidth: 'calc(100% - 90px)', boxSizing: 'border-box', padding: '0 12px 0 9px', borderRadius: 999,
         background: 'var(--gm-hud)', border: '1px solid var(--gm-line)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
       }}>
@@ -115,16 +116,14 @@ function MainMoveOverlay({ data }: { data: MyGameView }) {
           <Ico d={ICON.star} size={14} fill="currentColor" stroke="none" />Главный ход
           {main && <span style={{ marginLeft: 'auto', fontWeight: 600, letterSpacing: 0, textTransform: 'none', color: 'var(--gm-muted)' }}>{questTime(main)}</span>}
         </span>
-        <b className="gm-clamp1" title={main ? undefined : 'Отдохните — завтра будут новые квесты'} style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{main ? main.title : 'Все стройки закрыты'}</b>
-        {main && (
-          <span className="gm-clamp2" style={{ fontSize: 13, lineHeight: '18px', fontWeight: 600, color: 'var(--gm-ok)' }}>{questGain(main, data, house)}</span>
-        )}
+        <b className="gm-clamp1" {...(main ? tp('Что даст', questGain(main, data, house)) : tp('Всё сделано', 'Отдохните — завтра будут новые задачи.'))}
+          style={{ fontSize: 15, lineHeight: '20px', fontWeight: 700 }}>{main ? main.title : 'Все стройки закрыты'}</b>
       </div>
       {main && (
         <DoneLink q={main} style={{
           flex: 'none', height: 44, padding: '0 16px', borderRadius: 12, background: 'var(--gm-gold)', color: 'var(--gm-gold-btn-ink)', display: 'inline-flex',
           alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 700,
-        }}><Ico d={ICON.check} size={16} sw={3} />Сделано</DoneLink>
+        }}>Открыть</DoneLink>
       )}
     </section>
   )

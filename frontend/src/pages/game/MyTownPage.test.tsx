@@ -5,13 +5,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FactRequest, MyGameView, MyProjectTown } from '@/types/game'
 
-// «Игра» · мой город (04.12.2026): вид по макету (design/me). Рендер, квесты ведут на задачу
-// в CRM, своя зарплата — только если сервер её прислал, сундук (мутация — у страницы),
-// формат «Список», окно над домом и над персонажем (энергия с подсказкой), бизнес-стройки
-// (заявка «сделали результат», цифра мэра) и «Заявки» мэра (05.12.2026).
+// «Игра» · мой город (04.12.2026; v3 — 05.12.2026): вид по макету (design/me). Рендер, задачи дня
+// ведут на задачу в CRM, зарплаты и сумм денег нет вовсе, сундук (мутация — у страницы), монеты
+// и магазин наград, ремесло роли, формат «Список», окно над домом и над персонажем (энергия —
+// словом, причины в подсказке), «Мои бизнесы» (результат, идея), «Заявки» мэра.
 // В jsdom нет matchMedia — рисуется вид для компьютера.
 const mocks = vi.hoisted(() => ({
   me: vi.fn(), chest: vi.fn(), createRequest: vi.fn(), approve: vi.fn(), reject: vi.fn(), setFact: vi.fn(),
+  request: vi.fn(), approve3: vi.fn(), rewards: vi.fn(), claim: vi.fn(),
   user: { id: 'u1', name: 'Мадина', role: 'smm_specialist', isActive: true } as any,
 }))
 
@@ -25,6 +26,11 @@ vi.mock('@/services/game.api', () => ({
   gameApi: {
     me: mocks.me, openChest: mocks.chest, createRequest: mocks.createRequest,
     approveRequest: mocks.approve, rejectRequest: mocks.reject, setFact: mocks.setFact,
+  },
+  gameKeysV3: { rewards: ['game', 'rewards'], props: ['game', 'props'] },
+  gameApiV3: {
+    request: mocks.request, approveRequest: mocks.approve3, rewards: mocks.rewards, claimReward: mocks.claim,
+    cancelClaim: vi.fn(), setRewardGoal: vi.fn(),
   },
 }))
 
@@ -75,9 +81,29 @@ function view(over: Partial<MyGameView> = {}, meOver: Partial<MyGameView['me']> 
     norms: null,
     projects: [],
     requests: { mine: [], toReview: [] },
+    coins: {
+      balance: 42, held: 0, earnedWeek: 5, recent: [],
+      goal: { rewardId: 'lunch', name: 'Обед с командой', icon: 'lunch', price: 60, left: 18, pct: 70, chosen: false },
+    },
+    craft: {
+      kind: 'smm', name: 'Лента', line: 'Каждый клиент — дом. Публикации по плану достраивают его к концу цикла.',
+      units: [{
+        id: 'p1', title: 'Кофейня «Сахар»: декабрь', townId: 'smm', townName: 'WeBrand СММ', color: '#2DD4BF', weight: 2,
+        stages: ['План', 'Съёмка', 'Публикации'], stage: 1, clean: null, deadline: null, late: false, movedToday: true, xpIfOnTime: 20, link: '/smm/projects/p1',
+      }],
+      month: { done: 3, clean: null, xp: 40 }, stepToday: true,
+    },
     ...over,
   }
 }
+
+const reward = (over: Record<string, unknown>) => ({
+  id: 'lunch', name: 'Обед с командой', icon: 'lunch', price: 60, note: '', active: true, stockMonth: null, minLevel: null,
+  public: true, order: 0, canClaim: false, why: 'ещё 18 монет', ...over,
+})
+
+/** Экран загрузился: полоса показателей с уровнем на портрете. */
+const ready = () => screen.findByRole('group', { name: 'Мои показатели' })
 
 
 /** Бизнес-стройка Namo: «База лиц» (цифра) и «Сайт» (дом-продукт, пока пустой участок). */
@@ -119,7 +145,11 @@ function giveObjectsSize() {
 describe('MyTownPage', () => {
   let rect: ReturnType<typeof giveObjectsSize> | null = null
   beforeEach(() => {
-    for (const m of [mocks.me, mocks.chest, mocks.createRequest, mocks.approve, mocks.reject, mocks.setFact]) m.mockReset()
+    for (const m of [mocks.me, mocks.chest, mocks.createRequest, mocks.approve, mocks.reject, mocks.setFact, mocks.request, mocks.approve3, mocks.claim]) m.mockReset()
+    mocks.rewards.mockReset().mockResolvedValue({
+      coins: view().coins, catalog: [reward({}), reward({ id: 'early', name: 'Уйти на 2 часа раньше', icon: 'clock', price: 30, canClaim: true, why: null, order: 1 })],
+      claims: [], toReview: [],
+    })
     try { localStorage.clear() } catch { /* нет хранилища */ }
   })
   afterEach(() => {
@@ -127,40 +157,64 @@ describe('MyTownPage', () => {
     rect = null
   })
 
-  it('рисует уровень, дом-проект, квесты и Цитадель в процентах', async () => {
+  it('рисует уровень, монеты, дом-проект, задачи дня и Цитадель в процентах', async () => {
     mocks.me.mockResolvedValue(view())
     renderPage()
-    expect(await screen.findByText('Контент-мейкер, ур. 7')).toBeInTheDocument()
+    await ready()
+    expect(screen.getByLabelText('Уровень 7')).toBeInTheDocument()
+    expect(screen.getAllByRole('img', { name: 'Монеты: 42' }).length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { level: 1, name: 'Мой город' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Проект «Кофейня «Сахар»»: 12 из 20/ })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Цитадель — наша общая цель: построена на 48%/ })).toBeInTheDocument()
-    // «Сделано» (в «Главном ходе» и в квестах) ведёт на задачу в CRM, а не закрывает её из игры.
-    const links = screen.getAllByRole('link', { name: /Сделано: открыть задачу «Отчёт клиенту за ноябрь»/ })
+    // «Открыть» (в «Главном ходе» и в «Сегодня») ведёт на задачу в CRM, а не закрывает её из игры.
+    const links = screen.getAllByRole('link', { name: /Открыть: «Отчёт клиенту за ноябрь» в CRM/ })
     expect(links.length).toBeGreaterThan(0)
     for (const l of links) expect(l).toHaveAttribute('href', '/tasks/t1')
-    expect(screen.getAllByText('сделано 1 из 2').length).toBeGreaterThan(0)
+    // Сундук: «1 из 2»; опыт числом на экране не показывается — только в подсказке.
+    expect(screen.getAllByText('1 из 2').length).toBeGreaterThan(0)
+    expect(within(screen.getByRole('region', { name: 'Сегодня' })).queryByText(/опыта/)).not.toBeInTheDocument()
+    // «Строители» сотруднику не показываются (п.14).
+    expect(screen.queryByText(/Строители/)).not.toBeInTheDocument()
     // Полный экран — у обёртки сцены.
     expect(screen.getByRole('button', { name: 'На весь экран' })).toBeInTheDocument()
   })
 
-  it('без зарплаты (null) блока «Моя зарплата» нет', async () => {
-    mocks.me.mockResolvedValue(view())
-    renderPage()
-    await screen.findByText('Контент-мейкер, ур. 7')
-    expect(screen.queryByRole('heading', { name: /Моя зарплата/ })).not.toBeInTheDocument()
-    expect(screen.queryByText('видите только вы')).not.toBeInTheDocument()
-  })
-
-  it('своя зарплата — с пометкой «видите только вы» и кнопкой «Скрыть»', async () => {
-    const user = userEvent.setup()
+  it('зарплаты нет, даже если сервер её прислал; сумм денег на экране нет', async () => {
     mocks.me.mockResolvedValue(view({}, { salary: { ym: '2026-12', salary: 5000, bonus: 700, fine: 100, advance: 2000, paid: 2000, toPay: 3600 } }))
     renderPage()
-    const card = (await screen.findByRole('heading', { name: 'Моя зарплата за декабрь' })).closest('section') as HTMLElement
-    expect(within(card).getByText('видите только вы')).toBeInTheDocument()
-    expect(within(card).getByText(/3\s600\s*с\./)).toBeInTheDocument()
-    await act(async () => { await user.click(within(card).getByRole('button', { name: 'Скрыть' })) })
-    expect(within(card).queryByText(/3\s600\s*с\./)).not.toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'Показать' })).toHaveAttribute('aria-pressed', 'true')
+    await ready()
+    expect(screen.queryByRole('heading', { name: /Моя зарплата/ })).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/зарплат|\d\s?с\.|сомони/i)
+  })
+
+  it('награды: ближайшая цель «ещё 18», магазин — «Хочу» и заявка', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view())
+    mocks.claim.mockResolvedValue({ id: 'c1', rewardName: 'Уйти на 2 часа раньше' })
+    renderPage()
+    await ready()
+    const goal = screen.getByRole('region', { name: 'Награды' })
+    expect(within(goal).getByText('Обед с командой')).toBeInTheDocument()
+    expect(within(goal).getByText(/ещё 18/)).toBeInTheDocument()
+    await act(async () => { await user.click(within(goal).getByRole('button', { name: 'Все награды: открыть магазин' })) })
+    const shop = await screen.findByRole('dialog', { name: 'Награды' })
+    expect(await within(shop).findByRole('button', { name: /Хочу: Обед с командой — ещё 18 монет/ })).toBeDisabled()
+    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Хочу: Уйти на 2 часа раньше' })) })
+    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Отправить' })) })
+    expect(mocks.claim).toHaveBeenCalledWith({ rewardId: 'early', note: undefined })
+  })
+
+  it('ремесло роли: «Лента» — работа этапами, сложность и шаг дня; правило в подсказке', async () => {
+    mocks.me.mockResolvedValue(view())
+    renderPage()
+    await ready()
+    const h = screen.getByRole('heading', { name: 'Лента' })
+    expect(h).toHaveAttribute('data-tip', expect.stringMatching(/Каждый клиент — дом/))
+    const craft = h.closest('section') as HTMLElement
+    expect(within(craft).getByRole('link', { name: /Кофейня «Сахар»: декабрь: открыть в CRM/ })).toHaveAttribute('href', '/smm/projects/p1')
+    expect(within(craft).getByRole('img', { name: 'Этап: Съёмка (2 из 3)' })).toBeInTheDocument()
+    expect(within(craft).getByLabelText('Сложность ×2')).toBeInTheDocument()
+    expect(within(craft).getByLabelText('сегодня есть шаг')).toBeInTheDocument()
   })
 
   it('сундук открывается, когда все квесты сделаны', async () => {
@@ -180,12 +234,12 @@ describe('MyTownPage', () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view())
     renderPage()
-    await screen.findByText('Контент-мейкер, ур. 7')
+    await ready()
     await act(async () => { await user.click(screen.getByRole('radio', { name: 'Список' })) })
     expect(screen.getByRole('list', { name: 'Мои проекты и сделки' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Проект «Кофейня «Сахар»»: 12 из 20/ })).not.toBeInTheDocument()
-    // Квесты и сундук остаются на месте.
-    expect(screen.getAllByText('сделано 1 из 2').length).toBeGreaterThan(0)
+    // Задачи дня и сундук остаются на месте.
+    expect(screen.getAllByText('1 из 2').length).toBeGreaterThan(0)
   })
 
   it('дом на карте — окно над ним: части плана и «Открыть в CRM»', async () => {
@@ -199,28 +253,30 @@ describe('MyTownPage', () => {
     expect(within(dlg).getByRole('link', { name: 'Открыть в CRM' })).toHaveAttribute('href', '/smm/projects/p1')
   })
 
-  it('энергия — в окне над персонажем, причины мягко, с подсказкой', async () => {
+  it('энергия — в окне над персонажем одним словом, причины мягко — в подсказке', async () => {
     mocks.me.mockResolvedValue(view())
     renderPage()
     const npc = await screen.findByRole('button', { name: /^Мадина\. Сейчас: Отчёт клиенту за ноябрь/ })
     rect = giveObjectsSize()
     act(() => { fireEvent.click(npc) })
     const dlg = await screen.findByRole('dialog', { name: 'Мадина: смена, энергия и главный ход' })
-    // Подсказка — не текстом на экране, а при наведении (title) и для экранного диктора (aria-label).
-    const reason = within(dlg).getByText('9 задач на неделю при норме 5')
-    expect(reason).toHaveAttribute('title', expect.stringMatching(/попросите руководителя сдвинуть сроки/))
+    // Причины энергии — не текстом на экране (п.14), а в подсказке.
+    expect(within(dlg).queryByText('9 задач на неделю при норме 5')).not.toBeInTheDocument()
+    const energy = within(dlg).getByRole('region', { name: /Ваша энергия/ })
+    expect(energy).toHaveAttribute('data-tip', expect.stringMatching(/попросите руководителя сдвинуть сроки/))
     expect(within(dlg).queryByText(/Энергия — не оценка/)).not.toBeInTheDocument()
-    expect(within(dlg).getByRole('link', { name: /Сделано: открыть задачу «Отчёт клиенту за ноябрь»/ })).toHaveAttribute('href', '/tasks/t1')
+    expect(within(dlg).getByRole('link', { name: /Открыть задачу «Отчёт клиенту за ноябрь» в CRM/ })).toHaveAttribute('href', '/tasks/t1')
     expect(energyTip('52 ч за неделю')).toMatch(/отдохните/)
     expect(energyTip('что-то другое')).toBe('')
   })
 
-  it('бизнес-стройки: пустой участок, «N из M», заявка «сделали результат» уходит мэру', async () => {
+  it('мои бизнесы: пустой участок, «N из M», заявка «сделали результат» уходит мэру', async () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view({ projects: [namo()], requests: { mine: [request({ userId: 'u1', userName: 'Мадина', status: 'rejected', reason: 'нет ссылки' })], toReview: [] } }))
     mocks.createRequest.mockResolvedValue(request({ userId: 'u1' }))
     renderPage()
-    expect(await screen.findByRole('heading', { name: 'Бизнес-стройки' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Мои бизнесы' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Город Namo: что двигается' })).toHaveAttribute('href', '/game/town/namo')
     expect(screen.getByRole('button', { name: /^Сайт: 0 из 5 улучш\., пустой участок/ })).toBeInTheDocument()
     const base = screen.getByRole('button', { name: /^База лиц: 12 из 100 анкет, уровень/ })
     // У сотрудника значка «Заявки» нет — решает мэр.
@@ -238,6 +294,19 @@ describe('MyTownPage', () => {
     await act(async () => { await user.type(within(dlg).getByRole('textbox', { name: /Заметка/ }), 'анкеты с кастинга') })
     await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Отправить' })) })
     expect(mocks.createRequest).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b1', delta: 7, note: 'анкеты с кастинга' })
+  })
+
+  it('идея по бизнесу: короткая заявка мэру (kind: idea)', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view({ projects: [namo()] }))
+    mocks.request.mockResolvedValue(request({ kind: 'idea', title: 'Кастинг в ТЦ', buildingId: '' }))
+    renderPage()
+    const idea = await screen.findByRole('button', { name: 'Идея для Namo' })
+    await act(async () => { await user.click(idea) })
+    const sheet = await screen.findByRole('dialog', { name: 'Идея · Namo' })
+    await act(async () => { await user.type(within(sheet).getByRole('textbox', { name: 'Что предлагаете' }), 'Кастинг в ТЦ') })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Отправить' })) })
+    expect(mocks.request).toHaveBeenCalledWith(expect.objectContaining({ townId: 'namo', kind: 'idea', title: 'Кастинг в ТЦ' }))
   })
 
   it('дом-продукт: «Улучшение готово» без числа', async () => {
@@ -259,7 +328,7 @@ describe('MyTownPage', () => {
   it('мэр: «Заявки N» — подтвердить; в окне здания своя цифра +1', async () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view({ projects: [namo({ isMayor: true, mayorName: 'Мадина' })], requests: { mine: [], toReview: [request()] } }))
-    mocks.approve.mockResolvedValue(request({ status: 'approved' }))
+    mocks.approve3.mockResolvedValue(request({ status: 'approved' }))
     mocks.setFact.mockResolvedValue({ ok: true })
     renderPage()
     const inbox = await screen.findByRole('button', { name: 'Заявки: 1 ждут решения' })
@@ -269,7 +338,7 @@ describe('MyTownPage', () => {
     expect(within(list).getByText('Алишер')).toBeInTheDocument()
     expect(within(list).getByText('+5 анкет')).toBeInTheDocument()
     await act(async () => { await user.click(within(list).getByRole('button', { name: /^Подтвердить: Алишер/ })) })
-    expect(mocks.approve).toHaveBeenCalledWith('r1')
+    expect(mocks.approve3).toHaveBeenCalledWith('r1')
 
     act(() => { fireEvent.click(screen.getByRole('button', { name: /^База лиц: 12 из 100/ })) })
     const dlg = await screen.findByRole('dialog', { name: 'Namo: «База лиц»' })
@@ -299,13 +368,14 @@ describe('MyTownPage', () => {
       streak: 0, bestStreak: 0,
     }))
     renderPage()
-    expect(await screen.findByText('Новичок, ур. 1')).toBeInTheDocument()
+    await ready()
+    expect(screen.getByLabelText('Уровень 1')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Мой дом, уровень 1/ })).toBeInTheDocument()
     expect(screen.queryByText('Место для украшения')).not.toBeInTheDocument()
     expect(screen.queryByText(/Сундук/)).not.toBeInTheDocument()
-    expect(screen.getByText('Квестов нет')).toHaveAttribute('title', expect.stringMatching(/ни просрочек/))
-    // Нет бизнес-строек — нет и зоны.
-    expect(screen.queryByRole('heading', { name: 'Бизнес-стройки' })).not.toBeInTheDocument()
+    expect(screen.getByText('Задач на сегодня нет')).toHaveAttribute('data-tip', expect.stringMatching(/ни просрочек/i))
+    // Нет бизнесов — нет и зоны.
+    expect(screen.queryByRole('heading', { name: 'Мои бизнесы' })).not.toBeInTheDocument()
   })
 
   it('ошибка загрузки — понятное сообщение', async () => {

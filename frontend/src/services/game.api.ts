@@ -68,3 +68,41 @@ export const gameApi = {
     api.post<FactRequest>(`/game/requests/${id}/reject`, reason ? { reason } : {}).then(r => r.data),
   setFact: (body: GameFactBody) => api.post<{ ok: true }>('/game/fact', body).then(r => r.data),
 }
+
+// ─── v3 (05.12.2026, зона «команда, мой город, награды»): развитие бизнеса, свойства людей,
+// монеты и магазин неденежных наград. Договор — types/game.ts (RewardsView, PropsView…).
+// Типы — через import(): файл только дописываем, верхний импорт не трогаем.
+
+export const gameKeysV3 = {
+  rewards: ['game', 'rewards'] as const,
+  props: ['game', 'props'] as const,
+}
+
+export const gameApiV3 = {
+  /** Заявка по бизнесу: result (здание + delta), learning («изучил»), idea («идея»). */
+  request: (body: import('@/types/game').FactRequestInput) =>
+    api.post<FactRequest>('/game/requests', body).then(r => r.data),
+  /** Подтвердить заявку; у идеи — сразу задача CRM (createTask). */
+  approveRequest: (id: string, body: import('@/types/game').RequestApproveInput = {}) =>
+    api.post<FactRequest>(`/game/requests/${id}/approve`, body).then(r => r.data),
+  rewards: () => api.get<import('@/types/game').RewardsView>('/game/rewards').then(r => r.data),
+  claimReward: (body: import('@/types/game').RewardClaimInput) =>
+    api.post<import('@/types/game').RewardClaim>('/game/rewards/claim', body).then(r => r.data),
+  cancelClaim: (id: string) =>
+    api.post<import('@/types/game').RewardClaim>(`/game/rewards/claims/${id}/cancel`, {}).then(r => r.data),
+  approveClaim: (id: string, body: import('@/types/game').RewardDecisionInput = {}) =>
+    api.post<import('@/types/game').RewardClaim>(`/game/rewards/claims/${id}/approve`, body).then(r => r.data),
+  rejectClaim: (id: string, body: import('@/types/game').RewardDecisionInput = {}) =>
+    api.post<import('@/types/game').RewardClaim>(`/game/rewards/claims/${id}/reject`, body).then(r => r.data),
+  saveRewardCatalog: (body: import('@/types/game').RewardCatalogInput) =>
+    api.put<import('@/types/game').RewardDef[]>('/game/rewards/catalog', body).then(r => r.data),
+  setRewardGoal: (body: import('@/types/game').RewardGoalInput) =>
+    api.post<import('@/types/game').CoinsView>('/game/rewards/goal', body).then(r => r.data),
+  grantCoins: (body: import('@/types/game').CoinGrantInput) =>
+    api.post<import('@/types/game').CoinsView>('/game/coins/grant', body).then(r => r.data),
+  props: () => api.get<import('@/types/game').PropsView>('/game/props').then(r => r.data),
+  savePropsCatalog: (body: import('@/types/game').PropsCatalogInput) =>
+    api.put<import('@/types/game').GamePropertyDef[]>('/game/props/catalog', body).then(r => r.data),
+  setPersonProps: (userId: string, body: import('@/types/game').PersonPropsInput) =>
+    api.put<import('@/types/game').PersonPropertyView[]>(`/game/people/${encodeURIComponent(userId)}/props`, body).then(r => r.data),
+}

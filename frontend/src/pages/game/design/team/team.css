@@ -51,6 +51,12 @@
 .gtm-chip[aria-pressed='true'] { background: var(--gtm-accent); border-color: var(--gtm-accent); color: #FFFFFF; }
 .gtm-cnt { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; background: var(--gtm-card-2); color: var(--gtm-text); }
 .gtm-chip[aria-pressed='true'] .gtm-cnt { background: rgba(255, 255, 255, .22); color: #FFFFFF; }
+/* v3: нули — серым, без тревоги; действия основателя справа в шапке */
+.gtm-chip[data-zero='true']:not([aria-pressed='true']) { color: var(--gtm-muted); }
+.gtm-chip[data-zero='true']:not([aria-pressed='true']) .gtm-cnt { opacity: .7; }
+.gtm-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.gtm-gear { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.gtm-gear li { display: inline-flex; align-items: center; gap: 4px; }
 .gtm-empty { margin: 24px 0; font-size: 14px; color: var(--gtm-muted); text-align: center; }
 
 .gtm-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr)); gap: 12px; }

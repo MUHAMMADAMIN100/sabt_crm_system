@@ -17,8 +17,8 @@ import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import Building, { BUILDING_NAMES } from '@/components/game/art/BuildingArt'
 import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
-import PresenceDot, { presenceFromCrm, type Presence } from '@/components/game/PresenceDot'
-import type { AllocationItem, BuildingKind, TeamView } from '@/types/game'
+import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
+import type { AllocationItem, BuildingKind, TeamView, UtilityKey } from '@/types/game'
 import './team.css'
 
 type Person = TeamView['people'][number]
@@ -30,6 +30,8 @@ export interface TeamDesignViewProps {
   /** Фильтр снаружи (страница держит его в адресе ?show=); без него вид помнит фильтр сам. */
   filter?: TeamFilter
   onFilter?: (f: TeamFilter) => void
+  /** Справа в шапке (v3: «Награды N» основателя). */
+  actions?: ReactNode
 }
 
 // ─── иконки макета (viewBox 24×24, обводка) ───────────────────────────────
@@ -61,6 +63,7 @@ const ICON = {
   layers: 'm12 2 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 17l9 5 9-5',
   scale: 'M12 3v18 M5 7h14 M5 7l-3 6a3 3 0 0 0 6 0z M19 7l-3 6a3 3 0 0 0 6 0z M8 21h8',
   info: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 11v5 M12 7.5v.5',
+  check: 'M20 6 9 17l-5-5',
 }
 
 function Ico({ d, size = 14, w = 2.2, fill, className, style }: { d: string; size?: number; w?: number; fill?: boolean; className?: string; style?: CSSProperties }) {
@@ -79,9 +82,6 @@ const plural = (n: number, a: string, b: string, c: string) => {
 }
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 const byG = (g: 'm' | 'f' | null | undefined, m: string, f: string) => (g === 'f' ? f : m)
-const money = (v: number) => String(Math.round(Number(v) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' с.'
-const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
-const monthWord = (ym: string) => MONTHS[(Number(String(ym).slice(5, 7)) || 1) - 1] || ''
 const r1 = (v: number) => Math.round(v * 10) / 10
 
 // ─── правила экрана (одни на фильтры, шапку, ходы) ────────────────────────
@@ -179,7 +179,7 @@ const FLAME_OUT = 'M7 .8C8.6 4.6 12.8 6.6 12.6 11.4 12.4 15.2 10 17.2 7 17.2S1.6
 const FLAME_IN = 'M7 8.2C8.4 10.2 10 11.4 9.7 13.6 9.4 15.4 8.3 16.2 7 16.2S4.7 15.4 4.4 13.8C4.2 12.2 5.5 11.5 5.9 9.9 6.3 10.8 6.7 11.2 7 11.4Z'
 
 // ═══════════════════════════════════════════════════════════════════════════
-function TeamDesignView({ data, onPick, filter: outer, onFilter }: TeamDesignViewProps) {
+function TeamDesignView({ data, onPick, filter: outer, onFilter, actions }: TeamDesignViewProps) {
   const [own, setOwn] = useState<FilterKey>('all')
   const filter = outer ?? own
   const setFilter = onFilter ?? setOwn
@@ -196,19 +196,13 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter }: TeamDesignVie
   }), [isFree, isLow])
   const shown = people.filter(tests[filter])
 
-  // Шапка: энергия команды, где люди сейчас, свободные и перегруженные.
-  const head = useMemo(() => {
-    const pres = people.map(p => presenceFromCrm(p.crm?.status))
-    const n = (x: Presence) => pres.filter(v => v === x).length
-    return {
-      avg: Math.round(data.energy?.avg ?? 0),
-      hasEnergy: people.some(p => p.energy),
-      working: n('working'), brk: n('break'), away: n('away') + n('off'), vac: n('vacation'),
-      free: people.filter(isFree).map(p => p.name),
-      over: people.filter(isOver).map(p => p.name),
-      low: people.filter(isLow).map(p => p.name),
-    }
-  }, [people, data.energy, isFree, isLow])
+  // v3 (05.12.2026): сверху — три фильтра без имён (имена — в подсказке); «Перегружены» и
+  // «Опоздали сегодня» — только когда есть кто-то (или фильтр уже выбран). Нули — серые.
+  const MAIN: readonly FilterKey[] = ['all', 'lowEnergy', 'free', 'help']
+  const chips = FILTERS.map(f => {
+    const who = people.filter(tests[f.key])
+    return { ...f, n: who.length, names: who.map(p => p.name) }
+  }).filter(f => MAIN.includes(f.key) || f.n > 0 || f.key === filter)
 
   return (
     <div className="gtm">
@@ -220,52 +214,24 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter }: TeamDesignVie
       </svg>
 
       <header className="gtm-head">
-        <div className="gtm-title" title="Энергия, кто где по «Сменам», кто свободен и кто перегружен">
+        <div className="gtm-title">
           <h1>Команда</h1>
         </div>
-        <ul className="gtm-sum" aria-label="Команда сейчас">
-          {head.hasEnergy && (
-            <li title="Средняя энергия команды: очередь задач, переработки, опоздания, разброс по бизнесам">
-              <EnergyBattery value={head.avg} level={head.avg >= 70 ? 'high' : head.avg >= 40 ? 'mid' : 'low'} size={14} label={`Средняя энергия команды ${head.avg}%`} />
-              <small>средняя энергия</small>
-            </li>
-          )}
-          <li title={`На работе ${head.working}${head.brk ? `, перерыв ${head.brk}` : ''}${head.away ? `, дома ${head.away}` : ''}${head.vac ? `, в отпуске ${head.vac}` : ''}`}>
-            <span className="gtm-ico" style={{ background: 'var(--gtm-ok-soft)' }}><PresenceDot presence="working" size={9} /></span>
-            <b style={{ color: 'var(--gtm-ok)' }}>{head.working}</b><small>на работе</small>
-            {head.brk > 0 && <small>· перерыв {head.brk}</small>}
-            {head.away > 0 && <small>· дома {head.away}</small>}
-          </li>
-          <li title={head.free.length ? `Свободны: ${head.free.join(', ')}` : 'Свободных нет'}>
-            <span className="gtm-ico" style={{ background: 'var(--gtm-ok-soft)', color: 'var(--gtm-ok)' }}><Ico d={ICON.person} size={15} /></span>
-            <b>{head.free.length}</b><small>{plural(head.free.length, 'свободен', 'свободны', 'свободны')}</small>
-            {head.free.length > 0 && <span className="gtm-names">{head.free.join(', ')}</span>}
-          </li>
-          <li title={head.over.length ? `Перегружены: ${head.over.join(', ')}` : 'Никто не перегружен'}>
-            <span className="gtm-ico" style={{ background: 'var(--gtm-late-soft)', color: 'var(--gtm-late)' }}><Ico d={ICON.flame} size={15} fill /></span>
-            <b style={{ color: head.over.length ? 'var(--gtm-late)' : undefined }}>{head.over.length}</b><small>перегружены</small>
-            {head.over.length > 0 && <span className="gtm-names" style={{ color: 'var(--gtm-late)' }}>{head.over.join(', ')}</span>}
-          </li>
-          {head.low.length > 0 && (
-            <li title={`Энергия на нуле: ${head.low.join(', ')}`}>
-              <span className="gtm-ico" style={{ background: 'var(--gtm-red-soft)', color: 'var(--gtm-red)' }}><Ico d={ICON.battery} size={15} /></span>
-              <b style={{ color: 'var(--gtm-red)' }}>{head.low.length}</b><small>на нуле</small>
-              <span className="gtm-names" style={{ color: 'var(--gtm-red)' }}>{head.low.join(', ')}</span>
-            </li>
-          )}
-        </ul>
+        {actions && <div className="gtm-actions">{actions}</div>}
       </header>
 
       <div className="gtm-body">
         <div className="gtm-left">
           <div className="gtm-filters" role="group" aria-label="Показать">
-            {FILTERS.map(f => {
+            {chips.map(f => {
               const on = filter === f.key
+              const tipText = f.key === 'all' ? 'Вся команда' : f.names.length ? f.names.join(', ') : EMPTY[f.key]
               return (
-                <button key={f.key} type="button" className="gtm-chip" aria-pressed={on} onClick={() => setFilter(f.key)}>
-                  <Ico d={f.d} size={14} w={2.3} style={{ stroke: on ? '#FFFFFF' : f.tone }} />
+                <button key={f.key} type="button" className="gtm-chip" aria-pressed={on} onClick={() => setFilter(f.key)}
+                  data-tip={tipText} data-tip-t={f.label} data-zero={f.n === 0 && f.key !== 'all' ? 'true' : undefined}>
+                  <Ico d={f.d} size={14} w={2.3} style={{ stroke: on ? '#FFFFFF' : f.n === 0 && f.key !== 'all' ? 'var(--gtm-muted)' : f.tone }} />
                   {f.label}
-                  <span className="gtm-cnt">{people.filter(tests[f.key]).length}</span>
+                  <span className="gtm-cnt">{f.n}</span>
                 </button>
               )
             })}
@@ -333,7 +299,6 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
   const lateBits = [
     c ? (c.lateMonth > 0 ? `Опозданий в месяце: ${c.lateMonth}` : 'В этом месяце без опозданий') : null,
     c?.lateNotice ? byG(p.gender, 'предупредил заранее', 'предупредила заранее') : null,
-    c && (c.fined || c.forgiven) ? `штраф ${c.fined} / прощено ${c.forgiven}` : null,
   ].filter(Boolean).join(' · ')
   const tags: { text: string; bg: string; fg: string; d: string }[] = []
   if (free) tags.push({ text: byG(p.gender, 'свободен', 'свободна'), bg: 'var(--gtm-ok)', fg: '#0B2414', d: ICON.person })
@@ -440,10 +405,10 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
       <div className="gtm-cb">
         <div className="gtm-r1">
           <h3 title={p.name}><span className="gtm-name">{p.name}</span></h3>
-          <span className="gtm-lvl">ур. {L}</span>
+          <span className="gtm-lvl" data-tip="Растёт от задач в срок, сундука и звёзд. Каждые 3 уровня — новое звание." data-tip-t="Уровень">ур. {L}</span>
           <span style={{ flex: 1 }} />
-          <span className="gtm-stk"
-            title={p.streak > 0 ? `Серия ${p.streak} ${plural(p.streak, 'день', 'дня', 'дней')} без просрочек` : `Серия прервалась, лучшая — ${p.bestStreak} ${plural(p.bestStreak, 'день', 'дня', 'дней')}`}
+          <span className="gtm-stk" data-tip-t="Серия"
+            data-tip={p.streak > 0 ? `Серия ${p.streak} ${plural(p.streak, 'день', 'дня', 'дней')} без просрочек` : `Серия прервалась, лучшая — ${p.bestStreak} ${plural(p.bestStreak, 'день', 'дня', 'дней')}`}
             style={{ background: p.streak > 0 ? 'var(--gtm-lvl-bg)' : 'var(--gtm-card-2)', color: p.streak > 0 ? 'var(--gtm-gold-text)' : 'var(--gtm-muted)' }}>
             <Ico d={ICON.flame} size={13} fill />{p.streak > 0 ? `серия ${p.streak} дн.` : `лучшая ${p.bestStreak}`}
           </span>
@@ -458,7 +423,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
         </div>
 
         {e && (
-          <div className="gtm-energy" data-level={e.level} title={e.advice ? `Совет: ${e.advice}` : undefined}>
+          <div className="gtm-energy" data-level={e.level} data-tip-t="Энергия" data-tip={e.advice ? `Совет: ${e.advice}` : 'Силы на неделю. Падает от переработок и завалов, растёт от отдыха.'}>
             <span className="gtm-energy-top">
               <EnergyBattery value={e.value} level={e.level} size={12} />
               <b style={{ color: ENERGY_COLOR[e.level]?.text }}>Энергия — {ENERGY_COLOR[e.level]?.word ?? 'средне'}</b>
@@ -508,26 +473,18 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
               <div><dt>KPI</dt><dd><b style={{ color: kpi == null ? 'var(--gtm-muted)' : kpi >= 85 ? 'var(--gtm-ok)' : kpi < 70 ? 'var(--gtm-late)' : 'var(--gtm-text)' }}>{kpi == null ? 'нет' : `${kpi}%`}</b></dd></div>
               <div><dt>Просрочки</dt><dd><b style={{ color: p.late ? 'var(--gtm-late)' : 'var(--gtm-ok)' }}>{p.late || 'нет'}</b></dd></div>
             </dl>
-            {p.salary && (
-              <>
-                <span className="gtm-line" style={{ fontWeight: 600 }}><Ico d={ICON.wallet} size={13} style={{ stroke: 'var(--gtm-muted)' }} />Зарплата · {monthWord(p.salary.ym)}</span>
-                <dl className="gtm-sal" title={`Видите только вы и ${p.name}. Цифры — из «Финансов», игра зарплату не меняет.`}>
-                  <dt>Оклад</dt><dd>{money(p.salary.salary)}</dd>
-                  <dt>Бонус</dt><dd>{money(p.salary.bonus)}</dd>
-                  <dt>Штрафы</dt><dd style={{ color: p.salary.fine ? 'var(--gtm-late)' : undefined }}>{money(p.salary.fine)}</dd>
-                  <dt>Аванс</dt><dd>{money(p.salary.advance)}</dd>
-                  <dt>Выплачено</dt><dd>{money(p.salary.paid)}</dd>
-                  <dt style={{ color: 'var(--gtm-text)', fontWeight: 600 }}>К выплате</dt><dd style={{ fontWeight: 700, color: 'var(--gtm-gold-text)' }}>{money(p.salary.toPay)}</dd>
-                </dl>
-              </>
-            )}
             {lateBits && <span className="gtm-line" style={{ color: 'var(--gtm-muted)' }}><Ico d={ICON.cal} size={13} /><span className="gtm-txt" title={lateBits}>{lateBits}</span></span>}
-            <ul className="gtm-legend" aria-label="Коммуналка дома">
-              <UtilItem on={u.ai} d={ICON.bulb} label="Свет" what="ИИ-помощник" />
-              <UtilItem on={u.tg} d={ICON.drop} label="Вода" what="Telegram" />
-              <UtilItem on={u.shift} d={ICON.heat} label="Тепло" what="смена открыта" />
-              <UtilItem on={u.rest} d={ICON.leaf} label="Сад" what="без переработок" />
+            <ul className="gtm-legend" aria-label="Оснащение дома">
+              <UtilItem on={chOn(u, 'light', u.ai)} d={ICON.bulb} label="Свет" what={chWhat(u, 'light', 'ИИ, интернет, подписки')} />
+              <UtilItem on={chOn(u, 'water', u.tg)} d={ICON.drop} label="Вода" what={chWhat(u, 'water', 'Telegram')} />
+              <UtilItem on={chOn(u, 'heat', u.shift)} d={ICON.heat} label="Тепло" what="смена открыта" />
+              <UtilItem on={chOn(u, 'garden', u.rest)} d={ICON.leaf} label="Сад" what="без переработок" />
             </ul>
+            {(u.gear?.length ?? 0) > 0 && (
+              <ul className="gtm-gear" aria-label="Оснащение">
+                {u.gear!.map(g => <li key={g.id}><Ico d={ICON.check} size={12} w={2.6} style={{ stroke: 'var(--gtm-ok)' }} />{g.name}</li>)}
+              </ul>
+            )}
             {items.length > 0 && (
               <ul className="gtm-legend" aria-label="Бизнесы за неделю">
                 {items.map((a, i) => (
@@ -538,13 +495,23 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
           </div>
         </details>
 
-        <button type="button" className="gtm-btn" onClick={ev => pick(ev.currentTarget)} aria-label={`Открыть: ${p.name} — похвалить, 1:1, задачи`}>
+        <button type="button" className="gtm-btn" onClick={ev => pick(ev.currentTarget)} aria-label={`Открыть: ${p.name} — оснащение, похвалить, задача, 1:1`}>
           Открыть<Ico d={ICON.chev} size={12} w={2.6} />
         </button>
       </div>
     </li>
   )
 })
+
+/** v3: прибор дома по каналам (свойства человека и отметки основателя); старое поле — запасной вариант. */
+const chOn = (u: Person['util'], k: UtilityKey, old: boolean | null) => {
+  const ch = u.channels?.find(c => c.key === k)
+  return ch ? ch.on : old
+}
+const chWhat = (u: Person['util'], k: UtilityKey, old: string) => {
+  const ch = u.channels?.find(c => c.key === k)
+  return ch && ch.missing.length ? `нет: ${ch.missing.join(', ')}` : old
+}
 
 function UtilItem({ on, d, label, what }: { on: boolean | null; d: string; label: string; what: string }) {
   const color = on == null ? 'var(--gtm-muted)' : on ? 'var(--gtm-ok)' : 'var(--gtm-late)'

@@ -4,11 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// «Команда» (04.12.2026, вид по макету): фильтры (и ?show= в адресе), зарплата в «Подробнее»
-// карточки, окно над человеком с «Похвалить» / «1:1» / «Дать задачу», доступ.
+// «Команда» (04.12.2026, вид по макету; v3 — 05.12.2026): фильтры (и ?show= в адресе), зарплаты
+// и сумм денег нет, лист человека: оснащение-переключатели, «Похвалить» / «1:1» / «Дать задачу»,
+// награды основателя («Вручить»), доступ.
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
-  team: vi.fn(), praise: vi.fn(),
+  team: vi.fn(), praise: vi.fn(), setPersonProps: vi.fn(), rewards: vi.fn(), approveClaim: vi.fn(),
 }))
 
 vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user }) }))
@@ -18,6 +19,11 @@ vi.mock('@/services/game.api', () => ({
     team: ['game', 'team'], world: ['game', 'world'], rules: ['game', 'rules'],
   },
   gameApi: { team: mocks.team, praise: mocks.praise },
+  gameKeysV3: { rewards: ['game', 'rewards'], props: ['game', 'props'] },
+  gameApiV3: {
+    setPersonProps: mocks.setPersonProps, rewards: mocks.rewards, approveClaim: mocks.approveClaim,
+    rejectClaim: vi.fn(), saveRewardCatalog: vi.fn(), grantCoins: vi.fn(), savePropsCatalog: vi.fn(),
+  },
 }))
 
 import TeamTownsPage from './TeamTownsPage'
@@ -34,7 +40,12 @@ function person(over: Record<string, any>) {
       status: 'working', mood: 'ok', statusText: 'пришла в 08:55', startedLabel: '08:55', lateMin: null,
       lateMonth: 0, fined: 0, forgiven: 0, lateNotice: false, kpiPct: 90,
     },
-    salary: { ym: '2026-12', salary: 4000, bonus: 500, fine: 0, advance: 1000, paid: 1000, toPay: 3500 },
+    salary: null,
+    coins: 42,
+    props: [
+      { id: 'internet', name: 'Интернет', icon: 'wifi', utility: 'light', has: true, source: 'founder', autoHas: null, note: null },
+      { id: 'laptop', name: 'Ноутбук', icon: 'laptop', utility: null, has: null, source: 'none', autoHas: null, note: null },
+    ],
     energy: { value: 80, level: 'high', reasons: [], advice: null },
     allocation: [{ townId: 'smm', name: 'WeBrand · СММ', color: '#2DD4BF', share: 100, tasks: 6 }],
     late: 0, doneWeek: 6, onTimePct: 95, houses: 2, trend: 'up',
@@ -66,6 +77,14 @@ const view = {
     title: 'Цитадель', level: 1, name: 'Котлован', nextLevel: 2, nextName: 'Фундамент', req: [], ready: false,
     bottleneck: null, etaText: 'через 3 недели', task: null, unlocks: null, fund: null, levels: [], configured: true,
   },
+  propsCatalog: [
+    { id: 'internet', name: 'Интернет', icon: 'wifi', utility: 'light', auto: null, roles: [], builtIn: true },
+    { id: 'laptop', name: 'Ноутбук', icon: 'laptop', utility: null, auto: null, roles: [], builtIn: true },
+  ],
+  rewardClaims: [{
+    id: 'c1', rewardId: 'lunch', rewardName: 'Обед с командой', icon: 'lunch', price: 60, userId: 'u2', userName: 'Далер',
+    note: 'в пятницу', status: 'pending', createdAt: '2026-12-05T09:00:00Z', decidedAt: null, decidedByName: null, reason: null, when: null,
+  }],
 }
 
 const renderPage = (url = '/game/team') => render(
@@ -83,6 +102,11 @@ describe('TeamTownsPage', () => {
     mocks.user = { id: 'f1', name: 'Владелец', role: 'founder', isActive: true }
     mocks.team.mockReset().mockResolvedValue(view)
     mocks.praise.mockReset().mockResolvedValue({ ok: true })
+    mocks.setPersonProps.mockReset().mockResolvedValue([])
+    mocks.approveClaim.mockReset().mockResolvedValue({ ...view.rewardClaims[0], status: 'approved', when: 'пт, 15 дек' })
+    mocks.rewards.mockReset().mockResolvedValue({
+      coins: { balance: 0, held: 0, earnedWeek: 0, recent: [], goal: null }, catalog: [], claims: [], toReview: view.rewardClaims,
+    })
   })
   afterEach(() => { vi.restoreAllMocks() })
 
@@ -110,36 +134,57 @@ describe('TeamTownsPage', () => {
     expect(within(filters).getByRole('button', { name: /Энергия на нуле\s*1/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('зарплата — в свёрнутом «Подробнее» карточки', async () => {
+  it('зарплаты и сумм денег нет — ни в карточке, ни в листе человека', async () => {
+    const user = userEvent.setup()
     renderPage()
     const card = await screen.findByRole('listitem', { name: 'Мадина' })
-    const details = within(card).getByText('Оклад').closest('details')
-    expect(details).not.toBeNull()
-    expect(details).not.toHaveAttribute('open')
-    expect(within(details!).getByText('Подробнее')).toBeInTheDocument()
-    expect(within(details!).getByText('Аванс')).toBeInTheDocument()
-    expect(within(details!).getByTitle(/Видите только вы и Мадина/)).toBeInTheDocument()
+    expect(within(card).queryByText('Оклад')).not.toBeInTheDocument()
+    await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
+    await screen.findByRole('dialog', { name: /Мадина: оснащение/ })
+    expect(document.body.textContent).not.toMatch(/зарплат|\d\s?с\.|сомони/i)
   })
 
-  it('окно над человеком: «Похвалить» отправляет текст через gameApi.praise; есть 1:1 и «Дать задачу»', async () => {
-    // jsdom не считает размеры — окно над объектом закрылось бы сразу («объект за краем экрана»).
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
-      { left: 100, top: 300, right: 180, bottom: 340, width: 80, height: 40, x: 100, y: 300, toJSON: () => ({}) } as DOMRect,
-    )
+  it('лист человека: «Похвалить» отправляет текст через gameApi.praise; есть 1:1 и «Дать задачу»', async () => {
     const user = userEvent.setup()
     renderPage()
     const card = await screen.findByRole('listitem', { name: 'Мадина' })
     await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
 
-    const pop = await screen.findByRole('dialog', { name: 'Мадина' })
-    expect(within(pop).getByRole('link', { name: /Встреча 1:1 с сотрудником Мадина/ })).toHaveAttribute('href', '/ceo?tab=week')
-    expect(within(pop).getByRole('link', { name: /Дать задачу: Мадина/ })).toHaveAttribute('href', expect.stringContaining('/employees/week?issue=1&assignee='))
+    const sheet = await screen.findByRole('dialog', { name: /Мадина: оснащение/ })
+    expect(within(sheet).getByRole('link', { name: /Встреча 1:1 с сотрудником Мадина/ })).toHaveAttribute('href', '/ceo?tab=week')
+    expect(within(sheet).getByRole('link', { name: /Дать задачу: Мадина/ })).toHaveAttribute('href', expect.stringContaining('/employees/week?issue=1&assignee='))
 
-    await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Похвалить: Мадина' })) })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Похвалить: Мадина' })) })
     const dialog = await screen.findByRole('dialog', { name: /Похвалить: Мадина/ })
     await act(async () => { await user.type(within(dialog).getByLabelText('За что хвалите'), 'Все рилсы раньше срока') })
     await act(async () => { await user.click(within(dialog).getByRole('button', { name: /Отправить звезду/ })) })
     expect(mocks.praise).toHaveBeenCalledWith('u1', 'Все рилсы раньше срока')
+  })
+
+  it('оснащение: переключатель «Интернет» снимает отметку — PUT /game/people/:id/props', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const card = await screen.findByRole('listitem', { name: 'Мадина' })
+    await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
+    const sheet = await screen.findByRole('dialog', { name: /Мадина: оснащение/ })
+    const net = within(sheet).getByRole('switch', { name: 'Интернет: есть' })
+    expect(net).toHaveAttribute('aria-checked', 'true')
+    expect(within(sheet).getByRole('switch', { name: 'Ноутбук: не отмечено' })).toHaveAttribute('aria-checked', 'false')
+    await act(async () => { await user.click(net) })
+    expect(mocks.setPersonProps).toHaveBeenCalledWith('u1', { items: [{ id: 'internet', has: false }] })
+  })
+
+  it('награды: «Награды 1» — заявка ждёт, «Вручить» с датой', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const btn = await screen.findByRole('button', { name: 'Награды: 1 ждут решения' })
+    await act(async () => { await user.click(btn) })
+    const sheet = await screen.findByRole('dialog', { name: 'Награды' })
+    const give = await within(sheet).findByRole('button', { name: 'Вручить: Далер — Обед с командой' })
+    await act(async () => { await user.click(give) })
+    await act(async () => { await user.type(within(sheet).getByLabelText('Когда вручите: Далер'), 'пт, 15 дек') })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Вручить' })) })
+    expect(mocks.approveClaim).toHaveBeenCalledWith('c1', { when: 'пт, 15 дек' })
   })
 
   it('энергия: батарейка, причины, совет и «Работает в 3 бизнесах»; фильтр «Энергия на нуле»', async () => {
@@ -148,12 +193,14 @@ describe('TeamTownsPage', () => {
     const card = await screen.findByRole('listitem', { name: 'Далер' })
     expect(within(card).getByRole('img', { name: 'Энергия 18%' })).toBeInTheDocument()
     expect(within(card).getAllByText(/7 задач на неделю при норме 5/).length).toBeGreaterThan(0)
-    expect(within(card).getByTitle('Совет: передайте 2 задачи')).toBeInTheDocument()
+    expect(card.querySelector('[data-tip="Совет: передайте 2 задачи"]')).not.toBeNull()
     expect(within(card).getByText('Работает в 3 бизнесах')).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'Команда сейчас' })).toHaveTextContent(/на нуле\s*Далер/)
 
     const filters = screen.getByRole('group', { name: 'Показать' })
-    await act(async () => { await user.click(within(filters).getByRole('button', { name: /Энергия на нуле\s*1/ })) })
+    const low = within(filters).getByRole('button', { name: /Энергия на нуле\s*1/ })
+    // Имена — в подсказке, не на экране.
+    expect(low).toHaveAttribute('data-tip', 'Далер')
+    await act(async () => { await user.click(low) })
     expect(within(cards()).queryByText('Мадина')).not.toBeInTheDocument()
     expect(within(cards()).getByText('Далер')).toBeInTheDocument()
   })

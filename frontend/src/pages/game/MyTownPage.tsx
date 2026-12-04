@@ -1,14 +1,14 @@
 // «Игра» · Мой город (/game/me) — 04.12.2026, docs/GAME_SPEC.md §1, §4, §7, §8.
 // Вид — один в один с одобренных владельцем макетов EmployeeTown (компьютер) и MobileEmployee
-// (телефон): design/me/MyTownDesignView. Полоса показателей, карта (свой usePanZoom), «Главный
-// ход», квесты дня с сундуком, серия, своя зарплата (видит только сам человек; под «Войти как»
-// сервер присылает null — блока нет), «Подробнее» (неделя, коммуналка, награды, звёзды) — внутри вида.
-// «Сделано» у квеста ведёт на саму задачу в CRM: игра ничего не закрывает за человека.
+// (телефон): design/me/MyTownDesignView. v3 (05.12.2026): сверху монеты · серия · сундук, «Сегодня»
+// (до 3 задач и большой сундук), ремесло роли, «Награды» (цель и магазин), «Мои бизнесы» (идея,
+// «изучил», результат), «Подробнее». Зарплаты и сумм денег в игре нет (п.4, п.15).
+// «Открыть» у задачи ведёт на саму задачу в CRM: игра ничего не закрывает за человека.
 //
 // Страница отвечает за данные (gameApi.me, свежие 60 с), сундук (gameApi.openChest) и маленькое
 // окно над объектом карты: дом-проект (сделано, стадия, части, этапы сделки, «Открыть в CRM»),
-// сам человек (смена, энергия с подсказками, главный ход, «Вернуть серию»), свой дом (коммуналка
-// и как включить), здание бизнес-стройки (ProjectBuildPop: «Сообщить о результате», мои заявки,
+// сам человек (смена, энергия — одним словом, главный ход, «Вернуть серию»), свой дом (оснащение:
+// что есть и чего нет), здание бизнес-стройки (ProjectBuildPop: «Сообщить о результате», мои заявки,
 // цифра мэра). Мэру — значок «Заявки N» в шапке (RequestsInbox). Полный экран и формат «Город / Список» — обёртка GameStage (на телефоне только
 // «Город»: список проектов и так под мини-картой). Разделы игры — подменю «Игры» в боковом меню,
 // на телефоне — вкладки сверху.
@@ -17,6 +17,9 @@ import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Castle, Check, ExternalLink, Flame } from 'lucide-react'
+import { RewardRibbon, useRewards } from './rewards/RewardsShop'
+import { coinsWord, tp } from './rewards/rewardUi'
+import { HomeEquip } from './design/me/MyTownPanel'
 import EnergyBattery from '@/components/game/EnergyBattery'
 import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
@@ -32,7 +35,7 @@ import { useIsPhone } from './design/me/meUi'
 import MyTownList from './MyTownList'
 import ProjectBuildPop from './ProjectBuildPop'
 import { RequestsButton } from './RequestsInbox'
-import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, UTIL_META, UtilIcon, errorText, plural, utilItems } from './gameUi'
+import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, errorText, plural } from './gameUi'
 import './game.css'
 import '@/lib/game/motion.css'
 
@@ -85,8 +88,10 @@ function MyBody({ data }: { data: MyGameView }) {
   const chest = useMutation({
     mutationFn: () => gameApi.openChest(),
     onSuccess: d => {
+      const before = qc.getQueryData<MyGameView>(gameKeys.me)?.coins?.balance
+      const got = d.coins && before != null ? d.coins.balance - before : 0
       qc.setQueryData(gameKeys.me, d)
-      toast.success(`Сундук открыт: +${d.questBonus} опыта и украшение для города`)
+      toast.success(got > 0 ? `Сундук: +${got} ${coinsWord(got)} и украшение для города` : 'Сундук открыт: украшение для города', { icon: '🎁' })
     },
     onError: (e: unknown) => toast.error(errorText(e, 'Не удалось открыть сундук. Обновите страницу и попробуйте ещё раз.')),
   })
@@ -98,9 +103,12 @@ function MyBody({ data }: { data: MyGameView }) {
     [format, data.houses, pickHouse],
   )
   const sel = pop?.data ?? null
+  // Награды: лента «Награда ваша», когда основатель подтвердил (запрос — только у кого есть монеты).
+  const rewards = useRewards(!!data.coins && data.me.role !== 'founder')
 
   return (
     <>
+      <RewardRibbon view={rewards.data} />
       <GameStage title="Мой город" formats={formats} format={format} onFormat={setFormat}>
         <MyTownDesignView data={data} onPick={pick} selected={sel}
           onOpenChest={openChest} chestPending={chestPending} listView={list} />
@@ -115,7 +123,7 @@ function MyBody({ data }: { data: MyGameView }) {
 
 function popLabel(sel: Picked | null, data: MyGameView): string {
   if (!sel) return 'Мой город'
-  if (sel.kind === 'home') return 'Мой дом: коммуналка'
+  if (sel.kind === 'home') return 'Мой дом: оснащение'
   if (sel.kind === 'npc') return `${firstName(data.me.name)}: смена, энергия и главный ход`
   if (sel.kind === 'build') {
     const f = findBuild(data, sel.id)
@@ -232,7 +240,7 @@ export function energyTip(reason: string): string {
 }
 
 /** Пояснение к энергии — подсказкой при наведении (05.12.2026: текстов-объяснений в игре нет). */
-const ENERGY_HINT = 'Видите вы и основатель. Энергия — не оценка, а сигнал распределить нагрузку; на зарплату и KPI не влияет'
+const ENERGY_HINT = 'Видите вы и основатель. Энергия — не оценка, а сигнал распределить нагрузку; ни на что в CRM не влияет'
 
 const ENERGY_HEAD: Record<EnergyView['level'], string> = {
   high: 'сил хватает — держите темп',
@@ -262,21 +270,12 @@ function NpcPop({ data }: { data: MyGameView }) {
         </span>
       )}
       {e && (
-        <section aria-label={`Ваша энергия ${e.value}%`} title={ENERGY_HINT} className="flex flex-col gap-1 border-t border-surface-700 pt-2">
+        <section aria-label={`Ваша энергия: ${ENERGY_HEAD[e.level]}`} className="flex flex-col gap-1 border-t border-surface-700 pt-2"
+          {...tp('Энергия', [e.reasons.map(r => { const t = energyTip(r); return t ? `${r} — ${t}` : r }).join('. '), ENERGY_HINT].filter(Boolean).join('. '))}>
           <span className="flex items-center gap-2 text-[13px] font-semibold">
-            <span className="min-w-0 flex-1">Энергия {e.value}% <span className="font-normal text-surface-300">— {ENERGY_HEAD[e.level]}</span></span>
+            <span className="min-w-0 flex-1">Энергия <span className="font-normal text-surface-300">— {ENERGY_HEAD[e.level]}</span></span>
             <EnergyBattery value={e.value} level={e.level} size={12} />
           </span>
-          {e.reasons.length > 0 ? (
-            <ul className="flex flex-col gap-1">
-              {e.reasons.map(r => {
-                const tip = energyTip(r)
-                return <li key={r} title={tip || undefined} aria-label={tip ? `${r} — ${tip}` : undefined} className="text-xs text-surface-100">{r}</li>
-              })}
-            </ul>
-          ) : (
-            <p title="Отпуск и ровная неделя заряжают батарейку" className="text-xs text-surface-100">Нагрузка в норме</p>
-          )}
         </section>
       )}
       <section aria-label="Главный ход" className="flex flex-col gap-1 border-t border-surface-700 pt-2">
@@ -284,13 +283,14 @@ function NpcPop({ data }: { data: MyGameView }) {
         {main ? (
           <>
             <b className="line-clamp-2 text-[13px] font-semibold">{main.title}</b>
-            <Link to={taskLink(main.taskId)} aria-label={`Сделано: открыть задачу «${main.title}» в CRM и закрыть её там`}
+            <Link to={taskLink(main.taskId)} aria-label={`Открыть задачу «${main.title}» в CRM`}
+              {...tp('Что даст', `Закроете в срок — опыт и монеты. Опыт: +${main.xp}.`)}
               className={`btn-primary min-h-[36px] self-start px-3 ${FOCUS}`}>
-              <Check aria-hidden="true" className="h-4 w-4" />Сделано · +{main.xp}
+              <ExternalLink aria-hidden="true" className="h-4 w-4" />Открыть
             </Link>
           </>
         ) : (
-          <span className="text-xs text-surface-300">Квестов нет</span>
+          <span className="text-xs text-surface-300">Задач на сегодня нет</span>
         )}
       </section>
       {restore && (!main || main.taskId !== restore.taskId) && (
@@ -302,40 +302,13 @@ function NpcPop({ data }: { data: MyGameView }) {
   )
 }
 
-// ---------- Окно над своим домом: коммуналка ----------
+// ---------- Окно над своим домом: оснащение ----------
 
 function HomePop({ me }: { me: GamePerson }) {
-  const items = utilItems(me.util)
-  const allOn = items.every(i => i.state !== false)
   return (
-    <div className="flex flex-col gap-2">
-      <span className="flex items-center gap-2">
-        <b className="flex-1 text-[15px] font-semibold">Мой дом</b>
-        <span className="inline-flex h-5 max-w-[65%] items-center truncate rounded-full px-2 text-xs font-semibold"
-          style={{ background: allOn ? 'var(--g-ok-soft)' : 'var(--g-gold-soft)', color: allOn ? 'var(--g-ok)' : 'var(--g-gold-text)' }}>
-          {me.util.summary}
-        </span>
-      </span>
-      <ul className="flex flex-col gap-1.5">
-        {items.map(i => {
-          const m = UTIL_META[i.key]
-          const off = i.state === false
-          return (
-            <li key={i.key} title={off ? m.fix : undefined} className="flex flex-col gap-0.5">
-              <span className="flex items-center gap-1.5 text-[13px] text-surface-100">
-                <UtilIcon k={i.key} size={16} color={i.state ? undefined : 'rgb(var(--surf-400))'} />
-                {i.text}
-                {i.state === true && <Check aria-label="есть" className="ml-auto h-4 w-4 flex-none text-[color:var(--g-ok)]" />}
-              </span>
-              {off && m.link && (
-                <span className="pl-[22px] text-xs text-[color:var(--g-gold-text)]">
-                  <Link to={m.link.to} title={m.fix} aria-label={`${m.link.label}. ${m.fix}`} className={`font-semibold underline underline-offset-2 ${FOCUS}`}>{m.link.label}</Link>
-                </span>
-              )}
-            </li>
-          )
-        })}
-      </ul>
+    <div className="gm-root flex flex-col gap-2" style={{ background: 'transparent' }}>
+      <b className="text-[15px] font-semibold">Мой дом</b>
+      <HomeEquip me={me} />
     </div>
   )
 }
