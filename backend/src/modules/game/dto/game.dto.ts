@@ -67,3 +67,37 @@ export class GamePraiseDto {
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(300)
   text: string;
 }
+
+/** POST /game/requests — «сделали результат» (05.12.2026). Границы delta проверяет сервис. */
+export class GameRequestDto {
+  @ApiProperty() @IsString() @Matches(/^[a-z0-9_-]{1,40}$/i)
+  townId: string;
+
+  @ApiProperty() @IsString() @Matches(/^[a-z0-9_-]{1,40}$/i)
+  buildingId: string;
+
+  @ApiProperty({ description: 'На сколько вырос результат; у дома-продукта (level) — 1' })
+  @IsNumber() @Min(0.1) @Max(1e9)
+  delta: number;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300)
+  note?: string;
+}
+
+/** POST /game/requests/:id/reject. */
+export class GameRejectDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300)
+  reason?: string;
+}
+
+/** POST /game/fact — мэр или основатель вписывает «сделано». */
+export class GameFactDto {
+  @ApiProperty() @IsString() @Matches(/^[a-z0-9_-]{1,40}$/i)
+  townId: string;
+
+  @ApiProperty() @IsString() @Matches(/^[a-z0-9_-]{1,40}$/i)
+  buildingId: string;
+
+  @ApiProperty() @IsNumber() @Min(0) @Max(1e9)
+  fact: number;
+}

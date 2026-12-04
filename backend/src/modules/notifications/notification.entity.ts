@@ -62,6 +62,8 @@ export enum NotificationType {
   GAME_LEVELUP            = 'game_levelup',
   /** «Игра»: Цитадель «Своя студия» улучшена — всем. */
   GAME_CITADEL            = 'game_citadel',
+  /** «Игра»: заявка «сделали результат» — мэру (или основателю) на решение, автору — решение (05.12.2026). */
+  GAME_REQUEST            = 'game_request',
 }
 
 @Entity('notifications')

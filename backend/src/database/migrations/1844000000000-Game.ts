@@ -16,7 +16,9 @@ import { addEnumValues } from '../migration-helpers';
  * ai_usage        — одна строка на запрос к ИИ-помощнику («свет» в доме).
  *
  * Кирпичи, кристаллы и опыт НЕ хранятся — считаются из CRM при чтении.
- * Плюс три типа уведомлений: game_praise, game_levelup, game_citadel.
+ * game_fact_requests — заявки «сделали результат» (05.12.2026): мэр или основатель
+ *                   подтверждает, цифра здания растёт.
+ * Плюс типы уведомлений: game_praise, game_levelup, game_citadel, game_request (05.12.2026).
  *
  * Всё IF NOT EXISTS: GameService.onModuleInit дублирует эту схему, чтобы
  * сервер не падал, если миграция отстала. Существующие таблицы не меняются.
@@ -40,7 +42,7 @@ export class Game1844000000000 implements MigrationInterface {
 }
 
 /** Новые типы уведомлений «Игры» (то же — в enum NotificationType). */
-export const GAME_NOTIFICATION_TYPES = ['game_praise', 'game_levelup', 'game_citadel'];
+export const GAME_NOTIFICATION_TYPES = ['game_praise', 'game_levelup', 'game_citadel', 'game_request'];
 
 /** Схема модуля — общая для миграции и GameService.onModuleInit. */
 export const GAME_DDL: string[] = [
@@ -92,4 +94,21 @@ export const GAME_DDL: string[] = [
      "createdAt" timestamptz DEFAULT now()
    )`,
   `CREATE INDEX IF NOT EXISTS "IDX_ai_usage_user" ON ai_usage ("userId", "createdAt" DESC)`,
+
+  // 05.12.2026: заявки «сделали результат» — сотрудник сообщает, что цифра здания выросла,
+  // мэр бизнеса (или основатель) подтверждает. Новая таблица, ни на что не влияет.
+  `CREATE TABLE IF NOT EXISTS game_fact_requests (
+     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+     "townId" varchar(40) NOT NULL,
+     "buildingId" varchar(40) NOT NULL,
+     "userId" uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     delta numeric(14,1) NOT NULL,
+     note varchar(300) NOT NULL DEFAULT '',
+     status varchar(10) NOT NULL DEFAULT 'pending',
+     reason varchar(300),
+     "decidedBy" uuid,
+     "decidedAt" timestamptz,
+     "createdAt" timestamptz DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS "IDX_game_fact_requests_status_town" ON game_fact_requests (status, "townId")`,
 ];

@@ -11,7 +11,7 @@ import { ClientsModule } from '../clients/clients.module';
 import { GameFounderGuard, GameMemberGuard } from './game-access';
 import { GameController } from './game.controller';
 import { GameDataService } from './game-data.service';
-import { AiUsage, GameEvent, GameSetting, GameTaskLink, GameUserState } from './game.entity';
+import { AiUsage, GameEvent, GameFactRequest, GameSetting, GameTaskLink, GameUserState } from './game.entity';
 import { GameService } from './game.service';
 import { GameStoreService } from './game-store.service';
 
@@ -25,7 +25,7 @@ import { GameStoreService } from './game-store.service';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([GameSetting, GameTaskLink, GameUserState, GameEvent, AiUsage]),
+    TypeOrmModule.forFeature([GameSetting, GameTaskLink, GameUserState, GameEvent, AiUsage, GameFactRequest]),
     GatewayModule,
     NotificationsModule,
     TasksModule,

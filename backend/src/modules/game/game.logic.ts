@@ -159,7 +159,37 @@ export function guessGender(name: string | null | undefined): 'm' | 'f' {
 
 /** Имя в игре — только имя, без фамилии и должности (04.12.2026, владелец). */
 export function firstName(name: string | null | undefined): string {
-  return String(name || '').trim().split(/\s+/)[0] || '';
+  return nameParts(name).first;
+}
+
+/** Окончания фамилий (05.12.2026): у части людей в CRM «Фамилия Имя» — Бобоев, Завков, Исроилзода, Туразода. */
+const SURNAME_ENDINGS = ['ова', 'ева', 'ёва', 'ина', 'зода', 'заде', 'иён', 'ов', 'ев', 'ёв', 'ин', 'ён', 'ян', 'ий'];
+/** Явные фамилии: у имён так не бывает (а -ина, -ий, -ин бывают: Сабрина, Нигина, Дмитрий, Амин). */
+const STRONG_SURNAME_ENDINGS = ['ова', 'ева', 'ёва', 'зода', 'заде', 'ов', 'ев', 'ёв'];
+
+const endsWithAny = (word: string, endings: string[]) => {
+  const w = String(word || '').toLowerCase();
+  return endings.some(e => w.length >= e.length + 2 && w.endsWith(e));
+};
+
+/** Слово похоже на фамилию: кончается на ов/ев/ин/зода/… и длиннее окончания хотя бы на 2 буквы. */
+export function looksLikeSurname(word: string): boolean {
+  return endsWithAny(word, SURNAME_ENDINGS);
+}
+
+/**
+ * Имя и фамилия из записи CRM. Обычно «Имя Фамилия». Запись «Фамилия Имя» (имя — второе
+ * слово), если первое слово похоже на фамилию, а второе есть и на фамилию не похоже; или
+ * первое — явная фамилия (-ов, -ева, -зода…), а второе — нет («Туразода Сабрина»).
+ */
+export function nameParts(name: string | null | undefined): { first: string; last: string } {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2 && looksLikeSurname(parts[0])) {
+    const strongFirst = endsWithAny(parts[0], STRONG_SURNAME_ENDINGS);
+    const secondIsSurname = strongFirst ? endsWithAny(parts[1], STRONG_SURNAME_ENDINGS) : looksLikeSurname(parts[1]);
+    if (!secondIsSurname) return { first: parts[1], last: parts[0] };
+  }
+  return { first: parts[0] || '', last: parts[1] || '' };
 }
 
 /** Имена людей для игры: только имя; у тёзок — плюс первая буква фамилии («Азам К.»). */
@@ -170,9 +200,8 @@ export function gameNames(users: { id: string; name: string }[]): Map<string, st
     count.set(f, (count.get(f) || 0) + 1);
   }
   return new Map(users.map(u => {
-    const parts = String(u.name || '').trim().split(/\s+/);
-    const f = parts[0] || '';
-    return [u.id, (count.get(f.toLowerCase()) || 0) > 1 && parts[1] ? `${f} ${parts[1][0]}.` : f];
+    const { first, last } = nameParts(u.name);
+    return [u.id, (count.get(first.toLowerCase()) || 0) > 1 && last ? `${first} ${last[0]}.` : first];
   }));
 }
 

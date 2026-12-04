@@ -5,6 +5,7 @@
 import { clearResponseCache } from '../../common/response-cache';
 import { NotificationType } from '../notifications/notification.entity';
 import { GameService } from './game.service';
+import { DEFAULT_TOWNS } from './game-defaults';
 
 const NOW = new Date('2026-12-04T06:00:00Z'); // пятница, 11:00 по Душанбе
 const TODAY = '2026-12-04';
@@ -25,15 +26,20 @@ const shift = (status: string, extra: any = {}) => ({
 const by = <T>(ids: string[], f: (id: string) => T | undefined) =>
   Object.fromEntries(ids.map(id => [id, f(id)]).filter(([, v]) => v !== undefined));
 
-function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?: Record<string, any[]> } = {}) {
+function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?: Record<string, any[]>; users?: any[]; requests?: any[]; approve?: string } = {}) {
   clearResponseCache();
-  const calls: Record<string, any[]> = { saveSetting: [], addEvent: [], addLink: [], notify: [], telegram: [], create: [], changed: [] };
+  const calls: Record<string, any[]> = {
+    saveSetting: [], addEvent: [], addLink: [], notify: [], telegram: [], create: [], changed: [],
+    season: [], bricks: [], events: [], createReq: [], approve: [], reject: [], setFact: [], reqQuery: [],
+  };
+  const people = [...active, ...(opts.users || [])];
+  const reqs: any[] = opts.requests || [];
   const dueSoon = (n: number, overdue = 0) => Array.from({ length: n }, (_, i) => ({
     uid: 'u2', taskId: `o${i}`, title: `Задача ${i}`, status: 'new', deadlineDay: i < overdue ? '2026-12-02' : '2026-12-07',
     overdue: i < overdue, projectId: null, projectType: null, linkTown: null,
   }));
   const data: any = {
-    activeUsers: async () => active,
+    activeUsers: async () => people,
     taskFacts: async (ids: string[]) => by(ids, id => ({ closed: opts.closed?.[id] || [], missed: [] })),
     openTasks: async (id: string) => (id === 'u2' ? dueSoon(7, 2).map(t => ({ ...t, deadlineAt: null, fromFounder: false, projectName: null, priority: 'medium', createdById: 'f1' })) : []),
     workCalendar: async (ids: string[]) => by(ids, () => ({ workdays: [1, 2, 3, 4, 5, 6], floating: false, offDays: [] })),
@@ -44,7 +50,7 @@ function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?:
     aiLight: async (ids: string[]) => by(ids, () => ({ allowed: true, lastUsedAt: null, usedLast7: false })),
     telegramLinked: async (ids: string[]) => by(ids, () => true),
     salary: async (id: string) => ({ ym: '2026-12', salary: 5000, bonus: 0, fine: 0, advance: 1000, vacation: 0, installment: 0, paid: 1000, toPay: 4000, _for: id }),
-    bricks: async () => ({ total: 700, last7: 20, last30: 90 }),
+    bricks: async (o: any) => { calls.bricks.push(o?.fromIso); return { total: 700, last7: 20, last30: 90 }; },
     crystals: async () => ({ total: 10, last7: 1, last30: 4 }),
     fundBalance: async (acc: string | null) => (acc ? { accountId: acc, name: 'Фонд «Студия»', balance: 50000 } : null),
     fundMonths: async (acc: string | null) => (acc ? [{ ym: '2026-10', amount: 10000, balance: 30000 }, { ym: '2026-11', amount: 15000, balance: 45000 }, { ym: '2026-12', amount: 5000, balance: 50000 }] : null),
@@ -63,7 +69,21 @@ function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?:
     userStates: async () => ({}),
     markLevel: async () => 'same',
     xpEvents: async () => [],
-    events: async () => [],
+    events: async (o: any) => { calls.events.push(o); return []; },
+    seasonReset: async (d: string, level: number) => { calls.season.push([d, level]); },
+    factRequests: async (o: any) => {
+      calls.reqQuery.push(o);
+      return reqs.filter(r => (!o.userId || r.userId === o.userId) && (!o.status || r.status === o.status)
+        && (!o.townIds || o.townIds.includes(r.townId)));
+    },
+    factRequest: async (id: string) => reqs.find(r => r.id === id) || null,
+    createFactRequest: async (r: any) => {
+      calls.createReq.push(r);
+      return { id: 'r-new', userName: people.find(u => u.id === r.userId)?.name ?? null, status: 'pending', createdAt: '2026-12-04T06:00:00.000Z', decidedAt: null, decidedByName: null, reason: null, ...r };
+    },
+    approveFactRequest: async (...a: any[]) => { calls.approve.push(a); return opts.approve || 'ok'; },
+    rejectFactRequest: async (...a: any[]) => { calls.reject.push(a); return true; },
+    setBuildingFact: async (...a: any[]) => { calls.setFact.push(a); return true; },
     weekTasks: async () => [
       { uid: 'u2', taskId: 't1', projectId: 'p-web', projectType: 'Web сайт', linkTown: null, done: false },
       { uid: 'u2', taskId: 't2', projectId: 'p-sabt', projectType: null, linkTown: null, done: false },
@@ -79,7 +99,7 @@ function make(opts: { settings?: Record<string, any>; projects?: any[]; closed?:
     jobs: async () => [],
     addEvent: async (e: any) => { calls.addEvent.push(e); },
     addLink: async (l: any) => { calls.addLink.push(l); },
-    user: async (id: string) => [FOUNDER, SABRINA, TIMUR].find(u => u.id === id) || null,
+    user: async (id: string) => [FOUNDER, SABRINA, TIMUR, ...(opts.users || [])].find(u => u.id === id) || null,
     accountExists: async () => true,
     activeUserIds: async () => active.map(u => u.id),
     openChest: async () => true,
@@ -231,7 +251,10 @@ describe('GameService — портфель основателя', () => {
     expect(sabt.attention.daysSince).toBeNull();
     // Samad: Тимур — разработчик, в команде по роли, хотя задач там нет
     expect(w.portfolio.find(p => p.townId === 'samad')!.team.map(x => [x.userId, x.share])).toEqual([['u2', 0]]);
-    expect(w.towns.find(t => t.id === 'samad')!.stage).toBe('Идея');
+    // 05.12.2026: стартапы v3 — Samad на стадии «Прототип», мэра нет (нет «Самада» и pm_dev).
+    expect(w.towns.find(t => t.id === 'samad')!.stage).toBe('Прототип');
+    expect(w.towns.find(t => t.id === 'samad')!.mayorId).toBeNull();
+    expect(w.requests).toEqual([]);
     // Тимур: 2 из 3 задач — Sabt и Namo; Сабрина: 1 — СММ. Всего 4 → 50% не в WeBrand.
     expect(w.investedShare).toBe(50);
     expect(w.moves.length).toBeGreaterThan(0);
@@ -283,5 +306,167 @@ describe('GameService — изменения', () => {
   it('сундук без закрытых квестов не открывается', async () => {
     const { svc } = make();
     expect(await rejects(svc.openChest(TIMUR))).toBe(true);
+  });
+});
+
+// ─── 05.12.2026: сезон с нуля, стартапы v3, мэр, заявки «сделали результат» ───
+
+const ALL_MARKS = { crmAutoAt: '2026-12-04', factsCleanAt: '2026-12-04', startupsV2At: '2026-12-04', startupsV3At: '2026-12-05' };
+
+describe('GameService — сезон с нуля (05.12.2026)', () => {
+  it('один раз: дата начала 2026-12-05, Цитадель уровень 1, отметка season1At; кирпичи и лента — с даты начала', async () => {
+    const { svc, calls } = make({
+      settings: {
+        citadel: { accountId: 'acc1', level: 3 }, start: { startDate: '2026-10-01' },
+        world: { towns: JSON.parse(JSON.stringify(DEFAULT_TOWNS)), ...ALL_MARKS },
+      },
+    });
+    const c = await svc.city(FOUNDER);
+    expect(calls.season).toEqual([['2026-12-05', 1]]);
+    const saved = calls.saveSetting.filter(([k]) => k === 'world').map(([, v]) => v);
+    expect(saved.some(v => v.season1At === TODAY && v.startupsV3At === '2026-12-05')).toBe(true);
+    expect(calls.bricks).toContain('2026-12-05');
+    expect(calls.bricks).not.toContain('2026-10-01');
+    expect(calls.events.find(e => e.kinds.includes('result'))).toMatchObject({ fromIso: '2026-12-05' });
+    expect(c.citadel.level).toBe(1);
+  });
+
+  it('отметка season1At уже стоит — дата основателя и Цитадель не трогаются', async () => {
+    const { svc, calls } = make({
+      settings: {
+        citadel: { accountId: 'acc1', level: 3 }, start: { startDate: '2026-12-10' },
+        world: { towns: JSON.parse(JSON.stringify(DEFAULT_TOWNS)), ...ALL_MARKS, season1At: '2026-12-05' },
+      },
+    });
+    const c = await svc.city(FOUNDER);
+    expect(calls.season).toEqual([]);
+    expect(calls.bricks).toContain('2026-12-10');
+    expect(c.citadel.level).toBe(3);
+  });
+
+  it('сбой чтения настроек — разовые правки не запускаются', async () => {
+    const { svc, calls, store } = make();
+    store.settings = async () => null;
+    await svc.city(FOUNDER);
+    expect(calls.season).toEqual([]);
+    expect(calls.saveSetting.filter(([k]) => k === 'world')).toHaveLength(0);
+  });
+
+  it('первый запуск: стартапы v3 и сезон сохраняются в карту', async () => {
+    const { svc, calls } = make({ settings: { citadel: { accountId: 'acc1' } } });
+    await svc.world(FOUNDER);
+    const last = calls.saveSetting.filter(([k]) => k === 'world').pop()![1];
+    expect(last.startupsV3At).toBe(TODAY);
+    expect(last.season1At).toBe(TODAY);
+    expect(last.towns.find((t: any) => t.id === 'cast').buildings[0].source.type).toBe('casting_base');
+  });
+});
+
+describe('GameService — заявки «сделали результат» и мэр (05.12.2026)', () => {
+  const SAMAD = { id: '1b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b', name: 'Завков Самад', role: 'pm_dev', isActive: true, isBlocked: false };
+  const ALI = { id: '2b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b', name: 'Бобоев Али', role: 'developer', isActive: true, isBlocked: false };
+  const users = [SAMAD, ALI].map(u => ({ ...u, secondaryRole: null, isFounder: false, gender: null, avatar: null }));
+  const world = () => ({
+    ...ALL_MARKS, season1At: '2026-12-05',
+    towns: JSON.parse(JSON.stringify(DEFAULT_TOWNS)).map((t: any) => (t.id === 'cast' ? { ...t, team: [ALI.id], mayorId: SAMAD.id } : t)),
+  });
+  const req = (extra: any = {}) => ({
+    id: 'r1', townId: 'cast', buildingId: 'b', userId: ALI.id, userName: ALI.name, delta: 1, note: '', status: 'pending',
+    createdAt: '2026-12-04T05:00:00.000Z', decidedAt: null, decidedByName: null, reason: null, ...extra,
+  });
+  const mk = (o: any = {}) => make({ settings: { citadel: { accountId: 'acc1' }, world: world() }, users, ...o });
+  const asUser = (u: any) => ({ ...u, impersonatorId: null });
+
+  it('команда подаёт заявку: запись, колокольчик game_request и Telegram мэру', async () => {
+    const { svc, calls } = mk();
+    const r = await svc.createRequest(asUser(ALI), { townId: 'cast', buildingId: 'b', delta: 1, note: 'новая главная' });
+    expect(calls.createReq[0]).toEqual({ townId: 'cast', buildingId: 'b', userId: ALI.id, delta: 1, note: 'новая главная' });
+    expect(r).toMatchObject({ buildingName: 'Сайт', townName: 'Namo', userName: 'Али', status: 'pending' });
+    expect(calls.notify[0]).toMatchObject({ userId: SAMAD.id, type: NotificationType.GAME_REQUEST });
+    expect(calls.telegram[0][0]).toBe(SAMAD.id);
+    expect(calls.changed.some(([id]) => id === SAMAD.id)).toBe(true);
+  });
+
+  it('чужой, CRM-источник, дом-продукт не на 1 и «Войти как» — отказ', async () => {
+    const { svc, calls } = mk();
+    expect(await rejects(svc.createRequest(asUser(SABRINA), { townId: 'cast', buildingId: 'e', delta: 100 }))).toBe(true);
+    expect(await rejects(svc.createRequest(asUser(ALI), { townId: 'cast', buildingId: 'a', delta: 5 }))).toBe(true);
+    expect(await rejects(svc.createRequest(asUser(ALI), { townId: 'cast', buildingId: 'b', delta: 2 }))).toBe(true);
+    expect(await rejects(svc.createRequest({ ...ALI, impersonatorId: 'f1' }, { townId: 'cast', buildingId: 'e', delta: 100 }))).toBe(true);
+    expect(calls.createReq).toHaveLength(0);
+  });
+
+  it('без мэра заявка уходит основателю', async () => {
+    const w = world();
+    w.towns.find((t: any) => t.id === 'cast').mayorId = null;
+    const { svc, calls } = make({ settings: { citadel: { accountId: 'acc1' }, world: w }, users });
+    await svc.createRequest(asUser(ALI), { townId: 'cast', buildingId: 'e', delta: 2500 });
+    expect(calls.notify.map(n => n.userId)).toEqual(['f1']);
+  });
+
+  it('мэр подтверждает: атомарно в хранилище, +10 опыта, автору — уведомление', async () => {
+    const { svc, calls } = mk({ requests: [req()] });
+    await svc.approveRequest(asUser(SAMAD), 'r1');
+    const [id, decider, xp, text, fallback] = calls.approve[0];
+    expect([id, decider, xp]).toEqual(['r1', SAMAD.id, 10]);
+    expect(text).toContain('Сайт');
+    expect(Array.isArray(fallback.towns)).toBe(true);
+    expect(calls.notify[0]).toMatchObject({ userId: ALI.id, type: NotificationType.GAME_REQUEST });
+    expect(calls.changed.some(([u]) => u === ALI.id)).toBe(true);
+  });
+
+  it('в ленту — без суммы денег; решает только мэр или основатель; свою — основатель; решённую — нельзя', async () => {
+    const { svc, calls } = mk({ requests: [req({ id: 'r2', buildingId: 'e', delta: 3000 }), req({ id: 'r3', userId: SAMAD.id }), req({ id: 'r4', status: 'approved' })] });
+    await svc.approveRequest(asUser(FOUNDER), 'r2');
+    expect(calls.approve[0][3]).not.toContain('3');
+    expect(await rejects(svc.approveRequest(asUser(ALI), 'r2'))).toBe(true);
+    expect(await rejects(svc.approveRequest(asUser(SAMAD), 'r3'))).toBe(true);
+    expect(await rejects(svc.approveRequest(asUser(SAMAD), 'r4'))).toBe(true);
+    expect(await rejects(svc.rejectRequest(asUser(ALI), 'r2', 'нет'))).toBe(true);
+    expect(calls.approve).toHaveLength(1);
+  });
+
+  it('гонка: хранилище говорит «уже решили» — ошибка, опыт не дан', async () => {
+    const { svc, calls } = mk({ requests: [req()], approve: 'decided' });
+    expect(await rejects(svc.approveRequest(asUser(SAMAD), 'r1'))).toBe(true);
+    expect(calls.notify).toHaveLength(0);
+  });
+
+  it('отклонить с причиной: автору уведомление', async () => {
+    const { svc, calls } = mk({ requests: [req()] });
+    await svc.rejectRequest(asUser(SAMAD), 'r1', 'нет ссылки');
+    expect(calls.reject[0]).toEqual(['r1', SAMAD.id, 'нет ссылки']);
+    expect(calls.notify[0].userId).toBe(ALI.id);
+    expect(await rejects(svc.rejectRequest(asUser(SAMAD), 'r1', 'x'.repeat(301)))).toBe(true);
+  });
+
+  it('цифра мэра: мэр и основатель — да, команда и CRM-источник — нет', async () => {
+    const { svc, calls } = mk();
+    expect(await svc.setFact(asUser(SAMAD), { townId: 'cast', buildingId: 'e', fact: 4200 })).toEqual({ ok: true });
+    expect(calls.setFact[0].slice(0, 3)).toEqual(['cast', 'e', 4200]);
+    await svc.setFact(asUser(FOUNDER), { townId: 'cast', buildingId: 'b', fact: 2.6 });
+    expect(calls.setFact[1].slice(0, 3)).toEqual(['cast', 'b', 3]);
+    expect(await rejects(svc.setFact(asUser(ALI), { townId: 'cast', buildingId: 'e', fact: 1 }))).toBe(true);
+    expect(await rejects(svc.setFact(asUser(SAMAD), { townId: 'cast', buildingId: 'a', fact: 1 }))).toBe(true);
+    expect(calls.setFact).toHaveLength(2);
+  });
+
+  it('«Мой город»: бизнес-стройки и заявки; «Оплаты» сотруднику не видны', async () => {
+    const { svc } = mk({ requests: [req(), req({ id: 'r5', townId: 'sabt', buildingId: 'b', userId: TIMUR.id })] });
+    const ali = await svc.me(asUser(ALI));
+    expect(ali.projects.map(p => p.townId)).toEqual(['cast']);
+    expect(ali.projects[0]).toMatchObject({ isMayor: false, mayorName: 'Самад', stage: 'Разработка' });
+    expect(ali.projects[0].buildings.map(b => b.name)).not.toContain('Оплаты');
+    expect(ali.requests.mine.map(r => r.id)).toEqual(['r1']);
+    expect(ali.requests.toReview).toEqual([]);
+    const samad = await svc.me(asUser(SAMAD));
+    expect(samad.projects[0].isMayor).toBe(true);
+    expect(samad.projects[0].buildings.map(b => b.name)).toContain('Оплаты');
+    expect(samad.requests.toReview.map(r => r.id)).toEqual(['r1']);
+    const founder = await svc.me(asUser(FOUNDER));
+    expect(founder.projects).toEqual([]);
+    expect(founder.requests.toReview.map(r => r.id).sort()).toEqual(['r1', 'r5']);
+    const w = await svc.world(asUser(FOUNDER));
+    expect(w.requests.map(r => r.id).sort()).toEqual(['r1', 'r5']);
   });
 });

@@ -23,8 +23,10 @@ export const GAME_SETTING_KEYS = {
   start: 'start',
 } as const;
 
-/** С какого дня считаются опыт и кирпичи (ТЗ §2). */
-export const START_DATE = '2026-10-01';
+/** С какого дня считаются опыт, уровни, серия, кирпичи, кристаллы, лента и сундуки (ТЗ §2).
+ *  05.12.2026, владелец: «сезон с нуля» — команда приходит в игру, где ничего не построено
+ *  (раньше было 2026-10-01; сохранённую дату раньше этой сервер один раз поднимает, season1At). */
+export const START_DATE = '2026-12-05';
 
 export interface GameStartSettings {
   startDate: string;
@@ -44,6 +46,8 @@ export const XP_POINTS = {
   praise: 20,
   /** Сундук: все квесты дня закрыты. */
   chest: 20,
+  /** Заявка «сделали результат» подтверждена мэром или основателем (05.12.2026). */
+  result: 10,
 } as const;
 
 /** Опыт основателя — из недель «Кабинета CEO» (ТЗ §4). */
@@ -79,6 +83,7 @@ export const XP_RULES: [string, string][] = [
   ['Задача без дедлайна', 'не считается (как в KPI)'],
   ['Звезда от основателя', `+${XP_POINTS.praise}`],
   ['Все квесты дня закрыты — сундук', `+${XP_POINTS.chest} и украшение`],
+  ['Результат бизнеса подтвердил мэр («сделали результат»)', `+${XP_POINTS.result}`],
   ['Серия прервалась — закройте просрочку за 24 ч', 'серия вернётся (раз в неделю)'],
   ['Переработка (больше 45 ч в неделю)', 'опыта не даёт — сад завянет'],
 ];
@@ -244,7 +249,8 @@ export const DEFAULT_CITADEL: GameCitadelSettings = {
   title: 'Своя студия',
   accountId: null,
   need: 180000,
-  level: 2,
+  // 05.12.2026, «сезон с нуля»: Цитадель начинается с первого уровня.
+  level: 1,
   levels: [
     { level: 1, name: 'Котлован', need: { gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: 'Клан основан' },
     { level: 2, name: 'Фундамент', need: { gold: 45000, bricks: 600, crystals: 8 }, task: null,
@@ -295,12 +301,19 @@ const MANUAL: BuildingSource = { type: 'manual' };
 function B(
   id: string, type: BuildingKind, color: string, name: string, unit: string,
   fact: number, plan: number, level: number, x: number, y: number, source: BuildingSource = MANUAL,
+  opts: { mode?: 'count' | 'level'; startFact?: number } = {},
 ): TownBuilding {
   // 04.12.2026: «сделано» по умолчанию всегда 0 — цифры из примеров макета в CRM не идут;
-  // у зданий из CRM факт считает сервер, ручные вписывает основатель.
+  // у зданий из CRM факт считает сервер, ручные вписывают основатель и мэр.
+  // 05.12.2026: стартовый факт — только явно (opts.startFact): MVP Sabt и прототип Samad уже есть = 1.
   void fact;
-  return { id, type, color, name, unit, fact: 0, plan, level, x, y, source };
+  const b: TownBuilding = { id, type, color, name, unit, fact: opts.startFact ?? 0, plan, level, x, y, source };
+  if (opts.mode) b.mode = opts.mode;
+  return b;
 }
+
+/** Дом-продукт (сайт, бот, канал, MVP, прототип): fact — подтверждённые улучшения из plan. */
+const LEVEL = (startFact = 0) => ({ mode: 'level' as const, startFact });
 
 /**
  * Пять городов из макета (world-methods.js → seed(), без задач — задачи
@@ -335,6 +348,7 @@ export const DEFAULT_TOWNS: Town[] = [
     crm: { projectIds: [], directions: ['smm'] },
     attentionTarget: 30,
     team: [],
+    mayorId: null,
   },
   {
     id: 'dev', brand: 'WeBrand', name: 'WeBrand · Разработка', kind: 'agency', stage: 'Бизнес',
@@ -353,62 +367,78 @@ export const DEFAULT_TOWNS: Town[] = [
     crm: { projectIds: [], directions: ['development'] },
     attentionTarget: 25,
     team: [],
+    mayorId: null,
   },
-  // 04.12.2026: Namo, Sabt и Samad — с нуля (стадия «Идея»), по четыре простых шага,
-  // «сделано» 0. Команда — наши же люди: при первом запуске подбирается по ролям
-  // (STARTUP_TEAM_ROLES), дальше основатель меняет её в настройках бизнеса.
+  // 05.12.2026, владелец («стартапы v3»): Namo, Sabt, Samad — реальные шаги. Дома-продукты
+  // (mode 'level': сайт, бот, канал, MVP, прототип) достраиваются подтверждёнными улучшениями;
+  // «Оплаты» — деньги в сомони, вписывают мэр и основатель (видят только они). Команда — наши
+  // люди (Town.team), мэр — PM (Town.mayorId) подтверждает заявки «сделали результат».
   {
-    id: 'cast', brand: 'Namo', name: 'Namo', kind: 'marketplace', stage: 'Идея',
+    id: 'cast', brand: 'Namo', name: 'Namo', kind: 'marketplace', stage: 'Разработка',
     sub: 'Бренды и модели, актёры, UGC-авторы находят друг друга через нас', color: '#FB7185',
-    goal: 'Первая цель: 50 анкет в базе и 3 сделки с брендами', hall: { x: 110, y: 450 },
-    districts: [['Лица и бренды', 110, 40], ['Сделки', 640, 40]],
+    goal: 'Первая цель: 300 анкет в базе, сайт, бот и канал запущены, первые оплаты', hall: { x: 110, y: 450 },
+    districts: [['Лица', 90, 40], ['Продукт', 520, 40], ['Деньги', 980, 40]],
     buildings: [
-      B('a', 'library', '#FB7185', 'База лиц', 'анкет', 0, 50, 1, 110, 90),
-      B('b', 'post', '#60A5FA', 'Бренды', 'заявок', 0, 10, 1, 400, 110),
-      B('c', 'studio', '#2DD4BF', 'Кастинги', 'кастингов', 0, 5, 1, 690, 90),
-      B('d', 'bank', '#4ADE80', 'Сделки', 'сделок', 0, 3, 1, 980, 110),
+      B('a', 'library', '#FB7185', 'База лиц', 'анкет', 0, 300, 1, 90, 90, { type: 'casting_base' }),
+      B('b', 'lab', '#FB7185', 'Сайт', 'улучшений', 0, 10, 1, 320, 120, MANUAL, LEVEL()),
+      B('c', 'workshop', '#60A5FA', 'Телеграм-бот', 'улучшений', 0, 10, 1, 550, 90, MANUAL, LEVEL()),
+      B('d', 'tower', '#60A5FA', 'Телеграм-канал', 'улучшений', 0, 10, 1, 780, 120, MANUAL, LEVEL()),
+      B('e', 'bank', '#4ADE80', 'Оплаты', 'с.', 0, 10000, 1, 1010, 90),
     ],
-    roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e']],
     crm: { projectIds: [], directions: [] },
     attentionTarget: 15,
     team: [],
+    mayorId: null,
   },
   {
-    id: 'sabt', brand: 'Sabt', name: 'Sabt', kind: 'startup', stage: 'Идея',
+    id: 'sabt', brand: 'Sabt', name: 'Sabt', kind: 'startup', stage: 'MVP',
     sub: 'Сервис для тех, кто работает по записи: запись, продажи, СММ', color: '#38BDF8',
-    goal: 'Первая цель: 3 пилота в салонах и 5 первых клиентов', hall: { x: 110, y: 450 },
-    districts: [['Продукт', 110, 40], ['Клиенты', 640, 40]],
+    goal: 'Первая цель: 10 клиентов и первые оплаты', hall: { x: 110, y: 450 },
+    districts: [['Продукт', 110, 40], ['Клиенты и деньги', 640, 40]],
     buildings: [
-      B('a', 'library', '#38BDF8', 'Интервью с клиентами', 'интервью', 0, 10, 1, 110, 90),
-      B('b', 'lab', '#38BDF8', 'MVP: функции', 'функций', 0, 5, 1, 400, 110),
-      B('c', 'studio', '#2DD4BF', 'Пилоты в салонах', 'пилотов', 0, 3, 1, 690, 90),
-      B('d', 'bank', '#4ADE80', 'Первые клиенты', 'клиентов', 0, 5, 1, 980, 110),
+      B('a', 'lab', '#38BDF8', 'MVP', 'улучшений', 0, 10, 1, 110, 90, MANUAL, LEVEL(1)),
+      B('b', 'post', '#60A5FA', 'Instagram', 'лидов', 0, 100, 1, 400, 110),
+      B('c', 'office', '#60A5FA', 'Клиенты', 'клиентов', 0, 10, 1, 690, 90),
+      B('d', 'bank', '#4ADE80', 'Оплаты', 'с.', 0, 5000, 1, 980, 110),
     ],
     roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
     crm: { projectIds: [], directions: [] },
     attentionTarget: 15,
     team: [],
+    mayorId: null,
   },
   {
-    id: 'samad', brand: 'Samad', name: 'Samad', kind: 'startup', stage: 'Идея',
+    id: 'samad', brand: 'Samad', name: 'Samad', kind: 'startup', stage: 'Прототип',
     sub: 'Продукт для застройщиков', color: '#F59E0B',
-    goal: 'Первая цель: пилот с одним застройщиком', hall: { x: 110, y: 450 },
-    districts: [['Исследование', 110, 40], ['Пилот', 640, 40]],
+    goal: 'Первая цель: пилот с застройщиком и 2 договора', hall: { x: 110, y: 450 },
+    districts: [['Продукт', 110, 40], ['Пилот и деньги', 640, 40]],
     buildings: [
-      B('a', 'library', '#F59E0B', 'Интервью с застройщиками', 'интервью', 0, 10, 1, 110, 90),
-      B('b', 'lab', '#F59E0B', 'Прототип', 'экранов', 0, 8, 1, 400, 110),
-      B('c', 'office', '#60A5FA', 'Пилот', 'пилот', 0, 1, 1, 690, 90),
-      B('d', 'bank', '#4ADE80', 'Первые договоры', 'договоров', 0, 2, 1, 980, 110),
+      B('a', 'lab', '#F59E0B', 'Прототип', 'улучшений', 0, 10, 1, 110, 90, MANUAL, LEVEL(1)),
+      B('b', 'office', '#60A5FA', 'Пилот', 'пилот', 0, 1, 1, 400, 110),
+      B('c', 'archive', '#60A5FA', 'Договоры', 'договоров', 0, 2, 1, 690, 90),
+      B('d', 'bank', '#4ADE80', 'Оплаты', 'с.', 0, 10000, 1, 980, 110),
     ],
     roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
     crm: { projectIds: [], directions: [] },
     attentionTarget: 15,
     team: [],
+    mayorId: null,
   },
 ];
 
 /** Стартапы, которые 04.12.2026 начались заново с простыми примерами. */
 export const STARTUP_TOWN_IDS = ['cast', 'sabt', 'samad'] as const;
+
+/** Цели стартапов из v2 (04.12.2026): v3 меняет их на новые, своё основателя — не трогает. */
+export const STARTUP_V2_GOALS = [
+  'Первая цель: 50 анкет в базе и 3 сделки с брендами',
+  'Первая цель: 3 пилота в салонах и 5 первых клиентов',
+  'Первая цель: пилот с одним застройщиком',
+];
+
+/** Мэр стартапов по умолчанию (владелец 05.12.2026): человек с именем «Самад», иначе первый pm_dev. */
+export const DEFAULT_MAYOR = { name: 'самад', role: 'pm_dev' } as const;
 
 /** Команда стартапа при первом запуске — по ролям (наши же люди). */
 export const STARTUP_TEAM_ROLES: Record<string, string[]> = {

@@ -89,8 +89,8 @@ export class GameUserState {
   updatedAt: Date | null;
 }
 
-/** praise | chest | citadel | levelup (§3). */
-export type GameEventKind = 'praise' | 'chest' | 'citadel' | 'levelup';
+/** praise | chest | citadel | levelup (§3); result — подтверждённая заявка «сделали результат» (05.12.2026). */
+export type GameEventKind = 'praise' | 'chest' | 'citadel' | 'levelup' | 'result';
 
 /** События игры: лента главного города и похвала в «Моём городе». */
 @Entity('game_events')
@@ -134,6 +134,49 @@ export class AiUsage {
 
   @Column('uuid')
   userId: string;
+
+  @CreateDateColumn({ type: 'timestamptz', nullable: true })
+  createdAt: Date | null;
+}
+
+/**
+ * Заявка «сделали результат» (05.12.2026): сотрудник из команды бизнеса сообщает, что
+ * цифра здания выросла на delta; мэр бизнеса или основатель подтверждает — fact += delta
+ * в game_settings.world, автору +10 опыта (событие 'result'). Таблицу создаёт GAME_DDL.
+ */
+@Entity('game_fact_requests')
+@Index('IDX_game_fact_requests_status_town', ['status', 'townId'])
+export class GameFactRequest {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ type: 'varchar', length: 40 })
+  townId: string;
+
+  @Column({ type: 'varchar', length: 40 })
+  buildingId: string;
+
+  @Column('uuid')
+  userId: string;
+
+  @Column({ type: 'numeric', precision: 14, scale: 1, transformer: numeric })
+  delta: number;
+
+  @Column({ type: 'varchar', length: 300, default: '' })
+  note: string;
+
+  /** pending | approved | rejected */
+  @Column({ type: 'varchar', length: 10, default: 'pending' })
+  status: 'pending' | 'approved' | 'rejected';
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  reason: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  decidedBy: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  decidedAt: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz', nullable: true })
   createdAt: Date | null;

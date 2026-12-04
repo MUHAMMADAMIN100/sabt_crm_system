@@ -14,17 +14,17 @@
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import { addDays, dayOfWeek, daysBetween, monthEnd, monthStart, weekStart } from '../goals/goals.logic';
 import {
-  ATTENTION_POINTS, CRM_NAME_PATTERNS, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STARTUP_PATH, STARTUP_TEAM_ROLES,
-  STARTUP_TOWN_IDS, WORKDAY_HOURS, XP_POINTS,
+  ATTENTION_POINTS, CRM_NAME_PATTERNS, DEFAULT_MAYOR, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STARTUP_PATH, STARTUP_TEAM_ROLES,
+  STARTUP_TOWN_IDS, STARTUP_V2_GOALS, WORKDAY_HOURS, XP_POINTS,
 } from './game-defaults';
 import type { CitadelLevelDef, GameCitadelSettings } from './game-defaults';
 import {
-  buildUtilities, energyOf, expectedByNow, funnelView, houseStage, houseState, normRole, paceText, pctOf, shiftMood,
+  buildUtilities, energyOf, expectedByNow, firstName, funnelView, houseStage, houseState, normRole, paceText, pctOf, shiftMood,
   shiftStatusText, taskTiming, townPlanPct,
 } from './game.logic';
 import type {
-  AllocationItem, BuildingKind, BuildingSource, CrmStatus, EnergyView, GamePerson, House, SalaryView, Town, TownBuilding,
-  Utilities,
+  AllocationItem, BuildingKind, BuildingSource, CrmStatus, EnergyView, FactRequest, GamePerson, House, MyProjectTown,
+  SalaryView, Town, TownBuilding, Utilities,
 } from './game.types';
 
 // ─── Бизнес задачи ─────────────────────────────────────────────────────
@@ -539,7 +539,8 @@ export function houseKindsOf(role: string | null | undefined, secondaryRole?: st
 export const BUILDING_KINDS: BuildingKind[] = [
   'post', 'office', 'library', 'studio', 'workshop', 'tower', 'archive', 'crossroad', 'bank', 'lab', 'hall',
 ];
-const SOURCE_TYPES: BuildingSource['type'][] = ['manual', 'tasks_done', 'won_deals', 'new_leads', 'revenue', 'content_published'];
+const SOURCE_TYPES: BuildingSource['type'][] = ['manual', 'tasks_done', 'won_deals', 'new_leads', 'revenue', 'content_published', 'casting_base'];
+const BUILDING_MODES = ['count', 'level'] as const;
 const TOWN_KINDS: Town['kind'][] = ['agency', 'marketplace', 'startup'];
 const DIRECTIONS = ['smm', 'development'] as const;
 
@@ -618,7 +619,12 @@ export function validateWorldTowns(input: unknown): Town[] {
       }
       const source: BuildingSource = src.direction ? { type: src.type, direction: src.direction } : { type: src.type };
       const level = numIn(b.level ?? 1, 1, 10, `${bw}, уровень`);
-      return {
+      if (b.mode !== undefined && b.mode !== null && !(BUILDING_MODES as readonly string[]).includes(b.mode)) {
+        throw new Error(`${bw}: вид цифры — count или level`);
+      }
+      // Дом-продукт растёт подтверждёнными улучшениями — цифру не считает CRM.
+      if (b.mode === 'level' && source.type !== 'manual') throw new Error(`${bw}: дом-продукт (level) — только с ручной цифрой`);
+      const out: TownBuilding = {
         id: bid,
         type: b.type,
         color: bcolor,
@@ -631,6 +637,8 @@ export function validateWorldTowns(input: unknown): Town[] {
         y: numIn(b.y, -WORLD_LIMITS.coord, WORLD_LIMITS.coord, `${bw}, y`),
         source,
       };
+      if (b.mode === 'count' || b.mode === 'level') out.mode = b.mode;
+      return out;
     });
 
     const roadsRaw = raw.roads ?? [];
@@ -677,8 +685,16 @@ export function validateWorldTowns(input: unknown): Town[] {
       crm: { projectIds: [...new Set(projectIds as string[])], directions: [...new Set(directions as ('smm' | 'development')[])] },
       attentionTarget: Math.round(numIn(raw.attentionTarget ?? 0, 0, 100, `${w}, цель внимания %`)),
       team: teamOf(raw.team, w),
+      mayorId: mayorOf(raw.mayorId, w),
     };
   });
+}
+
+/** Мэр бизнеса: id человека или null. */
+function mayorOf(v: unknown, w: string): string | null {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || !UUID_RE.test(v)) throw new Error(`${w}: неверный id мэра`);
+  return v;
 }
 
 /** Команда бизнеса: список id пользователей (без повторов, не больше 30). */
@@ -733,6 +749,54 @@ export function restartStartups(
   return out;
 }
 
+/** Кто участвует в выборе мэра: активные люди CRM (порядок — как в списке, по имени). */
+export interface MayorCandidate {
+  id: string;
+  name: string;
+  role: string;
+  isFounder?: boolean;
+}
+
+/**
+ * Мэр стартапов по умолчанию (владелец 05.12.2026): активный человек, у которого любое
+ * слово имени — «Самад» (без учёта регистра); нет такого — первый с ролью pm_dev; иначе null.
+ */
+export function defaultMayor(users: MayorCandidate[]): string | null {
+  const byName = users.find(u => String(u.name || '').toLowerCase().split(/\s+/).includes(DEFAULT_MAYOR.name));
+  if (byName) return byName.id;
+  return users.find(u => normRole(u.role) === DEFAULT_MAYOR.role)?.id ?? null;
+}
+
+const V2_GOALS = new Set(STARTUP_V2_GOALS);
+
+/**
+ * 05.12.2026, владелец: «стартапы v3». Один раз: у Namo, Sabt, Samad здания, дороги,
+ * районы и стадия — из DEFAULT_TOWNS (дома-продукты, «Оплаты», база лиц из кастинга).
+ * Сохраняются проекты CRM, команда, доля внимания и мэр; мэра нет — по умолчанию
+ * (defaultMayor). Цель меняется, только если это старая цель v2 (свою основатель не теряет).
+ * Стартапа нет на карте — не добавляем: значит, основатель его убрал.
+ */
+export function startupsV3(towns: Town[], users: MayorCandidate[]): Town[] {
+  const ids = STARTUP_TOWN_IDS as readonly string[];
+  const mayor = defaultMayor(users);
+  return towns.map(t => {
+    if (!ids.includes(t.id) || !DEFAULT_BY_ID.has(t.id)) return t;
+    const def: Town = JSON.parse(JSON.stringify(DEFAULT_BY_ID.get(t.id)));
+    return {
+      ...t,
+      stage: def.stage,
+      districts: def.districts,
+      buildings: def.buildings,
+      roads: def.roads,
+      goal: !t.goal || V2_GOALS.has(t.goal) ? def.goal : t.goal,
+      crm: t.crm ? { projectIds: [...(t.crm.projectIds || [])], directions: [...(t.crm.directions || [])] } : def.crm,
+      attentionTarget: finite(t.attentionTarget) ? t.attentionTarget : def.attentionTarget,
+      team: [...(t.team || [])],
+      mayorId: t.mayorId || mayor,
+    };
+  });
+}
+
 /**
  * Сохранённая карта → полная: старые записи без crm / attentionTarget получают
  * значения по умолчанию своего города (или пустые). Битая запись — карта по умолчанию.
@@ -756,6 +820,7 @@ export function normalizeStoredTowns(value: unknown, fallback: Town[]): Town[] {
       },
       attentionTarget: finite(t.attentionTarget) ? t.attentionTarget : def?.attentionTarget ?? 0,
       team: Array.isArray(t.team) ? [...new Set(t.team.filter((x: unknown) => typeof x === 'string' && UUID_RE.test(x)))] : [],
+      mayorId: typeof t.mayorId === 'string' && UUID_RE.test(t.mayorId) ? t.mayorId : null,
     } as Town;
   });
 }
@@ -867,4 +932,162 @@ export function utilitiesOf(i: {
     shift: shiftHeat(i.shift),
     weekHours: i.shift ? (i.weekHours ?? 0) : null,
   });
+}
+
+// ─── Сезон (05.12.2026, «сезон с нуля») ────────────────────────────────
+
+/**
+ * Сундуки и украшения сезона: при чтении не учитываем то, что было до startDate.
+ * chests — { 'YYYY-MM-DD': true }; украшение добавляется тем же UPDATE, что и сундук
+ * (game-store.openChest, раз в день, по порядку дней), поэтому украшения до сезона —
+ * первые N в списке, где N — сундуки до startDate. В базе ничего не стирается.
+ */
+export function seasonState<T extends { chests: Record<string, any>; decorations: string[] }>(s: T, startDate: string): T {
+  const days = Object.keys(s.chests || {});
+  const before = days.filter(d => d < startDate).length;
+  if (!before) return s;
+  return {
+    ...s,
+    chests: Object.fromEntries(days.filter(d => d >= startDate).map(d => [d, s.chests[d]])),
+    decorations: (s.decorations || []).slice(Math.min(before, (s.decorations || []).length)),
+  };
+}
+
+// ─── Заявки «сделали результат» и цифра мэра (05.12.2026) ──────────────
+
+/** Деньги бизнеса: «Оплаты» (bank) и доход из «Финансов» — видят только мэр и основатель. */
+export function isMoneyBuilding(b: Pick<TownBuilding, 'type' | 'source'>): boolean {
+  return b.type === 'bank' || b.source?.type === 'revenue';
+}
+
+/** Цифру можно растить заявкой или вписать рукой: ручное здание или дом-продукт, не CRM. */
+export function isHandFact(b: Pick<TownBuilding, 'source' | 'mode'>): boolean {
+  return b.mode === 'level' || !b.source || b.source.type === 'manual';
+}
+
+/** Кто решает по бизнесу: мэр этого бизнеса или основатель. */
+export function canDecideTown(town: Pick<Town, 'mayorId'> | undefined, userId: string, founder: boolean): boolean {
+  return founder || (!!town?.mayorId && town.mayorId === userId);
+}
+
+/** Кто может подать заявку: команда бизнеса, мэр или основатель. */
+export function canRequestTown(town: Pick<Town, 'mayorId' | 'team'> | undefined, userId: string, founder: boolean): boolean {
+  if (!town) return false;
+  return founder || town.mayorId === userId || (town.team || []).includes(userId);
+}
+
+/**
+ * Проверка заявки: delta > 0 и ≤ 1e9 (у дома-продукта ровно 1 улучшение), заметка ≤ 300.
+ * Ошибка — Error с понятным текстом. Возвращает чистые delta и note.
+ */
+export function validateFactRequest(b: Pick<TownBuilding, 'source' | 'mode'>, delta: unknown, note: unknown): { delta: number; note: string } {
+  if (!isHandFact(b)) throw new Error('Эту цифру считает CRM — заявка не нужна');
+  const n = typeof note === 'string' ? note.trim() : '';
+  if (note !== undefined && note !== null && typeof note !== 'string') throw new Error('Комментарий — текст');
+  if (n.length > 300) throw new Error('Комментарий — не длиннее 300 символов');
+  if (b.mode === 'level') {
+    if (delta !== 1) throw new Error('Дом-продукт растёт на одно улучшение за заявку');
+    return { delta: 1, note: n };
+  }
+  if (!finite(delta) || delta <= 0 || delta > WORLD_LIMITS.number) throw new Error(`Результат — число больше 0 и не больше ${WORLD_LIMITS.number}`);
+  return { delta: Math.round(delta * 10) / 10, note: n };
+}
+
+/** Прямая цифра мэра или основателя: 0…1e9, у дома-продукта — целое. */
+export function validateFactValue(b: Pick<TownBuilding, 'source' | 'mode'>, fact: unknown): number {
+  if (!isHandFact(b)) throw new Error('Эту цифру считает CRM — вписывать её не нужно');
+  if (!finite(fact) || fact < 0 || fact > WORLD_LIMITS.number) throw new Error(`Цифра — от 0 до ${WORLD_LIMITS.number}`);
+  return b.mode === 'level' ? Math.round(fact) : Math.round(fact * 10) / 10;
+}
+
+/**
+ * Изменить «сделано» здания в сохранённой карте (game_settings.world) — копия, без мутаций.
+ * set — новая цифра, add — прибавить. Нет бизнеса или здания — null.
+ */
+export function withBuildingFact(
+  world: unknown, townId: string, buildingId: string, change: { set: number } | { add: number },
+): Record<string, any> | null {
+  if (!isObj(world) || !Array.isArray(world.towns)) return null;
+  let found = false;
+  const towns = world.towns.map((t: any) => {
+    if (!isObj(t) || t.id !== townId || !Array.isArray(t.buildings)) return t;
+    return {
+      ...t,
+      buildings: t.buildings.map((b: any) => {
+        if (!isObj(b) || b.id !== buildingId) return b;
+        found = true;
+        const cur = finite(b.fact) ? b.fact : 0;
+        const next = 'set' in change ? change.set : cur + change.add;
+        return { ...b, fact: Math.min(WORLD_LIMITS.number, Math.max(0, Math.round(next * 10) / 10)) };
+      }),
+    };
+  });
+  return found ? { ...world, towns } : null;
+}
+
+/** Строка game_fact_requests с именами (game-store.factRequests). */
+export interface FactRequestRow {
+  id: string;
+  townId: string;
+  buildingId: string;
+  userId: string;
+  userName: string | null;
+  delta: number;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  reason: string | null;
+}
+
+/** Заявка для экрана: названия бизнеса, здания и единица — из текущей карты. */
+export function factRequestView(r: FactRequestRow, towns: Pick<Town, 'id' | 'name' | 'buildings'>[]): FactRequest {
+  const town = towns.find(t => t.id === r.townId);
+  const b = town?.buildings?.find(x => x.id === r.buildingId);
+  return {
+    id: r.id,
+    townId: r.townId,
+    townName: town?.name || r.townId,
+    buildingId: r.buildingId,
+    buildingName: b?.name || r.buildingId,
+    unit: b?.unit || '',
+    userId: r.userId,
+    userName: firstName(r.userName) || 'Сотрудник',
+    delta: r.delta,
+    note: r.note || '',
+    status: r.status,
+    createdAt: r.createdAt,
+    decidedAt: r.decidedAt,
+    decidedByName: r.decidedByName ? firstName(r.decidedByName) : null,
+    reason: r.reason,
+  };
+}
+
+/**
+ * «Мой город» → бизнес-стройки: бизнесы, где человек в команде или мэр.
+ * Деньги («Оплаты») — только мэру этого бизнеса и основателю (§7).
+ */
+export function projectTownsFor(
+  userId: string, towns: Town[], founderView: boolean, names: Map<string, string>,
+): MyProjectTown[] {
+  return towns
+    .filter(t => t.mayorId === userId || (t.team || []).includes(userId))
+    .map(t => {
+      const isMayor = t.mayorId === userId;
+      return {
+        townId: t.id,
+        name: t.name,
+        color: t.color,
+        stage: t.stage,
+        isMayor,
+        mayorName: t.mayorId ? names.get(t.mayorId) ?? null : null,
+        buildings: (t.buildings || [])
+          .filter(b => isMayor || founderView || !isMoneyBuilding(b))
+          .map(b => ({
+            id: b.id, type: b.type, name: b.name, unit: b.unit, fact: b.fact, plan: b.plan,
+            mode: b.mode === 'level' ? 'level' as const : 'count' as const, source: b.source?.type || 'manual',
+          })),
+      };
+    });
 }

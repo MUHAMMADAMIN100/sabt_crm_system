@@ -6,6 +6,8 @@ import {
   allocationByUser, allocationItems, applyPersonPrivacy, attentionInputs, autoMatchProjects, buildTownIndex,
   deadlineAfterHours, energyFor, investedShareOf, milestoneOf, momentumInputs, normalizeStoredTowns, streakDays,
   townOfTask, validateWorldTowns, xpOfClosed, utilitiesOf, crmStatusOf, restartStartups, teamByRoles,
+  canDecideTown, canRequestTown, defaultMayor, factRequestView, isMoneyBuilding, projectTownsFor, seasonState, startupsV3,
+  validateFactRequest, validateFactValue, withBuildingFact,
 } from './game-views';
 import { attentionOf } from './game.logic';
 import type { Town } from './game.types';
@@ -286,9 +288,10 @@ describe('стартапы с нуля и команда (04.12.2026)', () => {
     old.find(t => t.id === 'sabt')!.buildings[0].fact = 9;
     const out = restartStartups(old, users);
     const sabt = out.find(t => t.id === 'sabt')!;
-    expect(sabt.stage).toBe('Идея');
+    // Шаги — из DEFAULT_TOWNS (с 05.12.2026 это v3: MVP уже есть = 1).
+    expect(sabt.stage).toBe('MVP');
     expect(sabt.buildings).toHaveLength(4);
-    expect(sabt.buildings.every(b => b.fact === 0)).toBe(true);
+    expect(sabt.buildings.map(b => b.fact)).toEqual([1, 0, 0, 0]);
     expect(sabt.crm.projectIds).toEqual(['p-sabt']);
     expect(sabt.team).toEqual(['dev1', 'pm1']);
     const samad = out.find(t => t.id === 'samad')!;
@@ -308,5 +311,149 @@ describe('стартапы с нуля и команда (04.12.2026)', () => {
     expect(() => validateWorldTowns(t)).toThrow();
     const stored = { towns: towns().map(x => { const c: any = { ...x }; delete c.team; return c; }) };
     expect(normalizeStoredTowns(stored, []).every(x => Array.isArray(x.team) && x.team.length === 0)).toBe(true);
+  });
+});
+
+describe('стартапы v3 и мэр (05.12.2026)', () => {
+  const SAMAD = '1b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b';
+  const PM = '2b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b';
+  const OWN = '3b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b';
+  const people = [
+    { id: 'f1', name: 'Мухаммад', role: 'founder', isFounder: true },
+    { id: PM, name: 'Алишер Пулатов', role: 'pm_dev' },
+    { id: SAMAD, name: 'Завков САМАД', role: 'developer' },
+  ];
+
+  it('мэр по умолчанию: слово имени «Самад» → первый pm_dev → null', () => {
+    expect(defaultMayor(people)).toBe(SAMAD);
+    expect(defaultMayor(people.filter(p => p.id !== SAMAD))).toBe(PM);
+    expect(defaultMayor([people[0]])).toBeNull();
+    // «Самадов» — не «Самад»: слово целиком.
+    expect(defaultMayor([{ id: 'x', name: 'Самадов Тимур', role: 'developer' }])).toBeNull();
+  });
+
+  it('здания и дороги — новые; проекты CRM, команда, внимание и мэр — сохраняются', () => {
+    const old = towns().map(t => (t.id === 'samad' ? { ...t, team: [OWN], attentionTarget: 20, mayorId: OWN } : t));
+    old.find(t => t.id === 'cast')!.goal = 'Первая цель: 50 анкет в базе и 3 сделки с брендами';
+    old.find(t => t.id === 'sabt')!.goal = 'Своя цель основателя';
+    const out = startupsV3(old, people);
+    const cast = out.find(t => t.id === 'cast')!;
+    expect(cast.stage).toBe('Разработка');
+    expect(cast.buildings[0].source.type).toBe('casting_base');
+    expect(cast.crm.projectIds).toEqual(['p-namo']);
+    expect(cast.mayorId).toBe(SAMAD);
+    expect(cast.goal).not.toMatch(/50 анкет/);
+    expect(out.find(t => t.id === 'sabt')!.goal).toBe('Своя цель основателя');
+    const samad = out.find(t => t.id === 'samad')!;
+    expect(samad.team).toEqual([OWN]);
+    expect(samad.attentionTarget).toBe(20);
+    expect(samad.mayorId).toBe(OWN);
+    expect(samad.buildings.map(b => b.name)).not.toContain('Интервью с застройщиками');
+    expect(samad.buildings[0]).toMatchObject({ name: 'Прототип', mode: 'level', fact: 1 });
+    expect(out.find(t => t.id === 'smm')).toEqual(old.find(t => t.id === 'smm'));
+    // Убранный основателем стартап не возвращается.
+    expect(startupsV3(old.filter(t => t.id !== 'samad'), people).map(t => t.id)).toEqual(['smm', 'dev', 'cast', 'sabt']);
+  });
+
+  it('карта: mode count/level и mayorId uuid или null; старые записи — mayorId null', () => {
+    const t = towns().map(x => ({ ...x, crm: { projectIds: [], directions: x.crm.directions } }));
+    t[2].mayorId = SAMAD;
+    const ok = validateWorldTowns(t);
+    expect(ok[2].mayorId).toBe(SAMAD);
+    expect(ok[0].mayorId).toBeNull();
+    expect(ok[2].buildings[1].mode).toBe('level');
+    expect(ok[2].buildings[0].mode).toBeUndefined();
+    expect(ok[2].buildings[0].source.type).toBe('casting_base');
+    const bad1 = JSON.parse(JSON.stringify(t));
+    bad1[2].mayorId = 'не-id';
+    expect(() => validateWorldTowns(bad1)).toThrow();
+    const bad2 = JSON.parse(JSON.stringify(t));
+    bad2[2].buildings[1].mode = 'tower';
+    expect(() => validateWorldTowns(bad2)).toThrow();
+    const bad3 = JSON.parse(JSON.stringify(t));
+    bad3[2].buildings[1].source = { type: 'won_deals' };
+    expect(() => validateWorldTowns(bad3)).toThrow(/level/);
+    const stored = { towns: towns().map(x => { const c: any = { ...x }; delete c.mayorId; return c; }) };
+    expect(normalizeStoredTowns(stored, []).every(x => x.mayorId === null)).toBe(true);
+  });
+});
+
+describe('сезон с нуля (05.12.2026)', () => {
+  it('сундуки и украшения до даты начала не считаются', () => {
+    const st = { chests: { '2026-11-20': true, '2026-12-01': true, '2026-12-06': true }, decorations: ['Фонарь', 'Клумба', 'Скамейка'], x: 1 };
+    const s = seasonState(st, '2026-12-05');
+    expect(s.chests).toEqual({ '2026-12-06': true });
+    expect(s.decorations).toEqual(['Скамейка']);
+    expect(s.x).toBe(1);
+    expect(seasonState(st, '2026-11-01')).toBe(st);
+    expect(seasonState({ chests: { '2026-11-01': true }, decorations: [] }, '2026-12-05').decorations).toEqual([]);
+  });
+});
+
+describe('заявки «сделали результат» и цифра мэра (05.12.2026)', () => {
+  const MAYOR = '4b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b';
+  const DEV = '5b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b';
+  const world = () => towns().map(t => (t.id === 'cast' ? { ...t, team: [DEV], mayorId: MAYOR } : t));
+  const cast = () => world().find(t => t.id === 'cast')!;
+  const b = (id: string) => cast().buildings.find(x => x.id === id)!;
+
+  it('кто подаёт и кто решает', () => {
+    expect(canRequestTown(cast(), DEV, false)).toBe(true);
+    expect(canRequestTown(cast(), MAYOR, false)).toBe(true);
+    expect(canRequestTown(cast(), 'other', false)).toBe(false);
+    expect(canRequestTown(cast(), 'f1', true)).toBe(true);
+    expect(canDecideTown(cast(), MAYOR, false)).toBe(true);
+    expect(canDecideTown(cast(), DEV, false)).toBe(false);
+    expect(canDecideTown({ mayorId: null }, DEV, false)).toBe(false);
+    expect(canDecideTown({ mayorId: null }, 'f1', true)).toBe(true);
+  });
+
+  it('проверка заявки: CRM-источник — нет, дом-продукт — ровно 1, иначе 0 < delta ≤ 1e9, заметка ≤ 300', () => {
+    expect(() => validateFactRequest(b('a'), 5, '')).toThrow(/CRM/);
+    expect(validateFactRequest(b('b'), 1, '  новая страница ')).toEqual({ delta: 1, note: 'новая страница' });
+    expect(() => validateFactRequest(b('b'), 2, '')).toThrow();
+    expect(validateFactRequest(b('e'), 2500.55, undefined)).toEqual({ delta: 2500.6, note: '' });
+    expect(() => validateFactRequest(b('e'), 0, '')).toThrow();
+    expect(() => validateFactRequest(b('e'), 2e9, '')).toThrow();
+    expect(() => validateFactRequest(b('e'), 10, 'x'.repeat(301))).toThrow(/300/);
+    expect(validateFactValue(b('b'), 3.4)).toBe(3);
+    expect(() => validateFactValue(b('a'), 3)).toThrow(/CRM/);
+    expect(() => validateFactValue(b('e'), -1)).toThrow();
+  });
+
+  it('цифра в сохранённой карте: прибавить и вписать — копия, без мутаций', () => {
+    const stored = { towns: world(), season1At: '2026-12-05' };
+    const next = withBuildingFact(stored, 'cast', 'e', { add: 1500 })!;
+    expect(next.towns.find((t: Town) => t.id === 'cast').buildings.find((x: any) => x.id === 'e').fact).toBe(1500);
+    expect(next.season1At).toBe('2026-12-05');
+    expect(stored.towns.find(t => t.id === 'cast')!.buildings.find(x => x.id === 'e')!.fact).toBe(0);
+    const again = withBuildingFact(next, 'cast', 'e', { add: 500 })!;
+    expect(again.towns.find((t: Town) => t.id === 'cast').buildings.find((x: any) => x.id === 'e').fact).toBe(2000);
+    expect(withBuildingFact(next, 'cast', 'e', { set: 7 })!.towns.find((t: Town) => t.id === 'cast').buildings.find((x: any) => x.id === 'e').fact).toBe(7);
+    expect(withBuildingFact(stored, 'cast', 'zz', { add: 1 })).toBeNull();
+    expect(withBuildingFact(null, 'cast', 'e', { add: 1 })).toBeNull();
+  });
+
+  it('бизнес-стройки: команда и мэр; «Оплаты» — только мэру и основателю', () => {
+    const names = new Map([[MAYOR, 'Самад']]);
+    const dev = projectTownsFor(DEV, world(), false, names);
+    expect(dev.map(t => t.townId)).toEqual(['cast']);
+    expect(dev[0]).toMatchObject({ isMayor: false, mayorName: 'Самад', stage: 'Разработка' });
+    expect(dev[0].buildings.map(x => x.name)).toEqual(['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал']);
+    expect(dev[0].buildings[1]).toMatchObject({ mode: 'level', source: 'manual' });
+    expect(dev[0].buildings[0]).toMatchObject({ mode: 'count', source: 'casting_base' });
+    const mayor = projectTownsFor(MAYOR, world(), false, names);
+    expect(mayor[0].isMayor).toBe(true);
+    expect(mayor[0].buildings.some(x => isMoneyBuilding({ type: x.type, source: { type: x.source } }))).toBe(true);
+    expect(projectTownsFor('nobody', world(), false, names)).toEqual([]);
+  });
+
+  it('заявка для экрана: названия из карты, имя — без фамилии', () => {
+    const v = factRequestView({
+      id: 'r1', townId: 'cast', buildingId: 'b', userId: DEV, userName: 'Бобоев Мухаммад', delta: 1, note: '', status: 'pending',
+      createdAt: '2026-12-05T06:00:00.000Z', decidedAt: null, decidedByName: null, reason: null,
+    }, world());
+    expect(v).toMatchObject({ townName: 'Namo', buildingName: 'Сайт', unit: 'улучшений', userName: 'Мухаммад', status: 'pending' });
+    expect(factRequestView({ ...v, userName: null, townId: 'gone' } as any, world()).townName).toBe('gone');
   });
 });

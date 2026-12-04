@@ -15,12 +15,15 @@
  *  - задачи без встреч (kind='meeting'), без отменённых и без личных (scope='personal');
  *  - каждый метод чтения переживает ошибку источника: warn и пустой ответ.
  * Деструктивного SQL нет: только SELECT, INSERT … ON CONFLICT и точечные UPDATE своих таблиц.
+ * Цифры зданий от заявок и мэра (05.12.2026) пишутся в транзакции с блокировкой строки
+ * game_settings 'world' (SELECT … FOR UPDATE): два одобрения разом не теряют друг друга.
  */
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { FinanceService } from '../finance/finance.service';
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
-import type { BusinessDoneRow, FounderActionRow, WeekTaskRow } from './game-views';
+import { withBuildingFact } from './game-views';
+import type { BusinessDoneRow, FactRequestRow, FounderActionRow, WeekTaskRow } from './game-views';
 import type { GameEventKind } from './game.entity';
 import type { NpcLook } from './game.types';
 
@@ -47,6 +50,13 @@ const BIZ_JOINS = (alias: string) => `
   LEFT JOIN game_task_links l ON l."taskId" = ${alias}.id`;
 
 // ─── Формы ──────────────────────────────────────────────────────────────
+
+/** Отметки разовых правок карты сервером (game_settings.world). */
+const WORLD_FLAGS = {
+  crmAutoAt: 'crmAutoAt', factsCleanAt: 'factsCleanAt', startupsV2At: 'startupsV2At',
+  startupsV3At: 'startupsV3At', season1At: 'season1At',
+} as const;
+export type WorldFlag = keyof typeof WORLD_FLAGS;
 
 export interface UserStateRow {
   userId: string;
@@ -167,9 +177,10 @@ export class GameStoreService {
 
   // ── Настройки ─────────────────────────────────────────────────────────
 
-  /** Все ключи game_settings разом: { world, citadel, start }. Нет таблицы — пусто. */
-  async settings(keys: string[]): Promise<Record<string, any>> {
-    return this.safe('settings', {} as Record<string, any>, async () => {
+  /** Все ключи game_settings разом: { world, citadel, start }. Нет записей — пусто;
+   *  сбой чтения — null (разовые правки сервера тогда не запускаются: не затереть настройки). */
+  async settings(keys: string[]): Promise<Record<string, any> | null> {
+    return this.safe('settings', null as Record<string, any> | null, async () => {
       const rows: any[] = await this.ds.query(
         `SELECT key, value FROM game_settings WHERE key = ANY($1::text[])`, [keys]);
       return Object.fromEntries(rows.map(r => [String(r.key), r.value]));
@@ -189,15 +200,35 @@ export class GameStoreService {
    * Автоподбор проектов CRM сохраняет карту, только если основатель её ещё не
    * сохранял (нет отметки crmAutoAt): гонка с PUT /game/world не затрёт его карту.
    */
-  async saveAutoWorld(value: unknown, flag: 'crmAutoAt' | 'factsCleanAt' | 'startupsV2At' = 'crmAutoAt'): Promise<void> {
+  async saveAutoWorld(value: unknown, flag: WorldFlag = 'crmAutoAt'): Promise<void> {
     // Разовые правки карты сервером: пишем, только если отметки ещё нет —
     // сохранение основателя (PUT /game/world ставит все отметки) не затирается.
-    const col = ({ crmAutoAt: 'crmAutoAt', factsCleanAt: 'factsCleanAt', startupsV2At: 'startupsV2At' } as const)[flag];
+    const col = WORLD_FLAGS[flag];
     await this.ds.query(
       `INSERT INTO game_settings (key, value, "updatedAt") VALUES ('world', $1::jsonb, now())
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()
         WHERE game_settings.value->>'${col}' IS NULL`,
       [JSON.stringify(value ?? {})],
+    );
+  }
+
+  /**
+   * 05.12.2026, «сезон с нуля» — один раз (отметка season1At в карте): дата начала игры
+   * не раньше startDate (раньше или нет — пишем startDate), уровень Цитадели — level.
+   * Точечно по полям jsonb, без чтения: сбой чтения настроек не затрёт счёт фонда.
+   */
+  async seasonReset(startDate: string, citadelLevel: number): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO game_settings (key, value, "updatedAt") VALUES ('start', jsonb_build_object('startDate', $1::text), now())
+       ON CONFLICT (key) DO UPDATE
+         SET value = COALESCE(game_settings.value, '{}'::jsonb) || jsonb_build_object('startDate', $1::text), "updatedAt" = now()
+        WHERE COALESCE(game_settings.value->>'startDate', '') < $1::text`,
+      [startDate],
+    );
+    await this.ds.query(
+      `UPDATE game_settings SET value = jsonb_set(value, '{level}', to_jsonb($1::int)), "updatedAt" = now()
+        WHERE key = 'citadel' AND jsonb_typeof(value) = 'object'`,
+      [citadelLevel],
     );
   }
 
@@ -243,7 +274,13 @@ export class GameStoreService {
       const up: any[] = await this.ds.query(
         `UPDATE game_user_state SET "lastLevel" = $2, "updatedAt" = now()
           WHERE "userId" = $1 AND "lastLevel" < $2 RETURNING "userId"`, [userId, level]);
-      return rowsOf(up).length ? 'up' : 'same';
+      if (rowsOf(up).length) return 'up';
+      // Уровень стал ниже (новый сезон, 05.12.2026, или основатель сдвинул дату начала) —
+      // запомнить молча, чтобы следующий рост снова поздравил.
+      await this.ds.query(
+        `UPDATE game_user_state SET "lastLevel" = $2, "updatedAt" = now()
+          WHERE "userId" = $1 AND "lastLevel" > $2`, [userId, level]);
+      return 'same';
     });
   }
 
@@ -280,7 +317,7 @@ export class GameStoreService {
         `SELECT "userId"::text AS uid, kind, COALESCE(amount, 0)::float AS amount,
                 to_char(("createdAt" AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS day
            FROM game_events
-          WHERE "userId"::text = ANY($1::text[]) AND kind IN ('praise', 'chest')
+          WHERE "userId"::text = ANY($1::text[]) AND kind IN ('praise', 'chest', 'result')
             AND ("createdAt" AT TIME ZONE '${TZ}')::date >= $2::date
           LIMIT ${MAX_ROWS}`,
         [ids, fromIso],
@@ -290,14 +327,19 @@ export class GameStoreService {
   }
 
   /** События с именами: лента города (kinds) или похвала одного человека (userId). */
-  async events(opts: { kinds: GameEventKind[]; userId?: string; limit?: number }): Promise<GameEventView[]> {
+  async events(opts: { kinds: GameEventKind[]; userId?: string; limit?: number; fromIso?: string }): Promise<GameEventView[]> {
     const limit = Math.max(1, Math.min(100, Math.floor(Number(opts.limit) || 20)));
     return this.safe('events', [] as GameEventView[], async () => {
       const params: any[] = [opts.kinds];
       let byUser = '';
       if (opts.userId) {
         params.push(opts.userId);
-        byUser = `AND e."userId"::text = $2`;
+        byUser = `AND e."userId"::text = $${params.length}`;
+      }
+      // Лента сезона (05.12.2026): события до даты начала игры не показываем.
+      if (isDay(opts.fromIso)) {
+        params.push(opts.fromIso);
+        byUser += ` AND (e."createdAt" AT TIME ZONE '${TZ}')::date >= $${params.length}::date`;
       }
       const rows: any[] = await this.ds.query(
         `SELECT e.id::text AS id, e."userId"::text AS "userId", u.name AS "userName",
@@ -624,6 +666,134 @@ export class GameStoreService {
          FROM users WHERE id::text = $1`, [userId]);
     const u = rowsOf(r)[0];
     return u ? { id: u.id, name: u.name ?? '', role: u.role ?? '', isActive: !!u.isActive, isBlocked: !!u.isBlocked } : null;
+  }
+
+  // ── Заявки «сделали результат» (05.12.2026) ──────────────────────────
+
+  private static readonly REQUEST_SELECT = `
+    SELECT r.id::text AS id, r."townId", r."buildingId", r."userId"::text AS "userId", u.name AS "userName",
+           COALESCE(r.delta, 0)::float AS delta, COALESCE(r.note, '') AS note, r.status, r."createdAt",
+           r."decidedAt", d.name AS "decidedByName", r.reason
+      FROM game_fact_requests r
+      LEFT JOIN users u ON u.id = r."userId"
+      LEFT JOIN users d ON d.id = r."decidedBy"`;
+
+  private requestRow(r: any): FactRequestRow {
+    const status = r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending';
+    return {
+      id: r.id, townId: String(r.townId), buildingId: String(r.buildingId), userId: r.userId,
+      userName: r.userName ?? null, delta: num(r.delta), note: String(r.note || ''), status,
+      createdAt: iso(r.createdAt) || new Date(0).toISOString(), decidedAt: iso(r.decidedAt),
+      decidedByName: r.decidedByName ?? null, reason: r.reason ?? null,
+    };
+  }
+
+  async createFactRequest(r: { townId: string; buildingId: string; userId: string; delta: number; note: string }): Promise<FactRequestRow> {
+    const ins: any[] = await this.ds.query(
+      `INSERT INTO game_fact_requests ("townId", "buildingId", "userId", delta, note)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id::text AS id`,
+      [r.townId, r.buildingId, r.userId, r.delta, r.note.slice(0, 300)],
+    );
+    const id = rowsOf(ins)[0]?.id;
+    const row = id ? await this.factRequest(id) : null;
+    if (!row) throw new Error('game request insert failed');
+    return row;
+  }
+
+  async factRequest(id: string): Promise<FactRequestRow | null> {
+    const r: any[] = await this.ds.query(`${GameStoreService.REQUEST_SELECT} WHERE r.id::text = $1`, [id]);
+    const row = rowsOf(r)[0];
+    return row ? this.requestRow(row) : null;
+  }
+
+  /** Заявки: свои за N дней (userId + sinceDays) или ждущие решения (status) по бизнесам (townIds). */
+  async factRequests(opts: { userId?: string; sinceDays?: number; status?: 'pending'; townIds?: string[] }): Promise<FactRequestRow[]> {
+    return this.safe('factRequests', [] as FactRequestRow[], async () => {
+      const where: string[] = [];
+      const params: any[] = [];
+      if (opts.userId) {
+        params.push(opts.userId);
+        where.push(`r."userId"::text = $${params.length}`);
+      }
+      if (opts.sinceDays && opts.sinceDays > 0) {
+        params.push(Math.floor(opts.sinceDays));
+        where.push(`r."createdAt" >= now() - make_interval(days => $${params.length}::int)`);
+      }
+      if (opts.status) {
+        params.push(opts.status);
+        where.push(`r.status = $${params.length}`);
+      }
+      if (opts.townIds) {
+        if (!opts.townIds.length) return [];
+        params.push(opts.townIds);
+        where.push(`r."townId" = ANY($${params.length}::text[])`);
+      }
+      const rows: any[] = await this.ds.query(
+        `${GameStoreService.REQUEST_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+          ORDER BY r."createdAt" DESC LIMIT 200`,
+        params,
+      );
+      return rows.map(r => this.requestRow(r));
+    });
+  }
+
+  /** Строка 'world' под блокировкой транзакции; нет строки — пишем fallback (карта из config). */
+  private async lockWorld(m: EntityManager, fallback: unknown): Promise<any> {
+    const sel = `SELECT value FROM game_settings WHERE key = 'world' FOR UPDATE`;
+    let w = rowsOf(await m.query(sel))[0];
+    if (!w && fallback) {
+      await m.query(
+        `INSERT INTO game_settings (key, value, "updatedAt") VALUES ('world', $1::jsonb, now()) ON CONFLICT (key) DO NOTHING`,
+        [JSON.stringify(fallback)]);
+      w = rowsOf(await m.query(sel))[0];
+    }
+    return w?.value ?? null;
+  }
+
+  /**
+   * Одобрить заявку атомарно: заявка (FOR UPDATE, только pending) → карта 'world'
+   * (FOR UPDATE) → fact += delta → статус → событие 'result' с опытом автору.
+   */
+  async approveFactRequest(
+    id: string, deciderId: string, xp: number, text: string, fallbackWorld: unknown,
+  ): Promise<'ok' | 'not_found' | 'decided' | 'no_building'> {
+    return this.ds.transaction(async m => {
+      const req = rowsOf(await m.query(
+        `SELECT "townId", "buildingId", "userId"::text AS "userId", COALESCE(delta, 0)::float AS delta, status
+           FROM game_fact_requests WHERE id::text = $1 FOR UPDATE`, [id]))[0];
+      if (!req) return 'not_found' as const;
+      if (req.status !== 'pending') return 'decided' as const;
+      const next = withBuildingFact(await this.lockWorld(m, fallbackWorld), req.townId, req.buildingId, { add: num(req.delta) });
+      if (!next) return 'no_building' as const;
+      await m.query(`UPDATE game_settings SET value = $1::jsonb, "updatedAt" = now() WHERE key = 'world'`, [JSON.stringify(next)]);
+      await m.query(
+        `UPDATE game_fact_requests SET status = 'approved', "decidedBy" = $2, "decidedAt" = now() WHERE id::text = $1`,
+        [id, deciderId]);
+      await m.query(
+        `INSERT INTO game_events ("userId", "actorId", kind, amount, text, meta) VALUES ($1, $2, 'result', $3, $4, $5::jsonb)`,
+        [req.userId, deciderId, xp, String(text || '').slice(0, 300),
+          JSON.stringify({ requestId: id, townId: req.townId, buildingId: req.buildingId, delta: num(req.delta) })]);
+      return 'ok' as const;
+    });
+  }
+
+  /** Отклонить: только pending. false — уже решена или нет такой. */
+  async rejectFactRequest(id: string, deciderId: string, reason: string | null): Promise<boolean> {
+    const r: any[] = await this.ds.query(
+      `UPDATE game_fact_requests SET status = 'rejected', "decidedBy" = $2, "decidedAt" = now(), reason = $3
+        WHERE id::text = $1 AND status = 'pending' RETURNING id`,
+      [id, deciderId, reason ? reason.slice(0, 300) : null]);
+    return rowsOf(r).length > 0;
+  }
+
+  /** Цифра мэра или основателя: «сделано» = fact, атомарно с блокировкой карты. */
+  async setBuildingFact(townId: string, buildingId: string, fact: number, fallbackWorld: unknown): Promise<boolean> {
+    return this.ds.transaction(async m => {
+      const next = withBuildingFact(await this.lockWorld(m, fallbackWorld), townId, buildingId, { set: fact });
+      if (!next) return false;
+      await m.query(`UPDATE game_settings SET value = $1::jsonb, "updatedAt" = now() WHERE key = 'world'`, [JSON.stringify(next)]);
+      return true;
+    });
   }
 
   /** Активные люди для колокольчика всем (улучшение Цитадели). */

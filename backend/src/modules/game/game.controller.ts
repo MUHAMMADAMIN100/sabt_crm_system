@@ -1,10 +1,10 @@
-import { Body, Controller, Get, Post, Put, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Request, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { NoImpersonation } from '../auth/impersonation';
 import { GAME_NO_IMPERSONATION, GameFounderGuard, GameMemberGuard } from './game-access';
 import { GameService } from './game.service';
-import { GameAssignDto, GamePraiseDto, GameSettingsDto, GameWorldDto } from './dto/game.dto';
+import { GameAssignDto, GameFactDto, GamePraiseDto, GameRejectDto, GameRequestDto, GameSettingsDto, GameWorldDto } from './dto/game.dto';
 
 /**
  * «Игра» — городок-стратегия поверх CRM (04.12.2026, docs/GAME_SPEC.md §6).
@@ -106,5 +106,37 @@ export class GameController {
   @NoImpersonation('Сундук открывает сам сотрудник — выйдите из «Войти как»')
   openChest(@Request() req: any) {
     return this.service.openChest(req.user);
+  }
+
+  // ── Заявки «сделали результат» и цифра мэра (05.12.2026) ──────────────
+  // Охрана — GameMemberGuard: кто подаёт и кто решает (команда, мэр, основатель),
+  // проверяет сервис по карте бизнесов.
+
+  @Post('requests')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  createRequest(@Body() body: GameRequestDto, @Request() req: any) {
+    return this.service.createRequest(req.user, body);
+  }
+
+  @Post('requests/:id/approve')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  approveRequest(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    return this.service.approveRequest(req.user, id);
+  }
+
+  @Post('requests/:id/reject')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  rejectRequest(@Param('id', ParseUUIDPipe) id: string, @Body() body: GameRejectDto, @Request() req: any) {
+    return this.service.rejectRequest(req.user, id, body?.reason);
+  }
+
+  @Post('fact')
+  @UseGuards(JwtAuthGuard, GameMemberGuard)
+  @NoImpersonation(GAME_NO_IMPERSONATION)
+  setFact(@Body() body: GameFactDto, @Request() req: any) {
+    return this.service.setFact(req.user, body);
   }
 }

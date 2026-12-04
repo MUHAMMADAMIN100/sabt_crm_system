@@ -26,6 +26,11 @@
  * человека — только основателю; ceo, team, world и все изменения, кроме
  * сундука, — только основателю (canManageGame). Под «Войти как» игра ничего не
  * пишет (уровень, события) — «не оставляет следов».
+ *
+ * 05.12.2026, владелец: «сезон с нуля» (START_DATE, отметка season1At), мэр бизнеса
+ * (Town.mayorId) и заявки «сделали результат»: человек из команды бизнеса сообщает
+ * результат, мэр или основатель подтверждает — цифра здания растёт, автору +10 опыта.
+ * Деньги чужих бизнесов («Оплаты») сотрудник не видит — только мэр и основатель.
  */
 import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -47,6 +52,7 @@ import {
   BUILDERS, CEO_CHECKIN_DAY, CEO_XP_RULES, GAME_SETTING_KEYS, START_DATE, STARTUP_PATH, TITLES, XP_POINTS, XP_RULES,
   SELF_MADE_XP_CAP, ATTENTION_LOOKBACK_DAYS, defaultCitadel, defaultLook, defaultWorld, roleLabel,
 } from './game-defaults';
+import type { WorldFlag } from './game-store.service';
 import type { GameCitadelSettings } from './game-defaults';
 import {
   GameDataService,
@@ -71,11 +77,13 @@ import {
   deadlineAfterHours, energyFor, houseFromDev, houseFromLead, houseFromPrep, houseFromSmm, houseFromTasks, houseKindsOf,
   investedShareOf, jobHours, milestoneOf, momentumInputs, normalizeCitadel, normalizeStoredTowns, restartStartups, streakDays,
   teamEnergy, utilitiesOf, validateCitadelLevels, validateWorldTowns, xpOfClosed, applyPersonPrivacy,
+  canDecideTown, canRequestTown, factRequestView, isMoneyBuilding, projectTownsFor, seasonState, startupsV3,
+  validateFactRequest, validateFactValue,
 } from './game-views';
-import type { PersonAllocation, PersonViewer, TownIndex } from './game-views';
+import type { FactRequestRow, PersonAllocation, PersonViewer, TownIndex } from './game-views';
 import type {
-  CeoTownView, CitadelView, CityHouse, CityView, CrmStatus, EnergyView, FeedItem, GamePerson, House, Job, MyGameView,
-  NpcLook, PortfolioTown, ResourceView, RulesView, SalaryView, TeamView, Town, Utilities, WarItem, WorldView,
+  CeoTownView, CitadelView, CityHouse, CityView, CrmStatus, EnergyView, FactRequest, FeedItem, GamePerson, House, Job,
+  MyGameView, NpcLook, PortfolioTown, ResourceView, RulesView, SalaryView, TeamView, Town, Utilities, WarItem, WorldView,
 } from './game.types';
 
 /** Ответы — минуту (ТЗ §6). */
@@ -91,6 +99,8 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const avg = (xs: number[]) => (xs.length ? sum(xs) / xs.length : 0);
 const maxDay = (a: string, b: string) => (a > b ? a : b);
 const inWeek = (day: string | null | undefined, ws: string) => !!day && day >= ws && day <= addDays(ws, 6);
+/** Свои заявки в «Моём городе» — за 30 дней. */
+const MY_REQUESTS_DAYS = 30;
 
 /** Кто смотрит: req.user (полная учётка из JwtStrategy). */
 export interface GameViewer extends GameUser {
@@ -241,16 +251,20 @@ export class GameService implements OnModuleInit {
    */
   private config(): Promise<GameConfig> {
     return cachedResponse(`game:cfg:${gameGen}`, TTL, async () => {
-      const s = await this.store.settings([GAME_SETTING_KEYS.world, GAME_SETTING_KEYS.citadel, GAME_SETTING_KEYS.start]);
+      const read = await this.store.settings([GAME_SETTING_KEYS.world, GAME_SETTING_KEYS.citadel, GAME_SETTING_KEYS.start]);
+      // Сбой чтения настроек — игра по умолчанию, но разовые правки не запускаем: не затереть карту.
+      const s = read || {};
       const storedWorld = s[GAME_SETTING_KEYS.world];
       let towns = normalizeStoredTowns(storedWorld, defaultWorld().towns);
       // Отметки разовых правок сервера — копятся здесь, чтобы следующая запись не стёрла предыдущую.
-      const marks = {
+      const marks: Record<WorldFlag, string | null> = read ? {
         crmAutoAt: storedWorld?.crmAutoAt ?? null,
         factsCleanAt: storedWorld?.factsCleanAt ?? null,
         startupsV2At: storedWorld?.startupsV2At ?? null,
-      };
-      const saveOnce = (flag: keyof typeof marks, what: string) => {
+        startupsV3At: storedWorld?.startupsV3At ?? null,
+        season1At: storedWorld?.season1At ?? null,
+      } : { crmAutoAt: 'skip', factsCleanAt: 'skip', startupsV2At: 'skip', startupsV3At: 'skip', season1At: 'skip' };
+      const saveOnce = (flag: WorldFlag, what: string) => {
         marks[flag] = this.today();
         return this.store.saveAutoWorld({ ...(storedWorld || {}), ...marks, towns }, flag)
           .catch((e: any) => this.logger.warn(`game: ${what} save failed: ${String(e?.message || e).slice(0, 160)}`));
@@ -285,10 +299,35 @@ export class GameService implements OnModuleInit {
           await saveOnce('startupsV2At', 'startups restart');
         }
       }
-      const start = s[GAME_SETTING_KEYS.start];
+      // 05.12.2026, владелец: «стартапы v3» — реальные шаги Namo, Sabt, Samad (дома-продукты,
+      // «Оплаты», база лиц из кастинга) и мэр. Проекты CRM, команда, доля внимания и мэр
+      // сохраняются. Один раз (startupsV3At); людей не прочитали — повторим позже.
+      if (!marks.startupsV3At) {
+        const users = await this.data.activeUsers();
+        if (users) {
+          towns = startupsV3(towns, users);
+          await saveOnce('startupsV3At', 'startups v3');
+        }
+      }
+      let start = s[GAME_SETTING_KEYS.start];
+      let citadel = normalizeCitadel(s[GAME_SETTING_KEYS.citadel], defaultCitadel());
+      // 05.12.2026, владелец: «сезон с нуля» — команда приходит в игру, где ничего не построено.
+      // Один раз (season1At): дата начала не раньше START_DATE, Цитадель — уровень 1. Опыт,
+      // уровни, серия, кирпичи, кристаллы, лента и сундуки считаются от startDate. Деньги
+      // фонда (счёт в «Финансах») не трогаем.
+      if (!marks.season1At) {
+        try {
+          await this.store.seasonReset(START_DATE, 1);
+          if (!isDay(start?.startDate) || start.startDate < START_DATE) start = { ...(start || {}), startDate: START_DATE };
+          citadel = { ...citadel, level: 1 };
+          await saveOnce('season1At', 'season 1');
+        } catch (e: any) {
+          this.logger.warn(`game: season 1 failed: ${String(e?.message || e).slice(0, 160)}`);
+        }
+      }
       return {
         towns,
-        citadel: normalizeCitadel(s[GAME_SETTING_KEYS.citadel], defaultCitadel()),
+        citadel,
         startDate: isDay(start?.startDate) ? start.startDate : START_DATE,
       };
     });
@@ -402,6 +441,23 @@ export class GameService implements OnModuleInit {
   private withGameNames<T extends { id: string; name: string }>(users: T[]): (T & { fullName: string })[] {
     const names = gameNames(users);
     return users.map(u => ({ ...u, fullName: u.name, name: names.get(u.id) || u.name }));
+  }
+
+  /** Имена игры всех активных (id → «Имя» / «Имя Ф.» у тёзок) — общий кэш минуты. */
+  private gameNameMap(): Promise<Map<string, string>> {
+    return cachedResponse(`game:names:${gameGen}`, TTL, async () =>
+      gameNames((await this.data.activeUsers()) || []));
+  }
+
+  /** Заявки для «Моего города»: свои за 30 дней; на решение — мэру по его бизнесам, основателю все. */
+  private async myRequests(uid: string, founderView: boolean, towns: Town[]): Promise<{ mine: FactRequestRow[]; toReview: FactRequestRow[] }> {
+    const mayorOf = towns.filter(t => t.mayorId === uid).map(t => t.id);
+    const [mine, toReview] = await Promise.all([
+      this.store.factRequests({ userId: uid, sinceDays: MY_REQUESTS_DAYS }),
+      founderView ? this.store.factRequests({ status: 'pending' })
+        : mayorOf.length ? this.store.factRequests({ status: 'pending', townIds: mayorOf }) : Promise.resolve([]),
+    ]);
+    return { mine, toReview };
   }
 
   private genderOf(name: string, state?: UserStateRow): 'm' | 'f' {
@@ -542,9 +598,11 @@ export class GameService implements OnModuleInit {
     const streakFrom = maxDay(cfg.startDate, addDays(today, -120));
     const viewer = this.viewerOf(user);
     const founder = isCeo(user);
+    // Бизнес-стройки человека: в команде или мэр (05.12.2026).
+    const myTowns = cfg.towns.filter(t => t.mayorId === uid || (t.team || []).includes(uid));
     const [
-      facts, open, cal, shifts, late, hours, kpi, ai, tg, states, xpEv, praise, salary, wt, clan, bricksWeek,
-      ceoCur, ceoWeeks, houses,
+      facts, open, cal, shifts, late, hours, kpi, ai, tg, states0, xpEv, praise, salary, wt, clan, bricksWeek,
+      ceoCur, ceoWeeks, houses, wf, requests, names,
     ] = await Promise.all([
       this.data.taskFacts([uid], cfg.startDate, today),
       this.data.openTasks(uid),
@@ -557,7 +615,7 @@ export class GameService implements OnModuleInit {
       this.data.telegramLinked([uid]),
       this.store.userStates([uid]),
       this.store.xpEvents([uid], cfg.startDate),
-      this.store.events({ kinds: ['praise'], userId: uid, limit: 10 }),
+      this.store.events({ kinds: ['praise'], userId: uid, limit: 10, fromIso: cfg.startDate }),
       viewer.payHidden ? Promise.resolve(null) : this.data.salary(uid, ym),
       this.weekTasks(ws),
       this.clan(cfg),
@@ -565,8 +623,12 @@ export class GameService implements OnModuleInit {
       founder && !user.impersonatorId ? this.data.ceoWeek(user) : Promise.resolve(null),
       founder && !user.impersonatorId ? this.data.ceoWeeks(uid, cfg.startDate) : Promise.resolve(null),
       this.housesFor({ id: uid, role: String(user.role || ''), secondaryRole: user.secondaryRole }, ym, today),
+      myTowns.length ? this.worldFacts(cfg, ym) : Promise.resolve(null),
+      this.myRequests(uid, viewer.founderView, cfg.towns),
+      myTowns.some(t => t.mayorId) ? this.gameNameMap() : Promise.resolve(new Map<string, string>()),
     ]);
-    const state = states[uid];
+    // Сундуки и украшения сезона — без того, что было до даты начала (в базе ничего не стёрто).
+    const state = states0[uid] ? seasonState(states0[uid], cfg.startDate) : undefined;
     const closed = facts[uid]?.closed || [];
     const missed = facts[uid]?.missed || [];
     const shift = shifts[uid] ?? null;
@@ -631,8 +693,14 @@ export class GameService implements OnModuleInit {
       ? (ceoCur?.priorities || []).filter(p => !p.done).length
       : (open || []).filter(t => t.status === 'in_progress').length;
 
+    const projectTowns = wf ? this.townsWithFacts(myTowns, wf) : myTowns;
     return {
       me,
+      projects: projectTownsFor(uid, projectTowns, viewer.founderView, names),
+      requests: {
+        mine: requests.mine.map(r => factRequestView(r, cfg.towns)),
+        toReview: requests.toReview.map(r => factRequestView(r, cfg.towns)),
+      },
       houses: houses.houses,
       quests,
       questBonus: XP_POINTS.chest,
@@ -743,7 +811,7 @@ export class GameService implements OnModuleInit {
       this.cityCore(today),
       this.clan(cfg),
       this.worldFacts(cfg, ym),
-      this.store.events({ kinds: ['praise', 'levelup', 'citadel'], limit: 20 }),
+      this.store.events({ kinds: ['praise', 'levelup', 'citadel', 'result'], limit: 20, fromIso: cfg.startDate }),
       ceoView ? Promise.resolve(null) : this.data.openTasks(user.id),
       ceoView ? this.data.ceoWeek(user) : Promise.resolve(null),
     ]);
@@ -791,6 +859,13 @@ export class GameService implements OnModuleInit {
     }
     if (e.kind === 'citadel') {
       return { userId: null, name: 'Цитадель', kind: 'citadel', amount: e.amount, text: e.text || `уровень ${fmtNum(e.amount)}`, at: e.createdAt };
+    }
+    if (e.kind === 'result') {
+      // Подтверждённый результат: в ленте как похвала (своего вида у FeedItem нет — контракт общий с фронтом).
+      return {
+        userId: e.userId, name: firstName(e.userName) || 'Сотрудник', kind: 'praise', amount: e.amount || XP_POINTS.result,
+        text: `${e.text || 'сделали результат'}${e.actorName ? ` — подтвердил ${firstName(e.actorName)}` : ''}`, at: e.createdAt,
+      };
     }
     return null;
   }
@@ -929,12 +1004,13 @@ export class GameService implements OnModuleInit {
     const ws = weekStart(today);
     // Движение — скользящие 7 дней против 7 дней до них: в понедельник неполная
     // календарная неделя иначе всегда выглядела бы «замедлением».
-    const [core, done, actions, jobs, wf] = await Promise.all([
+    const [core, done, actions, jobs, wf, pending] = await Promise.all([
       this.peopleCore(cfg, today),
       this.store.businessDone(addDays(today, -6), today, addDays(today, -13), addDays(today, -7)),
       this.store.founderActions(user.id, addDays(today, -ATTENTION_LOOKBACK_DAYS)),
       this.store.jobs(),
       this.worldFacts(cfg, ym),
+      this.store.factRequests({ status: 'pending' }),
     ]);
     const towns = this.townsWithFacts(cfg.towns, wf);
     const idx = core.idx;
@@ -992,6 +1068,7 @@ export class GameService implements OnModuleInit {
 
     return {
       portfolio,
+      requests: pending.map(r => factRequestView(r, cfg.towns)),
       moves,
       investedShare: investedShareOf(this.teamAlloc(core), idx),
       towns: towns.map(t => ({ ...t, jobs: jobsByTown.get(t.id) || [] })),
@@ -1140,9 +1217,13 @@ export class GameService implements OnModuleInit {
     } catch (e: any) {
       throw new BadRequestException(String(e?.message || 'Неверная карта бизнесов'));
     }
+    // Разовые правки сервера (сезон, стартапы v3) — до сохранения: потом отметки стоят,
+    // и они уже не тронут карту основателя.
+    await this.config();
     // crmAutoAt: карту правил основатель — автоподбор проектов больше не трогает её.
+    const day = this.today();
     await this.store.saveSetting(GAME_SETTING_KEYS.world, {
-      towns: clean, crmAutoAt: this.today(), factsCleanAt: this.today(), startupsV2At: this.today(),
+      towns: clean, crmAutoAt: day, factsCleanAt: day, startupsV2At: day, startupsV3At: day, season1At: day,
     });
     this.changed([user.id]);
     return this.world(user);
@@ -1303,7 +1384,9 @@ export class GameService implements OnModuleInit {
     ]);
     const quests = this.questsOf(open || [], facts[user.id]?.closed || [], today);
     if (!chestReady(quests)) throw new BadRequestException('Сундук откроется, когда все квесты дня будут закрыты');
-    const decoration = nextDecoration(states[user.id]?.decorations || []);
+    const cfg = await this.config();
+    const st = states[user.id] ? seasonState(states[user.id], cfg.startDate) : undefined;
+    const decoration = nextDecoration(st?.decorations || []);
     const opened = await this.store.openChest(user.id, today, decoration);
     if (!opened) throw new BadRequestException('Сундук сегодня уже открыт');
     await this.store.addEvent({
@@ -1312,5 +1395,134 @@ export class GameService implements OnModuleInit {
     });
     this.changed([user.id]);
     return this.me(user);
+  }
+  // ─── Заявки «сделали результат» и цифра мэра (05.12.2026) ──────────────
+
+  /** Бизнес и здание из карты; нет — 400. */
+  private townBuilding(cfg: GameConfig, townId: string, buildingId: string) {
+    const town = cfg.towns.find(t => t.id === townId);
+    if (!town) throw new BadRequestException('Бизнес не найден');
+    const building = (town.buildings || []).find(b => b.id === buildingId);
+    if (!building) throw new BadRequestException('Здание не найдено');
+    return { town, building };
+  }
+
+  /** «+N единиц» для текстов: у дома-продукта — «+1 улучшение». */
+  private deltaText(delta: number, unit: string, level: boolean): string {
+    return level ? '+1 улучшение' : `+${fmtNum(delta)}${unit ? ` ${unit}` : ''}`;
+  }
+
+  /** Колокольчик и Telegram по заявке; ошибка доставки не ломает действие. */
+  private async notifyRequest(userId: string, title: string, message: string, link: string, alertKey?: string): Promise<void> {
+    await this.notifications?.create({
+      userId, type: NotificationType.GAME_REQUEST, title, message, link, ...(alertKey ? { data: { alertKey } } : {}),
+    }).catch((e: any) => this.logger.warn(`game request bell failed: ${String(e?.message || e).slice(0, 120)}`));
+    await this.telegram?.sendToUser(
+      userId, `<b>${escapeHtml(title)}</b>\n\n${escapeHtml(message)}\n\n👉 ${this.telegram.appUrl}${link}`,
+    ).catch((e: any) => this.logger.warn(`game request telegram failed: ${String(e?.message || e).slice(0, 120)}`));
+  }
+
+  /** Сохранённая карта для атомарной записи: если строки 'world' ещё нет — текущая из config. */
+  private worldValue(cfg: GameConfig) {
+    return { towns: cfg.towns };
+  }
+
+  /**
+   * POST /game/requests — «сделали результат»: подать может команда бизнеса, мэр или
+   * основатель; только ручное здание или дом-продукт. Мэру (нет мэра — основателю) —
+   * колокольчик и Telegram.
+   */
+  async createRequest(user: GameViewer, body: { townId: string; buildingId: string; delta: number; note?: string }): Promise<FactRequest> {
+    this.assertMember(user);
+    if (user.impersonatorId) throw new ForbiddenException('Под «Войти как» заявку не подать');
+    const cfg = await this.config();
+    const { town, building } = this.townBuilding(cfg, String(body.townId || ''), String(body.buildingId || ''));
+    if (!canRequestTown(town, user.id, canManageGame(user))) throw new ForbiddenException('Заявку подаёт команда этого бизнеса');
+    let clean: { delta: number; note: string };
+    try {
+      clean = validateFactRequest(building, body.delta, body.note);
+    } catch (e: any) {
+      throw new BadRequestException(String(e?.message || 'Неверная заявка'));
+    }
+    const row = await this.store.createFactRequest({ townId: town.id, buildingId: building.id, userId: user.id, ...clean });
+    // Кому решать: мэр (если подал не он сам), иначе основатели.
+    let to: string[] = town.mayorId && town.mayorId !== user.id ? [town.mayorId] : [];
+    if (!to.length) to = ((await this.data.activeUsers()) || []).filter(u => u.isFounder && u.id !== user.id).map(u => u.id);
+    const who = firstName(user.name) || 'Сотрудник';
+    const what = `${town.name} · ${building.name}: ${this.deltaText(clean.delta, building.unit, building.mode === 'level')}`;
+    for (const id of to) {
+      await this.notifyRequest(id, '🏗 Заявка «сделали результат»', `${who}: ${what}${clean.note ? ` — «${clean.note}»` : ''}. Подтвердите или отклоните.`, '/game/me');
+    }
+    this.changed([user.id, ...to]);
+    return factRequestView(row, cfg.towns);
+  }
+
+  /** Заявка и право решать по ней (мэр её бизнеса или основатель; свою — только основатель). */
+  private async decidable(user: GameViewer, id: string): Promise<{ cfg: GameConfig; row: FactRequestRow }> {
+    this.assertMember(user);
+    if (user.impersonatorId) throw new ForbiddenException('Под «Войти как» заявки не решаются');
+    const row = await this.store.factRequest(String(id || ''));
+    if (!row) throw new BadRequestException('Заявка не найдена');
+    const cfg = await this.config();
+    const town = cfg.towns.find(t => t.id === row.townId);
+    const founder = canManageGame(user);
+    if (!canDecideTown(town, user.id, founder)) throw new ForbiddenException('Решает мэр этого бизнеса или основатель');
+    if (row.userId === user.id && !founder) throw new ForbiddenException('Свою заявку подтверждает основатель');
+    if (row.status !== 'pending') throw new BadRequestException('По заявке уже решили');
+    return { cfg, row };
+  }
+
+  /** POST /game/requests/:id/approve — fact += delta атомарно, событие в ленту, +10 опыта автору. */
+  async approveRequest(user: GameViewer, id: string): Promise<FactRequest> {
+    const { cfg, row } = await this.decidable(user, id);
+    const town = cfg.towns.find(t => t.id === row.townId);
+    const building = town?.buildings.find(b => b.id === row.buildingId);
+    if (!town || !building) throw new BadRequestException('Здание заявки больше не на карте');
+    const level = building.mode === 'level';
+    const what = `${town.name} · ${building.name}: ${this.deltaText(row.delta, building.unit, level)}`;
+    // В ленту клана деньги не идут: у «Оплат» — без суммы.
+    const feedText = isMoneyBuilding(building) ? `${town.name} · ${building.name}: есть оплата` : what;
+    const r = await this.store.approveFactRequest(row.id, user.id, XP_POINTS.result, feedText, this.worldValue(cfg));
+    if (r === 'decided' || r === 'not_found') throw new BadRequestException('По заявке уже решили');
+    if (r === 'no_building') throw new BadRequestException('Здание заявки больше не на карте');
+    await this.notifyRequest(row.userId, '✅ Результат подтверждён', `${what} (+${XP_POINTS.result} опыта)`, '/game/me');
+    this.changed([user.id, row.userId]);
+    const fresh = await this.store.factRequest(row.id);
+    return factRequestView(fresh || { ...row, status: 'approved' }, cfg.towns);
+  }
+
+  /** POST /game/requests/:id/reject — только pending; причина ≤ 300. */
+  async rejectRequest(user: GameViewer, id: string, reason?: string | null): Promise<FactRequest> {
+    const why = String(reason ?? '').trim();
+    if (why.length > 300) throw new BadRequestException('Причина — не длиннее 300 символов');
+    const { cfg, row } = await this.decidable(user, id);
+    const ok = await this.store.rejectFactRequest(row.id, user.id, why || null);
+    if (!ok) throw new BadRequestException('По заявке уже решили');
+    const town = cfg.towns.find(t => t.id === row.townId);
+    const building = town?.buildings.find(b => b.id === row.buildingId);
+    const what = `${town?.name || row.townId} · ${building?.name || row.buildingId}`;
+    await this.notifyRequest(row.userId, 'Заявка не подтверждена', `${what}${why ? `: ${why}` : ''}`, '/game/me');
+    this.changed([user.id, row.userId]);
+    const fresh = await this.store.factRequest(row.id);
+    return factRequestView(fresh || { ...row, status: 'rejected', reason: why || null }, cfg.towns);
+  }
+
+  /** POST /game/fact — мэр этого бизнеса или основатель сам вписывает «сделано» (ручное здание или дом-продукт). */
+  async setFact(user: GameViewer, body: { townId: string; buildingId: string; fact: number }): Promise<{ ok: true }> {
+    this.assertMember(user);
+    if (user.impersonatorId) throw new ForbiddenException('Под «Войти как» цифры не меняются');
+    const cfg = await this.config();
+    const { town, building } = this.townBuilding(cfg, String(body.townId || ''), String(body.buildingId || ''));
+    if (!canDecideTown(town, user.id, canManageGame(user))) throw new ForbiddenException('Цифру вписывает мэр этого бизнеса или основатель');
+    let fact: number;
+    try {
+      fact = validateFactValue(building, body.fact);
+    } catch (e: any) {
+      throw new BadRequestException(String(e?.message || 'Неверная цифра'));
+    }
+    const ok = await this.store.setBuildingFact(town.id, building.id, fact, this.worldValue(cfg));
+    if (!ok) throw new BadRequestException('Здание не найдено');
+    this.changed([user.id, ...(town.team || []), town.mayorId]);
+    return { ok: true };
   }
 }

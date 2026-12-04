@@ -7,7 +7,7 @@ import {
   citadelReq, dayLabel, dayLabelLong, daysText, dayWord, dushanbeDayOf, employeeBuilders, expectedByNow,
   fmtHours, fmtMinutes, fmtNum, fundEtaText, funnelView, genderize, guessGender, houseLevel, houseStage,
   houseState, levelOf, levelStart, levelThresholds, money, nextDecoration, normRole, paceText, pctOf,
-  firstName, gameNames, pickQuests, plural, presenceOf, QuestCandidate, resourceViews, restOk, restoreAllowed, restoreText,
+  firstName, gameNames, looksLikeSurname, nameParts, pickQuests, plural, presenceOf, QuestCandidate, resourceViews, restOk, restoreAllowed, restoreText,
   shiftMood, shiftStatusText, streakOf, taskTiming, titleOf, townPlanPct, trendOf, utilitiesSummary,
   warNextText, warStars, xpOfCeoWeeks, xpOfTasks,
   energyOf, momentumOf, attentionOf, portfolioMoves,
@@ -591,13 +591,38 @@ describe('начальные данные', () => {
     expect(src('dev', 'Сдача')).toEqual({ type: 'won_deals', direction: 'development' });
     expect(src('dev', 'Оплата')).toEqual({ type: 'revenue', direction: 'development' });
     expect(src('smm', 'Съёмка')).toEqual({ type: 'manual' });
+    // 05.12.2026: у стартапов всё ручное, кроме «Базы лиц» Namo — число анкет из кастинга CRM.
     const manualOnly = DEFAULT_WORLD.towns.filter(t => ['cast', 'sabt', 'samad'].includes(t.id))
-      .every(t => t.buildings.every(b => b.source.type === 'manual'));
+      .every(t => t.buildings.every(b => b.source.type === 'manual' || (t.id === 'cast' && b.name === 'База лиц')));
     expect(manualOnly).toBe(true);
+    expect(src('cast', 'База лиц')).toEqual({ type: 'casting_base' });
   });
 
   it('«сделано» по умолчанию — 0 у всех зданий: цифры из макета в CRM не идут (04.12.2026)', () => {
-    for (const t of DEFAULT_WORLD.towns) for (const b of t.buildings) expect(b.fact).toBe(0);
+    // 05.12.2026: кроме MVP Sabt и прототипа Samad — они уже есть (стартовый fact = 1).
+    const started = new Set(['sabt/a', 'samad/a']);
+    for (const t of DEFAULT_WORLD.towns) {
+      for (const b of t.buildings) expect(b.fact).toBe(started.has(`${t.id}/${b.id}`) ? 1 : 0);
+    }
+  });
+
+  it('стартапы v3 (05.12.2026): дома-продукты, «Оплаты», база лиц из кастинга, мэр не задан', () => {
+    const by = (id: string) => DEFAULT_WORLD.towns.find(t => t.id === id)!;
+    const cast = by('cast');
+    expect(cast.stage).toBe('Разработка');
+    expect(cast.buildings.map(b => b.name)).toEqual(['База лиц', 'Сайт', 'Телеграм-бот', 'Телеграм-канал', 'Оплаты']);
+    expect(cast.buildings[0]).toMatchObject({ unit: 'анкет', plan: 300, source: { type: 'casting_base' } });
+    expect(cast.buildings.filter(b => b.mode === 'level').map(b => b.plan)).toEqual([10, 10, 10]);
+    expect(cast.buildings[4]).toMatchObject({ type: 'bank', unit: 'с.', plan: 10000, source: { type: 'manual' } });
+    expect(by('sabt').stage).toBe('MVP');
+    expect(by('sabt').buildings.map(b => [b.name, b.plan])).toEqual([['MVP', 10], ['Instagram', 100], ['Клиенты', 10], ['Оплаты', 5000]]);
+    expect(by('samad').stage).toBe('Прототип');
+    expect(by('samad').buildings.map(b => [b.name, b.plan])).toEqual([['Прототип', 10], ['Пилот', 1], ['Договоры', 2], ['Оплаты', 10000]]);
+    expect(by('samad').buildings.some(b => /интервью/i.test(b.name))).toBe(false);
+    for (const t of DEFAULT_WORLD.towns) {
+      expect(t.mayorId).toBeNull();
+      for (const [a, b] of t.roads) expect(t.buildings.some(x => x.id === a) && t.buildings.some(x => x.id === b)).toBe(true);
+    }
   });
 
   it('defaultWorld/defaultCitadel — копии, константы не портятся', () => {
@@ -606,13 +631,14 @@ describe('начальные данные', () => {
     expect(DEFAULT_WORLD.towns[0].buildings[0].plan).toBe(40);
     const c = defaultCitadel();
     c.level = 5;
-    expect(DEFAULT_CITADEL.level).toBe(2);
+    expect(DEFAULT_CITADEL.level).toBe(1);
   });
 
   it('Цитадель по умолчанию', () => {
-    expect(DEFAULT_CITADEL).toMatchObject({ title: 'Своя студия', accountId: null, need: 180000, level: 2 });
+    // 05.12.2026, «сезон с нуля»: Цитадель с уровня 1, игра считается с 5 декабря.
+    expect(DEFAULT_CITADEL).toMatchObject({ title: 'Своя студия', accountId: null, need: 180000, level: 1 });
     expect(LEVELS.map(l => l.name)).toEqual(['Котлован', 'Фундамент', 'Стены', 'Башни', 'Флаг']);
-    expect(START_DATE).toBe('2026-10-01');
+    expect(START_DATE).toBe('2026-12-05');
   });
 
   it('правила опыта и награды', () => {
@@ -656,7 +682,9 @@ describe('миграция', () => {
       expect(rest).not.toMatch(/\b(DROP|TRUNCATE|ALTER|UPDATE)\b|\bDELETE\s+FROM\b/i);
     }
     const tables = GAME_DDL.map(s => /CREATE TABLE IF NOT EXISTS (\w+)/.exec(s)?.[1]).filter(Boolean);
-    expect(tables).toEqual(['game_settings', 'game_task_links', 'game_user_state', 'game_events', 'ai_usage']);
+    expect(tables).toEqual(['game_settings', 'game_task_links', 'game_user_state', 'game_events', 'ai_usage', 'game_fact_requests']);
+    expect(GAME_DDL.join('\n')).toMatch(/game_fact_requests \(status, "townId"\)/);
+    expect(GAME_NOTIFICATION_TYPES).toContain('game_request');
   });
 
   it('типы уведомлений игры есть в enum', () => {
@@ -721,5 +749,36 @@ describe('имена в игре (04.12.2026)', () => {
       { id: '1', name: 'Азам Каримов' }, { id: '2', name: 'Азам Набиев' }, { id: '3', name: 'Тимур' }, { id: '4', name: 'Нигина Саидова' },
     ]);
     expect([...m.values()]).toEqual(['Азам К.', 'Азам Н.', 'Тимур', 'Нигина']);
+  });
+
+  it('05.12.2026: «Фамилия Имя» — берётся имя (второе слово)', () => {
+    expect(firstName('Бобоев Мухаммад')).toBe('Мухаммад');
+    expect(firstName('Завков Самад')).toBe('Самад');
+    expect(firstName('Исроилзода Фаррух')).toBe('Фаррух');
+    expect(firstName('Туразода Сабрина')).toBe('Сабрина');
+    expect(firstName('Каримова Нигина')).toBe('Нигина');
+    // Обычный порядок не трогаем; оба слова похожи на фамилию — первое.
+    expect(firstName('Мухаммад Бобоев')).toBe('Мухаммад');
+    expect(firstName('Дмитрий Петров')).toBe('Дмитрий');
+    expect(firstName('Бобоев')).toBe('Бобоев');
+    // Имя на -ина/-ий тоже «похоже на фамилию» — но после явной фамилии (-ов, -зода…) берётся оно.
+    expect(firstName('Петров Дмитрий')).toBe('Дмитрий');
+    expect(firstName('Нигина Саидова')).toBe('Нигина');
+    expect(firstName('Сабрина Каримова')).toBe('Сабрина');
+    expect(nameParts('Бобоев Мухаммад')).toEqual({ first: 'Мухаммад', last: 'Бобоев' });
+  });
+
+  it('похоже на фамилию: окончания, короткие слова — нет', () => {
+    for (const w of ['Бобоев', 'Завков', 'Каримова', 'Саидова', 'Пушкин', 'Исроилзода', 'Мамедзаде', 'Акопян', 'Шарипиён', 'Вишневский']) {
+      expect(looksLikeSurname(w)).toBe(true);
+    }
+    for (const w of ['Мухаммад', 'Самад', 'Али', 'Ян', 'Ов', 'Тимур']) expect(looksLikeSurname(w)).toBe(false);
+  });
+
+  it('тёзки при «Фамилия Имя» — «Имя Ф.» по настоящей фамилии', () => {
+    const m = gameNames([
+      { id: '1', name: 'Бобоев Мухаммад' }, { id: '2', name: 'Мухаммад Каримов' }, { id: '3', name: 'Туразода Сабрина' },
+    ]);
+    expect([...m.values()]).toEqual(['Мухаммад Б.', 'Мухаммад К.', 'Сабрина']);
   });
 });

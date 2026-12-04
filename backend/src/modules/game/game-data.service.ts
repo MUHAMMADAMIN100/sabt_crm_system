@@ -1270,7 +1270,9 @@ export class GameDataService {
    *  - content_published — опубликованные рилсы и посты SMM-проектов с днём
    *    в месяце (те же типы и правило TikTok, что в «Контроле»);
    *  - tasks_done — сумма units закрытых в месяце задач из game_task_links
-   *    этого здания (формула макета: работа задачи добавляет её units).
+   *    этого здания (формула макета: работа задачи добавляет её units);
+   *  - casting_base — сколько анкет в базе кастинга сейчас (не за месяц), без
+   *    архивных; только число, без персональных данных (05.12.2026, Namo «База лиц»).
    */
   async buildingFacts(world: GameWorldConfig, ym: string): Promise<BuildingFacts> {
     const out: BuildingFacts = {};
@@ -1321,12 +1323,20 @@ export class GameDataService {
           } else if (type === 'tasks_done') {
             const map = await linkUnits();
             facts[b.id] = map ? (map.get(`${town.id}|${b.id}`) ?? 0) : null;
+          } else if (type === 'casting_base') {
+            facts[b.id] = await once('casting_base', () => this.castingBase());
           }
         }
         out[town.id] = facts;
       }
       return out;
     });
+  }
+
+  /** Анкет в базе кастинга (casting_talents) без архива: удаление анкеты в CRM = архив. */
+  private async castingBase(): Promise<number> {
+    const r: any[] = await this.ds.query(`SELECT COUNT(*)::int AS n FROM casting_talents WHERE "isArchived" = false`);
+    return num(r[0]?.n);
   }
 
   /** Опубликованные рилсы и посты всех SMM-проектов с днём в [from, to]. */
