@@ -393,23 +393,26 @@ describe('GameRewardsService — поток заявки', () => {
 
 describe('Здания за монеты — правила', () => {
   it('каталог по умолчанию: 8 зданий и 4 декора, 30–300 монет, стили из списка', () => {
-    expect(DEFAULT_SHOP.filter(i => i.kind === 'building').map(i => i.style).sort())
-      .toEqual(['balcony', 'cube', 'garden', 'loft', 'tent', 'tile', 'tower', 'studio'].sort());
-    expect(DEFAULT_SHOP.filter(i => i.kind === 'decor').map(i => i.style).sort()).toEqual(['fountain', 'lamps', 'statue', 'trees']);
+    expect(DEFAULT_SHOP.filter(i => i.kind === 'building').map(i => i.styleKey).sort())
+      .toEqual(['studio', 'office', 'workshop', 'library', 'tower', 'bank', 'lab', 'hall'].sort());
+    expect(DEFAULT_SHOP.filter(i => i.kind === 'decor').map(i => i.styleKey).sort()).toEqual(['flowers', 'fountain', 'lamp', 'tree']);
     for (const i of DEFAULT_SHOP) {
       expect(i.price >= 30 && i.price <= 300).toBe(true);
-      expect(SHOP_STYLES).toContain(i.style);
+      expect(SHOP_STYLES).toContain(i.styleKey);
       expect(hasMoney(`${i.name} ${i.note}`)).toBe(false);
     }
     expect(normalizeShop(undefined)).toHaveLength(12);
   });
 
-  it('каталог: деньги, повтор id, чужой стиль — ошибка; вид считается по стилю', () => {
-    const ok = { id: 'f2', name: 'Второй фонтан', style: 'fountain', price: 50, note: '' };
-    expect(validateShopCatalog([{ ...ok, kind: 'building' }])[0].kind).toBe('decor');
+  it('каталог как шлёт фронт: id «it-…», без note/active/order; деньги, повтор id, чужой стиль — ошибка', () => {
+    const ok = { id: 'it-mfx3k9ab', name: 'Второй фонтан', styleKey: 'fountain', price: 50, kind: 'building' };
+    expect(validateShopCatalog([ok])[0]).toEqual({ ...ok, kind: 'decor', note: '', active: true, order: 1 });
+    expect(validateShopCatalog([{ ...ok, price: 100_000 }])[0].price).toBe(100_000);
+    expect(() => validateShopCatalog([{ ...ok, id: 'it ру' }])).toThrow();
+    expect(() => validateShopCatalog([{ ...ok, id: 'x'.repeat(41) }])).toThrow();
     expect(() => validateShopCatalog([{ ...ok, name: 'Фонтан за 500 с.' }])).toThrow();
     expect(() => validateShopCatalog([ok, ok])).toThrow();
-    expect(() => validateShopCatalog([{ ...ok, style: 'castle' }])).toThrow();
+    expect(() => validateShopCatalog([{ ...ok, styleKey: 'castle' }])).toThrow();
     expect(() => validateShopCatalog([{ ...ok, price: 0 }])).toThrow();
   });
 });
@@ -448,35 +451,35 @@ describe('GameRewardsService — здания за монеты', () => {
     const { svc } = make({ xp: { u1: 1000 } });
     const v = await svc.shop(azam as any);
     expect(v).toMatchObject({ balance: 100, owned: [], rate: null, exchangeWhy: 'Обмен монет пока выключен' });
-    expect(v.buildings.find(i => i.id === 'tile')).toMatchObject({ canBuy: true, why: null, owned: false });
+    expect(v.buildings.find(i => i.id === 'workshop')).toMatchObject({ canBuy: true, why: null, owned: false });
     expect(v.buildings.find(i => i.id === 'tower')).toMatchObject({ canBuy: false, why: 'ещё 200 монет' });
   });
 
   it('покупка: списание сразу, без одобрения; не в минус; дубль не списывает второй раз', async () => {
     const { svc, purchases, calls } = make({ xp: { u1: 1000 } });
-    const v = await svc.buy(azam as any, { itemId: 'tile' });
-    expect(v).toMatchObject({ balance: 40, owned: ['tile'] });
-    expect(v.buildings.find(i => i.id === 'tile')).toMatchObject({ owned: true, canBuy: false });
+    const v = await svc.buy(azam as any, { itemId: 'workshop' });
+    expect(v).toMatchObject({ balance: 20, owned: ['workshop'] });
+    expect(v.buildings.find(i => i.id === 'workshop')).toMatchObject({ owned: true, canBuy: false });
     expect(calls.bells).toHaveLength(0);
-    expect(await throws(() => svc.buy(azam as any, { itemId: 'tile' }))).toBe(true);
-    expect(await throws(() => svc.buy(azam as any, { itemId: 'studio' }))).toBe(true); // 180 > 40
+    expect(await throws(() => svc.buy(azam as any, { itemId: 'workshop' }))).toBe(true);
+    expect(await throws(() => svc.buy(azam as any, { itemId: 'tree' }))).toBe(true); // 40 > 20
     expect(purchases).toHaveLength(1);
-    expect((await svc.coinsFor('u1', { xp: 1000 })).balance).toBe(40);
+    expect((await svc.coinsFor('u1', { xp: 1000 })).balance).toBe(20);
     // Общая валюта: награда за 60 уже не по карману.
     expect(await throws(() => svc.claim(azam as any, { rewardId: 'team_lunch' }))).toBe(true);
     const owned = await svc.ownedBuildings('u1');
     expect(owned).toHaveLength(1);
-    expect(owned[0]).toMatchObject({ itemId: 'tile', style: 'tile', kind: 'building', name: 'Домик с черепицей' });
+    expect(owned[0]).toMatchObject({ itemId: 'workshop', styleKey: 'workshop', kind: 'building', name: 'Мастерская' });
     expect(await svc.ownedBuildings('u2')).toEqual([]);
   });
 
   it('нет в каталоге, выключено, «Войти как» — нельзя; каталог правит только основатель', async () => {
     const { svc, purchases, settings } = make({ xp: { u1: 5000 } });
     expect(await throws(() => svc.buy(azam as any, { itemId: 'castle' }))).toBe(true);
-    expect(await throws(() => svc.buy({ ...azam, impersonatorId: 'f1' } as any, { itemId: 'tile' }))).toBe(true);
+    expect(await throws(() => svc.buy({ ...azam, impersonatorId: 'f1' } as any, { itemId: 'workshop' }))).toBe(true);
     const items = [{ ...DEFAULT_SHOP[0], active: false }, DEFAULT_SHOP[1]];
     expect(await throws(() => svc.saveShop(azam as any, items))).toBe(true);
-    expect(await svc.saveShop(founder as any, items)).toHaveLength(2);
+    expect((await svc.saveShop(founder as any, items)).buildings).toHaveLength(2);
     expect(settings.shop).toHaveLength(2);
     expect(await throws(() => svc.buy(azam as any, { itemId: DEFAULT_SHOP[0].id }))).toBe(true);
     expect((await svc.shop(azam as any)).buildings.map(i => i.id)).toEqual([DEFAULT_SHOP[1].id]);
@@ -492,10 +495,12 @@ describe('GameRewardsService — обмен монет на бонус', () => {
     const { svc, settings } = make({ xp: { u1: 3000 } });
     expect(await throws(() => svc.exchange(azam as any, { coins: 100 }))).toBe(true);
     expect(await throws(() => svc.setRate(azam as any, { coinsPerUnit: 100, unitSom: 20 }))).toBe(true);
-    expect(await svc.setRate(founder as any, { coinsPerUnit: 100, unitSom: 20 })).toEqual({ coinsPerUnit: 100, unitSom: 20, perMonth: 1 });
+    expect((await svc.setRate(founder as any, { coinsPerUnit: 100, unitSom: 20 })).rate).toEqual({ coinsPerUnit: 100, unitSom: 20, perMonth: 1 });
     expect((await svc.shop(azam as any)).rate).toEqual({ coinsPerUnit: 100, unitSom: 20, perMonth: 1 });
-    expect(await svc.setRate(founder as any, { coinsPerUnit: null, unitSom: null })).toBeNull();
+    expect((await svc.setRate(founder as any, {})).rate).toBeNull(); // axios с null шлёт пустое тело
     expect(settings.coinRate).toBeNull();
+    await svc.setRate(founder as any, { coinsPerUnit: 100, unitSom: 20 });
+    expect((await svc.setRate(founder as any, null)).rate).toBeNull();
     expect((await svc.shop(azam as any)).rate).toBeNull();
   });
 
@@ -547,7 +552,8 @@ describe('GameRewardsService — обмен монет на бонус', () => {
     expect((await svc.exchanges(azam as any)).map(e => e.id)).toEqual([x.id]);
     expect((await svc.exchanges(founder as any)).map(e => [e.userId, e.som])).toEqual([['u1', 40]]);
     await svc.approveExchange(founder as any, x.id);
-    expect(await svc.exchanges(founder as any)).toEqual([]);
+    expect((await svc.exchanges(founder as any)).map(e => [e.userId, e.status])).toEqual([['u1', 'approved']]); // и история
+    expect(await svc.exchanges(farzod as any)).toEqual([]);
     expect(events).toHaveLength(0);
     expect(calls.sql.some(q => /transactions|salar|finance/i.test(q))).toBe(false);
     const team = JSON.stringify([await svc.pendingClaims(), await svc.view(farzod as any)]);

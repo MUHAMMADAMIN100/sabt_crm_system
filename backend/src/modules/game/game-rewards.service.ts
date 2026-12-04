@@ -428,7 +428,7 @@ export class GameRewardsService implements OnModuleInit {
       const r = await m.query(
         `INSERT INTO game_purchases ("userId", "itemId", name, kind, style, price) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT ("userId", "itemId") DO NOTHING RETURNING id::text AS id`,
-        [user.id, item.id, item.name, item.kind, item.style, item.price],
+        [user.id, item.id, item.name, item.kind, item.styleKey, item.price],
       );
       if (!rowsOf(r)[0]) throw new BadRequestException('Пока нельзя: уже есть в вашем городе');
     });
@@ -436,8 +436,8 @@ export class GameRewardsService implements OnModuleInit {
     return this.shopView(user, xp);
   }
 
-  /** PUT /game/shop/catalog — весь каталог зданий (до 40), без сумм денег. */
-  async saveShop(user: GameViewer, items: unknown): Promise<ShopItem[]> {
+  /** PUT /game/shop/catalog { buildings } — весь каталог зданий (до 40), без сумм денег → ShopView. */
+  async saveShop(user: GameViewer, items: unknown): Promise<ShopView> {
     this.assertFounder(user);
     let list: ShopItem[];
     try {
@@ -447,13 +447,13 @@ export class GameRewardsService implements OnModuleInit {
     }
     await this.saveSetting(REWARD_SETTING_KEYS.shop, list);
     this.changed([user.id]);
-    return list;
+    return this.shopView(user, await this.xpOf(user, user.id));
   }
 
   // ─── Обмен монет на бонус ────────────────────────────────────────────
 
-  /** PUT /game/coins/rate — курс и лимит в месяц; без coinsPerUnit и unitSom — обмен выключен. */
-  async setRate(user: GameViewer, body: { coinsPerUnit?: number | null; unitSom?: number | null; perMonth?: number }): Promise<CoinRate | null> {
+  /** PUT /game/coins/rate — курс и лимит в месяц; {} (без coinsPerUnit и unitSom) — обмен выключен → ShopView. */
+  async setRate(user: GameViewer, body: { coinsPerUnit?: number | null; unitSom?: number | null; perMonth?: number } | null): Promise<ShopView> {
     this.assertFounder(user);
     let rate: CoinRate | null;
     try {
@@ -463,7 +463,7 @@ export class GameRewardsService implements OnModuleInit {
     }
     await this.saveSetting(REWARD_SETTING_KEYS.coinRate, rate);
     this.changed([user.id]);
-    return rate;
+    return this.shopView(user, await this.xpOf(user, user.id));
   }
 
   /** POST /game/coins/exchange — заявка, монеты замораживаются; основателям колокольчик и Telegram. */
@@ -502,11 +502,11 @@ export class GameRewardsService implements OnModuleInit {
     return exchangeView(row, gameNames(users));
   }
 
-  /** GET /game/coins/exchanges — свои за 60 дней; основателю — ожидающие всех. */
+  /** GET /game/coins/exchanges — свои; основателю — все (ожидающие первыми, потом история). */
   async exchanges(user: GameViewer): Promise<CoinExchange[]> {
     this.assertMember(user);
     const [rows, names] = await Promise.all([
-      this.exchangeRows(canManageGame(user) ? { status: 'pending' } : { userId: user.id, sinceDays: MY_CLAIMS_DAYS }),
+      this.exchangeRows(canManageGame(user) ? {} : { userId: user.id }),
       this.names(),
     ]);
     return rows.map(r => exchangeView(r, names));
@@ -619,7 +619,7 @@ export class GameRewardsService implements OnModuleInit {
          LEFT JOIN users u ON u.id = x."userId"
          LEFT JOIN users d ON d.id = x."decidedBy"
         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY x."createdAt" DESC
+        ORDER BY (x.status = 'pending') DESC, x."createdAt" DESC
         LIMIT 200`,
       params,
     );

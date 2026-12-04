@@ -10,10 +10,10 @@
  * клана, «Финансы» и зарплату обмен не пишется — основатель платит сам.
  */
 
-/** Здания для своего города. */
-export type ShopBuildingStyle = 'tile' | 'cube' | 'tower' | 'studio' | 'loft' | 'tent' | 'balcony' | 'garden';
-/** Декор: фонтан, сад (деревья), фонари, статуя. */
-export type ShopDecorStyle = 'fountain' | 'trees' | 'lamps' | 'statue';
+/** Здания для своего города — ключи рисунков фронта (SHOP_STYLES в services/game-coins.api.ts). */
+export type ShopBuildingStyle = 'studio' | 'office' | 'workshop' | 'library' | 'tower' | 'bank' | 'lab' | 'hall';
+/** Декор: дерево (сад), фонтан, фонарь, клумба. */
+export type ShopDecorStyle = 'tree' | 'fountain' | 'lamp' | 'flowers';
 export type ShopStyle = ShopBuildingStyle | ShopDecorStyle;
 export type ShopKind = 'building' | 'decor';
 
@@ -22,10 +22,10 @@ export interface ShopItem {
   /** Латиница, цифры, _ и -, до 40 символов. */
   id: string;
   name: string;
-  /** Считается по style: декор — fountain | trees | lamps | statue. */
+  /** Считается по styleKey: декор — tree | fountain | lamp | flowers. */
   kind: ShopKind;
-  style: ShopStyle;
-  /** Цена в монетах, 1–10 000. */
+  styleKey: ShopStyle;
+  /** Цена в монетах, 1–100 000. */
   price: number;
   note: string;
   active: boolean;
@@ -60,9 +60,21 @@ export interface ShopView {
   exchangeWhy: string | null;
 }
 
-/** PUT /game/shop/catalog. */
+/** Позиция в PUT /game/shop/catalog: note, active, order, kind — необязательны (kind считает сервер). */
+export interface ShopItemInput {
+  id: string;
+  name: string;
+  styleKey: ShopStyle;
+  price: number;
+  kind?: ShopKind;
+  note?: string;
+  active?: boolean;
+  order?: number;
+}
+
+/** PUT /game/shop/catalog → ShopView. */
 export interface ShopCatalogInput {
-  items: ShopItem[];
+  buildings: ShopItemInput[];
 }
 
 /** POST /game/shop/buy. */
@@ -70,7 +82,7 @@ export interface ShopBuyInput {
   itemId: string;
 }
 
-/** PUT /game/coins/rate; coinsPerUnit и unitSom null (или без них) — выключить обмен. */
+/** PUT /game/coins/rate → ShopView; пустое тело {} (или null в обоих полях) — выключить обмен. */
 export interface CoinRateInput {
   coinsPerUnit: number | null;
   unitSom: number | null;
@@ -82,7 +94,7 @@ export interface OwnedBuilding {
   itemId: string;
   name: string;
   kind: ShopKind;
-  style: ShopStyle;
+  styleKey: ShopStyle;
   boughtAt: string;
 }
 

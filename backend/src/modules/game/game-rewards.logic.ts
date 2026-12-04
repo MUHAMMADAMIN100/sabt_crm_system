@@ -347,44 +347,49 @@ export function rewardFeedItem(e: {
 
 // ─── Здания за монеты (владелец, 05.12.2026) ──────────────────────────────
 
-export const SHOP_BUILDING_STYLES = ['tile', 'cube', 'tower', 'studio', 'loft', 'tent', 'balcony', 'garden'] as const;
-export const SHOP_DECOR_STYLES: ShopDecorStyle[] = ['fountain', 'trees', 'lamps', 'statue'];
+export const SHOP_BUILDING_STYLES = ['studio', 'office', 'workshop', 'library', 'tower', 'bank', 'lab', 'hall'] as const;
+export const SHOP_DECOR_STYLES: ShopDecorStyle[] = ['tree', 'fountain', 'lamp', 'flowers'];
 export const SHOP_STYLES: ShopStyle[] = [...SHOP_BUILDING_STYLES, ...SHOP_DECOR_STYLES];
 export const MAX_SHOP_ITEMS = 40;
+export const MAX_SHOP_PRICE = 100_000;
+/** id позиции: клиент генерирует «it-…». */
+const SHOP_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
-/** Каталог по умолчанию: 8 зданий и 4 декора, 30–300 монет. Каждую позицию — один раз. */
+/** Каталог по умолчанию: 8 зданий и 4 декора, 30–300 монет. Каждую позицию — один раз.
+ *  styleKey — ключи рисунков фронта (SHOP_STYLES в services/game-coins.api.ts). */
 export const DEFAULT_SHOP: ShopItem[] = [
-  { id: 'tent', name: 'Шатёр', kind: 'building', style: 'tent', price: 40, note: 'Лёгкий шатёр у дома', active: true, order: 1 },
-  { id: 'tile', name: 'Домик с черепицей', kind: 'building', style: 'tile', price: 60, note: 'Уютный домик', active: true, order: 2 },
-  { id: 'cube', name: 'Мастерская-куб', kind: 'building', style: 'cube', price: 80, note: 'Место для своих идей', active: true, order: 3 },
-  { id: 'balcony', name: 'Дом с балконом', kind: 'building', style: 'balcony', price: 120, note: 'Вид на весь город', active: true, order: 4 },
-  { id: 'garden', name: 'Дом с садом', kind: 'building', style: 'garden', price: 150, note: 'Зелёный двор', active: true, order: 5 },
-  { id: 'studio', name: 'Студия', kind: 'building', style: 'studio', price: 180, note: 'Своя студия в городе', active: true, order: 6 },
-  { id: 'loft', name: 'Лофт', kind: 'building', style: 'loft', price: 220, note: 'Большой лофт', active: true, order: 7 },
-  { id: 'tower', name: 'Башня', kind: 'building', style: 'tower', price: 300, note: 'Самое высокое здание города', active: true, order: 8 },
-  { id: 'lamps', name: 'Фонари', kind: 'decor', style: 'lamps', price: 30, note: 'Свет на улице', active: true, order: 9 },
-  { id: 'trees', name: 'Сад', kind: 'decor', style: 'trees', price: 40, note: 'Деревья у дома', active: true, order: 10 },
-  { id: 'fountain', name: 'Фонтан', kind: 'decor', style: 'fountain', price: 60, note: 'Фонтан на площади', active: true, order: 11 },
-  { id: 'statue', name: 'Статуя', kind: 'decor', style: 'statue', price: 90, note: 'Памятник своим победам', active: true, order: 12 },
+  { id: 'workshop', name: 'Мастерская', kind: 'building', styleKey: 'workshop', price: 80, note: 'Место для своих идей', active: true, order: 1 },
+  { id: 'library', name: 'Библиотека', kind: 'building', styleKey: 'library', price: 100, note: 'Книги и тишина', active: true, order: 2 },
+  { id: 'office', name: 'Офис', kind: 'building', styleKey: 'office', price: 120, note: 'Свой кабинет в городе', active: true, order: 3 },
+  { id: 'studio', name: 'Студия', kind: 'building', styleKey: 'studio', price: 150, note: 'Своя студия в городе', active: true, order: 4 },
+  { id: 'lab', name: 'Лаборатория', kind: 'building', styleKey: 'lab', price: 180, note: 'Для смелых опытов', active: true, order: 5 },
+  { id: 'bank', name: 'Сокровищница', kind: 'building', styleKey: 'bank', price: 220, note: 'Хранилище побед', active: true, order: 6 },
+  { id: 'hall', name: 'Ратуша', kind: 'building', styleKey: 'hall', price: 260, note: 'Центр вашего города', active: true, order: 7 },
+  { id: 'tower', name: 'Башня', kind: 'building', styleKey: 'tower', price: 300, note: 'Самое высокое здание города', active: true, order: 8 },
+  { id: 'lamp', name: 'Фонари', kind: 'decor', styleKey: 'lamp', price: 30, note: 'Свет на улице', active: true, order: 9 },
+  { id: 'tree', name: 'Сад', kind: 'decor', styleKey: 'tree', price: 40, note: 'Деревья у дома', active: true, order: 10 },
+  { id: 'flowers', name: 'Клумба', kind: 'decor', styleKey: 'flowers', price: 50, note: 'Цветы у входа', active: true, order: 11 },
+  { id: 'fountain', name: 'Фонтан', kind: 'decor', styleKey: 'fountain', price: 60, note: 'Фонтан на площади', active: true, order: 12 },
 ];
 
 export const shopKindOf = (style: ShopStyle): ShopItem['kind'] =>
   (SHOP_DECOR_STYLES as string[]).includes(style) ? 'decor' : 'building';
 
-/** Одна позиция из тела PUT /game/shop/catalog. kind считается по style. */
+/** Одна позиция из тела PUT /game/shop/catalog { buildings }. kind считается по styleKey;
+ *  note, active, order — необязательны (по умолчанию '', да, по порядку). */
 export function validateShopItem(raw: unknown, index: number): ShopItem {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const n = index + 1;
   const id = String(r.id ?? '');
-  if (!ID_RE.test(id)) throw new Error(`Позиция ${n}: id — латиница, цифры, _ и -, до 40 символов`);
+  if (!SHOP_ID_RE.test(id)) throw new Error(`Позиция ${n}: id — латиница, цифры, _ и -, до 40 символов`);
   const name = cleanText(r.name, 60, `Позиция ${n}: название`, true);
   const note = cleanText(r.note, 200, `Позиция ${n}: пояснение`);
-  const style = String(r.style ?? '') as ShopStyle;
-  if (!SHOP_STYLES.includes(style)) throw new Error(`Позиция ${n}: неизвестный вид здания`);
-  if (!isInt(r.price, 1, 10_000)) throw new Error(`Позиция ${n}: цена — целое число монет от 1 до 10 000`);
+  const styleKey = String(r.styleKey ?? '') as ShopStyle;
+  if (!SHOP_STYLES.includes(styleKey)) throw new Error(`Позиция ${n}: неизвестный вид здания`);
+  if (!isInt(r.price, 1, MAX_SHOP_PRICE)) throw new Error(`Позиция ${n}: цена — целое число монет от 1 до 100 000`);
   if (r.order !== undefined && !isInt(r.order, -1000, 1000)) throw new Error(`Позиция ${n}: порядок — целое число`);
   if (r.active !== undefined && typeof r.active !== 'boolean') throw new Error(`Позиция ${n}: active — да или нет`);
-  return { id, name, kind: shopKindOf(style), style, price: r.price as number, note, active: r.active !== false, order: (r.order ?? n) as number };
+  return { id, name, kind: shopKindOf(styleKey), styleKey, price: r.price as number, note, active: r.active !== false, order: (r.order ?? n) as number };
 }
 
 const sortShop = (list: ShopItem[]): ShopItem[] =>
@@ -436,13 +441,14 @@ export interface PurchaseRow {
   itemId: string;
   name: string;
   kind: string;
+  /** Колонка style в game_purchases. */
   style: string;
   createdAt: string | Date | null;
 }
 
 export function ownedView(row: PurchaseRow): OwnedBuilding {
-  const style = (SHOP_STYLES.includes(row.style as ShopStyle) ? row.style : 'tile') as ShopStyle;
-  return { itemId: row.itemId, name: row.name, kind: shopKindOf(style), style, boughtAt: isoOf(row.createdAt) || new Date(0).toISOString() };
+  const styleKey = (SHOP_STYLES.includes(row.style as ShopStyle) ? row.style : row.kind === 'decor' ? 'tree' : 'office') as ShopStyle;
+  return { itemId: row.itemId, name: row.name, kind: shopKindOf(styleKey), styleKey, boughtAt: isoOf(row.createdAt) || new Date(0).toISOString() };
 }
 
 // ─── Обмен монет на бонус по курсу основателя ─────────────────────────────

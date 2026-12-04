@@ -56,14 +56,14 @@ export class CoinGrantDto {
 // ─── Здания за монеты и обмен на бонус (владелец, 05.12.2026) ─────────────
 
 export class ShopBuyDto {
-  @ApiProperty() @IsString() @Matches(REWARD_ID)
+  @ApiProperty({ description: 'id позиции (клиент создаёт «it-…»)' }) @IsString() @Matches(/^[A-Za-z0-9_-]{1,40}$/)
   itemId: string;
 }
 
 export class ShopCatalogDto {
-  @ApiProperty({ description: 'Весь каталог — форма ShopItem из game-rewards.types.ts; проверяет сервис' })
+  @ApiProperty({ description: 'Весь каталог — ShopItemInput из game-rewards.types.ts ({ id, name, styleKey, price, kind }); проверяет сервис' })
   @IsArray() @ArrayMaxSize(40)
-  items: unknown[];
+  buildings: unknown[];
 }
 
 export class CoinRateDto {

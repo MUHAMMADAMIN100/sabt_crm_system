@@ -99,7 +99,7 @@ export class GameRewardsController {
   @UseGuards(JwtAuthGuard, GameFounderGuard)
   @NoImpersonation(GAME_NO_IMPERSONATION)
   saveShop(@Body() body: ShopCatalogDto, @Request() req: any) {
-    return this.service.saveShop(req.user, body.items);
+    return this.service.saveShop(req.user, body.buildings);
   }
 
   // ─── Обмен монет на бонус ───
@@ -118,7 +118,7 @@ export class GameRewardsController {
     return this.service.exchange(req.user, body);
   }
 
-  /** Свои заявки обмена; основателю — ожидающие всех. */
+  /** Свои заявки обмена; основателю — все (ожидающие первыми). */
   @Get('coins/exchanges')
   @UseGuards(JwtAuthGuard, GameMemberGuard)
   exchanges(@Request() req: any) {
