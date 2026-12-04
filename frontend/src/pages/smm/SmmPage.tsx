@@ -488,7 +488,9 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
     v.tiktok !== undefined ? { tiktok: v.tiktok } : { status: v.done ? 'published' : 'planned' }
   const markMut = useMutation({
     mutationFn: ({ ev, done, tiktok }: { ev: Ev; done?: boolean; tiktok?: boolean; keepOpen?: boolean }) =>
-      contentPlanApi.smartUpdate(ev.itemId!, markBody(ev, { done, tiktok })),
+      ev.itemId
+        ? contentPlanApi.smartUpdate(ev.itemId, markBody(ev, { done, tiktok }))
+        : Promise.reject(new Error('Съёмку из старой доски отметить нельзя')),
     // Галочка должна срабатывать мгновенно: правим кэш на месте и закрываем
     // карточку, запрос уходит фоном. Снимая отметку, гасим и статус задачи —
     // иначе isDone() продолжал бы считать её выполненной.
@@ -2255,7 +2257,12 @@ function EventModal({ e, onClose, onMark, onTiktok, marking, onUnschedule, onDur
   // Съёмку, монтаж и дизайн тоже отмечают выполненными. Раньше кнопки здесь
   // не было вовсе: в списке дня галочка есть, а откроешь карточку — отметить
   // нечем. Операция та же, что в кабинете производства, — статус «выполнено».
-  const primaryBtn = readOnly ? null : (done ? (
+  // Ручная съёмка из старой доски (shoot_sessions) — без записи контент-плана:
+  // отметить её нечем, только перенести дату. Раньше кнопка слала запрос
+  // «smart-item/undefined» и сервер падал (журнал ошибок, 03.12.2026).
+  const primaryBtn = readOnly ? null : !e.itemId ? (
+    <p className="text-xs leading-snug text-gray-500 dark:text-gray-400">Это съёмка из старой доски проектов — отметить её выполненной нельзя, можно только перенести дату.</p>
+  ) : (done ? (
     <button disabled={marking} onClick={() => onMark(false)}
       className="w-full flex items-center justify-center gap-2 rounded-lg border border-gray-200 dark:border-gray-700 py-2.5 text-sm font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-60">
       <RotateCcw size={15} /> В работу

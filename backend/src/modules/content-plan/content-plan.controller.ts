@@ -1,6 +1,4 @@
-import {
-  Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, UseInterceptors, Request,
-} from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, UseInterceptors, Request, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ContentPlanService } from './content-plan.service';
 import { CreateContentPlanDto } from './dto/create-content-plan.dto';
@@ -158,7 +156,7 @@ export class ContentPlanController {
 
   @Patch('smart-item/:id')
   @Roles(UserRole.ADMIN, UserRole.FOUNDER, UserRole.SMM_DIRECTOR, UserRole.SMM_SPECIALIST, UserRole.PRODUCER)
-  smartUpdateItem(@Param('id') id: string, @Body() body: { publishDate?: string | null; status?: ContentPlanStatus; publishTime?: string | null; durationMin?: number | null; shootPlace?: string | null; tiktok?: boolean }, @Request() req) {
+  smartUpdateItem(@Param('id', ParseUUIDPipe) id: string, @Body() body: { publishDate?: string | null; status?: ContentPlanStatus; publishTime?: string | null; durationMin?: number | null; shootPlace?: string | null; tiktok?: boolean }, @Request() req) {
     // Продюсеру сервис даёт только карточки производства (09.11.2026).
     // tiktok — «выложено в TikTok» у публикации (14.11.2026).
     return this.service.smartUpdateItem(id, body || {}, {

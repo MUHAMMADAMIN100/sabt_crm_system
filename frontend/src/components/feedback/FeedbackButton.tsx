@@ -366,7 +366,7 @@ export default function FeedbackButton() {
                     {KINDS.map(k => (
                       <label key={k.key} className={clsx('flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-2 text-[14px] font-medium',
                         '[&:has(:focus-visible)]:ring-2 [&:has(:focus-visible)]:ring-primary-300',
-                        kind === k.key ? 'border-primary-300 bg-primary-500/15 text-primary-100' : 'border-surface-500 text-surface-200 hover:border-surface-300')}>
+                        kind === k.key ? 'border-primary-300 bg-primary-500/15 text-primary-200' : 'border-surface-500 text-surface-200 hover:border-surface-300')}>
                         <input type="radio" name="kind" value={k.key} checked={kind === k.key} onChange={() => setKind(k.key)} className="sr-only" />
                         <k.icon size={16} aria-hidden="true" />{k.label}
                         {kind === k.key && <Check size={14} aria-hidden="true" />}
@@ -420,7 +420,9 @@ export default function FeedbackButton() {
               </form>
             </div>
 
-            <div role="tabpanel" aria-labelledby={ids.tabMine} hidden={tab !== 'mine'} className="flex flex-col gap-2 overflow-y-auto border-t border-surface-700 px-4 py-3">
+            {/* hidden + класс flex: flex перебивал hidden, и «Мои заявки» были видны
+                под формой (проверка в Chrome 04.12.2026) — показ только классом. */}
+            <div role="tabpanel" aria-labelledby={ids.tabMine} hidden={tab !== 'mine'} className={clsx('flex-col gap-2 overflow-y-auto border-t border-surface-700 px-4 py-3', tab === 'mine' ? 'flex' : 'hidden')}>
               {mine.isLoading && <p className="text-[13px] text-surface-400">Загружаю…</p>}
               {mine.data && mine.data.length === 0 && (
                 <p className="text-[14px] text-surface-300">Заявок пока нет. Если что-то мешает работать — напишите, даже мелочь.</p>

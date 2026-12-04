@@ -627,7 +627,8 @@ export const contentPlanApi = {
   update: (id: string, data: any) => api.patch(`/content-plan/${id}`, data).then(r => r.data),
   // Умный календарь: перенос даты / статус без побочных эффектов (не Доска).
   smartUpdate: (id: string, data: { publishDate?: string | null; status?: string; publishTime?: string | null; durationMin?: number | null; shootPlace?: string | null; tiktok?: boolean }) =>
-    api.patch(`/content-plan/smart-item/${id}`, data).then(r => r.data),
+    // Без id запрос не шлём (04.12.2026): раньше уходило «smart-item/undefined».
+    id ? api.patch(`/content-plan/smart-item/${id}`, data).then(r => r.data) : Promise.reject(new Error('Нет записи контент-плана')),
   /** Авторасстановка: правила проекта + даты публикаций (itemId null — новая заготовка до нормы). */
   autoPlan: (projectId: string, data: { rules: object; reels: { itemId: string | null; date: string }[]; posts: { itemId: string | null; date: string }[] }) =>
     api.post(`/content-plan/auto-plan/${projectId}`, data).then(r => r.data),
