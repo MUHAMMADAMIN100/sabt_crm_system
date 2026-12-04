@@ -15,12 +15,10 @@ export function tp(title: string, text = ''): { 'data-tip': string; 'data-tip-t'
 export const coinsWord = (n: number) => plural(Math.abs(n), 'монета', 'монеты', 'монет')
 
 export const TIP_COINS = tp('Монеты', 'Игровые. За задачи в срок, сундук и серию. Меняются на награды.')
-export const TIP_REWARDS = tp('Награды', 'Меняйте монеты на приятное: выходной, обед с командой, курс. Подтверждает основатель.')
 export const TIP_CHEST = tp('Сундук дня', 'Закройте все задачи дня — сундук откроется: монеты и украшение для города.')
 export const TIP_STREAK = tp('Серия', 'Рабочие дни подряд без просрочек. Закройте просрочку за 24 ч — день спасён (раз в неделю).')
 export const TIP_LEVEL = tp('Уровень', 'Растёт от задач в срок, сундука и звёзд. Каждые 3 уровня — новое звание.')
 export const TIP_ENERGY = tp('Энергия', 'Силы на неделю. Падает от переработок и завалов, растёт от отдыха.')
-export const TIP_UTILS = tp('Оснащение дома', 'Что есть — горит, чего нет — тёмное. Отмечает основатель.')
 
 /** Монета: золотой круг с бликом. */
 export function Coin({ size = 16, style, className }: { size?: number; style?: CSSProperties; className?: string }) {

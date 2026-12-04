@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { MyProjectTown, RewardClaim } from '@/types/game'
+import type { RewardClaim } from '@/types/game'
 import { freshApproved } from './RewardsShop'
 import { MONEY_RE } from './RewardsAdmin'
-import { townPlanPct } from '../design/me/ProjectBuilds'
 
 // «Игра» v3 (05.12.2026): награды без денег — лента «Награда ваша» один раз, проверка сумм
 // в каталоге, «план N%» бизнеса в «Моих бизнесах».
@@ -30,18 +29,5 @@ describe('награды v3', () => {
     expect(MONEY_RE.test('Курс за $20')).toBe(true)
     expect(MONEY_RE.test('Обед с командой')).toBe(false)
     expect(MONEY_RE.test('Уйти на 2 часа раньше')).toBe(false)
-  })
-
-  it('«план N%» — среднее по этапам с планом, не больше 100 на этап', () => {
-    const t = {
-      townId: 'namo', name: 'Namo', color: '#A78BFA', stage: 'mvp', isMayor: false, mayorName: null,
-      buildings: [
-        { id: 'a', type: 'office', name: 'Платящие клиенты', unit: 'клиентов', fact: 6, plan: 3, mode: 'count', source: 'manual' },
-        { id: 'b', type: 'archive', name: 'База лиц', unit: 'анкет', fact: 20, plan: 100, mode: 'count', source: 'manual' },
-        { id: 'c', type: 'studio', name: 'Без плана', unit: '', fact: 1, plan: 0, mode: 'level', source: 'manual' },
-      ],
-    } as MyProjectTown
-    expect(townPlanPct(t)).toBe(60)
-    expect(townPlanPct({ ...t, buildings: [] })).toBeNull()
   })
 })

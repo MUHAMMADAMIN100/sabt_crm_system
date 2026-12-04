@@ -86,30 +86,30 @@ export default function RequestsInbox({ requests }: { requests: FactRequest[] })
               <form className="flex flex-col gap-1.5" onSubmit={e => { e.preventDefault(); reject.mutate({ id: r.id, reason }) }}>
                 <input value={reason} onChange={e => setReason(e.target.value)} maxLength={200} autoFocus
                   placeholder="Причина" aria-label={`Причина отказа: ${r.userName}, ${what}`}
-                  className={`input h-9 text-[13px] ${FOCUS}`} />
+                  className={`input h-11 lg:h-9 text-[13px] ${FOCUS}`} />
                 <span className="flex gap-1.5">
                   <button type="submit" disabled={busy(r.id)} aria-busy={busy(r.id)}
-                    className={`btn-danger min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>Отклонить</button>
+                    className={`btn-danger min-h-[44px] lg:min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>Отклонить</button>
                   <button type="button" onClick={() => { setRejecting(null); setReason('') }}
-                    className={`btn-secondary min-h-[36px] px-3 text-[13px] ${FOCUS}`}>Отмена</button>
+                    className={`btn-secondary min-h-[44px] lg:min-h-[36px] px-3 text-[13px] ${FOCUS}`}>Отмена</button>
                 </span>
               </form>
             ) : (
               <span className="flex gap-1.5">
                 <button type="button" onClick={() => approve.mutate({ id: r.id })} disabled={busy(r.id)} aria-busy={busy(r.id)}
                   aria-label={`Подтвердить: ${r.userName}, ${what} ${amount}`}
-                  className={`btn-primary min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>
+                  className={`btn-primary min-h-[44px] lg:min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>
                   <Check aria-hidden="true" className="h-4 w-4" />Подтвердить
                 </button>
                 {kind === 'idea' && (
                   <button type="button" onClick={() => approve.mutate({ id: r.id, task: r })} disabled={busy(r.id)}
                     aria-label={`Подтвердить и дать задачу: ${r.userName}, ${what}`}
                     data-tip-t="Подтвердить и в задачу" data-tip={`Идея станет задачей в CRM для ${r.userName}.`}
-                    className={`btn-secondary min-h-[36px] px-3 text-[13px] ${FOCUS}`}>+ задача</button>
+                    className={`btn-secondary min-h-[44px] lg:min-h-[36px] px-3 text-[13px] ${FOCUS}`}>+ задача</button>
                 )}
                 <button type="button" onClick={() => { setRejecting(r.id); setReason('') }} disabled={busy(r.id)}
                   aria-label={`Отклонить: ${r.userName}, ${what} ${amount}`}
-                  className={`btn-secondary min-h-[36px] px-3 text-[13px] ${FOCUS}`}>
+                  className={`btn-secondary min-h-[44px] lg:min-h-[36px] px-3 text-[13px] ${FOCUS}`}>
                   <X aria-hidden="true" className="h-4 w-4" />Отклонить
                 </button>
               </span>
@@ -137,7 +137,7 @@ export function RequestsButton({ requests, showEmpty = false, className = '' }: 
     <>
       <button type="button" onClick={e => toggle(e.currentTarget, true)} aria-expanded={!!pop}
         aria-label={n ? `Заявки: ${n} ждут решения` : 'Заявки: нет новых'} data-tip-t="Заявки" data-tip="Результаты, идеи и «изучил» команды — подтвердите или отклоните"
-        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-surface-300 px-2.5 text-sm font-semibold dark:border-surface-600 ${FOCUS} ${className}`}>
+        className={`inline-flex min-h-[44px] lg:min-h-[36px] items-center gap-1.5 rounded-lg border border-surface-300 px-2.5 text-sm font-semibold dark:border-surface-600 ${FOCUS} ${className}`}>
         <Inbox aria-hidden="true" className="h-4 w-4" />Заявки
         <span aria-hidden="true" className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-xs font-bold ${n ? 'bg-amber-400 text-surface-900' : 'bg-surface-200 text-surface-600 dark:bg-surface-700 dark:text-surface-300'}`}>
           {n > 99 ? '99+' : n}

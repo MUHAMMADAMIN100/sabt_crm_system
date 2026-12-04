@@ -103,6 +103,8 @@ export interface TownLayout {
   houses: Record<string, Placed>
   sites: Record<string, SitePlaced>
   goals: Placed[]
+  /** v3.1: дома целей и купленные здания — участки вокруг своего дома (по порядку extras). */
+  extras: Placed[]
   home: Placed
   mon: Placed | null
   fx: Placed
@@ -118,6 +120,8 @@ export interface LayoutInput {
   sites: { id: string; houseId: string | null; fromFounder: boolean }[]
   hasStar: boolean
   goals: number
+  /** v3.1: сколько участков рядом со своим домом нужно (дома целей + купленное). */
+  extras?: number
 }
 
 /** Раскладка личного города (mapLayout макета). */
@@ -126,8 +130,8 @@ export function layoutTown(inp: LayoutInput): TownLayout {
   const obst: Rect[] = []
   const hit = (r: Rect) => { for (const o of obst) if (r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false }
   const inView = (r: Rect) => r[0] >= 8 && r[1] >= OY + 2 && r[2] <= VW - 8 && r[3] <= OY + VH - 6
-  // панели поверх карты: главный ход, всплывашки, цитадель на горизонте, подпись внизу
-  const UI: Rect[] = [[0, OY, 462, OY + 112], [0, OY + 112, 300, OY + 170], [556, OY, VW, OY + 160], [0, OY + VH - 46, 372, OY + VH]]
+  // v3.1: карта на весь экран, поверх карты — только HUD; занята лишь Цитадель на горизонте
+  const UI: Rect[] = [[556, OY, VW, OY + 160]]
   UI.forEach((r) => obst.push(r))
   const cands: { x: number; y: number; X: number; Y: number }[] = []
   for (let y = 30; y <= HH - 30; y += 15) for (let x = 30; x <= W - 30; x += 15) {
@@ -145,7 +149,7 @@ export function layoutTown(inp: LayoutInput): TownLayout {
     const Q2 = I(400, 300)
     return { x: 400, y: 300, X: Q2.X, Y: Q2.Y, miss: true }
   }
-  const out: TownLayout = { houses: {}, sites: {}, goals: [], home: null as unknown as Placed, mon: null, fx: null as unknown as Placed, trees: [], lamps: [], roads: Z, paths: Z }
+  const out: TownLayout = { houses: {}, sites: {}, goals: [], extras: [], home: null as unknown as Placed, mon: null, fx: null as unknown as Placed, trees: [], lamps: [], roads: Z, paths: Z }
   // 1) дома-проекты — главное
   const HA: [number, number][] = [[420, 370], [650, 390], [860, 420], [260, 500], [560, 560], [800, 600]]
   inp.houses.forEach((h, i) => {
@@ -173,6 +177,12 @@ export function layoutTown(inp: LayoutInput): TownLayout {
   for (let i = 0; i < inp.goals; i++) {
     const a = GA[i % GA.length]
     out.goals.push(place(a[0], a[1], (X, Y) => [[X - 28, Y - 54, X + 28, Y + 10], [X - 70, Y + 2, X + 70, Y + 70]]))
+  }
+  // 5b) v3.1: дома целей и купленные здания — вокруг своего дома
+  const XA: [number, number][] = [[470, 720], [810, 720], [560, 620], [740, 620], [380, 640], [900, 650], [470, 820], [820, 820]]
+  for (let i = 0; i < (inp.extras ?? 0); i++) {
+    const a = XA[i % XA.length]
+    out.extras.push(place(a[0], a[1], (X, Y) => [[X - 40, Y - 70, X + 40, Y + 12], [X - 58, Y + 12, X + 58, Y + 40]]))
   }
   // 6) место для украшения из сундука
   out.fx = place(330, 690, (X, Y) => [[X - 50, Y - 48, X + 50, Y + 20], [X - 62, Y + 22, X + 62, Y + 44]])
@@ -203,6 +213,7 @@ export function layoutTown(inp: LayoutInput): TownLayout {
     return best
   }
   out.goals.forEach((G0) => road(nearest(G0), G0, paths))
+  out.extras.forEach((E0) => road(out.home, E0, paths))
   inp.sites.forEach((t) => { const S0 = out.sites[t.id]; const H0 = S0.house ? out.houses[S0.house] : nearest(S0); road(H0, S0, paths) })
   out.roads = roads.join(' ') || Z
   out.paths = paths.join(' ') || Z
@@ -238,25 +249,3 @@ export function layoutTown(inp: LayoutInput): TownLayout {
   return out
 }
 
-/** Путь персонажа (walker макета): от предыдущего дома цепочки к дому стройки и к самой стройке. */
-export function walkerRoute(lay: TownLayout, houses: House[], target: SitePlaced | null): { pts: { X: number; Y: number }[] } {
-  const chain: Placed[] = [lay.home, ...houses.map((h) => lay.houses[h.id])]
-  let B: Placed
-  let end: { X: number; Y: number }
-  if (target) {
-    end = { X: target.cx, Y: target.cy }
-    let b: Placed | null = target.house ? lay.houses[target.house] : null
-    if (!b) {
-      let bd = 1e9
-      houses.forEach((h) => { const q = lay.houses[h.id], dd = Math.abs(q.x - target.x) + Math.abs(q.y - target.y); if (dd < bd) { bd = dd; b = q } })
-    }
-    B = b || lay.home
-  } else {
-    end = { X: lay.home.X - 96, Y: lay.home.Y + 4 }
-    B = lay.home
-  }
-  const bi = chain.indexOf(B)
-  const A = chain[bi > 0 ? bi - 1 : 1] || chain[0]
-  const w1 = I(A.x, A.y), w2 = I(B.x, A.y), w3 = I(B.x, B.y)
-  return { pts: [w1, w2, w3, end] }
-}

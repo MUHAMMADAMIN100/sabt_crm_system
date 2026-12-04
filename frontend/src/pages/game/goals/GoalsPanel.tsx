@@ -3,18 +3,18 @@ import { useMutation } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import { Archive, Check, Flame, Plus } from 'lucide-react'
-import { ConfirmDialog } from '@/components/ui'
 import { useAuthStore } from '@/store/auth.store'
 import { GOAL_LIMITS, goalsApi, useGoalCheckin, useGoals, useGoalsInvalidate, type Goal } from '@/services/game-goals.api'
 import { errorText, plural } from '../gameUi'
 import { FOCUS, MUTED } from '../founderKit'
 import GoalHouse from './GoalHouse'
-import NewGoalDialog from './NewGoalDialog'
+import { NewGoalForm } from './NewGoalDialog'
 import './goals.css'
 
 /**
  * «Личное развитие» (владелец 05.12.2026): мои цели — сетка домов. Под домом название,
  * «N из M дней», огонёк серии и крупная кнопка «Сделал сегодня ✓». Пояснения — в data-tip.
+ * v3.1: новая цель и «убрать?» — прямо в панели (панель живёт в листе игры, окно поверх листа не нужно).
  */
 export interface GoalsPanelProps {
   /** Основатель: цели активны сразу. По умолчанию — по роли текущего пользователя. */
@@ -30,15 +30,28 @@ const ORDER: Record<string, number> = { active: 0, pending: 1, rejected: 2, done
 function GoalCard({ goal, joy, onCheck, onArchive, busy }: {
   goal: Goal; joy: number; onCheck: () => void; onArchive: () => void; busy: boolean
 }) {
+  const [asking, setAsking] = useState(false)
   const active = goal.status === 'active'
+  const open = active || goal.status === 'pending'
   const days = `${goal.checkins} из ${goal.targetDays} ${plural(goal.targetDays, 'дня', 'дней', 'дней')}`
   return (
     <li className="card relative flex flex-col items-center gap-2 px-3 pb-3 pt-2 text-center">
-      <button type="button" onClick={onArchive}
-        className={clsx('absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-lg opacity-50 hover:opacity-100', MUTED, FOCUS)}
+      <button type="button" onClick={() => (open ? setAsking(true) : onArchive())}
+        className={clsx('absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-lg opacity-50 hover:opacity-100', MUTED, FOCUS)}
         aria-label={`Убрать цель «${goal.title}»`} data-tip="Убрать цель">
         <Archive size={16} aria-hidden="true" />
       </button>
+      {asking && (
+        <div role="group" aria-label={`Убрать цель «${goal.title}»?`}
+          className="absolute inset-0 z-[1] flex flex-col items-center justify-center gap-2 rounded-[inherit] bg-surface-900/95 p-3 text-center">
+          <b className="text-sm">Убрать цель?</b>
+          <span className={clsx('text-xs', MUTED)}>Стройка остановится</span>
+          <span className="flex w-full gap-2">
+            <button type="button" className={clsx('btn-danger min-h-[44px] flex-1', FOCUS)} onClick={() => { setAsking(false); onArchive() }}>Убрать</button>
+            <button type="button" className={clsx('btn-secondary min-h-[44px] flex-1', FOCUS)} onClick={() => setAsking(false)} autoFocus>Нет</button>
+          </span>
+        </div>
+      )}
 
       <GoalHouse goal={goal} joy={joy} size={112} />
 
@@ -67,7 +80,7 @@ function GoalCard({ goal, joy, onCheck, onArchive, busy }: {
         : (
           <button type="button" onClick={onCheck} disabled={busy}
             className={clsx('gl-check btn-primary mt-auto min-h-[48px] w-full gap-1.5 text-base', FOCUS)}
-            aria-label={`Сделал сегодня: ${goal.title}`} data-tip="Отметьте — дом подрастёт, +опыт">
+            aria-label={`Сделал сегодня: ${goal.title}`} data-tip="Отметьте — дом подрастёт">
             Сделал сегодня <Check size={18} aria-hidden="true" />
           </button>
         ))}
@@ -88,8 +101,6 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
   const invalidate = useGoalsInvalidate()
   const [joy, setJoy] = useState<Record<string, number>>({})
   const [newOpen, setNewOpen] = useState(false)
-  const [toArchive, setToArchive] = useState<Goal | null>(null)
-  const [archOpen, setArchOpen] = useState(false)
   const headId = useId()
   const [live, setLive] = useState('')
 
@@ -109,12 +120,8 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
   const check = (g: Goal) => {
     if (g.checkedToday || checkin.isPending) return
     setJoy(j => ({ ...j, [g.id]: (j[g.id] ?? 0) + 1 }))
-    setLive(`Отмечено: ${g.title}. Плюс опыт.`)
+    setLive(`Отмечено: ${g.title}. Дом подрос.`)
     checkin.mutate(g.id)
-  }
-  const askArchive = (g: Goal) => {
-    if (g.status === 'active' || g.status === 'pending') { setToArchive(g); setArchOpen(true) }
-    else archive.mutate(g.id)
   }
 
   return (
@@ -123,7 +130,7 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
         <h2 id={headId} className="text-base font-semibold" data-tip="Каждая цель — дом. Отмечайте «Сделал сегодня», и он строится: участок, фундамент, стены, крыша, флаг.">
           {title}
         </h2>
-        <button type="button" onClick={() => setNewOpen(true)} disabled={full}
+        <button type="button" onClick={() => setNewOpen(true)} disabled={full || newOpen}
           className={clsx('btn-secondary min-h-[44px] gap-1', FOCUS)}
           data-tip={full ? `Не больше ${GOAL_LIMITS.active} целей сразу` : founder ? 'Ваша цель начнётся сразу' : 'Цель уйдёт основателю на одобрение'}>
           <Plus size={16} aria-hidden="true" />Новая цель
@@ -138,7 +145,13 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
         </div>
       )}
 
-      {q.isSuccess && goals.length === 0 && (
+      {newOpen && (
+        <div className="card p-3">
+          <NewGoalForm isFounder={founder} onDone={() => setNewOpen(false)} />
+        </div>
+      )}
+
+      {q.isSuccess && goals.length === 0 && !newOpen && (
         <button type="button" onClick={() => setNewOpen(true)}
           className={clsx('card flex flex-col items-center gap-1 border-dashed px-4 py-6 text-center', FOCUS)}
           aria-label="Поставить первую цель"
@@ -152,17 +165,13 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {goals.map(g => (
             <GoalCard key={g.id} goal={g} joy={joy[g.id] ?? 0} busy={checkin.isPending}
-              onCheck={() => check(g)} onArchive={() => askArchive(g)} />
+              onCheck={() => check(g)} onArchive={() => archive.mutate(g.id)} />
           ))}
         </ul>
       )}
 
       <span className="sr-only" aria-live="polite">{live}</span>
 
-      <NewGoalDialog open={newOpen} onClose={() => setNewOpen(false)} isFounder={founder} />
-      <ConfirmDialog open={archOpen} onClose={() => setArchOpen(false)}
-        onConfirm={() => { if (toArchive) archive.mutate(toArchive.id) }}
-        title="Убрать цель?" message={toArchive ? `«${toArchive.title}» уйдёт в архив, стройка остановится.` : ''} danger />
     </section>
   )
 }

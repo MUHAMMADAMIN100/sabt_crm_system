@@ -129,4 +129,18 @@ describe('RoleScene: управление', () => {
     expect(root.className).toContain('rs-busy')
     expect(container.querySelector('.rs-spark')).toBeInTheDocument()
   })
+
+  it('свои пункты меню: подписи словами, выбор — onMenu(id), меню закрывается', () => {
+    const onMenu = vi.fn()
+    scene('smm_specialist', 'working', {
+      menu: [{ id: 'goal', icon: '🌱', label: 'Отметить цель' }, { id: 'shop', icon: '🛒', label: 'Магазин' }],
+      onMenu,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Аня: действия' }))
+    expect(screen.queryByRole('button', { name: 'Помахать' })).toBeNull()
+    expect(screen.getByRole('button', { name: /Отметить цель/ })).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: /Магазин/ }))
+    expect(onMenu).toHaveBeenCalledWith('shop')
+    expect(screen.queryByRole('group', { name: 'Действия' })).toBeNull()
+  })
 })

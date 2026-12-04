@@ -3,23 +3,12 @@
  * (renderVals → чистые функции). Все числа — из MyGameView (контракт types/game.ts);
  * то, чего в контракте нет (часы задач, «Командный квест», цели-здания), не выдумываем.
  */
-import type { GamePerson, House, MyGameView, MyProjectTown, QuestTask } from '@/types/game'
+import type { House, MyGameView, QuestTask } from '@/types/game'
 import { plural } from '../../gameUi'
 
-/** Что нажали на карте: дом-проект, персонаж, свой дом, здание бизнес-стройки ('build', id — buildKey). */
-export type PickKind = 'house' | 'npc' | 'home' | 'build'
+/** Что нажали на карте: дом-проект, свой дом, дом цели ('goal', id — id цели). */
+export type PickKind = 'house' | 'home' | 'goal'
 export type PickFn = (kind: PickKind, id: string, el: HTMLElement) => void
-
-/** id здания бизнес-стройки для окошка: «бизнес:здание». */
-export const buildKey = (townId: string, buildingId: string) => `${townId}:${buildingId}`
-
-/** Найти здание бизнес-стройки по buildKey. */
-export function findBuild(data: MyGameView, key: string): { town: MyProjectTown; b: MyProjectTown['buildings'][number] } | null {
-  for (const town of data.projects ?? []) {
-    for (const b of town.buildings) if (buildKey(town.townId, b.id) === key) return { town, b }
-  }
-  return null
-}
 
 /** Деньги в игре не показываем (п.15): единица «с.», «сомони», «$», «руб»… или выручка. */
 const MONEY_RE = /сомон|somon|tjs|руб|rub|доллар|usd|евро|eur|тенге|\$|€|₽|деньг|выручк|revenue|сумм/
@@ -33,12 +22,6 @@ export const isMoneyBuild = (b: { source?: string | null; unit?: string | null }
 export const isMoneyNorm = (n: { key: string; label: string }) => MONEY_RE.test(`${n.key} ${n.label}`.toLowerCase())
 /** Нормы продаж без денежных. */
 export const gameNorms = (norms: MyGameView['norms']) => (norms ?? []).filter(n => !isMoneyNorm(n))
-
-/** Свой дом растёт с уровнем игрока (05.12.2026, сезон с нуля): 1 — фундамент, 2 — стены, 3+ — дом с крышей, 5+ — флаг. */
-export function homeStage(level: number): 1 | 2 | 3 {
-  const L = Math.trunc(Number(level) || 1)
-  return L <= 1 ? 1 : L === 2 ? 2 : 3
-}
 
 /** Цвета домов-проектов (PAL макета телефона; первые шесть — COLORS макета компьютера). */
 export const HOUSE_PAL = ['#2DD4BF', '#FB7185', '#60A5FA', '#A78BFA', '#FBBF24', '#4ADE80', '#F472B6', '#38BDF8']
@@ -123,21 +106,6 @@ export function restoreOpen(data: MyGameView): boolean {
   return !!r && data.me.streak === 0 && data.quests.some((q) => q.taskId === r.taskId && !q.done)
 }
 
-/**
- * Главный ход: возврат серии → просроченное → указ основателя → по порядку
- * (макет телефона: nextQ; на компьютере — первая задача очереди).
- */
-export function mainQuest(data: MyGameView): QuestTask | null {
-  const open = data.quests.map((q, i) => ({ q, i })).filter((x) => !x.q.done)
-  if (!open.length) return null
-  if (restoreOpen(data)) {
-    const r = open.find((x) => x.q.taskId === data.restore!.taskId)
-    if (r) return r.q
-  }
-  open.sort((a, b) => ((b.q.late ? 1 : 0) - (a.q.late ? 1 : 0)) || ((b.q.fromFounder ? 1 : 0) - (a.q.fromFounder ? 1 : 0)) || (a.i - b.i))
-  return open[0].q
-}
-
 /** Срок квеста: «просрочено» / «до 18:00» / «до 7 дек» / «без срока». */
 export function questTime(q: QuestTask, now = new Date()): string {
   if (q.late) return 'просрочено'
@@ -149,108 +117,11 @@ export function questTime(q: QuestTask, now = new Date()): string {
   return 'до ' + d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '')
 }
 
-/** «Что даст» задача (gainOf макета). */
-export function questGain(q: QuestTask, data: MyGameView, house: House | null): string {
-  const parts = ['+' + q.xp + ' опыта']
-  if (restoreOpen(data) && data.restore && q.taskId === data.restore.taskId) parts.push('серия ' + days(data.me.bestStreak) + ' вернётся')
-  if (house) parts.push('дом «' + houseShort(house.name) + '» растёт')
-  if (q.fromFounder) parts.push('указ основателя')
-  const left = data.quests.filter((x) => !x.done)
-  if (!data.chestOpened && left.length === 1 && left[0].taskId === q.taskId) parts.push('откроет сундук')
-  return parts.join(' · ')
-}
-
 /** Ссылка на задачу в CRM: «Сделано» закрывают там, игра ничего не закрывает за человека. */
 export const taskLink = (taskId: string) => `/tasks/${taskId}`
 
-const MONTHS_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре']
 const WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота']
-export const monthIn = (now = new Date()) => MONTHS_IN[now.getMonth()]
 export const weekday = (now = new Date()) => WEEKDAYS[now.getDay()]
-
-/** Время прихода из «Смен»: startedLabel или «09:12» из statusText. */
-export function shiftTime(c: GamePerson['crm']): string {
-  if (!c) return ''
-  if (c.startedLabel) {
-    const m = /(\d{1,2}:\d{2})/.exec(c.startedLabel)
-    return m ? m[1] : c.startedLabel
-  }
-  const m = /(\d{1,2}:\d{2})/.exec(c.statusText || '')
-  return m ? m[1] : ''
-}
-
-/** Поля смены для шапки (hud.shift* макета). */
-export function shiftView(me: GamePerson, now = new Date()) {
-  const c = me.crm
-  if (!c) return null
-  const t = shiftTime(c)
-  const mood = c.mood
-  const title = mood === 'vacation' ? 'В отпуске' : mood === 'absent' ? 'Смена не открыта' : t ? 'Пришли в ' + t : 'Смена'
-  const chip = mood === 'late' ? '+' + (c.lateMin ?? 0) + ' мин' : mood === 'ok' && t ? 'вовремя' : ''
-  const late = c.lateMonth ? `опозданий в ${monthIn(now)}: ${c.lateMonth}` : 'без опозданий'
-  const kpi = c.kpiPct != null ? `KPI ${c.kpiPct}%` : ''
-  return { title, chip, late: mood === 'late', sub: [kpi, late].filter(Boolean).join(' · '), time: t }
-}
-
-/** Подпись серии (sk макета). */
-export function streakView(data: MyGameView) {
-  const me = data.me
-  const s30 = data.achievements.find((a) => a.id === 'streak-30')
-  const need30 = s30 ? parseInt(s30.rule, 10) || 30 : 30
-  const left30 = Math.max(0, need30 - me.streak)
-  const award = s30 ? s30.name : 'Месяц без просрочек'
-  // На экране — название и цифры; пояснение — в hint (title и aria-label), владелец 05.12.2026.
-  if (restoreOpen(data) && data.restore) return { title: 'Серия на паузе', text: '', hint: data.restore.text, lit: false, restoreId: data.restore.taskId }
-  if (me.streak > 0) return { title: 'Серия ' + days(me.streak), text: 'Лучшая — ' + me.bestStreak, hint: 'Дней без просрочек. До награды «' + award + '» ещё ' + days(left30), lit: true, restoreId: null }
-  return { title: 'Серия 0', text: '', hint: 'Серия начнётся с первой задачи в срок. Каждые 5 дней без просрочек — бонус к опыту', lit: false, restoreId: null }
-}
-
-/** «до звания «Мастер контента» — ещё 2 уровня» / «у вас высшее звание». */
-export function nextTitleText(me: GamePerson): string {
-  const lv = me.level
-  if (!lv.nextTitle) return 'у вас высшее звание'
-  const n = lv.levelsToNextTitle ?? 1
-  return `до звания «${lv.nextTitle}» — ещё ${n} ${plural(n, 'уровень', 'уровня', 'уровней')}`
-}
-
-/** Подпись под картой (legend макета). */
-export function legendText(houses: House[]): string {
-  const k = houses[0]?.kind
-  if (k === 'sales') return 'Дом — это сделка: этажи — этапы от заявки до оплаты'
-  if (k === 'shoots') return 'Каждый месяц дом строится заново по плану съёмок'
-  if (k === 'edit') return 'Каждый месяц дом строится заново по плану монтажа'
-  if (k === 'dev') return 'Дом — это проект: растёт по этапам разработки'
-  if (k === 'tasks') return 'Дом — это проект: растёт с каждой закрытой задачей'
-  return 'Каждый месяц дом строится заново по контент-плану'
-}
-
-/** «5 проектов, по графику 2» (housesSummary макета). */
-export function housesSummary(houses: House[]): string {
-  const sales = houses[0]?.kind === 'sales'
-  const ok = houses.filter((h) => h.state === 'ok' || h.state === 'done').length
-  return houses.length + (sales ? ' ' + plural(houses.length, 'сделка', 'сделки', 'сделок') : ' ' + plural(houses.length, 'проект', 'проекта', 'проектов')) + ', по графику ' + ok
-}
-
-/** Сколько нужно к сегодня (черта на полосе в списке проектов): план × день / дней в месяце. */
-export function expectedPct(h: House, now = new Date()): number {
-  if (isSales(h) || !h.plan) return 0
-  const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-  return Math.min(100, Math.round(Math.round(h.plan * now.getDate() / dim) / h.plan * 100))
-}
-
-/** Квест-подсказка «коммуналки» (uq макета): первая выключенная услуга. */
-export type UtilKey = 'ai' | 'tg' | 'shift' | 'rest'
-export const UTIL_ORDER: UtilKey[] = ['ai', 'tg', 'shift', 'rest']
-export function firstUtilOff(me: GamePerson): UtilKey | null {
-  for (const k of UTIL_ORDER) if (me.util[k] === false) return k
-  return null
-}
-
-/** Опыт с прошлой недели: «на 30 больше, чем на прошлой». */
-export function weekDeltaText(me: GamePerson): { text: string; up: boolean; down: boolean } {
-  const d = me.weekXp - me.lastWeekXp
-  return { text: d > 0 ? 'на ' + d + ' больше, чем на прошлой' : d < 0 ? 'на ' + (-d) + ' меньше, чем на прошлой' : 'как на прошлой неделе', up: d > 0, down: d < 0 }
-}
 
 /** Названия украшений из сундука. */
 export const DECO_NAMES: Record<string, string> = { fountain: 'Фонтан', garden: 'Сад', lamps: 'Фонари', monument: 'Памятник' }
@@ -259,4 +130,19 @@ export const DECO_NAMES: Record<string, string> = { fountain: 'Фонтан', ga
 export function isDarkTheme(): boolean {
   if (typeof document === 'undefined') return true
   return document.documentElement.classList.contains('dark')
+}
+
+/**
+ * За что монеты — одной фразой по роли (AUDIT.md, раздел C: реальная цель роли, в срок).
+ * Показывается только в подсказке у монет.
+ */
+export function roleCoinsRule(role: string | null | undefined): string {
+  const r = String(role || '')
+  if (/^(video_editor|designer|editor_designer)$/.test(r)) return 'Ролик или макет сдан к сроку без правок — монеты; без правок — больше.'
+  if (/^(smm_specialist|smm_director|stories_checker|targetologist)$/.test(r)) return 'Публикации клиента вышли в срок — монеты; весь цикл по плану — бонус.'
+  if (/^(videographer|producer)$/.test(r)) return 'Снят весь план съёмочного дня — монеты.'
+  if (r.startsWith('sales_manager')) return 'Клиент подписал и оплатил — много монет; шаг лида — немного.'
+  if (/^(developer|dev_director)$/.test(r)) return 'Задача и этап сданы в срок — монеты; этап принял клиент — бонус.'
+  if (r === 'pm_dev') return 'Этап проекта принят в срок — монеты вам и команде.'
+  return 'Задачи в срок — монеты; все задачи дня — сундук.'
 }

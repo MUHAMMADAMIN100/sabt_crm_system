@@ -1,50 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
 import { gameKeys } from '@/services/game.api'
+import {
+  GOAL_LIMITS as LIMITS, GOAL_XP as XP,
+  type Goal, type GoalCreateInput, type GoalsView,
+} from '@/types/game-goals'
 
 /**
  * «Личное развитие» (владелец 05.12.2026): цель — дом, который строится от ежедневных отметок
  * «Сделал сегодня». Цели сотрудников одобряет основатель, у основателя они активны сразу.
- * Тип объявлен здесь, пока нет общего types/game-goals.ts (совместим с договором сервера).
+ * Типы — общий контракт @/types/game-goals (копия бэкенда game-goals.types.ts).
  */
-export type GoalKind = 'personal' | 'business'
-export type GoalStatus = 'pending' | 'active' | 'done' | 'rejected' | 'archived'
+export type { Goal, GoalKind, GoalStage, GoalStatus, GoalsView } from '@/types/game-goals'
+export type NewGoalBody = GoalCreateInput
 
-export interface Goal {
-  id: string
-  userId: string
-  userName: string
-  title: string
-  kind: GoalKind
-  targetDays: number
-  status: GoalStatus
-  /** Сколько дней отмечено «Сделал сегодня». */
-  checkins: number
-  checkedToday: boolean
-  /** Серия дней подряд. */
-  streak: number
-  /** 0 — участок, 1 — фундамент, 2 — стены, 3 — крыша, 4 — почти готово, 5 — флаг. */
-  stage: number
-  createdAt: string
-  approvedAt: string | null
-  reason: string | null
-}
-
-export interface GoalsView {
-  mine: Goal[]
-  toApprove: Goal[]
-}
-
-export interface NewGoalBody {
-  title: string
-  kind: GoalKind
-  targetDays: number
-}
-
-export const GOAL_LIMITS = { active: 3, title: 80, minDays: 7, maxDays: 90 } as const
+/** Пределы для экранов — из общего контракта. */
+export const GOAL_LIMITS = { active: LIMITS.maxOpen, title: LIMITS.titleMax, minDays: LIMITS.daysMin, maxDays: LIMITS.daysMax } as const
 export const GOAL_DAYS = [7, 21, 30, 60, 90] as const
-/** Опыт за одну отметку — для летящего «+5». */
-export const GOAL_XP = 5
+/** Опыт за одну отметку (внутренний, на экране не показываем). */
+export const GOAL_XP = XP.checkin
 
 export const goalKeys = {
   all: ['game', 'goals'] as const,

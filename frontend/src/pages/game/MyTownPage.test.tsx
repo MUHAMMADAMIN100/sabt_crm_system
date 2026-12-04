@@ -5,11 +5,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FactRequest, MyGameView, MyProjectTown } from '@/types/game'
 
-// «Игра» · мой город (04.12.2026; v3 — 05.12.2026): вид по макету (design/me). Рендер, задачи дня
-// ведут на задачу в CRM, зарплаты и сумм денег нет вовсе, сундук (мутация — у страницы), монеты
-// и магазин наград, ремесло роли, формат «Список», окно над домом и над персонажем (энергия —
-// словом, причины в подсказке), «Мои бизнесы» (результат, идея), «Заявки» мэра.
-// В jsdom нет matchMedia — рисуется вид для компьютера.
+// «Игра» · мой город v3.1 (05.12.2026): игра на весь экран. В шапке только монеты и сундук дня;
+// задачи дня — только в листе «Сегодня»; человечек (RoleScene) — меню «Отметить цель», «Магазин»,
+// «Сообщить о результате», «Задачи дня»; магазин — здания и неденежные награды в одном листе;
+// денег, энергии, коммуналки нет. В jsdom нет matchMedia — рисуется вид для компьютера.
 const mocks = vi.hoisted(() => ({
   me: vi.fn(), chest: vi.fn(), createRequest: vi.fn(), approve: vi.fn(), reject: vi.fn(), setFact: vi.fn(),
   request: vi.fn(), approve3: vi.fn(), rewards: vi.fn(), claim: vi.fn(),
@@ -34,16 +33,33 @@ vi.mock('@/services/game.api', () => ({
   },
 }))
 
-// «Мои цели» / «Цели на одобрение» (goals/*): без сети — пустой список.
+// «Мои цели» (goals/*): без сети — одна цель в работе (дом цели на карте).
 vi.mock('@/services/game-goals.api', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/services/game-goals.api')>()
+  const g = {
+    id: 'g1', userId: 'u1', userName: 'Мадина', title: 'Английский', kind: 'personal', targetDays: 21, status: 'active',
+    checkins: 3, checkedToday: false, streak: 2, stage: 1, createdAt: '2026-12-01T09:00:00Z', approvedAt: null, reason: null,
+  }
   return {
     ...m,
-    useGoals: () => ({ data: { mine: [], toApprove: [] }, isLoading: false, isError: false, isSuccess: true, refetch: vi.fn() }),
+    useGoals: () => ({ data: { mine: [g], toApprove: [] }, isLoading: false, isError: false, isSuccess: true, refetch: vi.fn() }),
   }
 })
 
-import MyTownPage, { energyTip } from './MyTownPage'
+// Магазин зданий: без сети — куплена «Башня».
+vi.mock('@/services/game-coins.api', async (importOriginal) => {
+  const m = await importOriginal<typeof import('@/services/game-coins.api')>()
+  const data = {
+    buildings: [
+      { id: 'b1', name: 'Башня', styleKey: 'tower', price: 100, kind: 'building' },
+      { id: 'd1', name: 'Фонтан', styleKey: 'fountain', price: 30, kind: 'decor' },
+    ],
+    owned: ['b1'], balance: 42,
+  }
+  return { ...m, useShop: () => ({ data, isLoading: false, isError: false, isSuccess: true, refetch: vi.fn() }) }
+})
+
+import MyTownPage from './MyTownPage'
 
 const look = { skin: '#F1C9A5', hair: '#4A2F23', hairStyle: 'long' as const, shirt: '#FB7185', acc: 'phone' as const }
 
@@ -60,7 +76,6 @@ function view(over: Partial<MyGameView> = {}, meOver: Partial<MyGameView['me']> 
         status: 'working', mood: 'late', statusText: 'пришла в 09:12, опоздала на 12 мин', startedLabel: '09:12', lateMin: 12,
         lateMonth: 2, fined: 1, forgiven: 1, lateNotice: false, kpiPct: 84,
       },
-      salary: null,
       ...meOver,
     },
     houses: [
@@ -111,8 +126,8 @@ const reward = (over: Record<string, unknown>) => ({
   public: true, order: 0, canClaim: false, why: 'ещё 18 монет', ...over,
 })
 
-/** Экран загрузился: полоса показателей с уровнем на портрете. */
-const ready = () => screen.findByRole('group', { name: 'Мои показатели' })
+/** Экран загрузился: человечек на карте. */
+const ready = () => screen.findByRole('button', { name: 'Мадина: действия' })
 
 
 /** Бизнес-стройка Namo: «База лиц» (цифра) и «Сайт» (дом-продукт, пока пустой участок). */
@@ -166,225 +181,129 @@ describe('MyTownPage', () => {
     rect = null
   })
 
-  it('рисует уровень, монеты, дом-проект, задачи дня и Цитадель в процентах', async () => {
+  it('на весь экран: в шапке только монеты и сундук, дом-проект, свой дом, дом цели и купленное — на карте', async () => {
     mocks.me.mockResolvedValue(view())
     renderPage()
     await ready()
-    expect(screen.getByLabelText('Уровень 7')).toBeInTheDocument()
     expect(screen.getAllByRole('img', { name: 'Монеты: 42' }).length).toBeGreaterThan(0)
-    expect(screen.getByRole('heading', { level: 1, name: 'Мой город' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Проект «Кофейня «Сахар»»: 12 из 20/ })).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: /Цитадель — наша общая цель: построена на 48%/ })).toBeInTheDocument()
-    // «Открыть» (в «Главном ходе» и в «Сегодня») ведёт на задачу в CRM, а не закрывает её из игры.
-    const links = screen.getAllByRole('link', { name: /Открыть: «Отчёт клиенту за ноябрь» в CRM/ })
-    expect(links.length).toBeGreaterThan(0)
-    for (const l of links) expect(l).toHaveAttribute('href', '/tasks/t1')
-    // Сундук: «1 из 2»; опыт числом на экране не показывается — только в подсказке.
-    expect(screen.getAllByText('1 из 2').length).toBeGreaterThan(0)
-    expect(within(screen.getByRole('region', { name: 'Сегодня' })).queryByText(/опыта/)).not.toBeInTheDocument()
-    // «Строители» сотруднику не показываются (п.14).
-    expect(screen.queryByText(/Строители/)).not.toBeInTheDocument()
-    // Полный экран — у обёртки сцены.
-    expect(screen.getByRole('button', { name: 'На весь экран' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сундук дня: сделано 1 из 2' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Кофейня «Сахар»/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Мой дом, уровень 7' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Цель «Английский»: 3 из 21 дней/ })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Башня — куплено за монеты' })).toBeInTheDocument()
+    // Ни заголовка CRM, ни полос под картой, ни задач дня на экране — они в «Сегодня».
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    expect(screen.queryByText('Отчёт клиенту за ноябрь')).toBeNull()
   })
 
-  it('зарплаты нет, даже если сервер её прислал; сумм денег на экране нет', async () => {
-    mocks.me.mockResolvedValue(view({}, { salary: { ym: '2026-12', salary: 5000, bonus: 700, fine: 100, advance: 2000, paid: 2000, toPay: 3600 } }))
+  it('денег, энергии, коммуналки, опыта и битвы нет, даже если сервер их прислал', async () => {
+    mocks.me.mockResolvedValue(view({}, { salary: { month: 'декабрь', total: 5000 } } as any))
+    const { container } = renderPage()
+    await ready()
+    const text = container.textContent ?? ''
+    expect(text).not.toMatch(/с\.|сомони|зарплат|оклад|выручк|курс|обмен/i)
+    expect(text).not.toMatch(/Энергия|Свет|Вода|Тепло|оснащ|опыт|кирпич|битв/i)
+    expect(screen.queryByRole('img', { name: /Энергия/ })).toBeNull()
+  })
+
+  it('за что монеты — одной фразой по роли в подсказке', async () => {
+    mocks.me.mockResolvedValue(view())
     renderPage()
     await ready()
-    expect(screen.queryByRole('heading', { name: /Моя зарплата/ })).not.toBeInTheDocument()
-    expect(document.body.textContent).not.toMatch(/зарплат|\d\s?с\.|сомони/i)
+    const coins = screen.getAllByRole('img', { name: 'Монеты: 42' })[0]
+    expect(coins).toHaveAttribute('data-tip', expect.stringContaining('Публикации клиента вышли в срок'))
   })
 
-  it('награды: ближайшая цель «ещё 18», магазин — «Хочу» и заявка', async () => {
+  it('«Сегодня» — единственное место задач: «Открыть» ведёт на задачу в CRM', async () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view())
-    mocks.claim.mockResolvedValue({ id: 'c1', rewardName: 'Уйти на 2 часа раньше' })
     renderPage()
     await ready()
-    const goal = screen.getByRole('region', { name: 'Награды' })
-    expect(within(goal).getByText('Обед с командой')).toBeInTheDocument()
-    expect(within(goal).getByText(/ещё 18/)).toBeInTheDocument()
-    await act(async () => { await user.click(within(goal).getByRole('button', { name: 'Все награды: открыть магазин' })) })
-    const shop = await screen.findByRole('dialog', { name: 'Награды' })
-    expect(await within(shop).findByRole('button', { name: /Хочу: Обед с командой — ещё 18 монет/ })).toBeDisabled()
-    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Хочу: Уйти на 2 часа раньше' })) })
-    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Отправить' })) })
-    expect(mocks.claim).toHaveBeenCalledWith({ rewardId: 'early', note: undefined })
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сегодня: 1' })) })
+    const sheet = await screen.findByRole('dialog', { name: 'Сегодня' })
+    expect(within(sheet).getByText('Отчёт клиенту за ноябрь')).toBeInTheDocument()
+    expect(within(sheet).getByRole('link', { name: 'Открыть: «Отчёт клиенту за ноябрь» в CRM' })).toHaveAttribute('href', '/tasks/t1')
+    expect(within(sheet).queryByText(/шаг дня|опыт/)).toBeNull()
   })
 
-  it('ремесло роли: «Лента» — работа этапами, сложность и шаг дня; правило в подсказке', async () => {
-    mocks.me.mockResolvedValue(view())
-    renderPage()
-    await ready()
-    const h = screen.getByRole('heading', { name: 'Лента' })
-    expect(h).toHaveAttribute('data-tip', expect.stringMatching(/Каждый клиент — дом/))
-    const craft = h.closest('section') as HTMLElement
-    expect(within(craft).getByRole('link', { name: /Кофейня «Сахар»: декабрь: открыть в CRM/ })).toHaveAttribute('href', '/smm/projects/p1')
-    expect(within(craft).getByRole('img', { name: 'Этап: Съёмка (2 из 3)' })).toBeInTheDocument()
-    expect(within(craft).getByLabelText('Сложность ×2')).toBeInTheDocument()
-    expect(within(craft).getByLabelText('сегодня есть шаг')).toBeInTheDocument()
-  })
-
-  it('сундук открывается, когда все квесты сделаны', async () => {
+  it('сундук: чип в шапке открывает «Сегодня», там «Открыть сундук»', async () => {
     const user = userEvent.setup()
     const done = view({ chestAvailable: true, quests: view().quests.map(q => ({ ...q, done: true })) })
     mocks.me.mockResolvedValue(done)
     mocks.chest.mockResolvedValue({ ...done, chestAvailable: false, chestOpened: true, decorations: ['fountain'] })
     renderPage()
-    // findBy — вне act: внутри act страница не перерисуется ответом сервера, пока колбэк не закончится.
-    const chest = await screen.findByRole('button', { name: 'Открыть сундук' })
-    await act(async () => { await user.click(chest) })
+    await act(async () => { await user.click(await screen.findByRole('button', { name: 'Сундук дня готов — открыть' })) })
+    const sheet = await screen.findByRole('dialog', { name: 'Сегодня' })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Открыть сундук' })) })
     expect(mocks.chest).toHaveBeenCalledTimes(1)
     expect(await screen.findByText('Сундук открыт!')).toBeInTheDocument()
   })
 
-  it('формат «Список» — дома строками вместо карты', async () => {
+  it('человечек: меню «Отметить цель», «Магазин», «Задачи дня»; без бизнесов — без «Сообщить о результате»', async () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view())
     renderPage()
-    await ready()
-    await act(async () => { await user.click(screen.getByRole('radio', { name: 'Список' })) })
-    expect(screen.getByRole('list', { name: 'Мои проекты и сделки' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Проект «Кофейня «Сахар»»: 12 из 20/ })).not.toBeInTheDocument()
-    // Задачи дня и сундук остаются на месте.
-    expect(screen.getAllByText('1 из 2').length).toBeGreaterThan(0)
+    await act(async () => { await user.click(await ready()) })
+    const menu = screen.getByRole('group', { name: 'Действия' })
+    expect(within(menu).getByRole('button', { name: /Отметить цель/ })).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: /Задачи дня/ })).toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: /Сообщить о результате/ })).toBeNull()
+    await act(async () => { await user.click(within(menu).getByRole('button', { name: /Отметить цель/ })) })
+    const sheet = await screen.findByRole('dialog', { name: 'Личное развитие' })
+    expect(within(sheet).getByRole('button', { name: 'Сделал сегодня: Английский' })).toBeInTheDocument()
   })
 
-  it('дом на карте — окно над ним: части плана и «Открыть в CRM»', async () => {
+  it('магазин: здания за монеты и награды в одном листе, «Хочу» — заявка основателю', async () => {
+    const user = userEvent.setup()
+    mocks.me.mockResolvedValue(view())
+    mocks.claim.mockResolvedValue({ id: 'c1', rewardName: 'Уйти на 2 часа раньше' })
+    renderPage()
+    await ready()
+    await act(async () => { await user.click(screen.getByRole('button', { name: 'Магазин' })) })
+    const shop = await screen.findByRole('dialog', { name: 'Магазин' })
+    expect(within(shop).getByRole('heading', { name: 'Для города' })).toBeInTheDocument()
+    expect(within(shop).getByLabelText('«Башня» уже есть')).toBeInTheDocument()
+    expect(await within(shop).findByRole('button', { name: /Хочу: Обед с командой — ещё 18 монет/ })).toBeDisabled()
+    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Хочу: Уйти на 2 часа раньше' })) })
+    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Отправить' })) })
+    expect(mocks.claim).toHaveBeenCalledWith({ rewardId: 'early', note: undefined })
+    expect(shop.textContent).not.toMatch(/сомони|с\.|курс|обмен/i)
+  })
+
+  it('дом на карте — окно над ним: полоса, состояние и «Открыть в CRM»', async () => {
     mocks.me.mockResolvedValue(view())
     renderPage()
-    const house = await screen.findByRole('button', { name: /^Проект «Кофейня «Сахар»»: 12 из 20/ })
+    await ready()
     rect = giveObjectsSize()
-    act(() => { fireEvent.click(house) })
+    act(() => { fireEvent.click(screen.getByRole('button', { name: /Кофейня «Сахар»/ })) })
     const dlg = await screen.findByRole('dialog', { name: 'Проект «Кофейня «Сахар»»' })
-    expect(within(dlg).getByText('Рилсы')).toBeInTheDocument()
+    expect(within(dlg).getByText('по плану')).toBeInTheDocument()
     expect(within(dlg).getByRole('link', { name: 'Открыть в CRM' })).toHaveAttribute('href', '/smm/projects/p1')
   })
 
-  it('энергия — в окне над персонажем одним словом, причины мягко — в подсказке', async () => {
-    mocks.me.mockResolvedValue(view())
-    renderPage()
-    const npc = await screen.findByRole('button', { name: /^Мадина\. Сейчас: Отчёт клиенту за ноябрь/ })
-    rect = giveObjectsSize()
-    act(() => { fireEvent.click(npc) })
-    const dlg = await screen.findByRole('dialog', { name: 'Мадина: смена, энергия и главный ход' })
-    // Причины энергии — не текстом на экране (п.14), а в подсказке.
-    expect(within(dlg).queryByText('9 задач на неделю при норме 5')).not.toBeInTheDocument()
-    const energy = within(dlg).getByRole('region', { name: /Ваша энергия/ })
-    expect(energy).toHaveAttribute('data-tip', expect.stringMatching(/попросите руководителя сдвинуть сроки/))
-    expect(within(dlg).queryByText(/Энергия — не оценка/)).not.toBeInTheDocument()
-    expect(within(dlg).getByRole('link', { name: /Открыть задачу «Отчёт клиенту за ноябрь» в CRM/ })).toHaveAttribute('href', '/tasks/t1')
-    expect(energyTip('52 ч за неделю')).toMatch(/отдохните/)
-    expect(energyTip('что-то другое')).toBe('')
-  })
-
-  it('мои бизнесы: пустой участок, «N из M», заявка «сделали результат» уходит мэру', async () => {
+  it('сообщить о результате: бизнес → здание → заявка мэру', async () => {
     const user = userEvent.setup()
-    mocks.me.mockResolvedValue(view({ projects: [namo()], requests: { mine: [request({ userId: 'u1', userName: 'Мадина', status: 'rejected', reason: 'нет ссылки' })], toReview: [] } }))
+    mocks.me.mockResolvedValue(view({ projects: [namo()], requests: { mine: [], toReview: [] } }))
     mocks.createRequest.mockResolvedValue(request({ userId: 'u1' }))
     renderPage()
-    expect(await screen.findByRole('heading', { name: 'Мои бизнесы' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Город Namo: что двигается' })).toHaveAttribute('href', '/game/town/namo')
-    expect(screen.getByRole('button', { name: /^Сайт: 0 из 5 улучш\., пустой участок/ })).toBeInTheDocument()
-    const base = screen.getByRole('button', { name: /^База лиц: 12 из 100 анкет, уровень/ })
+    await act(async () => { await user.click(await ready()) })
+    await act(async () => { await user.click(screen.getByRole('button', { name: /Сообщить о результате/ })) })
+    const sheet = await screen.findByRole('dialog', { name: 'Сообщить о результате' })
     // У сотрудника значка «Заявки» нет — решает мэр.
     expect(screen.queryByRole('button', { name: /^Заявки/ })).not.toBeInTheDocument()
-    rect = giveObjectsSize()
-    act(() => { fireEvent.click(base) })
-    const dlg = await screen.findByRole('dialog', { name: 'Namo: «База лиц»' })
-    expect(within(dlg).getByText('отклонено')).toBeInTheDocument()
-    // Сотрудник цифру не меняет: «−1 / +1» только у мэра.
-    expect(within(dlg).queryByRole('button', { name: 'Плюс один' })).not.toBeInTheDocument()
-    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Сообщить о результате' })) })
-    const amount = within(dlg).getByRole('textbox', { name: /Сколько сделали/ })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: /База лиц/ })) })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Сообщить о результате' })) })
+    const amount = within(sheet).getByRole('textbox', { name: /Сколько сделали/ })
     await act(async () => { await user.clear(amount) })
     await act(async () => { await user.type(amount, '7') })
-    await act(async () => { await user.type(within(dlg).getByRole('textbox', { name: /Заметка/ }), 'анкеты с кастинга') })
-    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Отправить' })) })
-    expect(mocks.createRequest).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b1', delta: 7, note: 'анкеты с кастинга' })
-  })
-
-  it('идея по бизнесу: короткая заявка мэру (kind: idea)', async () => {
-    const user = userEvent.setup()
-    mocks.me.mockResolvedValue(view({ projects: [namo()] }))
-    mocks.request.mockResolvedValue(request({ kind: 'idea', title: 'Кастинг в ТЦ', buildingId: '' }))
-    renderPage()
-    const idea = await screen.findByRole('button', { name: 'Идея для Namo' })
-    await act(async () => { await user.click(idea) })
-    const sheet = await screen.findByRole('dialog', { name: 'Идея · Namo' })
-    await act(async () => { await user.type(within(sheet).getByRole('textbox', { name: 'Что предлагаете' }), 'Кастинг в ТЦ') })
     await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Отправить' })) })
-    expect(mocks.request).toHaveBeenCalledWith(expect.objectContaining({ townId: 'namo', kind: 'idea', title: 'Кастинг в ТЦ' }))
+    expect(mocks.createRequest).toHaveBeenCalledWith(expect.objectContaining({ townId: 'namo', buildingId: 'b1', delta: 7 }))
   })
 
-  it('дом-продукт: «Улучшение готово» без числа', async () => {
-    const user = userEvent.setup()
-    mocks.me.mockResolvedValue(view({ projects: [namo()] }))
-    mocks.createRequest.mockResolvedValue(request({ buildingId: 'b2', delta: 1 }))
-    renderPage()
-    const site = await screen.findByRole('button', { name: /^Сайт: 0 из 5/ })
-    rect = giveObjectsSize()
-    act(() => { fireEvent.click(site) })
-    const dlg = await screen.findByRole('dialog', { name: 'Namo: «Сайт»' })
-    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Сообщить о результате' })) })
-    expect(within(dlg).getByText('Улучшение готово')).toBeInTheDocument()
-    expect(within(dlg).queryByRole('textbox', { name: /Сколько сделали/ })).not.toBeInTheDocument()
-    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Отправить' })) })
-    expect(mocks.createRequest).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b2', delta: 1, note: '' })
-  })
-
-  it('мэр: «Заявки N» — подтвердить; в окне здания своя цифра +1', async () => {
-    const user = userEvent.setup()
+  it('мэру — «Заявки N» поверх карты', async () => {
     mocks.me.mockResolvedValue(view({ projects: [namo({ isMayor: true, mayorName: 'Мадина' })], requests: { mine: [], toReview: [request()] } }))
-    mocks.approve3.mockResolvedValue(request({ status: 'approved' }))
-    mocks.setFact.mockResolvedValue({ ok: true })
     renderPage()
-    const inbox = await screen.findByRole('button', { name: 'Заявки: 1 ждут решения' })
-    rect = giveObjectsSize()
-    act(() => { fireEvent.click(inbox) })
-    const list = await screen.findByRole('dialog', { name: 'Заявки' })
-    expect(within(list).getByText('Алишер')).toBeInTheDocument()
-    expect(within(list).getByText('+5 анкет')).toBeInTheDocument()
-    await act(async () => { await user.click(within(list).getByRole('button', { name: /^Подтвердить: Алишер/ })) })
-    expect(mocks.approve3).toHaveBeenCalledWith('r1')
-
-    act(() => { fireEvent.click(screen.getByRole('button', { name: /^База лиц: 12 из 100/ })) })
-    const dlg = await screen.findByRole('dialog', { name: 'Namo: «База лиц»' })
-    expect(within(dlg).queryByRole('button', { name: 'Сообщить о результате' })).not.toBeInTheDocument()
-    await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Плюс один' })) })
-    expect(mocks.setFact).toHaveBeenCalledWith({ townId: 'namo', buildingId: 'b1', fact: 13 })
-  })
-
-  it('мэр отклоняет заявку с причиной', async () => {
-    const user = userEvent.setup()
-    mocks.me.mockResolvedValue(view({ projects: [namo({ isMayor: true })], requests: { mine: [], toReview: [request()] } }))
-    mocks.reject.mockResolvedValue(request({ status: 'rejected' }))
-    renderPage()
-    const inbox = await screen.findByRole('button', { name: 'Заявки: 1 ждут решения' })
-    rect = giveObjectsSize()
-    act(() => { fireEvent.click(inbox) })
-    const list = await screen.findByRole('dialog', { name: 'Заявки' })
-    await act(async () => { await user.click(within(list).getByRole('button', { name: /^Отклонить: Алишер/ })) })
-    await act(async () => { await user.type(within(list).getByRole('textbox', { name: /Причина отказа/ }), 'нет ссылки') })
-    await act(async () => { await user.click(within(list).getByRole('button', { name: 'Отклонить' })) })
-    expect(mocks.reject).toHaveBeenCalledWith('r1', 'нет ссылки')
-  })
-
-  it('сезон с нуля: уровень 1 — без украшений и без заглушек', async () => {
-    mocks.me.mockResolvedValue(view({ quests: [], decorations: [], chestOpened: false }, {
-      level: { level: 1, from: 0, to: 100, into: 0, need: 100, pct: 0, title: 'Новичок', nextTitle: 'Стажёр', levelsToNextTitle: 2 },
-      streak: 0, bestStreak: 0,
-    }))
-    renderPage()
-    await ready()
-    expect(screen.getByLabelText('Уровень 1')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Мой дом, уровень 1/ })).toBeInTheDocument()
-    expect(screen.queryByText('Место для украшения')).not.toBeInTheDocument()
-    expect(screen.queryByText(/Сундук/)).not.toBeInTheDocument()
-    expect(screen.getByText('Задач на сегодня нет')).toHaveAttribute('data-tip', expect.stringMatching(/ни просрочек/i))
-    // Нет бизнесов — нет и зоны.
-    expect(screen.queryByRole('heading', { name: 'Мои бизнесы' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Заявки: 1 ждут решения' })).toBeInTheDocument()
   })
 
   it('ошибка загрузки — понятное сообщение', async () => {

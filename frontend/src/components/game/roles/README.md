@@ -24,30 +24,14 @@ import RoleScene, { presenceToSceneState } from '@/components/game/roles/RoleSce
 - `task` — пузырь над сценой в одну строку (полный текст — в `title`). Без `task` пузыря нет.
 - Клик или тап по человечку — меню из 4 кнопок (иконки, подписи в `aria-label` и `title`): «Помахать», «Порадоваться» (прыжок и конфетти), «Перерыв на кофе» (6 с кофе, только картинка), «Сделать дело» (короткий рывок: работа ускоряется, искорка). Esc или клик мимо закрывают меню, фокус возвращается на человечка.
 - `onAction(action)` — `'wave' | 'joy' | 'coffee' | 'work'`, если странице нужен звук или счётчик. Ничего не отправляет.
+- `menu` + `onMenu(id)` (v3.1) — свои пункты вместо игровых: список над сценой, иконка и подпись, кнопки ≥ 44 px. Выбор — короткий рывок «сделать дело», меню закрывается, фокус — на человечка. Так «Мой город» даёт «Отметить цель», «Магазин», «Сообщить о результате», «Задачи дня».
 - `size` — ширина в px (высота = ширина·0,7 плюс пузырь). Растягивается не шире родителя.
 - Только transform и opacity, без фильтров; при `prefers-reduced-motion` всё стоит, кадр понятен и так. `React.memo`.
 
-## Подключение в полноэкранный «Мой город»
+## «Мой город»
 
-Данные уже есть в `MyGameView.me` (`GET /game/me`): `role`, `name`, `gender`, `look`, `activity`.
-Сцену показываем только на весь экран — `useStageFull()` из `components/game/GameStage`:
-
-```tsx
-const full = useStageFull()
-const me = data.me
-{full && (
-  <div style={{ position: 'absolute', left: 16, bottom: 16, zIndex: 6 }}>
-    <RoleScene
-      role={me.role} userId={me.id} name={me.name} look={me.look} gender={me.gender}
-      state={presenceToSceneState(me.activity?.state)}
-      task={me.activity?.task?.title ?? null}
-      size={240}
-    />
-  </div>
-)}
-```
-
-Место — внутри `MyTownDesignView` (рядом с HUD) или в `MyTownPage` поверх `GameStage`; на телефоне (`MyTownMobile`) — `size={200}` над нижней панелью.
+Подключено в `pages/game/design/me/MyTownGame.tsx`: снизу слева поверх карты, `size` 210 (телефон — 150),
+`state` из `me.activity.state` (иначе — из смены CRM), `task` — `me.activity.task.title`, свои пункты меню.
 
 ## Подключение в окно человека в главном городе
 

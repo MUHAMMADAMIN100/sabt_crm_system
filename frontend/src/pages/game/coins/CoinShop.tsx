@@ -18,6 +18,10 @@ export interface CoinShopProps {
   title?: string
   /** После успешной покупки (например, показать дом в городе). */
   onBought?: (item: ShopItem) => void
+  /** Узкое место (лист игры): всегда 2 колонки. */
+  compact?: boolean
+  /** Показывать баланс рядом с заголовком (в листе «Магазин» он в шапке листа). По умолчанию да. */
+  showBalance?: boolean
   className?: string
 }
 
@@ -172,7 +176,7 @@ function ShopCard({ item, owned, balance, joy, busy, onBuy }: {
   )
 }
 
-export default function CoinShop({ title = 'Магазин', onBought, className }: CoinShopProps) {
+export default function CoinShop({ title = 'Магазин', onBought, compact = false, showBalance = true, className }: CoinShopProps) {
   const q = useShop()
   const headId = useId()
   const [joy, setJoy] = useState<Record<string, number>>({})
@@ -201,7 +205,7 @@ export default function CoinShop({ title = 'Магазин', onBought, className
         <h2 id={headId} className="text-base font-semibold" data-tip="Монеты — за работу в срок. Покупайте здания и декор для своего города.">
           {title}
         </h2>
-        {data && (
+        {data && showBalance && (
           <span key={balance} className="cn-pop rounded-full bg-amber-400/15 px-3 py-1.5 text-amber-700 dark:text-amber-300"
             aria-label={`Баланс: ${fmtN(balance)} ${coinsWord(balance)}`} data-tip="Ваши монеты">
             <CoinAmount value={balance} size={18} className="text-base" />
@@ -223,7 +227,7 @@ export default function CoinShop({ title = 'Магазин', onBought, className
       {groups.map(g => (
         <div key={g.key} className="flex flex-col gap-2">
           {groups.length > 1 && <h3 className={clsx('text-xs font-semibold uppercase tracking-wide', MUTED)}>{g.label}</h3>}
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <ul className={compact ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4'}>
             {g.list.map(item => (
               <ShopCard key={item.id} item={item} owned={owned.has(item.id)} balance={balance}
                 joy={joy[item.id] ?? 0} busy={buy.isPending} onBuy={() => doBuy(item)} />

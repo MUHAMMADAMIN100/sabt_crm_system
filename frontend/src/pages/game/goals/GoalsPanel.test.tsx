@@ -64,14 +64,29 @@ describe('GoalsPanel', () => {
     await userEvent.click(btn)
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/game/goals/g1/checkin', {}))
     await waitFor(() => expect(screen.getAllByRole('button', { name: /Отмечено/ })).toHaveLength(2))
-    expect(screen.getByText('+5 опыта')).toBeInTheDocument()
+    expect(screen.getByText('+1 день')).toBeInTheDocument()
+    expect(screen.queryByText(/опыт/)).toBeNull()
   })
 
   it('сотрудник отправляет цель на одобрение, основатель — «Начать»', async () => {
     mocks.get.mockResolvedValue({ data: { mine: [goal()], toApprove: [] } })
     renderPanel()
     await userEvent.click(await screen.findByRole('button', { name: /Новая цель/ }))
-    expect(await screen.findByRole('button', { name: 'Отправить на одобрение' })).toBeInTheDocument()
+    // форма — прямо в панели, без окна поверх
+    expect(await screen.findByRole('form', { name: 'Новая цель' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Отправить основателю' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(screen.queryByRole('form', { name: 'Новая цель' })).toBeNull()
+  })
+
+  it('«Убрать цель» спрашивает прямо на карточке и шлёт архив', async () => {
+    mocks.get.mockResolvedValue({ data: { mine: [goal()], toApprove: [] } })
+    mocks.post.mockResolvedValue({ data: goal({ status: 'archived' }) })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Убрать цель «Английский 20 минут»' }))
+    expect(screen.getByRole('group', { name: 'Убрать цель «Английский 20 минут»?' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Убрать' }))
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/game/goals/g1/archive', {}))
   })
 
   it('у основателя кнопка «Начать»', async () => {

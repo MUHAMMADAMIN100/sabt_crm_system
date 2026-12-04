@@ -1,7 +1,7 @@
 // «Игра» v3 (05.12.2026, п.11, п.14): магазин наград для сотрудника — без денег.
-// RewardGoalCard — ближайшая цель в «Моём городе» («ещё 40 монет», полоса) и кнопка «Все награды».
-// RewardsShopSheet — лист каталога: карточки в 2 колонки, «Хочу» (неактивна, если монет не хватает,
-// почему — в подсказке), «Копить на это», мои заявки: «Ждёт подтверждения» → «Получено 🎉».
+// RewardsCatalog — каталог неденежных наград (часть листа «Магазин» в «Моём городе»): карточки в 2 колонки,
+// «Хочу» (неактивна, если монет не хватает, почему — в подсказке), «Копить», мои заявки:
+// «Ждёт подтверждения» → «Получено 🎉». Награду подтверждает основатель.
 // RewardRibbon — лента «Награда ваша: …» на 4 с, когда основатель подтвердил награду.
 // Монеты замораживаются в заявке; отказ или отмена возвращают их (считает сервер, зона b2).
 import { useEffect, useMemo, useState } from 'react'
@@ -9,10 +9,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { gameApiV3, gameKeys, gameKeysV3 } from '@/services/game.api'
 import { Salute } from '@/lib/game/gameMotion'
-import type { CoinsView, RewardClaim, RewardsView } from '@/types/game'
-import { Hint, errorText } from '../gameUi'
-import GameSheet from './GameSheet'
-import { Coin, RewardIco, TIP_COINS, TIP_REWARDS, coinsWord, dateShort, tp } from './rewardUi'
+import type { RewardClaim, RewardsView } from '@/types/game'
+import { errorText } from '../gameUi'
+import { Coin, RewardIco, coinsWord, dateShort, tp } from './rewardUi'
 import './rewards.css'
 
 const SEEN_KEY = 'game:rewards:seen'
@@ -30,50 +29,7 @@ export function useRewards(enabled = true) {
   return useQuery({ queryKey: gameKeysV3.rewards, queryFn: gameApiV3.rewards, staleTime: 60_000, enabled })
 }
 
-// ─── ближайшая цель ─────────────────────────────────────────────────────────
-
-export function RewardGoalCard({ coins, onOpen, compact = false }: { coins: CoinsView | undefined; onOpen: () => void; compact?: boolean }) {
-  const g = coins?.goal ?? null
-  const ready = !!g && g.left <= 0
-  return (
-    <section aria-label="Награды" style={{
-      boxSizing: 'border-box', borderRadius: compact ? 18 : 14, border: `1.5px solid ${ready ? 'var(--gm-gold, #FBBF24)' : 'var(--gm-line, rgb(var(--surf-700)))'}`,
-      background: 'var(--gm-card, rgb(var(--surf-800)))', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <h2 {...TIP_REWARDS} style={{ margin: 0, flex: 1, fontSize: compact ? 16 : 15, lineHeight: '20px', fontWeight: 700, cursor: 'help' }}>
-          Награды
-        </h2>
-        {compact && <Hint k="rewards" size={16} />}
-        <button type="button" onClick={onOpen} className="gsh-btn gsh-btn-sm" aria-label="Все награды: открыть магазин">Все награды</button>
-      </div>
-      {g ? (
-        <button type="button" onClick={onOpen} aria-label={ready ? `Цель «${g.name}»: монет хватает — можно взять` : `Цель «${g.name}»: ещё ${g.left} ${coinsWord(g.left)}`}
-          style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, borderRadius: 12 }}>
-          <RewardIco icon={g.icon} size={44} />
-          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <b className="gm-clamp1" style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: '18px', fontWeight: 700 }}>{g.name}</b>
-              <span style={{ flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 700, color: ready ? 'var(--gm-ok, #4ADE80)' : 'var(--gm-gold-text, #FCD34D)' }}>
-                {ready ? 'можно взять' : <>ещё {g.left}<Coin size={14} /></>}
-              </span>
-            </span>
-            <span aria-hidden="true" style={{ position: 'relative', height: 8, borderRadius: 4, background: 'var(--gm-track, rgba(255,255,255,.1))', overflow: 'hidden' }}>
-              <i style={{
-                position: 'absolute', inset: 0, borderRadius: 4, background: 'linear-gradient(90deg, #F59E0B, #FDE68A)', transformOrigin: '0 50%',
-                transform: `scaleX(${Math.max(0, Math.min(100, g.pct)) / 100})`, transition: 'transform .4s ease-out',
-              }} />
-            </span>
-          </span>
-        </button>
-      ) : (
-        <span style={{ fontSize: 13, color: 'var(--gm-muted, rgb(var(--surf-300)))' }}>Каталог пока пуст</span>
-      )}
-    </section>
-  )
-}
-
-// ─── лист магазина ──────────────────────────────────────────────────────────
+// ─── каталог наград (внутри листа «Магазин») ────────────────────────────────
 
 const CLAIM_STATUS: Record<RewardClaim['status'], { text: string; color: string }> = {
   pending: { text: 'Ждёт подтверждения', color: 'var(--g-gold-text)' },
@@ -82,8 +38,8 @@ const CLAIM_STATUS: Record<RewardClaim['status'], { text: string; color: string 
   cancelled: { text: 'Отменено', color: 'rgb(var(--surf-300))' },
 }
 
-export function RewardsShopSheet({ open, onClose, canClaim = true }: { open: boolean; onClose: () => void; canClaim?: boolean }) {
-  const q = useRewards(open)
+export function RewardsCatalog({ canClaim = true, enabled = true }: { canClaim?: boolean; enabled?: boolean }) {
+  const q = useRewards(enabled)
   const refresh = useRefreshRewards()
   const [asking, setAsking] = useState<string | null>(null)
   const [note, setNote] = useState('')
@@ -107,12 +63,7 @@ export function RewardsShopSheet({ open, onClose, canClaim = true }: { open: boo
   const goalId = v?.coins.goal?.chosen ? v.coins.goal.rewardId : null
 
   return (
-    <GameSheet open={open} onClose={onClose} title="Награды" width={460}
-      head={v && (
-        <span {...TIP_COINS} className="grw-price" style={{ padding: '0 10px', height: 32, borderRadius: 999, background: 'var(--g-gold-soft)', color: 'var(--g-gold-text)' }}>
-          <Coin size={16} />{balance}<span className="sr-only"> {coinsWord(balance)}</span>
-        </span>
-      )}>
+    <>
       {q.isPending && <p className="gsh-muted" style={{ margin: 0 }}>Загружаем…</p>}
       {q.isError && <p style={{ margin: 0, color: 'var(--g-late)' }}>{errorText(q.error, 'Не удалось загрузить награды')}</p>}
       {v && (
@@ -185,7 +136,7 @@ export function RewardsShopSheet({ open, onClose, canClaim = true }: { open: boo
           )}
         </>
       )}
-    </GameSheet>
+    </>
   )
 }
 

@@ -17,10 +17,20 @@
 .rs-hit:focus-visible,.rs-mbtn:focus-visible{outline:2px solid #6366F1;outline-offset:2px}
 .rs-menu{position:absolute;left:50%;bottom:8px;z-index:2;display:flex;gap:6px;padding:6px;border-radius:999px;background:#FFFFFF;
   box-shadow:0 6px 18px rgba(15,23,42,.22);transform:translateX(-50%);animation:rs-pop .16s ease-out}
-.rs-mbtn{display:grid;place-items:center;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:#F1F5F9;
+.rs-mbtn{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:#F1F5F9;
   color:inherit;font-size:19px;line-height:1;cursor:pointer}
 .rs-mbtn:hover{background:#E2E8F0}
 @keyframes rs-pop{from{opacity:0;transform:translateX(-50%) translateY(6px) scale(.96)}}
+/* свои пункты (menu): список над сценой, подписи словами */
+.rs-menu--list{left:0;bottom:calc(100% + 6px);flex-direction:column;align-items:stretch;gap:4px;border-radius:16px;min-width:200px;
+  transform:none;transform-origin:0 100%;animation:rs-pop-l .16s ease-out}
+@keyframes rs-pop-l{from{opacity:0;transform:translateY(6px) scale(.96)}}
+.rs-lbtn{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 14px 0 10px;border:0;border-radius:12px;background:#F1F5F9;
+  color:#1B1F27;font:600 14px/18px system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.rs-lbtn:hover{background:#E2E8F0}
+.rs-lbtn:disabled{opacity:.45;cursor:default}
+.rs-lbtn:focus-visible{outline:2px solid #6366F1;outline-offset:2px}
+.rs-lico{width:22px;text-align:center;font-size:18px;line-height:1}
 
 /* работа: скорость зависит от --rs-k («сделать дело» ускоряет) */
 .rs-a-work{--rs-k:.4}

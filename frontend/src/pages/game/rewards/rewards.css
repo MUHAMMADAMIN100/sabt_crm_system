@@ -60,8 +60,8 @@
 .gsh-btn[data-main] { background: var(--g-gold, #FBBF24); border-color: transparent; color: var(--g-gold-ink, #1F1503); font-weight: 700; }
 .gsh-btn[data-main]:hover { filter: brightness(1.06); }
 .gsh-btn:disabled { opacity: .5; cursor: not-allowed; }
-.gsh-btn-sm { min-height: 36px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
-@media (min-width: 768px) { .gsh-btn { min-height: 40px; } .gsh-btn-sm { min-height: 32px; } }
+.gsh-btn-sm { min-height: 44px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
+@media (min-width: 768px) { .gsh-btn { min-height: 40px; } .gsh-btn-sm { min-height: 36px; } }
 
 .gsh-input {
   width: 100%; box-sizing: border-box; min-height: 40px; padding: 0 10px; border-radius: 10px;

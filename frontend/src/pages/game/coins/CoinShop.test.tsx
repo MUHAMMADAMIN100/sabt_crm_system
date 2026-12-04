@@ -64,4 +64,13 @@ describe('CoinShop', () => {
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByRole('button', { name: /Купить «Башня»/ })).toBeEnabled())
   })
+
+  it('в листе игры: без своего баланса, без денег и без обмена', async () => {
+    const { container } = renderShop({ showBalance: false, compact: true })
+    expect(await screen.findByRole('button', { name: /Купить «Башня»/ })).toBeEnabled()
+    expect(screen.queryByLabelText(/Баланс:/)).toBeNull()
+    expect(container.textContent).not.toMatch(/сомони|с\.|курс|обмен/i)
+    expect(mocks.get).toHaveBeenCalledWith('/game/shop')
+    expect(mocks.get).not.toHaveBeenCalledWith(expect.stringMatching(/exchange|rate/))
+  })
 })

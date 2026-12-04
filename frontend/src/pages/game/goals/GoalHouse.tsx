@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { Clock, X } from 'lucide-react'
 import BuildingArt from '@/components/game/art/BuildingArt'
-import { GOAL_XP, type Goal } from '@/services/game-goals.api'
+import type { Goal } from '@/services/game-goals.api'
 import './goals.css'
 
 /**
@@ -34,7 +34,7 @@ export interface GoalHouseProps {
   goal: Pick<Goal, 'title' | 'kind' | 'status' | 'stage' | 'checkedToday' | 'reason'>
   /** Сторона в px. По умолчанию 120. */
   size?: number
-  /** Счётчик радости: меняется при отметке — дом подрастает, летит «+5 опыта». 0 — без анимации. */
+  /** Счётчик радости: меняется при отметке — дом подрастает, летит «+1 день». 0 — без анимации. */
   joy?: number
   className?: string
 }
@@ -78,7 +78,7 @@ function GoalHouse({ goal, size = 120, joy = 0, className }: GoalHouseProps) {
               lit={goal.checkedToday || stage >= 5} smoke={goal.checkedToday && stage < 5} />
           )}
       </span>
-      {joy > 0 && <span key={`xp${joy}`} className="gl-xp" aria-hidden="true">+{GOAL_XP} опыта</span>}
+      {joy > 0 && <span key={`xp${joy}`} className="gl-xp" aria-hidden="true">+1 день</span>}
     </span>
   )
 }

@@ -68,7 +68,7 @@ export default function ProjectBuildPop({ town, b, mine }: { town: MyProjectTown
         ? <ReportForm town={town} b={b} onDone={() => setOpen(false)} />
         : (
           <button type="button" onClick={() => setOpen(true)} title={town.mayorName ? `Заявку подтвердит ${town.mayorName}` : 'Заявку подтвердит основатель'}
-            className={`btn-primary min-h-[36px] self-start px-3 text-[13px] ${FOCUS}`}>
+            className={`btn-primary min-h-[44px] lg:min-h-[36px] self-start px-3 text-[13px] ${FOCUS}`}>
             <Send aria-hidden="true" className="h-4 w-4" />Сообщить о результате
           </button>
         ))}
@@ -113,17 +113,17 @@ function ReportForm({ town, b, onDone }: { town: MyProjectTown; b: Build; onDone
           <label htmlFor={id} className="text-[13px] text-surface-300">Сделали</label>
           <input id={id} inputMode="decimal" autoComplete="off" value={val} onChange={e => setVal(e.target.value)} autoFocus
             aria-label={`Сколько сделали${b.unit ? ', ' + b.unit : ''}`}
-            className={`input h-9 w-[84px] text-center text-[15px] font-bold tabular-nums ${FOCUS}`} />
+            className={`input h-11 lg:h-9 w-[84px] text-center text-[15px] font-bold tabular-nums ${FOCUS}`} />
           {b.unit && <span className="text-[13px] text-surface-300">{b.unit}</span>}
         </span>
       )}
       <input value={note} onChange={e => setNote(e.target.value)} maxLength={200} autoFocus={level}
         placeholder="Заметка" aria-label="Заметка: что сделали"
-        className={`input h-9 text-[13px] ${FOCUS}`} />
+        className={`input h-11 lg:h-9 text-[13px] ${FOCUS}`} />
       <span className="flex gap-1.5">
         <button type="submit" disabled={send.isPending || delta <= 0} aria-busy={send.isPending}
-          className={`btn-primary min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>Отправить</button>
-        <button type="button" onClick={onDone} className={`btn-secondary min-h-[36px] px-3 text-[13px] ${FOCUS}`}>Отмена</button>
+          className={`btn-primary min-h-[44px] lg:min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>Отправить</button>
+        <button type="button" onClick={onDone} className={`btn-secondary min-h-[44px] lg:min-h-[36px] px-3 text-[13px] ${FOCUS}`}>Отмена</button>
       </span>
     </form>
   )
@@ -147,7 +147,7 @@ function MayorFact({ town, b, pct }: { town: MyProjectTown; b: Build; pct: numbe
     setVal(String(v))
     if (v !== fact) { setDirty(true); save.mutate(v) } else setDirty(false)
   }
-  const btn = `flex h-9 w-9 flex-none items-center justify-center rounded-lg border border-surface-600 bg-surface-700 text-surface-50 disabled:opacity-50 ${FOCUS}`
+  const btn = `flex h-11 w-11 lg:h-9 lg:w-9 flex-none items-center justify-center rounded-lg border border-surface-600 bg-surface-700 text-surface-50 disabled:opacity-50 ${FOCUS}`
   return (
     <div role="group" aria-label={`Сделано в «${b.name}»`} title="Вы мэр: цифра сохраняется сразу" className="flex flex-col gap-1.5">
       <span className="flex flex-wrap items-center gap-1.5">
@@ -163,7 +163,7 @@ function MayorFact({ town, b, pct }: { town: MyProjectTown; b: Build; pct: numbe
             if (e.key === 'Enter') { e.preventDefault(); commit(num(val)) }
             if (e.key === 'Escape') { setDirty(false); setVal(String(fact)) }
           }}
-          className={`input h-9 w-[72px] text-center text-[15px] font-bold tabular-nums ${FOCUS}`} />
+          className={`input h-11 lg:h-9 w-[72px] text-center text-[15px] font-bold tabular-nums ${FOCUS}`} />
         <button type="button" onClick={() => commit(num(val) + 1)} disabled={save.isPending} aria-label="Плюс один" title="+1" className={btn}>
           <Plus aria-hidden="true" className="h-4 w-4" />
         </button>

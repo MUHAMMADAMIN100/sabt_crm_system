@@ -9,6 +9,8 @@
  *
  * Клик или тап по человечку — маленькое меню: помахать, порадоваться, кофе, «сделать дело».
  * Всё чисто игровое: данные CRM не меняются, наружу только onAction (для звука/счётчика).
+ * menu + onMenu — свои пункты вместо игровых (v3.1, «Мой город»: «Отметить цель», «Магазин»…):
+ * список с иконкой и подписью над сценой, кнопки ≥ 44 px; человечек коротко «делает дело».
  *
  * Рисунок — SVG 200×140, человечек — NpcArt (1:1 в своих координатах, масштаб — у обёртки).
  * Движение — классы из ./roles.css: только transform и opacity, без фильтров;
@@ -22,6 +24,8 @@ import './roles.css'
 export type RoleSceneState = 'working' | 'break' | 'home'
 export type RoleSceneKind = 'edit' | 'shoot' | 'smm' | 'sales' | 'dev' | 'pm' | 'desk'
 export type RoleAction = 'wave' | 'joy' | 'coffee' | 'work'
+/** Свой пункт меню человечка: id уходит в onMenu. */
+export interface RoleMenuItem { id: string; icon: string; label: string; disabled?: boolean }
 
 export interface RoleSceneProps {
   /** Ключ роли (video_editor, sales_manager_smm…) или подпись роли («Монтажёр»). */
@@ -35,6 +39,10 @@ export interface RoleSceneProps {
   task?: string | null
   /** Игровое действие из меню. Данных не меняет. */
   onAction?: (action: RoleAction) => void
+  /** Свои пункты меню вместо игровых (список над сценой). */
+  menu?: RoleMenuItem[]
+  /** Выбран свой пункт меню. */
+  onMenu?: (id: string) => void
   /** Ширина в px (высота по пропорции 200×140). По умолчанию 260. */
   size?: number
   className?: string
@@ -361,7 +369,7 @@ function Confetti() {
   )
 }
 
-function RoleScene({ role, userId, name, look, gender, state, task, onAction, size = 260, className }: RoleSceneProps) {
+function RoleScene({ role, userId, name, look, gender, state, task, onAction, menu, onMenu, size = 260, className }: RoleSceneProps) {
   const uid = 'rs' + useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const kind = roleSceneKind(role)
   const seed = useMemo(() => hash(userId || name || ''), [userId, name])
@@ -396,6 +404,14 @@ function RoleScene({ role, userId, name, look, gender, state, task, onAction, si
     close(true)
     onAction?.(a)
   }, [close, onAction])
+
+  const pickItem = useCallback((id: string) => {
+    if (timer.current) clearTimeout(timer.current)
+    setAct('work')
+    timer.current = setTimeout(() => { timer.current = null; setAct(null) }, ACT_MS.work)
+    close(true)
+    onMenu?.(id)
+  }, [close, onMenu])
 
   const pose: Pose = act ? (act === 'coffee' ? 'break' : 'stand') : state === 'working' ? 'stand' : state === 'break' ? 'break' : 'sleep'
   const busy = act === 'work' || (state === 'working' && !act)
@@ -486,7 +502,17 @@ function RoleScene({ role, userId, name, look, gender, state, task, onAction, si
           aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen((v) => !v)}
           style={{ left: pct(hx, 200), top: pct(hy, 140), width: pct(hw, 200), height: pct(hh, 140) }} />
 
-        {open && (
+        {open && menu && menu.length > 0 && (
+          <div id={menuId} className="rs-menu rs-menu--list" role="group" aria-label="Действия">
+            {menu.map((m, i) => (
+              <button key={m.id} ref={i === 0 ? firstRef : undefined} type="button" className="rs-lbtn" disabled={m.disabled}
+                onClick={() => pickItem(m.id)}>
+                <span aria-hidden="true" className="rs-lico">{m.icon}</span>{m.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {open && !(menu && menu.length > 0) && (
           <div id={menuId} className="rs-menu" role="group" aria-label="Действия">
             {MENU.map((m, i) => (
               <button key={m.a} ref={i === 0 ? firstRef : undefined} type="button" className="rs-mbtn"
