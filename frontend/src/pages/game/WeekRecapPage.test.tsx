@@ -97,10 +97,12 @@ describe('WeekRecapPage', () => {
   it('черновик уходит через ceoApi.checkin, индексы — из ответа сервера', async () => {
     const user = userEvent.setup()
     renderPage()
-    expect(await screen.findByRole('group', { name: /Индекс руководителя: 62 из 100/ })).toBeInTheDocument()
+    // Имя группы — «заголовок + скрытый span»; jsdom не знает, что span строчный, и ставит
+    // вокруг него пробел («Индекс руководителя : 62 из 100»), поэтому пробел у двоеточия — любой.
+    expect(await screen.findByRole('group', { name: /Индекс руководителя\s*:\s*62 из 100/ })).toBeInTheDocument()
     await act(async () => { await user.click(screen.getByRole('button', { name: /Энергия 4 из 5/ })) })
     await waitFor(() => expect(mocks.checkin).toHaveBeenCalledWith({ weekStart: '2026-11-30', energy: 4 }))
-    expect(await screen.findByRole('group', { name: /Индекс руководителя: 80 из 100/ })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: /Индекс руководителя\s*:\s*80 из 100/ })).toBeInTheDocument()
   })
 
   it('не основателю — «Доступно основателю», запросов нет', () => {

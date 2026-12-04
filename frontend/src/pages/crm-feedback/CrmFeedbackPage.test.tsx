@@ -69,7 +69,10 @@ describe('CrmFeedbackPage', () => {
   it('«Сделано» в раскрытой строке', async () => {
     const user = userEvent.setup()
     renderPage()
-    await act(async () => { await user.click(await screen.findByText('Не вижу рассрочку')) })
+    // findBy — вне act: внутри act React не перерисует страницу, пока колбэк не закончится,
+    // и строка с ответом сервера так и не появится.
+    const row = await screen.findByText('Не вижу рассрочку')
+    await act(async () => { await user.click(row) })
     await act(async () => { await user.click(screen.getByRole('button', { name: /^Сделано$/ })) })
     expect(mocks.update).toHaveBeenCalledWith('1', { status: 'done' })
   })

@@ -115,9 +115,11 @@ describe('TownPage', () => {
       await user.clear(title)
       await user.type(title, 'Разобрать заявки из Instagram')
       await user.type(within(dlg).getByLabelText('Сколько времени'), '1,5')
-      await user.click(within(dlg).getByRole('radio', { name: 'дней' }))
-      await user.type(within(dlg).getByLabelText('Сколько это даст плана'), '5')
     })
+    // Каждое действие — в своём act: иначе клик «дней» ждёт конца act, а ввод следующего поля
+    // перезаписывает черновик ещё со старой единицей (в браузере клик применяется сразу).
+    await act(async () => { await user.click(within(dlg).getByRole('radio', { name: 'дней' })) })
+    await act(async () => { await user.type(within(dlg).getByLabelText('Сколько это даст плана'), '5') })
     // живой прогноз: 34 + 6 (Тимур) уже закрывают план — здание улучшится
     expect(within(dlg).getByRole('status')).toHaveTextContent(/улучшится|можно улучшить/)
     await act(async () => { await user.click(within(dlg).getByRole('button', { name: 'Закрепить' })) })

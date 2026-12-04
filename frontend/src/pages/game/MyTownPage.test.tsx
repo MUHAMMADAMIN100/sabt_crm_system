@@ -145,7 +145,9 @@ describe('MyTownPage', () => {
     mocks.me.mockResolvedValue(done)
     mocks.chest.mockResolvedValue({ ...done, chestAvailable: false, chestOpened: true, decorations: ['fountain'] })
     renderPage()
-    await act(async () => { await user.click(await screen.findByRole('button', { name: 'Открыть сундук' })) })
+    // findBy — вне act: внутри act страница не перерисуется ответом сервера, пока колбэк не закончится.
+    const chest = await screen.findByRole('button', { name: 'Открыть сундук' })
+    await act(async () => { await user.click(chest) })
     expect(mocks.chest).toHaveBeenCalledTimes(1)
     expect(await screen.findByText('Сундук открыт!')).toBeInTheDocument()
   })
