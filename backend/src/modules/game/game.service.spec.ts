@@ -228,6 +228,9 @@ describe('GameService — портфель основателя', () => {
     const sabt = w.portfolio.find(p => p.townId === 'sabt')!;
     expect(sabt.team).toEqual([{ userId: 'u2', name: 'Тимур', share: 33, energy: sabt.team[0].energy }]);
     expect(sabt.attention.daysSince).toBeNull();
+    // Samad: Тимур — разработчик, в команде по роли, хотя задач там нет
+    expect(w.portfolio.find(p => p.townId === 'samad')!.team.map(x => [x.userId, x.share])).toEqual([['u2', 0]]);
+    expect(w.towns.find(t => t.id === 'samad')!.stage).toBe('Идея');
     // Тимур: 2 из 3 задач — Sabt и Namo; Сабрина: 1 — СММ. Всего 4 → 50% не в WeBrand.
     expect(w.investedShare).toBe(50);
     expect(w.moves.length).toBeGreaterThan(0);

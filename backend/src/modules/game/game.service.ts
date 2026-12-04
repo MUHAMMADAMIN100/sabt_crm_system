@@ -69,7 +69,7 @@ import type { CeoWeekXpInput, CitadelResources, QuestCandidate } from './game.lo
 import {
   allocationByUser, allocationItems, attentionInputs, autoMatchProjects, buildTownIndex, crmStatusOf,
   deadlineAfterHours, energyFor, houseFromDev, houseFromLead, houseFromPrep, houseFromSmm, houseFromTasks, houseKindsOf,
-  investedShareOf, jobHours, milestoneOf, momentumInputs, normalizeCitadel, normalizeStoredTowns, streakDays,
+  investedShareOf, jobHours, milestoneOf, momentumInputs, normalizeCitadel, normalizeStoredTowns, restartStartups, streakDays,
   teamEnergy, utilitiesOf, validateCitadelLevels, validateWorldTowns, xpOfClosed, applyPersonPrivacy,
 } from './game-views';
 import type { PersonAllocation, PersonViewer, TownIndex } from './game-views';
@@ -243,27 +243,41 @@ export class GameService implements OnModuleInit {
       const s = await this.store.settings([GAME_SETTING_KEYS.world, GAME_SETTING_KEYS.citadel, GAME_SETTING_KEYS.start]);
       const storedWorld = s[GAME_SETTING_KEYS.world];
       let towns = normalizeStoredTowns(storedWorld, defaultWorld().towns);
-      if (!storedWorld?.crmAutoAt) {
+      // Отметки разовых правок сервера — копятся здесь, чтобы следующая запись не стёрла предыдущую.
+      const marks = {
+        crmAutoAt: storedWorld?.crmAutoAt ?? null,
+        factsCleanAt: storedWorld?.factsCleanAt ?? null,
+        startupsV2At: storedWorld?.startupsV2At ?? null,
+      };
+      const saveOnce = (flag: keyof typeof marks, what: string) => {
+        marks[flag] = this.today();
+        return this.store.saveAutoWorld({ ...(storedWorld || {}), ...marks, towns }, flag)
+          .catch((e: any) => this.logger.warn(`game: ${what} save failed: ${String(e?.message || e).slice(0, 160)}`));
+      };
+      if (!marks.crmAutoAt) {
         // Список проектов — общий кэш 5 мин: ничего не нашли — не перечитываем на каждый сброс кэша.
         const projects = await cachedResponse(`game:crmProjects:${gameGen}`, HEAVY_TTL, () => this.store.crmProjects());
         const m = autoMatchProjects(towns, projects);
         if (m.matched > 0) {
           towns = m.towns;
-          await this.store.saveAutoWorld({ towns, crmAutoAt: this.today() })
-            .catch((e: any) => this.logger.warn(`game: auto-match save failed: ${String(e?.message || e).slice(0, 160)}`));
+          await saveOnce('crmAutoAt', 'auto-match');
         }
       }
       // 04.12.2026 (проверка на проде): в первую карту попали «ручные» цифры из примеров
       // макета (Namo 59%, Sabt 31%…). Игра не выдумывает — один раз обнуляем ручное
       // «сделано» у всех зданий; дальше эти цифры вписывает только основатель.
-      if (!storedWorld?.factsCleanAt) {
+      if (!marks.factsCleanAt) {
         towns = towns.map(t => ({
           ...t,
           buildings: t.buildings.map(b => (b.source?.type === 'manual' ? { ...b, fact: 0 } : b)),
         }));
-        await this.store.saveSetting(GAME_SETTING_KEYS.world, {
-          ...(storedWorld || {}), towns, factsCleanAt: this.today(), crmAutoAt: storedWorld?.crmAutoAt ?? null,
-        }).catch((e: any) => this.logger.warn(`game: facts reset save failed: ${String(e?.message || e).slice(0, 160)}`));
+        await saveOnce('factsCleanAt', 'facts reset');
+      }
+      // 04.12.2026, владелец: Namo, Sabt, Samad — заново, простыми примерами, команда —
+      // наши люди по ролям. Один раз (startupsV2At); дальше карту правит только основатель.
+      if (!marks.startupsV2At) {
+        towns = restartStartups(towns, (await this.data.activeUsers()) || []);
+        await saveOnce('startupsV2At', 'startups restart');
       }
       const start = s[GAME_SETTING_KEYS.start];
       return {
@@ -921,11 +935,15 @@ export class GameService implements OnModuleInit {
       const momentum: PortfolioTown['momentum'] = m.daysIdle === null
         ? { dir: 'stopped', text: 'закрытых задач по бизнесу в CRM ещё не было', doneWeek: m.doneWeek, doneLastWeek: m.doneLastWeek, daysIdle: 0 }
         : momentumOf({ doneWeek: m.doneWeek, doneLastWeek: m.doneLastWeek, daysIdle: m.daysIdle });
+      // Команда = закреплённые в настройках бизнеса (town.team, «наши же люди») +
+      // все, у кого есть открытые задачи по нему. share — доля задач человека здесь.
+      const pinned = new Set(t.team || []);
       const team = core.team
-        .filter(u => (core.alloc[u.id]?.byTown[t.id] || 0) > 0)
+        .filter(u => pinned.has(u.id) || (core.alloc[u.id]?.byTown[t.id] || 0) > 0)
         .map(u => {
           const a = core.alloc[u.id];
-          return { userId: u.id, name: u.name, share: Math.round((a.byTown[t.id] / a.total) * 100), energy: core.energy[u.id]?.value ?? 0 };
+          const here = a?.byTown[t.id] || 0;
+          return { userId: u.id, name: u.name, share: a?.total ? Math.round((here / a.total) * 100) : 0, energy: core.energy[u.id]?.value ?? 0 };
         })
         .sort((a, b) => b.share - a.share || a.name.localeCompare(b.name, 'ru'));
       return {
@@ -1108,7 +1126,9 @@ export class GameService implements OnModuleInit {
       throw new BadRequestException(String(e?.message || 'Неверная карта бизнесов'));
     }
     // crmAutoAt: карту правил основатель — автоподбор проектов больше не трогает её.
-    await this.store.saveSetting(GAME_SETTING_KEYS.world, { towns: clean, crmAutoAt: this.today(), factsCleanAt: this.today() });
+    await this.store.saveSetting(GAME_SETTING_KEYS.world, {
+      towns: clean, crmAutoAt: this.today(), factsCleanAt: this.today(), startupsV2At: this.today(),
+    });
     this.changed([user.id]);
     return this.world(user);
   }

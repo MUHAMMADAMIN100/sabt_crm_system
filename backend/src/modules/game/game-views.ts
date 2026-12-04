@@ -14,11 +14,12 @@
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import { addDays, dayOfWeek, daysBetween, monthEnd, monthStart, weekStart } from '../goals/goals.logic';
 import {
-  ATTENTION_POINTS, CRM_NAME_PATTERNS, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STARTUP_PATH, WORKDAY_HOURS, XP_POINTS,
+  ATTENTION_POINTS, CRM_NAME_PATTERNS, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STARTUP_PATH, STARTUP_TEAM_ROLES,
+  STARTUP_TOWN_IDS, WORKDAY_HOURS, XP_POINTS,
 } from './game-defaults';
 import type { CitadelLevelDef, GameCitadelSettings } from './game-defaults';
 import {
-  buildUtilities, energyOf, expectedByNow, funnelView, houseStage, houseState, paceText, pctOf, shiftMood,
+  buildUtilities, energyOf, expectedByNow, funnelView, houseStage, houseState, normRole, paceText, pctOf, shiftMood,
   shiftStatusText, taskTiming, townPlanPct,
 } from './game.logic';
 import type {
@@ -543,7 +544,7 @@ const TOWN_KINDS: Town['kind'][] = ['agency', 'marketplace', 'startup'];
 const DIRECTIONS = ['smm', 'development'] as const;
 
 /** Ограничения размеров карты (04.12.2026): чтобы одна запись не раздула настройки. */
-export const WORLD_LIMITS = { towns: 12, buildings: 30, roads: 60, districts: 12, projectIds: 100, coord: 4000, number: 1e9 };
+export const WORLD_LIMITS = { towns: 12, buildings: 30, roads: 60, districts: 12, projectIds: 100, team: 30, coord: 4000, number: 1e9 };
 
 const ID_RE = /^[a-z0-9_-]{1,40}$/i;
 const COLOR_RE = /^#[0-9a-f]{3,8}$/i;
@@ -675,11 +676,62 @@ export function validateWorldTowns(input: unknown): Town[] {
       roads,
       crm: { projectIds: [...new Set(projectIds as string[])], directions: [...new Set(directions as ('smm' | 'development')[])] },
       attentionTarget: Math.round(numIn(raw.attentionTarget ?? 0, 0, 100, `${w}, цель внимания %`)),
+      team: teamOf(raw.team, w),
     };
   });
 }
 
+/** Команда бизнеса: список id пользователей (без повторов, не больше 30). */
+function teamOf(v: unknown, w: string): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new Error(`${w}: команда — список людей`);
+  const ids = [...new Set(v)];
+  if (ids.length > WORLD_LIMITS.team) throw new Error(`${w}: в команде не больше ${WORLD_LIMITS.team} человек`);
+  for (const id of ids) if (typeof id !== 'string' || !UUID_RE.test(id)) throw new Error(`${w}: неверный id человека в команде`);
+  return ids as string[];
+}
+
 const DEFAULT_BY_ID = new Map(DEFAULT_TOWNS.map(t => [t.id, t]));
+
+/** Кто подходит в команду стартапа по ролям (основная или вторая роль; без основателей). */
+export function teamByRoles(
+  townId: string, users: { id: string; role: string; secondaryRole?: string | null; isFounder?: boolean }[],
+): string[] {
+  const roles = new Set(STARTUP_TEAM_ROLES[townId] || []);
+  if (!roles.size) return [];
+  return users
+    .filter(u => !u.isFounder && (roles.has(normRole(u.role)) || (!!u.secondaryRole && roles.has(normRole(u.secondaryRole)))))
+    .map(u => u.id)
+    .slice(0, WORLD_LIMITS.team);
+}
+
+/**
+ * 04.12.2026, владелец: «Namo, Sabt, Samad — с нуля, с примерными данными, команда
+ * наша же». Один раз: шаги стартапов заменяются простыми примерами из DEFAULT_TOWNS
+ * (стадия «Идея», «сделано» 0); подобранные проекты CRM и доля внимания остаются;
+ * пустая команда заполняется по ролям. Стартапа нет на карте — добавляется в конец.
+ */
+export function restartStartups(
+  towns: Town[], users: { id: string; role: string; secondaryRole?: string | null; isFounder?: boolean }[],
+): Town[] {
+  const fresh = (id: string): Town => JSON.parse(JSON.stringify(DEFAULT_BY_ID.get(id)));
+  const ids = STARTUP_TOWN_IDS as readonly string[];
+  const out = towns.map(t => {
+    if (!ids.includes(t.id) || !DEFAULT_BY_ID.has(t.id)) return t;
+    const def = fresh(t.id);
+    return {
+      ...def,
+      crm: t.crm ? { projectIds: [...(t.crm.projectIds || [])], directions: [...(t.crm.directions || [])] } : def.crm,
+      attentionTarget: finite(t.attentionTarget) ? t.attentionTarget : def.attentionTarget,
+      team: t.team?.length ? [...t.team] : teamByRoles(t.id, users),
+    };
+  });
+  for (const id of ids) {
+    if (out.length >= WORLD_LIMITS.towns) break;
+    if (!out.some(t => t.id === id) && DEFAULT_BY_ID.has(id)) out.push({ ...fresh(id), team: teamByRoles(id, users) });
+  }
+  return out;
+}
 
 /**
  * Сохранённая карта → полная: старые записи без crm / attentionTarget получают
@@ -703,6 +755,7 @@ export function normalizeStoredTowns(value: unknown, fallback: Town[]): Town[] {
           : [...(def?.crm.directions || [])],
       },
       attentionTarget: finite(t.attentionTarget) ? t.attentionTarget : def?.attentionTarget ?? 0,
+      team: Array.isArray(t.team) ? [...new Set(t.team.filter((x: unknown) => typeof x === 'string' && UUID_RE.test(x)))] : [],
     } as Town;
   });
 }

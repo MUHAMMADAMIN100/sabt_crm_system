@@ -189,11 +189,14 @@ export class GameStoreService {
    * Автоподбор проектов CRM сохраняет карту, только если основатель её ещё не
    * сохранял (нет отметки crmAutoAt): гонка с PUT /game/world не затрёт его карту.
    */
-  async saveAutoWorld(value: unknown): Promise<void> {
+  async saveAutoWorld(value: unknown, flag: 'crmAutoAt' | 'factsCleanAt' | 'startupsV2At' = 'crmAutoAt'): Promise<void> {
+    // Разовые правки карты сервером: пишем, только если отметки ещё нет —
+    // сохранение основателя (PUT /game/world ставит все отметки) не затирается.
+    const col = ({ crmAutoAt: 'crmAutoAt', factsCleanAt: 'factsCleanAt', startupsV2At: 'startupsV2At' } as const)[flag];
     await this.ds.query(
       `INSERT INTO game_settings (key, value, "updatedAt") VALUES ('world', $1::jsonb, now())
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()
-        WHERE game_settings.value->>'crmAutoAt' IS NULL`,
+        WHERE game_settings.value->>'${col}' IS NULL`,
       [JSON.stringify(value ?? {})],
     );
   }

@@ -334,6 +334,7 @@ export const DEFAULT_TOWNS: Town[] = [
     roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f'], ['f', 'g'], ['g', 'h'], ['h', 'i']],
     crm: { projectIds: [], directions: ['smm'] },
     attentionTarget: 30,
+    team: [],
   },
   {
     id: 'dev', brand: 'WeBrand', name: 'WeBrand · Разработка', kind: 'agency', stage: 'Бизнес',
@@ -351,57 +352,70 @@ export const DEFAULT_TOWNS: Town[] = [
     roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f']],
     crm: { projectIds: [], directions: ['development'] },
     attentionTarget: 25,
+    team: [],
   },
+  // 04.12.2026: Namo, Sabt и Samad — с нуля (стадия «Идея»), по четыре простых шага,
+  // «сделано» 0. Команда — наши же люди: при первом запуске подбирается по ролям
+  // (STARTUP_TEAM_ROLES), дальше основатель меняет её в настройках бизнеса.
   {
-    id: 'cast', brand: 'Namo', name: 'Namo', kind: 'marketplace', stage: 'Запуск',
+    id: 'cast', brand: 'Namo', name: 'Namo', kind: 'marketplace', stage: 'Идея',
     sub: 'Бренды и модели, актёры, UGC-авторы находят друг друга через нас', color: '#FB7185',
-    goal: 'Цель декабря: пополнить базу лиц на 30 человек', hall: { x: 110, y: 450 },
-    districts: [['Бренды', 110, 40], ['Лица и пробы', 640, 40], ['Съёмка и деньги', 600, 410]],
+    goal: 'Первая цель: 50 анкет в базе и 3 сделки с брендами', hall: { x: 110, y: 450 },
+    districts: [['Лица и бренды', 110, 40], ['Сделки', 640, 40]],
     buildings: [
-      B('a', 'post', '#60A5FA', 'Заявки брендов', 'заявок', 5, 6, 2, 110, 90),
-      B('b', 'library', '#A78BFA', 'Подбор лиц', 'подборок', 4, 5, 2, 360, 110),
-      B('c', 'studio', '#2DD4BF', 'Пробы', 'проб', 2, 4, 1, 610, 70),
-      B('d', 'crossroad', '#FBBF24', 'Утверждение', 'кастингов', 2, 4, 1, 860, 110),
-      B('e', 'studio', '#2DD4BF', 'Съёмка', 'съёмок', 1, 3, 1, 860, 440),
-      B('f', 'bank', '#4ADE80', 'Оплата', 'оплат', 3, 5, 2, 590, 460),
-    ],
-    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f']],
-    crm: { projectIds: [], directions: [] },
-    attentionTarget: 15,
-  },
-  {
-    id: 'sabt', brand: 'Sabt', name: 'Sabt', kind: 'startup', stage: 'MVP',
-    sub: 'Сервис для тех, кто работает по записи: запись, продажи, СММ', color: '#38BDF8',
-    goal: 'Цель квартала: 10 платящих клиентов', hall: { x: 110, y: 450 },
-    districts: [['Продукт', 110, 40], ['Пилоты и продажи', 640, 40], ['Маркетинг и деньги', 600, 410]],
-    buildings: [
-      B('a', 'library', '#38BDF8', 'Интервью с клиентами', 'интервью', 18, 30, 2, 110, 90),
-      B('b', 'lab', '#38BDF8', 'MVP: функции', 'функций', 6, 10, 2, 360, 70),
-      B('c', 'studio', '#2DD4BF', 'Пилоты (салоны, барберы)', 'пилотов', 2, 5, 1, 610, 110),
-      B('d', 'office', '#60A5FA', 'Продажи', 'клиентов', 0, 10, 1, 860, 70),
-      B('e', 'tower', '#A78BFA', 'Маркетинг', 'лидов', 12, 50, 1, 860, 430),
-      B('f', 'bank', '#4ADE80', 'Выручка в месяц', 'с.', 0, 5000, 1, 590, 460),
-    ],
-    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['e', 'd'], ['d', 'f']],
-    crm: { projectIds: [], directions: [] },
-    attentionTarget: 15,
-  },
-  {
-    id: 'samad', brand: 'Samad', name: 'Samad', kind: 'startup', stage: 'Исследование',
-    sub: 'Продукт для застройщиков', color: '#F59E0B',
-    goal: 'Цель квартала: пилот с одним застройщиком', hall: { x: 110, y: 450 },
-    districts: [['Исследование', 110, 40], ['Пилот', 640, 40]],
-    buildings: [
-      B('a', 'library', '#F59E0B', 'Интервью с застройщиками', 'интервью', 7, 20, 1, 110, 90),
-      B('b', 'lab', '#F59E0B', 'Прототип', 'экранов', 4, 12, 1, 360, 70),
-      B('c', 'office', '#60A5FA', 'Пилот с застройщиком', 'пилотов', 0, 1, 1, 610, 110),
-      B('d', 'bank', '#4ADE80', 'Первые договоры', 'договоров', 0, 2, 1, 860, 110),
+      B('a', 'library', '#FB7185', 'База лиц', 'анкет', 0, 50, 1, 110, 90),
+      B('b', 'post', '#60A5FA', 'Бренды', 'заявок', 0, 10, 1, 400, 110),
+      B('c', 'studio', '#2DD4BF', 'Кастинги', 'кастингов', 0, 5, 1, 690, 90),
+      B('d', 'bank', '#4ADE80', 'Сделки', 'сделок', 0, 3, 1, 980, 110),
     ],
     roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
     crm: { projectIds: [], directions: [] },
     attentionTarget: 15,
+    team: [],
+  },
+  {
+    id: 'sabt', brand: 'Sabt', name: 'Sabt', kind: 'startup', stage: 'Идея',
+    sub: 'Сервис для тех, кто работает по записи: запись, продажи, СММ', color: '#38BDF8',
+    goal: 'Первая цель: 3 пилота в салонах и 5 первых клиентов', hall: { x: 110, y: 450 },
+    districts: [['Продукт', 110, 40], ['Клиенты', 640, 40]],
+    buildings: [
+      B('a', 'library', '#38BDF8', 'Интервью с клиентами', 'интервью', 0, 10, 1, 110, 90),
+      B('b', 'lab', '#38BDF8', 'MVP: функции', 'функций', 0, 5, 1, 400, 110),
+      B('c', 'studio', '#2DD4BF', 'Пилоты в салонах', 'пилотов', 0, 3, 1, 690, 90),
+      B('d', 'bank', '#4ADE80', 'Первые клиенты', 'клиентов', 0, 5, 1, 980, 110),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
+    crm: { projectIds: [], directions: [] },
+    attentionTarget: 15,
+    team: [],
+  },
+  {
+    id: 'samad', brand: 'Samad', name: 'Samad', kind: 'startup', stage: 'Идея',
+    sub: 'Продукт для застройщиков', color: '#F59E0B',
+    goal: 'Первая цель: пилот с одним застройщиком', hall: { x: 110, y: 450 },
+    districts: [['Исследование', 110, 40], ['Пилот', 640, 40]],
+    buildings: [
+      B('a', 'library', '#F59E0B', 'Интервью с застройщиками', 'интервью', 0, 10, 1, 110, 90),
+      B('b', 'lab', '#F59E0B', 'Прототип', 'экранов', 0, 8, 1, 400, 110),
+      B('c', 'office', '#60A5FA', 'Пилот', 'пилот', 0, 1, 1, 690, 90),
+      B('d', 'bank', '#4ADE80', 'Первые договоры', 'договоров', 0, 2, 1, 980, 110),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
+    crm: { projectIds: [], directions: [] },
+    attentionTarget: 15,
+    team: [],
   },
 ];
+
+/** Стартапы, которые 04.12.2026 начались заново с простыми примерами. */
+export const STARTUP_TOWN_IDS = ['cast', 'sabt', 'samad'] as const;
+
+/** Команда стартапа при первом запуске — по ролям (наши же люди). */
+export const STARTUP_TEAM_ROLES: Record<string, string[]> = {
+  cast: ['producer', 'videographer', 'sales_manager_smm'],
+  sabt: ['developer', 'pm_dev', 'sales_manager_dev'],
+  samad: ['developer', 'pm_dev', 'sales_manager_dev'],
+};
 
 /** game_settings['world'] по умолчанию. Копия — чтобы правки не портили константу. */
 export const DEFAULT_WORLD: GameWorldConfig = { towns: DEFAULT_TOWNS };

@@ -5,7 +5,7 @@ import { DEFAULT_TOWNS } from './game-defaults';
 import {
   allocationByUser, allocationItems, applyPersonPrivacy, attentionInputs, autoMatchProjects, buildTownIndex,
   deadlineAfterHours, energyFor, investedShareOf, milestoneOf, momentumInputs, normalizeStoredTowns, streakDays,
-  townOfTask, validateWorldTowns, xpOfClosed, utilitiesOf, crmStatusOf,
+  townOfTask, validateWorldTowns, xpOfClosed, utilitiesOf, crmStatusOf, restartStartups, teamByRoles,
 } from './game-views';
 import { attentionOf } from './game.logic';
 import type { Town } from './game.types';
@@ -266,3 +266,47 @@ describe('свет первую неделю журнала ИИ (04.12.2026)', 
   });
 });
 
+
+describe('стартапы с нуля и команда (04.12.2026)', () => {
+  const U1 = '0b6f6c2e-6f5d-4e7a-9a0b-1c2d3e4f5a6b';
+  const users = [
+    { id: 'f1', role: 'founder', isFounder: true },
+    { id: 'dev1', role: 'developer', isFounder: false },
+    { id: 'pm1', role: 'smm_specialist', secondaryRole: 'pm_dev', isFounder: false },
+    { id: 'prod1', role: 'producer', isFounder: false },
+    { id: 'smm1', role: 'smm_specialist', isFounder: false },
+  ];
+  it('команда по ролям: основная или вторая роль, без основателя', () => {
+    expect(teamByRoles('sabt', users)).toEqual(['dev1', 'pm1']);
+    expect(teamByRoles('cast', users)).toEqual(['prod1']);
+    expect(teamByRoles('smm', users)).toEqual([]);
+  });
+  it('шаги стартапов — простые примеры с нуля; проекты CRM, внимание и команда сохраняются', () => {
+    const old = towns().map(t => (t.id === 'samad' ? { ...t, team: [U1], attentionTarget: 20 } : t));
+    old.find(t => t.id === 'sabt')!.buildings[0].fact = 9;
+    const out = restartStartups(old, users);
+    const sabt = out.find(t => t.id === 'sabt')!;
+    expect(sabt.stage).toBe('Идея');
+    expect(sabt.buildings).toHaveLength(4);
+    expect(sabt.buildings.every(b => b.fact === 0)).toBe(true);
+    expect(sabt.crm.projectIds).toEqual(['p-sabt']);
+    expect(sabt.team).toEqual(['dev1', 'pm1']);
+    const samad = out.find(t => t.id === 'samad')!;
+    expect(samad.team).toEqual([U1]);
+    expect(samad.attentionTarget).toBe(20);
+    expect(out.find(t => t.id === 'smm')).toEqual(old.find(t => t.id === 'smm'));
+  });
+  it('стартапа нет на карте — добавляется', () => {
+    const out = restartStartups(towns().filter(t => t.id !== 'samad'), users);
+    expect(out.map(t => t.id)).toEqual(['smm', 'dev', 'cast', 'sabt', 'samad']);
+  });
+  it('команда в карте: только id людей, без повторов; старые записи — пустая', () => {
+    const t = towns().map(x => ({ ...x, crm: { projectIds: [], directions: x.crm.directions } }));
+    t[3].team = [U1, U1];
+    expect(validateWorldTowns(t)[3].team).toEqual([U1]);
+    t[3].team = ['не-id'];
+    expect(() => validateWorldTowns(t)).toThrow();
+    const stored = { towns: towns().map(x => { const c: any = { ...x }; delete c.team; return c; }) };
+    expect(normalizeStoredTowns(stored, []).every(x => Array.isArray(x.team) && x.team.length === 0)).toBe(true);
+  });
+});
