@@ -7,11 +7,12 @@
 // имени; «порт» справа у этапа — тянуть к другому этапу (дорога) или на пустое место (новый этап,
 // уже соединённый); точка на связи — «Вставить этап» / «Убрать связь»; двойной клик или F2 —
 // переименовать; нажатие на цифры — план; «Соединить с…» (C) — список; Delete — удалить;
-// ⌘Z / ⇧⌘Z — отменить / вернуть; ⌘S — сохранить. Раскладка остаётся автоматической (chainOrder):
-// узлы не таскают — меняют связи.
+// ⌘Z / ⇧⌘Z — отменить / вернуть; ⌘S — сохранить. Раскладка автоматическая (chainOrder), но
+// v3.1: этап можно перетащить за тело — место на доске помнит TownSchema (вид, не данные города);
+// «Разложить» возвращает авто-раскладку.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent, type RefObject } from 'react'
 import toast from 'react-hot-toast'
-import { Check, Plus, Redo2, SlidersHorizontal, Trash2, Undo2, Unlink, X } from 'lucide-react'
+import { Check, LayoutGrid, Plus, Redo2, SlidersHorizontal, Trash2, Undo2, Unlink, X } from 'lucide-react'
 import { tip } from '@/lib/game/tips'
 import type { BoardLayout, BoardNode } from './TownSchema'
 import type { BuildingCalc } from './townCalc'
@@ -52,6 +53,13 @@ export type SchemaSel = { kind: 'node'; id: string } | { kind: 'edge'; a: string
 
 interface Drag { from: string; x1: number; y1: number; x2: number; y2: number }
 
+/** Перетаскивание этапа: страница двигает его на доске (onMove), отпустили — запомнить (onPlace). */
+export interface SchemaMover {
+  onMove: (id: string, x: number, y: number) => void
+  onPlace: (id: string, x: number, y: number) => void
+  onCancel: () => void
+}
+
 const FOC = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 const BTN = `inline-flex h-11 min-w-[44px] flex-none items-center justify-center gap-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--card)] px-3 text-[13px] font-medium text-[var(--text)] disabled:opacity-50 lg:h-9 lg:min-w-[36px] ${FOC}`
 const ICON_BTN = `inline-flex h-11 w-11 flex-none items-center justify-center rounded-[10px] border border-[var(--line)] bg-[var(--card)] text-[var(--text)] disabled:opacity-40 lg:h-9 lg:w-9 ${FOC}`
@@ -60,7 +68,7 @@ const PRIMARY = `inline-flex h-11 flex-none items-center justify-center gap-1.5 
 const sameRoad = (r: [string, string], a: string, b: string) => (r[0] === a && r[1] === b) || (r[0] === b && r[1] === a)
 
 /** Состояние редактора: выбор, поле имени, поле плана, перетаскивание связи, подтверждение удаления. */
-export function useSchemaEditor(L: BoardLayout, edit: SchemaEdit | null, on: boolean, board: RefObject<HTMLDivElement>) {
+export function useSchemaEditor(L: BoardLayout, edit: SchemaEdit | null, on: boolean, board: RefObject<HTMLDivElement>, mover: SchemaMover | null = null) {
   const [sel, setSelRaw] = useState<SchemaSel>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [planning, setPlanning] = useState<string | null>(null)
@@ -70,6 +78,8 @@ export function useSchemaEditor(L: BoardLayout, edit: SchemaEdit | null, on: boo
   const suppressClick = useRef(false)
   const editRef = useRef(edit)
   editRef.current = edit
+  const moverRef = useRef(mover)
+  moverRef.current = mover
 
   const nodeIds = L.nodes.filter(n => n.calc).map(n => n.id).join(',')
   const roadKeys = L.edges.filter(e => e.road).map(e => `${e.road![0]}>${e.road![1]}`).join(',')
@@ -176,6 +186,45 @@ export function useSchemaEditor(L: BoardLayout, edit: SchemaEdit | null, on: boo
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', cancel)
   }
+  /** Тело этапа: тянуть — передвинуть по доске; без движения — обычное нажатие (выбор). */
+  const nodeDown = (e: RPointerEvent<HTMLElement>, n: BoardNode) => {
+    if (!moverRef.current || (e.pointerType === 'mouse' && e.button !== 0)) return
+    const el = e.currentTarget
+    const sx = e.clientX, sy = e.clientY, x0 = n.x, y0 = n.y
+    const r = board.current?.getBoundingClientRect()
+    const k = r && r.width ? r.width / L.W : 1
+    let moved = false, last = { x: x0, y: y0 }
+    const move = (ev: PointerEvent) => {
+      if (!moved) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) <= 6) return
+        moved = true
+        try { el.setPointerCapture?.(ev.pointerId) } catch { /* старый браузер — тянем без захвата */ }
+      }
+      last = { x: Math.max(4, x0 + (ev.clientX - sx) / k), y: Math.max(4, y0 + (ev.clientY - sy) / k) }
+      moverRef.current?.onMove(n.id, last.x, last.y)
+    }
+    const end = (ok: boolean) => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', cancel)
+      if (!moved) return
+      suppressClick.current = true
+      window.setTimeout(() => { suppressClick.current = false }, 0)
+      if (ok) moverRef.current?.onPlace(n.id, last.x, last.y)
+      else moverRef.current?.onCancel()
+    }
+    const up = () => end(true)
+    const cancel = () => end(false)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', cancel)
+  }
+  /** Нажатие на этап (не после перетаскивания) — выбрать. */
+  const nodeClick = (id: string) => {
+    if (suppressClick.current) return
+    setSel({ kind: 'node', id })
+  }
+
   /** Нажатие на порт без перетаскивания (и с клавиатуры) — выбрать этап и открыть «Соединить с…». */
   const portClick = (id: string) => {
     if (suppressClick.current) return
@@ -225,7 +274,8 @@ export function useSchemaEditor(L: BoardLayout, edit: SchemaEdit | null, on: boo
 
   return {
     sel, setSel, renaming, setRenaming, planning, setPlanning, confirm, setConfirm, drag, connectRef,
-    add, connect, disconnect, remove, commitRename, commitPlan, portDown, portClick, onKeyDown, nameOf, node, allNodes,
+    add, connect, disconnect, remove, commitRename, commitPlan, portDown, portClick, nodeDown, nodeClick, onKeyDown, nameOf, node, allNodes,
+    canMove: !!mover,
   }
 }
 
@@ -320,10 +370,12 @@ function EditNode({ n, ed, s, hit, dot }: { n: BoardNode & { calc: BuildingCalc 
   return (
     <div data-stage={n.id} className={`gs-enode${selected ? ' is-sel' : ''}`}
       style={{ position: 'absolute', left: n.x, top: n.y, width: n.w, height: n.h, '--gs-r': n.kind === 'circle' ? '50%' : n.kind === 'rect' ? '24px' : '10px' } as CSSProperties}>
-      <button type="button" className="gs-hit" aria-pressed={selected}
+      <button type="button" className="gs-hit" aria-pressed={selected} data-pz-skip={ed.canMove ? '' : undefined}
         aria-label={`Этап «${b.name}»: ${fact} из ${plan}${b.unit ? ` ${b.unit}` : ''}`}
-        {...tip(['Этап', 'Нажмите — выбрать. Двойной клик или F2 — переименовать.'])}
-        onClick={() => ed.setSel({ kind: 'node', id: n.id })}
+        {...tip(['Этап', ed.canMove ? 'Нажмите — выбрать. Тяните — передвинуть. Двойной клик или F2 — переименовать.' : 'Нажмите — выбрать. Двойной клик или F2 — переименовать.'])}
+        style={ed.canMove ? { cursor: 'grab', touchAction: 'none' } : undefined}
+        onPointerDown={ed.canMove ? e => ed.nodeDown(e, n) : undefined}
+        onClick={() => ed.nodeClick(n.id)}
         onDoubleClick={() => { ed.setSel({ kind: 'node', id: n.id }); ed.setPlanning(null); ed.setRenaming(n.id) }}
         onKeyDown={e => {
           if (e.key === 'F2' || (e.key === 'Enter' && selected)) {
@@ -362,7 +414,11 @@ function EditNode({ n, ed, s, hit, dot }: { n: BoardNode & { calc: BuildingCalc 
 }
 
 /** Панель правки над доской: «+ Этап», отменить / вернуть, сохранить; ниже — действия с выбранным. */
-export function SchemaEditBar({ ed, edit, onDone, roads }: { ed: SchemaEditor; edit: SchemaEdit; onDone: () => void; roads: [string, string][] }) {
+export function SchemaEditBar({ ed, edit, onDone, roads, onResetLayout = null }: {
+  ed: SchemaEditor; edit: SchemaEdit; onDone: () => void; roads: [string, string][]
+  /** Есть передвинутые руками этапы — «Разложить» вернёт авто-раскладку. */
+  onResetLayout?: (() => void) | null
+}) {
   const count = edit.count ?? 0
   const sel = ed.sel
   return (
@@ -383,6 +439,12 @@ export function SchemaEditBar({ ed, edit, onDone, roads }: { ed: SchemaEditor; e
               <Redo2 size={16} aria-hidden />
             </button>
           </>
+        )}
+        {onResetLayout && (
+          <button type="button" className={ICON_BTN} onClick={onResetLayout} aria-label="Разложить этапы заново"
+            {...tip(['Разложить', 'Вернуть этапы по местам цепочкой. Город не меняется.'])}>
+            <LayoutGrid size={16} aria-hidden />
+          </button>
         )}
         <span className="min-w-0 flex-1" />
         {!edit.live && count > 0 && (

@@ -94,10 +94,3 @@ export function TeamEnergy({ team, max = 4 }: { team: PortfolioTown['team']; max
     </ul>
   )
 }
-
-/** «за декабрь» по ym «2026-12». */
-export function monthOf(ym: string): string {
-  const m = Number(ym.slice(5, 7))
-  const NOM = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
-  return m >= 1 && m <= 12 ? `за ${NOM[m - 1]}` : ''
-}

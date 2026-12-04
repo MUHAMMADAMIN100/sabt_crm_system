@@ -12,6 +12,8 @@
 // v3 (05.12.2026): полный экран — карта на всё окно без рамки; карточка городка и мини-карта
 // скрываются кнопкой (StageSide, помнится). Телефон — нижний лист тянется пальцем (peek / половина /
 // полный), кнопки масштаба над ним, «как было» — «заполнить» с центром на ратуше.
+// v3.1 (владелец: «под картой ничего», «нижняя карточка закрывает карту»): полосы «Команда» под картой
+// нет — люди в «Подробнее» карточки городка; карточка по умолчанию свёрнута в кнопку с именем.
 import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import useNarrow from '@/hooks/useNarrow'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
@@ -22,7 +24,7 @@ import type { ComputeResult } from '@/lib/game/compute'
 import type { PortfolioTown } from '@/types/game'
 import TownScene from './TownScene'
 import TownTopBar from './TownTopBar'
-import { IdleButton, MiniMap, MobileSheet, MoveCard, PathPanel, TeamStrip, TownCard, ZoomBar } from './TownPanels'
+import { IdleButton, MiniMap, MobileSheet, MoveCard, PathPanel, TownCard, ZoomBar } from './TownPanels'
 import { layoutScene, type SceneModel } from './sceneLayout'
 import { buildHud, resolveCalc, type DesignTown, type HudModel, type MoveModel, type PickFn, type TownPerson } from './townModel'
 import './town.css'
@@ -32,7 +34,7 @@ export type { DesignTown, PickFn, PickKind, TownPerson } from './townModel'
 export interface TownDesignViewProps {
   /** Город (WorldView.towns[i] — с jobs; без jobs людей у зданий не будет). */
   town: DesignTown
-  /** Взгляд сверху (WorldView.portfolio) — движение, внимание, веха, деньги в «Подробнее». */
+  /** Взгляд сверху (WorldView.portfolio) — движение, внимание, веха в «Подробнее» (денег в игре нет). */
   portfolio?: PortfolioTown | null
   /** WorldView.team: { id, name, presence, look, gender } (+ roleLabel, statusText, если есть). */
   people: TownPerson[]
@@ -186,7 +188,6 @@ const DesktopTown = memo(function DesktopTown({ scene, hud, props, onPick, full 
         <TownCard hud={hud} portfolio={props.portfolio} />
         <MiniMap m={scene} compact={false} frameRef={map.frame} onDot={map.focusBuilding} />
       </section>
-      <TeamStrip hud={hud} onPick={onPick} />
     </div>
   )
 })

@@ -7,11 +7,12 @@
 // схемы «вживую»: каждое действие сразу на сервер с Town.rev (удалять этапы и менять источник цифры —
 // только основатель). Только имена — без фамилий и должностей.
 // /game/town без id — первый свой бизнес (из /game/me → projects); нет бизнесов — короткая заглушка.
+// v3.1: в оболочке игры — сцена на всё место, под ней ничего; «Летопись» — кнопкой и листом.
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { BookOpen, CheckCircle2, Crown, Lightbulb } from 'lucide-react'
+import { BookOpen, CheckCircle2, Crown, Lightbulb, ScrollText } from 'lucide-react'
 import useNarrow from '@/hooks/useNarrow'
 import GameLink from '@/lib/game/GameLink'
 import { tip } from '@/lib/game/tips'
@@ -19,6 +20,8 @@ import { gameApi, gameKeys, gameTownApi, gameTownKeys } from '@/services/game.ap
 import type { FactRequest, MyProjectTown, Town, TownMemberView, WorldView } from '@/types/game'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
 import GameStage, { useStageFormat } from '@/components/game/GameStage'
+import { useInGameShell } from '@/components/game/GameHud'
+import GameSheet from '../rewards/GameSheet'
 import PresenceDot from '@/components/game/PresenceDot'
 import Npc from '@/components/game/art/NpcArt'
 import { GameError, GameSkeleton } from '../founderKit'
@@ -97,6 +100,8 @@ function MemberTownScreen({ townId, projects }: { townId: string; projects: MyPr
   const toggle = bp.toggle
   // «Идея» / «Изучил»: лист остаётся смонтированным после первого открытия — уезжает плавно
   const [note, setNoteRaw] = useState<{ kind: NoteKind; open: boolean } | null>(null)
+  const [chronOpen, setChronOpen] = useState(false)
+  const shell = useInGameShell()
   const setNote = (kind: NoteKind) => setNoteRaw({ kind, open: true })
   const [schemaEditing, setSchemaEditing] = useState(false)
 
@@ -232,20 +237,30 @@ function MemberTownScreen({ townId, projects }: { townId: string; projects: MyPr
   const chronicle = v.chronicle.slice(0, 8)
   const onCard = (bid: string, el: HTMLElement) => toggle(el, { kind: 'b', id: bid })
 
+  // «Летопись» — кнопка в actions сцены и лист (GameSheet), не блок под картой (v3.1).
+  const actions = chronicle.length > 0 ? (
+    <span className="gm contents">
+      <button type="button" onClick={() => setChronOpen(true)} aria-haspopup="dialog"
+        {...tip(['Летопись', 'Принятые результаты, идеи и «изучил» команды за 30 дней.'])}
+        className="inline-flex h-11 min-w-[44px] flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--card)] px-2.5 text-[13px] font-semibold text-[var(--text)] lg:h-9">
+        <ScrollText size={16} aria-hidden />{!mobile && 'Летопись'}{mobile && <span className="sr-only">Летопись</span>}
+      </button>
+    </span>
+  ) : null
+
   return (
-    <div className="gm mx-auto flex w-full max-w-7xl flex-col gap-3">
-      {!viewCity && (
-        <header className="flex flex-col gap-2">
-          {navRow}
+    <div className={shell ? 'gm flex min-h-0 w-full flex-1 flex-col' : 'gm mx-auto flex w-full max-w-7xl flex-col gap-3'}>
+      <GameStage title={T.name} formats={['city', 'schema', 'list']} format={format} onFormat={f => { bp.close(); setFormat(f) }}
+        className={shell ? 'min-h-0 flex-1' : undefined} actions={actions}>
+        <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${viewCity ? '' : 'gap-2'}`}>
+        {!viewCity && navRow}
+        {!viewCity && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-[var(--line)] bg-[var(--strip)] px-3 py-2">
             <h1 className="m-0 text-base font-bold leading-[22px]">{T.name}</h1>
             <MomentumLine m={v.momentum} compact={mobile} />
             {v.milestone && <span className="min-w-0 text-xs text-[var(--muted)]" {...tip(['Веха', 'Ближайшая цель бизнеса.'])}>{v.milestone}</span>}
           </div>
-        </header>
-      )}
-
-      <GameStage title={T.name} formats={['city', 'schema', 'list']} format={format} onFormat={f => { bp.close(); setFormat(f) }}>
+        )}
         {format === 'schema' ? (
           <TownSchema tc={CT} team={team} onCard={onCard}
             edit={live} editing={schemaEditing} onEditing={on => { bp.close(); setSchemaEditing(on) }} />
@@ -254,29 +269,27 @@ function MemberTownScreen({ townId, projects }: { townId: string; projects: MyPr
         ) : (
           <TownDesignView town={town} people={team} calc={calc} nav={navRow} onPick={pick} />
         )}
+        </div>
       </GameStage>
 
-      {chronicle.length > 0 && (
-        <section aria-label="Летопись бизнеса" className="flex flex-col gap-2 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3">
-          <h2 className="m-0 text-sm font-semibold" {...tip(['Летопись', 'Принятые результаты, идеи и «изучил» команды за 30 дней.'])}>Летопись</h2>
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {chronicle.map((r: FactRequest) => {
-              const k = r.kind ?? 'result'
-              const Icon = KIND_ICON[k] ?? CheckCircle2
-              return (
-                <li key={r.id} className="flex min-w-0 items-start gap-2 text-[13px] leading-[18px]">
-                  <Icon size={15} aria-label={KIND_WORD[k]} className="mt-0.5 flex-none text-[var(--accent-text)]" />
-                  <span className="min-w-0 flex-1">
-                    <b className="font-semibold">{firstName(r.userName)}</b>
-                    {': '}
-                    {k === 'result' ? `${r.buildingName}${r.delta ? ` +${r.delta}` : ''}` : (r.title || r.note)}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
+      <GameSheet open={chronOpen && chronicle.length > 0} onClose={() => setChronOpen(false)} title="Летопись" width={400}>
+        <ul aria-label="Летопись бизнеса" className="gm m-0 flex list-none flex-col gap-2 p-0">
+          {chronicle.map((r: FactRequest) => {
+            const k = r.kind ?? 'result'
+            const Icon = KIND_ICON[k] ?? CheckCircle2
+            return (
+              <li key={r.id} className="flex min-w-0 items-start gap-2 text-[13px] leading-[18px]">
+                <Icon size={15} aria-label={KIND_WORD[k]} className="mt-0.5 flex-none text-[var(--accent-text)]" />
+                <span className="min-w-0 flex-1">
+                  <b className="font-semibold">{firstName(r.userName)}</b>
+                  {': '}
+                  {k === 'result' ? `${r.buildingName}${r.delta ? ` +${r.delta}` : ''}` : (r.title || r.note)}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      </GameSheet>
 
       <GamePopover anchor={bp.pop?.el ?? null} onClose={bp.close} label={popLabel} className="gm" width={280}>
         {body}

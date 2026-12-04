@@ -25,7 +25,7 @@ const team: GameTeamMember[] = [
 ]
 
 const SRC: Record<string, TownBuilding['source']> = {
-  tasks: { type: 'tasks_done' }, sales: { type: 'new_leads' }, manual: { type: 'manual' }, finance: { type: 'revenue' },
+  tasks: { type: 'tasks_done' }, sales: { type: 'new_leads' }, manual: { type: 'manual' }, finance: { type: 'paid_clients' },
 }
 const B = (id: string, type: BuildingKind, color: string, name: string, unit: string, fact: number, plan: number, level: number,
   x: number, y: number, src = 'tasks'): TownBuilding => ({ id, type, color, name, unit, fact, plan, level, x, y, source: SRC[src] })
@@ -36,7 +36,7 @@ const town = (id: string, name: string, kind: TownWithJobs['kind'], color: strin
   ({ id, brand: name.split(' ')[0], name, kind, stage: 'Бизнес', sub: '', color, goal: '', hall: { x: 110, y: 450 }, districts, buildings, roads, jobs, crm: { projectIds: [], directions: [] }, attentionTarget: 0, team: [], mayorId: null })
 
 const towns: TownWithJobs[] = [
-  town('smm', 'WeBrand · СММ', 'agency', '#2DD4BF', [['Квартал продаж', 90, 28], ['Производство', 600, 24], ['Клиенты и деньги', 520, 410]], [
+  town('smm', 'WeBrand · СММ', 'agency', '#2DD4BF', [['Квартал продаж', 90, 28], ['Производство', 600, 24], ['Клиенты и оплаты', 520, 410]], [
     B('a', 'post', '#60A5FA', 'Заявки', 'заявок', 34, 40, 3, 90, 70, 'sales'),
     B('b', 'office', '#60A5FA', 'Договоры', 'договоров', 6, 8, 2, 330, 110, 'manual'),
     B('c', 'library', '#A78BFA', 'Контент-план', 'планов', 11, 11, 2, 570, 70),
@@ -56,7 +56,7 @@ const towns: TownWithJobs[] = [
     J('t7', 'fir', 'i', 'Напомнить об оплате: автосалон', 2, 'h', 2),
     J('t8', 'fir', 'h', 'Созвон о продлении: магазин мебели', 3, 'h', 1),
   ]),
-  town('dev', 'WeBrand · Разработка', 'agency', '#A78BFA', [['Продажи', 110, 40], ['Мастерские', 640, 40], ['Сдача и деньги', 600, 410]], [
+  town('dev', 'WeBrand · Разработка', 'agency', '#A78BFA', [['Продажи', 110, 40], ['Мастерские', 640, 40], ['Сдача и оплата', 600, 410]], [
     B('a', 'post', '#60A5FA', 'Заявки', 'заявок', 9, 12, 2, 110, 90, 'sales'),
     B('b', 'office', '#60A5FA', 'ТЗ и смета', 'смет', 4, 5, 1, 360, 70),
     B('c', 'workshop', '#A78BFA', 'Дизайн', 'макетов', 3, 4, 2, 610, 110),
@@ -71,7 +71,7 @@ const towns: TownWithJobs[] = [
     J('d6', 'zar', 'e', 'Правки клиента по сайту клиники', 4, 'h', 1, true),
     J('d7', 'fir', 'f', 'Вторая часть оплаты: клиника', 1, 'h', 1),
   ]),
-  town('cast', 'Namo', 'marketplace', '#FB7185', [['Бренды', 110, 40], ['Лица и пробы', 640, 40], ['Съёмка и деньги', 600, 410]], [
+  town('cast', 'Namo', 'marketplace', '#FB7185', [['Бренды', 110, 40], ['Лица и пробы', 640, 40], ['Съёмка и оплата', 600, 410]], [
     B('a', 'post', '#60A5FA', 'Заявки брендов', 'заявок', 5, 6, 2, 110, 90, 'manual'),
     B('b', 'library', '#A78BFA', 'Подбор лиц', 'подборок', 4, 5, 2, 360, 110),
     B('c', 'studio', '#2DD4BF', 'Пробы', 'проб', 2, 4, 1, 610, 70),
@@ -84,13 +84,13 @@ const towns: TownWithJobs[] = [
     J('c3', 'dal', 'e', 'Съёмка каталога одежды', 1, 'd', 2),
     J('c4', 'sit', 'a', 'Ответить бренду: кофейня', 1, 'h', 1),
   ]),
-  town('sabt', 'Sabt', 'startup', '#38BDF8', [['Продукт', 110, 40], ['Пилоты и продажи', 640, 40], ['Маркетинг и деньги', 600, 410]], [
+  town('sabt', 'Sabt', 'startup', '#38BDF8', [['Продукт', 110, 40], ['Пилоты и продажи', 640, 40], ['Маркетинг и клиенты', 600, 410]], [
     B('a', 'library', '#38BDF8', 'Интервью с клиентами', 'интервью', 18, 30, 2, 110, 90, 'manual'),
     B('b', 'lab', '#38BDF8', 'MVP: функции', 'функций', 6, 10, 2, 360, 70),
     B('c', 'studio', '#2DD4BF', 'Пилоты (салоны, барберы)', 'пилотов', 2, 5, 1, 610, 110),
     B('d', 'office', '#60A5FA', 'Продажи', 'клиентов', 0, 10, 1, 860, 70, 'sales'),
     B('e', 'tower', '#A78BFA', 'Маркетинг', 'лидов', 12, 50, 1, 860, 430),
-    B('f', 'bank', '#4ADE80', 'Выручка в месяц', 'с.', 0, 5000, 1, 590, 460, 'finance'),
+    B('f', 'bank', '#4ADE80', 'Оплатили', 'клиентов', 0, 5, 1, 590, 460, 'finance'),
   ], [['a', 'b'], ['b', 'c'], ['c', 'd'], ['e', 'd'], ['d', 'f']], [
     J('s1', 'tim', 'b', 'MVP: онлайн-запись и напоминания', 2, 'd', 2),
     J('s2', 'nig', 'c', 'Пилот: барбершоп', 3, 'h', 1),

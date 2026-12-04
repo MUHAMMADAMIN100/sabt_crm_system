@@ -9,14 +9,15 @@
 // Список — самый простой вид: этап, сделано/план, %, кто.
 // v3 (05.12.2026, п.12): «Схема» — ещё и редактор (кнопка «Править», SchemaEdit.tsx): этап = здание
 // города, связь = дорога; правки в общем черновике мира — в «Городе» видны сразу.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Pencil } from 'lucide-react'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
+import { useStageFull } from '@/components/game/GameStage'
 import type { BuildingKind, Town, WorldView } from '@/types/game'
 import type { BuildingCalc, BuildingState, TownCalc } from './townCalc'
-import { num } from './townLib'
+import { clamp, num } from './townLib'
 import { tip } from '@/lib/game/tips'
 import { SchemaEditBar, SchemaEditLayer, useSchemaEditor, type SchemaEdit } from './SchemaEdit'
 import './schema.css'
@@ -125,6 +126,37 @@ export interface BoardEdge {
 }
 export interface BoardLayout { nodes: BoardNode[]; edges: BoardEdge[]; W: number; H: number }
 
+/** Где этап стоит на доске, если его передвинули руками (левый верхний угол, px доски). */
+export type BoardPos = Record<string, { x: number; y: number }>
+/** Места этапов — вид доски у этого человека (localStorage), не данные города: в городе у дома своё место. */
+const posKey = (townId: string) => `game:schema:pos:${townId}`
+export function readBoardPos(townId: string): BoardPos {
+  try {
+    const raw = JSON.parse(localStorage.getItem(posKey(townId)) || 'null') as BoardPos | null
+    const out: BoardPos = {}
+    if (raw && typeof raw === 'object') {
+      Object.keys(raw).forEach(id => {
+        const p = raw[id]
+        if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) out[id] = { x: p.x, y: p.y }
+      })
+    }
+    return out
+  } catch { return {} }
+}
+/** Места этапов доски бизнеса: [места, сохранить] (пустые — авто-раскладка). */
+export function useBoardPos(townId: string): [BoardPos, (p: BoardPos) => void] {
+  const [pos, setPos] = useState<BoardPos>(() => readBoardPos(townId))
+  useEffect(() => { setPos(readBoardPos(townId)) }, [townId])
+  const save = useCallback((p: BoardPos) => {
+    setPos(p)
+    try {
+      if (Object.keys(p).length) localStorage.setItem(posKey(townId), JSON.stringify(p))
+      else localStorage.removeItem(posKey(townId))
+    } catch { /* приватный режим — места живут до перезагрузки */ }
+  }, [townId])
+  return [pos, save]
+}
+
 /** Ширина доски — как в макете (1264). */
 export const BOARD_W = 1264
 const COLS = 6
@@ -133,7 +165,7 @@ const TOP = 96
 const PITCH_Y = 300
 const SIZE: Record<ShapeKind, [number, number]> = { rect: [168, 132], circle: [148, 148], diamond: [212, 148], note: [196, 148] }
 
-/** Вид здания → фигура макета: деньги и съёмка — круг с кольцом, развилка — ромб, прочее — прямоугольник. */
+/** Вид здания → фигура макета: оплаты и съёмка — круг с кольцом, развилка — ромб, прочее — прямоугольник. */
 function kindOf(t: BuildingKind): ShapeKind {
   if (t === 'bank' || t === 'studio') return 'circle'
   if (t === 'crossroad') return 'diamond'
@@ -186,7 +218,7 @@ function edgePath(A: BoardNode, B: BoardNode, a = 2, b = 3): { d: string; mx: nu
  * первый этап, соседние этапы, соединённые дорогой (без дорог — все соседние), и остальные
  * дороги (развилки).
  */
-export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3]): BoardLayout {
+export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3], pos: BoardPos | null = null): BoardLayout {
   const list = orderedBuildings(tc)
   const items: Omit<BoardNode, 'x' | 'y' | 'w' | 'h'>[] = [
     { id: '__goal', kind: 'note', color: 'note', calc: null },
@@ -197,6 +229,9 @@ export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3]): Board
     const col = r % 2 === 0 ? c : COLS - 1 - c
     const [w, h] = SIZE[it.kind]
     const cx = 16 + col * PITCH_X + 84, cy = TOP + r * PITCH_Y + 74
+    // передвинутый руками этап — на своём месте (не дальше 4000 px от угла доски)
+    const p = pos?.[it.id]
+    if (p) return { ...it, x: clamp(Math.round(p.x), 4, 4000), y: clamp(Math.round(p.y), 4, 4000), w, h }
     return { ...it, x: Math.max(4, cx - w / 2), y: cy - h / 2, w, h }
   })
   const idx = new Map(nodes.map((n, i) => [n.id, i]))
@@ -219,7 +254,8 @@ export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3]): Board
     road: roadOf(nodes[a].id, nodes[b].id),
   }))
   const rows = Math.max(1, Math.ceil(nodes.length / COLS))
-  return { nodes, edges, W: BOARD_W, H: TOP + (rows - 1) * PITCH_Y + 148 + 64 }
+  const right = Math.max(...nodes.map(n => n.x + n.w)) + 16, bottom = Math.max(...nodes.map(n => n.y + n.h)) + 64
+  return { nodes, edges, W: Math.max(BOARD_W, right), H: Math.max(TOP + (rows - 1) * PITCH_Y + 148 + 64, bottom) }
 }
 
 /** Тело фигуры — как BODY в макете. */
@@ -386,6 +422,8 @@ export function BoardEdges({ L, idPrefix, stroke = 2, marker = 12 }: { L: BoardL
  * v3 (05.12.2026, п.12): у кого есть право править (edit) — кнопка «✎ Править» справа сверху.
  * В режиме правки доска в точку ярче, сверху панель «+ Этап · ⟲ ⟳ · Сохранить (N)», у этапов —
  * порты связей, у связей — точки (SchemaEdit.tsx). Правки — в общий черновик мира (страница).
+ * v3.1: в правке этап тянут за тело — место на доске помнится у человека (useBoardPos), «Разложить» —
+ * снова авто; в полном экране (в оболочке игры — всегда) доска на всю высоту.
  */
 export default function TownSchema({ tc, team, onCard, selected = null, edit = null, editing = false, onEditing }: {
   tc: TownCalc
@@ -397,7 +435,12 @@ export default function TownSchema({ tc, team, onCard, selected = null, edit = n
   editing?: boolean
   onEditing?: (on: boolean) => void
 }) {
-  const L = useMemo(() => boardLayout(tc), [tc])
+  // v3.1: этапы можно перетаскивать (в правке) — место помнится у человека (useBoardPos)
+  const [pos, setPos] = useBoardPos(tc.t.id)
+  const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null)
+  const livePos = useMemo(() => (moving ? { ...pos, [moving.id]: { x: moving.x, y: moving.y } } : pos), [pos, moving])
+  const L = useMemo(() => boardLayout(tc, [2, 3], livePos), [tc, livePos])
+  const full = useStageFull()
   const wrap = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const board = useRef<HTMLDivElement>(null)
@@ -407,18 +450,25 @@ export default function TownSchema({ tc, team, onCard, selected = null, edit = n
   const height = Math.round(Math.max(on ? 420 : 0, Math.min(L.H * s, 640)))
   const pz = usePanZoom(wrap, layer, {
     storageKey: `game:view:schema:${tc.t.id}`,
-    bounds: () => ({ x: 0, y: 0, w: BOARD_W * s, h: L.H * s }),
+    bounds: () => ({ x: 0, y: 0, w: L.W * s, h: L.H * s }),
   })
-  const ed = useSchemaEditor(L, edit, on, board)
+  const mover = useMemo(() => ({
+    onMove: (id: string, x: number, y: number) => setMoving({ id, x, y }),
+    onPlace: (id: string, x: number, y: number) => { setMoving(null); setPos({ ...pos, [id]: { x: Math.round(x), y: Math.round(y) } }) },
+    onCancel: () => setMoving(null),
+  }), [pos, setPos])
+  const ed = useSchemaEditor(L, edit, on, board, mover)
   const goal = goalText(tc.t)
   const selNode = on && ed.sel?.kind === 'node' ? ed.sel.id : null
+  const hasPos = Object.keys(pos).length > 0
   return (
-    <div className="flex min-w-0 flex-col gap-2" onKeyDown={on ? ed.onKeyDown : undefined}>
-      {on && edit && <SchemaEditBar ed={ed} edit={edit} roads={tc.t.roads} onDone={() => onEditing?.(false)} />}
+    <div className={`flex min-w-0 flex-col gap-2 ${full ? 'min-h-0 flex-1' : ''}`} onKeyDown={on ? ed.onKeyDown : undefined}>
+      {on && edit && <SchemaEditBar ed={ed} edit={edit} roads={tc.t.roads} onDone={() => onEditing?.(false)}
+        onResetLayout={hasPos ? () => setPos({}) : null} />}
       <div ref={wrap} tabIndex={0} role="group" aria-roledescription="схема"
         aria-label={`Схема бизнеса ${tc.t.name}${on ? ', правка' : ''}. ${PZ_HINT}`}
-        className={`gs-board gs-canvas g-pz relative overflow-hidden rounded-2xl border ${on ? 'gs-editing border-[var(--ring)]' : 'border-[var(--line)]'}`}
-        style={{ height }}>
+        className={`gs-board gs-canvas g-pz relative overflow-hidden ${full ? 'min-h-0 flex-1 rounded-xl' : 'rounded-2xl'} border ${on ? 'gs-editing border-[var(--ring)]' : 'border-[var(--line)]'}`}
+        style={full ? undefined : { height }}>
         <div ref={layer} className="g-pz-layer">
           <div ref={board} style={{ position: 'absolute', left: 0, top: 0, width: L.W, height: L.H, transform: `scale(${s})`, transformOrigin: '0 0' }}>
             <BoardEdges L={L} idPrefix={`gs-${tc.t.id}`} />
@@ -437,7 +487,7 @@ export default function TownSchema({ tc, team, onCard, selected = null, edit = n
         )}
         {edit && !on && (
           <button type="button" data-pz-skip="" onClick={() => onEditing?.(true)}
-            {...tip(['Править схему', 'Добавить этап, соединить, переименовать, поменять цифры. В городе всё появится само.'])}
+            {...tip(['Править схему', 'Добавить этап, соединить, передвинуть, поменять цифры. В городе всё появится само.'])}
             className="absolute right-2 top-2 z-[2] inline-flex h-11 items-center gap-1.5 rounded-[10px] bg-[var(--accent)] px-3 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(0,0,0,.25)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] lg:h-9">
             <Pencil size={15} aria-hidden />Править
           </button>

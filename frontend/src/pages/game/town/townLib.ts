@@ -112,6 +112,33 @@ export function townShortName(t: Pick<Town, 'name' | 'brand'>): string {
   return pre && t.name.startsWith(pre) ? t.name.slice(pre.length) : t.name
 }
 
+/** Путь стартапа по умолчанию — как у сервера (STARTUP_PATH). */
+export const STARTUP_PATH = ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые клиенты', 'Рост']
+
+/** Свои слова стадий бизнеса → шаг пути. */
+const STAGE_ALIAS: Record<string, string> = {
+  'идея': 'Идея', 'исследование': 'Исследование', 'исследования': 'Исследование', 'анализ': 'Исследование',
+  'разработка': 'MVP', 'прототип': 'MVP', 'mvp': 'MVP',
+  'запуск': 'Пилоты', 'пилот': 'Пилоты', 'пилоты': 'Пилоты', 'тест': 'Пилоты', 'тестирование': 'Пилоты',
+  'первые клиенты': 'Первые клиенты', 'продажи': 'Первые клиенты', 'первые продажи': 'Первые клиенты', 'первые деньги': 'Первые клиенты',
+  'рост': 'Рост', 'масштаб': 'Рост', 'масштабирование': 'Рост',
+}
+
+/**
+ * Шаг пути стартапа по стадии бизнеса: индекс в path или -1 (стадия не на пути — ни один шаг
+ * не горит). Ошибка 05.12: у Namo стадия «Разработка», путь подсвечивал «Идея» (indexOf → -1 → 0).
+ */
+export function startupStep(stage: string | null | undefined, path: string[]): number {
+  const s = String(stage ?? '').trim()
+  if (!s || !path.length) return -1
+  const low = (v: string) => v.trim().toLowerCase().replace(/ё/g, 'е')
+  const k = low(s)
+  const exact = path.findIndex(p => low(p) === k)
+  if (exact >= 0) return exact
+  const alias = STAGE_ALIAS[k]
+  return alias ? path.findIndex(p => low(p) === low(alias)) : -1
+}
+
 /** Вкладки городов: бизнесы-агентства группой по бренду, стартапы и площадки — «Продукты». */
 export function groupTowns<T extends Pick<Town, 'kind' | 'brand'>>(towns: T[]): { name: string; towns: T[] }[] {
   const out: { name: string; towns: T[] }[] = []

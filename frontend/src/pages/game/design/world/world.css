@@ -16,7 +16,7 @@
   --plateau: #1F2937; --plaza: #2A303B; --plaza-edge: #3C4452; --ground-dim: #121923; --ground-dim-2: #151D28;
   --stone-t: #B9A27B; --stone-l: #8E7A59; --stone-r: #6B5B42; --ghost: rgba(253,230,138,.5); --scaffold: #B08850; --crane: #F5B544;
   --post: #56627A; --wave-line: rgba(150,185,225,.6); --route: rgba(186,208,230,.5); --boat: #6B4F33; --boat-deck: #B08A5E;
-  --cloud: rgba(214,224,240,.075); --brick: #FDBA74; --crystal: #67E8F9;
+  --cloud: rgba(214,224,240,.075);
   --vac-bg: rgba(15,19,26,.94); --vac-line: #8792A2; --vac-ink: #D5DBE3; --who-bg: rgba(18,22,29,.9); --free-ink: #0B2414; --glow-op: .17;
   container: gw / inline-size;
   display: flex; flex-direction: column; gap: 12px; min-width: 0;
@@ -35,7 +35,6 @@
 .gw-ico { flex: none; width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; }
 .gw-ico svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 .gw-cap { font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; }
-.gw-clan { display: flex; flex-direction: column; gap: 4px; }
 
 /* ───── раскладка: карта + панель; узко — одна колонка; телефон — карта, карточки, панель ───── */
 .gw-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "panel"; gap: 20px; }
@@ -186,7 +185,7 @@
 .g-stage-full .gw-sea { flex: 1 1 0; height: auto; min-height: 0; aspect-ratio: auto; }
 .g-stage-full .gw-cards { display: none; }
 
-/* ресурсы чипами поверх карты (телефон, пейзаж телефона): иконка и число, название — в подсказке */
+/* счётчики чипами поверх карты (полный экран, оболочка игры): иконка и число, название — в подсказке */
 .gw-chips { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .gw-chips::-webkit-scrollbar { display: none; }
 .gw-chip { flex: none; height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; border-radius: 10px; background: rgba(25,28,34,.86); border: 1px solid rgba(255,255,255,.06); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); cursor: help; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
@@ -212,14 +211,11 @@
 /* ───── телефон: карта сверху, ниже карточки бизнесов списком и панель ───── */
 @media (max-width: 767px) {
   .gw-hud { gap: 8px 12px; }
-  .gw-hud > .gw-res, .gw-clan { width: 100%; }
+  .gw-hud > .gw-res { width: 100%; }
   .gw-res { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gw-res > li { padding: 6px 10px 6px 8px; border-left: 0; border-top: 1px solid var(--line); min-width: 0; }
   .gw-res > li:nth-child(-n+2) { border-top: 0; }
   .gw-res > li:nth-child(2n) { border-left: 1px solid var(--line); }
-  .gw-clan .gw-res { grid-template-columns: minmax(0, 1fr); }
-  .gw-clan .gw-res > li { border-left: 0; }
-  .gw-clan .gw-res > li:nth-child(2) { border-top: 1px solid var(--line); }
   .gw-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "cards" "panel"; gap: 16px; }
   .gw-sea { height: auto; aspect-ratio: 900 / 820; }
   .gw-scene .gw-sign, .gw-scene .gw-leader { display: none; }

@@ -22,13 +22,16 @@
 // открывает сразу «Схему» в режиме правки.
 // v3 (п.5): не основателю — город бизнеса его команды и мэра (town/MemberTown, GET /game/towns/:id):
 // смотреть и подавать результаты, идеи, «изучил». /game/town без id — первый свой бизнес.
+// v3.1 (05.12.2026, владелец: «под картой ничего»): в оболочке игры страница — сцена на всё место.
+// Несохранённые правки — «Сохранить (N)» и «отменить» в actions сцены; панели «Настроить» и
+// «Настройки бизнеса» и палитра «Что построить» — слоем поверх карты; объяснения — в подсказках.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import {
   ArrowUp, Castle, Check, ChevronLeft, ClipboardList, Clock, Hammer, Map as MapIcon, Maximize2, Minus, MousePointer2, Pencil, Plus,
-  Route, SlidersHorizontal, Target, UserPlus, Users, X,
+  Route, Save, SlidersHorizontal, Target, Undo2, UserPlus, Users, X,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
 import { canSeeCeo } from '@/lib/permissions'
@@ -42,9 +45,10 @@ import { CountUp, usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { PZ_HINT, usePanZoom } from '@/lib/game/usePanZoom'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
 import GameStage, { useStageFormat, useStageFull } from '@/components/game/GameStage'
+import { useInGameShell } from '@/components/game/GameHud'
 import PresenceDot from '@/components/game/PresenceDot'
 import { GameError, GameSkeleton } from './founderKit'
-import { errorText } from './gameUi'
+import { errorText, tip } from './gameUi'
 import TownDesignView, { type PickFn } from './design/town/TownDesignView'
 import TownMap, { VIEW_H, VIEW_W, VIEW_X, VIEW_Y, type Tool, type TownMapProps } from './town/TownMap'
 import type { AssignDraft } from './town/AssignDialog'
@@ -57,7 +61,7 @@ import { AttentionRing, MomentumLine, attentionWarn } from './town/portfolioUi'
 import { calcWorld, type BuildingCalc, type JobAt } from './town/townCalc'
 import {
   BUILDING_KINDS, ROLE_KINDS, WORLD_H, WORLD_W, addBuilding, addRoad, addStage, changesText, clamp, draftChanges, freeSpotNear,
-  groupTowns, kindInfo, num, patchBuilding, rebaseDraft, removeBuilding, removeRoad, snap8, spotFromGround, toConfig,
+  groupTowns, kindInfo, num, patchBuilding, rebaseDraft, removeBuilding, removeRoad, snap8, spotFromGround, startupStep, toConfig,
   townShortName, unsavedBuildingIds, upgradedFields, withSourceType, type DraftChanges,
 } from './town/townLib'
 import './town/town.css'
@@ -145,6 +149,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   const go = useGameNavigate()
   const qc = useQueryClient()
   const narrow = useNarrow(720)
+  const shell = useInGameShell()
   // новый вид сам переходит на телефонную разметку с 767 px — строка навигации в нём узкая
   const mobileView = useNarrow(767)
 
@@ -238,11 +243,6 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     window.addEventListener('beforeunload', h)
     return () => window.removeEventListener('beforeunload', h)
   }, [draft])
-
-  // «Настроить» / «Настройки бизнеса» открыли панель под картой — показать её
-  useEffect(() => {
-    if (editOpen || bizOpen) panelBox.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [editOpen, bizOpen])
 
   const showFlash = (id: string, text: string) => {
     const tok = { id, text, n: Date.now() }
@@ -637,17 +637,22 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     </div>
   )
 
-  const draftBar = draft && !schemaOn && (
-    <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--gold-line)] bg-[var(--gold-soft)] px-3 py-2">
-      <span className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--gold-text)]">Есть несохранённые изменения карты</span>
-      <button type="button" onClick={() => setDraft(null)} disabled={save.isPending}
-        className="h-11 rounded-[10px] border border-[var(--line)] bg-[var(--card)] px-3 text-[13px] font-medium lg:h-9">Отменить правки</button>
-      <button type="button" onClick={() => save.mutate()} disabled={save.isPending}
-        className="h-11 rounded-[10px] bg-[var(--gold)] px-4 text-[13px] font-semibold text-[var(--gold-btn-ink)] lg:h-9">
-        {save.isPending ? 'Сохраняю…' : 'Сохранить изменения'}
+  // Несохранённые правки — две кнопки в actions сцены (в оболочке игры — в её панели), не полосой над картой.
+  // Обёртка .gm без своей коробки: в панели оболочки (вне .gm) у кнопок цвета игры.
+  const draftActions = draft && !schemaOn ? (
+    <span className="gm contents">
+      <button type="button" onClick={() => setDraft(null)} disabled={save.isPending} aria-label="Отменить правки"
+        {...tip(['Отменить правки', 'Убрать все несохранённые изменения карты.'])}
+        className="inline-flex h-11 w-11 flex-none items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--card)] text-[var(--text)] disabled:opacity-50 lg:h-9 lg:w-9">
+        <Undo2 size={16} aria-hidden />
       </button>
-    </div>
-  )
+      <button type="button" onClick={() => save.mutate()} disabled={save.isPending}
+        {...tip(['Сохранить', 'Есть несохранённые изменения карты.'])}
+        className="inline-flex h-11 flex-none items-center gap-1.5 rounded-xl bg-[var(--gold)] px-3 text-[13px] font-semibold text-[var(--gold-btn-ink)] disabled:opacity-50 lg:h-9">
+        <Save size={15} aria-hidden />{save.isPending ? 'Сохраняю…' : `Сохранить${changes.total ? ` (${changes.total})` : ''}`}
+      </button>
+    </span>
+  ) : null
 
   const resources = (
     <div className="flex flex-wrap items-center gap-x-1 gap-y-2 rounded-xl border border-[var(--line)] bg-[var(--strip)] px-3 py-1.5">
@@ -698,7 +703,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
 
   const palette = paletteOn && (
     <div role="group" aria-label={tool === 'near' && selB ? `Построить рядом с «${selB.name}»` : 'Что построить'}
-      className={narrow ? 'gm-panel-in flex flex-col gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--hud)] p-3'
+      className={narrow ? 'gm-panel-in absolute inset-x-2 bottom-16 z-10 flex max-h-[70%] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--hud)] p-3 shadow-[0_16px_40px_rgba(0,0,0,.38)]'
         : 'gm-panel-in absolute left-[100px] top-3 z-10 flex w-[min(600px,calc(100%-112px))] flex-col gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--hud)] p-3 shadow-[0_16px_40px_rgba(0,0,0,.38)]'}>
       <div className="flex items-center gap-2">
         <span className="flex-1 text-[15px] font-semibold leading-5">{tool === 'near' && selB ? `Построить рядом с «${selB.name}»` : 'Что построить'}</span>
@@ -805,7 +810,7 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
           className={narrow ? 'flex h-11 w-11 items-center justify-center rounded-lg' : 'flex h-[34px] w-[68px] items-center justify-center rounded-lg'}><Maximize2 size={16} aria-hidden /></button>
       </div>
 
-      {!narrow && palette}
+      {palette}
 
       {hint && !assign && (
         <div role="status" className="gm-panel-in absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--accent)] py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_10px_28px_rgba(0,0,0,.28)]"
@@ -943,8 +948,8 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   )
 
   // Ратуша: цель месяца и стадия бизнеса.
-  const pathNow = T.stage === 'Запуск' ? 'Пилоты' : T.stage
-  const pathIdx = world.startupPath.indexOf(pathNow)
+  const pathIdx = startupStep(T.stage, world.startupPath)
+  const pathNow = pathIdx >= 0 ? world.startupPath[pathIdx] : T.stage
   const stageText = T.kind !== 'agency' && pathIdx >= 0
     ? `${pathNow} — шаг ${pathIdx + 1} из ${world.startupPath.length}${T.stage !== pathNow ? ` · ${T.stage}` : ''}`
     : (T.stage || 'не указана')
@@ -966,23 +971,26 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
         : popMan ? popMan.name
           : popB ? `Здание «${popB.b.name}»` : 'Объект'
 
-  return (
-    <div className="gm mx-auto flex w-full max-w-7xl flex-col gap-3">
-      {!viewCity && (
-        <header className="flex flex-col gap-2">
-          {navRow}
-          {editing && format === 'city' && (
-            <p className="m-0 text-xs leading-4 text-[var(--muted)]">
-              <b className="font-semibold text-[var(--text)]">Правка карты.</b> Тяните здание, чтобы передвинуть; «Построить» и «Дорога» — в панели на карте.
-              Нажмите здание — «Настроить», «Дорога», «Построить рядом».
-            </p>
-          )}
-        </header>
-      )}
-      {draftBar}
-      {!viewCity && resources}
+  // Панели правки (здание, бизнес) — слоем поверх карты справа (телефон — снизу), не под картой.
+  const panels = panelsOn && (bizPanel || editPanel) ? (
+    <div ref={panelBox} data-pz-skip=""
+      className={narrow
+        ? 'absolute inset-x-0 bottom-0 z-30 flex max-h-[78%] flex-col gap-3 overflow-y-auto overscroll-contain p-2 pb-[max(8px,env(safe-area-inset-bottom))]'
+        : 'absolute bottom-2 right-2 top-2 z-30 flex w-[min(400px,calc(100%-16px))] flex-col gap-3 overflow-y-auto overscroll-contain'}>
+      {bizPanel}
+      {editPanel}
+    </div>
+  ) : null
 
-      <GameStage title={T.name} formats={['city', 'schema', 'list']} format={format} onFormat={f => { bp.close(); setFormat(f) }}>
+  return (
+    <div className={shell ? 'gm flex min-h-0 w-full flex-1 flex-col' : 'gm mx-auto flex w-full max-w-7xl flex-col gap-3'}>
+      <GameStage title={T.name} formats={['city', 'schema', 'list']} format={format} onFormat={f => { bp.close(); setFormat(f) }}
+        className={shell ? 'min-h-0 flex-1' : undefined} actions={draftActions}>
+      <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${viewCity ? '' : 'gap-2'}`}>
+      {/* Сверху — строка бизнесов (в виде «Города» она внутри вида) и цифры города (компьютер, не в правке). */}
+      {!viewCity && navRow}
+      {!viewCity && !editing && !narrow && resources}
+      {!viewCity && (editing || narrow) && <h1 className="sr-only">{T.name}</h1>}
       {format === 'schema' ? (
         <TownSchema tc={CT} team={world.team} selected={sel}
           onCard={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }}
@@ -994,16 +1002,9 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
         <TownDesignView town={T} portfolio={pt} people={world.team} calc={calc} startupPath={world.startupPath}
           nav={navRow} onPick={pick} onAction={onAction} />
       )}
+      {panels}
+      </div>
       </GameStage>
-
-      {editing && format === 'city' && narrow && palette}
-
-      {panelsOn && (bizPanel || editPanel) && (
-        <div ref={panelBox} className="grid items-start gap-3 lg:grid-cols-2">
-          {bizPanel}
-          {editPanel}
-        </div>
-      )}
 
       <GamePopover anchor={bp.pop?.el ?? null} onClose={bp.close} label={popLabel} className="gm" width={280}>
         {popBody}

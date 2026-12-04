@@ -4,6 +4,7 @@
 import { compute, type ComputeResult, type GameTeamMember, type TownCalc, type WorkerCalc, type BuildingCalc } from '@/lib/game/compute'
 import type { Presence } from '@/components/game/PresenceDot'
 import type { BuildingKind, Job, NpcLook, Town, TownBuilding, WorldView } from '@/types/game'
+import { STARTUP_PATH, startupStep } from '../../town/townLib'
 
 /** Город с задачами (как WorldView.towns); без jobs — людей у зданий нет. */
 export type DesignTown = Town & { jobs?: Job[] }
@@ -57,8 +58,8 @@ const ROLE_KINDS: Record<string, BuildingKind[]> = {
   'разработчик': ['lab'], 'кастинг-менеджер': ['library', 'studio', 'post'],
 }
 
-/** Путь стартапа (WorldView.startupPath) — если страница не передала свой. */
-export const DEFAULT_STARTUP_PATH = ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые деньги', 'Рост']
+/** Путь стартапа (WorldView.startupPath) — если страница не передала свой. Как у сервера. */
+export const DEFAULT_STARTUP_PATH = STARTUP_PATH
 
 export const PRESENCE_WORD: Record<Presence, string> = {
   working: 'на работе', break: 'перерыв', away: 'дома', off: 'выходной', vacation: 'в отпуске',
@@ -254,14 +255,16 @@ export function buildHud({ town: T, tc: CT, R, people, startupPath }: HudInput):
   let path: PathModel | null = null
   if (T.kind !== 'agency') {
     const P = startupPath && startupPath.length ? startupPath : DEFAULT_STARTUP_PATH
-    const nowName = T.stage === 'Запуск' ? 'Пилоты' : T.stage
-    const nowIdx = Math.max(0, P.indexOf(nowName))
+    // стадия не на пути (-1) — ни один шаг не горит, в подписи — стадия как есть
+    const nowIdx = startupStep(T.stage, P)
     const steps = P.map((name, k) => ({ name, state: (k < nowIdx ? 'done' : k === nowIdx ? 'now' : 'todo') as PathModel['steps'][number]['state'] }))
     path = {
       title: 'Путь ' + T.name,
-      sub: 'шаг ' + (nowIdx + 1) + ' из ' + P.length + (T.stage && T.stage !== P[nowIdx] ? ' · ' + T.stage : ''),
-      now: P[nowIdx] ?? '',
-      next: nowIdx + 1 < P.length ? '→ ' + P[nowIdx + 1] : '',
+      sub: nowIdx >= 0
+        ? 'шаг ' + (nowIdx + 1) + ' из ' + P.length + (T.stage && T.stage !== P[nowIdx] ? ' · ' + T.stage : '')
+        : T.stage || '',
+      now: nowIdx >= 0 ? P[nowIdx] : T.stage || '',
+      next: nowIdx >= 0 && nowIdx + 1 < P.length ? '→ ' + P[nowIdx + 1] : '',
       aria: 'Путь ' + T.name + ': ' + steps.map(s => s.name + (s.state === 'now' ? ' (сейчас)' : s.state === 'done' ? ' (пройдено)' : '')).join(', '),
       steps,
     }

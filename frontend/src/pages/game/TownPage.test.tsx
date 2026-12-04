@@ -11,6 +11,8 @@ import type { NpcLook, TownMemberView, WorldView } from '@/types/game'
 // v3 (05.12.2026): «Схема» — редактор (этап = дом в городе, связь = дорога, один черновик и один PUT);
 // не основателю — город бизнеса его команды (GET /game/towns/:id), мэру — живая правка схемы.
 // Ревью v3: быстрая цифра — POST /game/fact; 409 при сохранении — «Обновить» кладёт черновик на свежую карту.
+// v3.1: несохранённые правки — «Сохранить (N)» в actions сцены (не полосой над картой); стадия → шаг пути
+// стартапа (startupStep: у Namo «Разработка» — это «MVP», не «Идея»).
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
   world: vi.fn(), saveWorld: vi.fn(), assign: vi.fn(), city: vi.fn(),
@@ -34,7 +36,11 @@ import toast from 'react-hot-toast'
 import type { ReactElement } from 'react'
 import TownPage from './TownPage'
 import { assignBody } from './town/AssignDialog'
+import { STARTUP_PATH, startupStep } from './town/townLib'
 import { useTownDraft } from './town/draftStore'
+
+/** Кнопка сохранения черновика в actions сцены: «Сохранить (N)». */
+const SAVE = /^Сохранить( \(\d+\))?$/
 
 const look: NpcLook = { skin: '#E0AC83', hair: '#2F3A4A', hairStyle: 'short', shirt: '#2DD4BF', acc: 'camera' }
 
@@ -44,7 +50,7 @@ const world: WorldView = {
     momentum: { dir: 'up', text: '12 задач против 8 на прошлой неделе', doneWeek: 12, doneLastWeek: 8, daysIdle: 0 },
     attention: { share: 40, target: 50, points: 8, daysSince: 1, text: 'в норме: 40% при цели 50%' },
     team: [{ userId: 'u2', name: 'Тимур', share: 100, energy: 64 }], energyAvg: 64,
-    milestone: '8 новых договоров к концу декабря', money: { revenue: 120000, profit: 40000, ym: '2026-12' },
+    milestone: '8 новых договоров к концу декабря',
   }],
   moves: [],
   investedShare: 20,
@@ -52,7 +58,7 @@ const world: WorldView = {
     { id: 'u1', name: 'Мадина', role: 'smm_specialist', roleLabel: 'СММ-специалист', gender: 'f', look, presence: 'working', statusText: 'пришла в 09:05 — вовремя' },
     { id: 'u2', name: 'Тимур', role: 'developer', roleLabel: 'Разработчик', gender: 'm', look, presence: 'break', statusText: null },
   ],
-  startupPath: ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые деньги', 'Рост'],
+  startupPath: ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые клиенты', 'Рост'],
   requests: [],
   towns: [{
     id: 'smm', brand: 'WeBrand', name: 'WeBrand · СММ', kind: 'agency', stage: 'Бизнес',
@@ -205,7 +211,7 @@ describe('TownPage', () => {
     await waitFor(() => expect(within(panel).getByLabelText('Сделано')).not.toHaveAttribute('readonly'))
 
     await act(async () => { await user.click(within(panel).getByRole('button', { name: 'Сдвинуть вправо' })) })
-    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить изменения' })) })
+    await act(async () => { await user.click(screen.getByRole('button', { name: SAVE })) })
     await waitFor(() => expect(mocks.saveWorld).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Инструменты' })).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Изменить карту' })).toBeInTheDocument()
@@ -284,7 +290,7 @@ describe('TownPage', () => {
     const m1 = { id: 'm1', type: 'office' as const, color: '#2DD4BF', name: 'Этап мэра', unit: 'шт.', plan: 2, fact: 0, level: 1, x: 570, y: 270, source: { type: 'manual' as const } }
     mocks.world.mockResolvedValue({ ...world, towns: [{ ...t0, buildings: [...t0.buildings, m1], roads: [...t0.roads, ['b', 'm1']], rev: 4 }] })
     mocks.saveWorld.mockRejectedValueOnce({ response: { status: 409, data: { message: 'Схему уже поменяли — обновите' } } })
-    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить изменения' })) })
+    await act(async () => { await user.click(screen.getByRole('button', { name: SAVE })) })
     await waitFor(() => expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ id: 'game-world-conflict' })))
     expect(useTownDraft.getState().draft).not.toBeNull()
 
@@ -299,7 +305,7 @@ describe('TownPage', () => {
     expect(merged.roads).toContainEqual(['b', 'm1'])
 
     // повторное сохранение уходит со свежей rev
-    await act(async () => { await user.click(screen.getByRole('button', { name: 'Сохранить изменения' })) })
+    await act(async () => { await user.click(screen.getByRole('button', { name: SAVE })) })
     await waitFor(() => expect(mocks.saveWorld).toHaveBeenCalledTimes(2))
     const sent = mocks.saveWorld.mock.calls[1][0].towns.find((x: { id: string }) => x.id === 'smm')
     expect(sent.rev).toBe(4)
@@ -387,6 +393,20 @@ function memberView(viewer: 'member' | 'mayor'): TownMemberView {
     chronicle: [],
   }
 }
+
+describe('startupStep — стадия бизнеса на пути стартапа', () => {
+  it('своё слово стадии → шаг пути; не на пути — ни один шаг', () => {
+    expect(startupStep('Разработка', STARTUP_PATH)).toBe(2)
+    expect(STARTUP_PATH[startupStep('Разработка', STARTUP_PATH)]).toBe('MVP')
+    expect(startupStep('Запуск', STARTUP_PATH)).toBe(3)
+    expect(startupStep('MVP', STARTUP_PATH)).toBe(2)
+    expect(startupStep('пилоты', STARTUP_PATH)).toBe(3)
+    expect(startupStep('Первые деньги', STARTUP_PATH)).toBe(4)
+    expect(startupStep('Бизнес', STARTUP_PATH)).toBe(-1)
+    expect(startupStep('', STARTUP_PATH)).toBe(-1)
+    expect(startupStep('Идея', [])).toBe(-1)
+  })
+})
 
 describe('assignBody', () => {
   it('собирает тело запроса и отсекает незаполненное', () => {

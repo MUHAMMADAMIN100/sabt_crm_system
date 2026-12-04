@@ -13,9 +13,10 @@
  *  - «Место для нового бизнеса» не рисуем: создавать бизнесы в CRM пока нельзя;
  *  - люди без задач на зданиях стоят у своего бизнеса (команда бизнеса), а не исчезают.
  */
-import type { CitadelView, CityView, WarItem, WorldView } from '@/types/game'
+import type { CitadelView, CityView, WorldView } from '@/types/game'
 import { buildingLook, compute, type BuildingCalc, type ComputeResult, type TownCalc, type WorkerCalc } from '@/lib/game/compute'
 import { PRESENCE_META } from '@/components/game/PresenceDot'
+import { startupStep } from '../../town/townLib'
 
 export const SCENE_W = 900
 export const SCENE_H = 820
@@ -337,16 +338,15 @@ export interface WorldModel {
   /** Стройка следующего уровня — по самому медленному ресурсу. */
   buildPct: number
   city: CityView | null
-  war: WarItem[]
   startupPath: string[]
   scene: SceneLayout
 }
 
-/** Путь стартапа (Идея → … → Рост). «Запуск» у маркетплейса — это «Пилоты», как в макете. */
+/** Путь стартапа (Идея → … → Рост). Стадия → шаг — townLib.startupStep («Запуск» — «Пилоты»,
+ *  «Разработка» — «MVP»); стадии нет на пути — ни один шаг не горит. */
 export function pathOf(t: TownData, startupPath: string[]): PathView | null {
   if (t.kind === 'agency' || !startupPath.length) return null
-  const nowName = t.stage === 'Запуск' ? 'Пилоты' : t.stage
-  const nowI = Math.max(0, startupPath.indexOf(nowName))
+  const nowI = startupStep(t.stage, startupPath)
   const list = startupPath.map((name, k) => ({ name, done: k < nowI, now: k === nowI }))
   return {
     pips: list.map((p, k) => ({
@@ -358,8 +358,8 @@ export function pathOf(t: TownData, startupPath: string[]): PathView | null {
       line: p.done ? t.color : 'var(--edge)',
     })),
     steps: list,
-    now: list[nowI].name,
-    step: `${nowI + 1} из ${list.length}`,
+    now: nowI >= 0 ? list[nowI].name : t.stage || '—',
+    step: nowI >= 0 ? `${nowI + 1} из ${list.length}` : 'вне пути',
     aria: 'Путь: ' + list.map(p => p.name + (p.done ? ' — пройдено' : p.now ? ' — сейчас' : '')).join(', '),
   }
 }
@@ -788,13 +788,12 @@ export function buildWorld(data: WorldView, city: CityView | null, now?: Date): 
     const sub0 = (T0?.t.sub || '').split(':')[0].trim()
     let cit: CapitalSignData['cit'] = null
     if (citadel) {
-      const bn = citadel.bottleneck ? citadel.req.find(q => q.name === citadel.bottleneck) : null
       cit = {
         title: citadel.title || 'Своя студия', level: citadel.level,
         buildText: citadel.nextLevel ? `строим ур. ${citadel.nextLevel}${citadel.nextName ? ' «' + citadel.nextName + '»' : ''}` : 'все уровни построены',
         buildPct,
-        buildAria: citadel.nextLevel ? `Стройка ур. ${citadel.nextLevel}: ${buildPct}% по самому медленному ресурсу` : 'Цитадель построена',
-        etaText: bn ? `${bn.etaText}, узкое место — ${bn.name.toLowerCase()}` : citadel.nextLevel ? 'можно улучшать' : 'все уровни построены',
+        buildAria: citadel.nextLevel ? `Стройка ур. ${citadel.nextLevel}: ${buildPct}%` : 'Цитадель построена',
+        etaText: citadel.nextLevel ? (citadel.ready ? 'можно улучшать' : 'строится от монет команды') : 'все уровни построены',
       }
     }
     capSign = {
@@ -834,7 +833,7 @@ export function buildWorld(data: WorldView, city: CityView | null, now?: Date): 
 
   return {
     calc, towns, byTown, people, byPerson, teamIds, capital, capitalBrand, isleOf, label,
-    citadel, buildPct, city, war: city?.war ?? [], startupPath: data.startupPath ?? [],
+    citadel, buildPct, city, startupPath: data.startupPath ?? [],
     scene: {
       isles: views, castle, bridges, ferry, walkers, labels, timers, captions,
       sea: { wave1: wave1 || 'M0 0', wave2: wave2 || 'M0 0' }, leader,

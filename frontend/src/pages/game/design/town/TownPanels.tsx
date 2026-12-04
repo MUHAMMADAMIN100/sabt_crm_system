@@ -1,7 +1,8 @@
 // «Город бизнеса» — панели по макету (04.12.2026).
 // Компьютер (Town.dc.html): масштаб слева сверху, путь стартапа справа сверху, «Главный ход» и
-// «Свободные рабочие» слева снизу, карточка городка снизу по центру, мини-карта справа снизу,
-// «Команда» полосой под картой. Телефон (MobileTown.dc.html): мини-карта над листом и лист снизу.
+// «Свободные рабочие» слева снизу, карточка городка снизу (свёрнута в кнопку), мини-карта справа снизу.
+// v3.1: полосы «Команда» под картой нет — люди в «Подробнее» карточки. Телефон (MobileTown.dc.html):
+// мини-карта над листом и лист снизу.
 // Второстепенное (здания по состояниям, движение, внимание, веха, деньги, люди бизнеса) — в
 // свёрнутом <details> «Подробнее». Выбора здания здесь нет: нажатие открывает окно над объектом.
 // v3 (05.12.2026): карточка городка и мини-карта скрываются кнопкой (StageSide, помнится);
@@ -165,16 +166,17 @@ function Details({ hud, portfolio, team }: { hud: HudModel; portfolio?: Portfoli
   )
 }
 
-/** Карточка городка внизу по центру: ратуша, название, цель; второстепенное — в «Подробнее».
- *  Скрывается кнопкой слева от названия (StageSide, ключ game:panel:town-card). */
+/** Карточка городка внизу: ратуша, название, цель; люди и второстепенное — в «Подробнее».
+ *  v3.1: по умолчанию свёрнута в кнопку с именем (не закрывает карту); открытая — помнится
+ *  (StageSide, ключ game:panel:town-card2 — прежний выбор «открыта» не действует). */
 export const TownCard = memo(function TownCard({ hud, portfolio }: { hud: HudModel; portfolio?: PortfolioTown | null }) {
   return (
-    <StageSide id="town-card" title={'Городок ' + hud.name} side="bottom" force="overlay" head={false} defaultOpen
+    <StageSide id="town-card2" title={'Городок ' + hud.name} side="bottom" force="overlay" head={false} defaultOpen={false}
       badge={hud.name} alert={hud.counts.late > 0} className="gt-hud gt-card" fabStyle={{ left: 220, transform: 'none' }}
       style={{ padding: 12, borderRadius: 18, boxShadow: '0 18px 44px rgba(0,0,0,.42)' }}>
-      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
-        <span aria-hidden="true" style={{ flex: 'none', width: 92, height: 92, borderRadius: 14, border: '1px solid var(--gt-line)', backgroundColor: 'var(--gt-ground)', backgroundImage: 'radial-gradient(ellipse 80% 70% at 50% 60%, var(--gt-ground-2), transparent)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', overflow: 'hidden' }}>
-          <Building kind="hall" color="#FBBF24" level={3} lit night size={72} label={hud.name} />
+      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+        <span aria-hidden="true" style={{ flex: 'none', width: 56, height: 56, borderRadius: 12, border: '1px solid var(--gt-line)', backgroundColor: 'var(--gt-ground)', backgroundImage: 'radial-gradient(ellipse 80% 70% at 50% 60%, var(--gt-ground-2), transparent)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', overflow: 'hidden' }}>
+          <Building kind="hall" color="#FBBF24" level={3} lit night size={46} label={hud.name} />
         </span>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -183,7 +185,7 @@ export const TownCard = memo(function TownCard({ hud, portfolio }: { hud: HudMod
             <StageSideToggle />
           </div>
           <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-text)' }}>{hud.goal || 'Цель не задана'}</span>
-          <Details hud={hud} portfolio={portfolio} />
+          <Details hud={hud} portfolio={portfolio} team={hud.team.filter(r => r.here).length ? hud.team.filter(r => r.here) : hud.team} />
         </div>
       </div>
     </StageSide>
@@ -259,51 +261,6 @@ function MiniBox({ children }: { children: (close: () => void) => ReactElement }
 }
 
 // ---------------------------------------------------------------------------------------------
-/** «Команда» под картой: человек, статус по «Сменам», загрузка, когда освободится, по каким бизнесам. */
-export const TeamStrip = memo(function TeamStrip({ hud, onPick }: { hud: HudModel; onPick: PickFn }) {
-  return (
-    <section aria-label="Команда" style={{ flex: 'none', display: 'flex', gap: 14, alignItems: 'stretch', padding: '8px 14px 10px', borderTop: '1px solid var(--gt-line)', background: 'var(--gt-bg)' }}>
-      <div style={{ flex: 'none', width: 150, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5 }}>
-        <h2 style={{ margin: 0, fontSize: 15, lineHeight: '20px', fontWeight: 600 }} {...tipAttrs('Команда', 'Нажмите на человека — откроется окошко.')}>Команда</h2>
-        <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>
-          <span {...tipAttrs('Свободен', 'Нет задач в работе — можно дать задачу.')}>свободны <b style={{ color: hud.frees.length ? 'var(--gt-ok)' : 'var(--gt-muted)' }}>{hud.frees.length}</b></span>
-          <span {...tipAttrs('Просрочено', 'У человека есть задача с прошедшим сроком.')}>с просрочкой <b style={{ color: hud.teamLate ? 'var(--gt-late)' : 'var(--gt-muted)' }}>{hud.teamLate}</b></span>
-        </span>
-      </div>
-      <div className="gt-thin" style={{ flex: 1, minWidth: 0, overflowX: 'auto', display: 'flex', gap: 8, padding: 2 }}>
-        {hud.team.map((m, i) => (
-          <button key={m.id} type="button" className="gt-teamcard" aria-label={m.aria}
-            onClick={e => onPick('npc', m.id, e.currentTarget)}>
-            <span aria-hidden="true" style={{ position: 'relative', flex: 'none', width: 46, height: 64, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', borderRadius: 10, background: `radial-gradient(ellipse 70% 22% at 50% 92%, ${(m.look.shirt || '#94A3B8') + '55'}, transparent 72%)` }}>
-              <Npc look={m.look} size={52} bob={!m.free && m.presence === 'working'} delay={(i * 0.37).toFixed(2) + 's'} label={m.name} />
-              {m.bubble && (
-                <span style={{ position: 'absolute', top: -2, right: -8, height: 20, padding: '0 6px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700, background: m.bubble === 'zzz' ? 'var(--gt-card-2)' : 'var(--gt-late)', color: m.bubble === 'zzz' ? 'var(--gt-muted)' : 'var(--gt-late-ink)' }}>{m.bubble}</span>
-              )}
-            </span>
-            <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-              <b className="gt-ell" style={{ fontSize: 14, lineHeight: '18px', fontWeight: 600 }}>{m.name}</b>
-              <PresenceDot presence={m.presence} word text={m.statusText} size={7} />
-              <span aria-hidden="true" className="gt-bar" style={{ margin: '1px 0' }}><i style={{ width: m.loadPct + '%', background: m.loadColor }} /></span>
-              <span className="gt-ell" style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600, color: m.queueColor }}>{m.queue}</span>
-              <span className="gt-ell" style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>{m.day}</span>
-              {m.chips.length > 1 && (
-                <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                  {m.chips.map(c => (
-                    <span key={c.name} {...tipAttrs(c.name, c.text)} style={{ height: 20, padding: '0 7px 0 6px', borderRadius: 999, background: 'var(--gt-card-2)', display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                      <i aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: c.color, display: 'inline-block' }} /><span className="gt-sr">{c.name}: </span>{c.text}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </span>
-          </button>
-        ))}
-        {hud.team.length === 0 && <span style={{ alignSelf: 'center', fontSize: 13, color: 'var(--gt-muted)' }}>Людей пока нет</span>}
-      </div>
-    </section>
-  )
-})
-
 // ---------------------------------------------------------------------------------------------
 /** Телефон: нижний лист (StageSide, тянется пальцем: строка 72 px / половина / весь) — ратуша и цель,
  *  «Главный ход» или совет, в «Подробнее» — люди и цифры. */

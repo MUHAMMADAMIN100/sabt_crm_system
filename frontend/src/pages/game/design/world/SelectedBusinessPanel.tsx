@@ -2,16 +2,16 @@
  * «Бизнесы» — правая панель «Выбранный бизнес» по макету World.dc.html (04.12.2026):
  * портрет главного здания, имя и стадия, путь стартапа, «Нет людей: N из M зданий»,
  * у столицы — районы и Цитадель, три числа (просрочено / в работе / без людей),
- * ближайшее улучшение и кнопки входа. «Битва месяца» — в свёрнутом «Подробнее»
- * (владелец: «не усложнять»).
- * v3 (05.12.2026): кнопка «скрыть панель» — слева от заголовка (StageSideToggle); золото Цитадели —
- * только процент (в игре нет денег); нули — серые; пояснения — в подсказках.
+ * ближайшее улучшение и кнопки входа.
+ * v3 (05.12.2026): кнопка «скрыть панель» — слева от заголовка (StageSideToggle); нули — серые;
+ * пояснения — в подсказках. v3.1: у Цитадели — одна полоса стройки (без золота, кирпичей и
+ * кристаллов: одна валюта — монеты), «Битвы месяца» нет.
  */
 import { memo } from 'react'
 import Building from '@/components/game/art/BuildingArt'
 import { StageSideToggle, tipAttrs } from '@/components/game/StageSide'
 import {
-  CAPITAL_ID, fmtN, firstName, pathOf, plural, rgba, type WorldModel, type WorldSelection,
+  CAPITAL_ID, firstName, pathOf, plural, rgba, type WorldModel, type WorldSelection,
 } from './worldModel'
 import { CitadelIcon } from './WorldScene'
 import './world.css'
@@ -26,14 +26,11 @@ export interface SelectedBusinessPanelProps {
 const ICON = {
   idle: 'M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z M5 20a7 7 0 0 1 14 0',
   check: 'M5 12l5 5 9-10',
-  star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
   up: 'M12 19V5 M5 12l7-7 7 7',
   go: 'M5 12h14 M13 6l6 6-6 6',
-  chevron: 'M9 6l6 6-6 6',
 }
 const KIND_LONG = { agency: 'Агентство', marketplace: 'Маркетплейс', startup: 'Стартап' } as const
 const KIND_TIP = { agency: '', marketplace: 'Бренды и лица', startup: 'Прогресс измеряется стадиями' } as const
-const RES_COLOR = { gold: 'var(--gold-text)', bricks: 'var(--brick)', crystals: 'var(--crystal)' } as const
 
 function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: SelectedBusinessPanelProps) {
   const capIds = model.capital?.townIds ?? []
@@ -73,7 +70,6 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
     else if (team.length) helpers = `В команде: ${team.join(', ')}`
   }
 
-  const war = model.war.filter(w => tids.includes(w.townId))
   const cit = isCap ? model.citadel : null
   const districtId = sel.district ?? capIds[0]
 
@@ -176,63 +172,18 @@ function SelectedBusinessPanel({ model, sel, onSelectTown, onOpenTown }: Selecte
               <CitadelIcon />Цитадель «{cit.title}»
               <span className="gw-mini" style={{ marginLeft: 'auto' }}>ур. {cit.level}{cit.nextLevel ? ` → ${cit.nextLevel}` : ''}</span>
             </span>
-            <span className="gw-mini" {...(cit.nextLevel ? tipAttrs('Цитадель', 'Растёт, когда клан собрал все ресурсы уровня. Процент — по самому медленному.') : {})}>
+            <span className="gw-mini" {...(cit.nextLevel ? tipAttrs('Цитадель', 'Своя студия растёт от монет всей команды.') : {})}>
               {cit.nextLevel
                 ? `«${cit.name}» → «${cit.nextName ?? ''}» · ${model.buildPct}%`
                 : `«${cit.name}» · построена`}
             </span>
-            {cit.req.map(q => {
-              // золото — только процент: в игре нет денег (п.15)
-              const pct = Math.max(0, Math.min(100, Math.round(Number(q.pct) || 0)))
-              const gold = q.key === 'gold' || q.have == null
-              const have = gold ? `${pct}%` : fmtN(q.have as number)
-              const need = gold ? '' : q.need == null ? '' : `из ${fmtN(q.need)} шт.`
-              return (
-                <div key={q.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <span style={{ display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 12, lineHeight: '16px' }}>
-                    <b style={{ fontWeight: 600, color: RES_COLOR[q.key] ?? 'var(--text)' }}>{q.name}</b>
-                    <span style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>{have}{need ? ` ${need}` : ''}</span>
-                    <span style={{ marginLeft: 'auto', color: q.days === 0 ? 'var(--ok)' : 'var(--muted)', fontWeight: 600 }}>{q.etaText}</span>
-                  </span>
-                  <span role="img" aria-label={`${q.name}: ${have}${need ? ` ${need}` : ''}, ${q.etaText}`} className="gw-bar">
-                    <span style={{ width: `${pct}%`, background: RES_COLOR[q.key] ?? 'var(--text)' }} />
-                  </span>
-                </div>
-              )
-            })}
-            {cit.etaText && <span style={{ fontSize: 12, lineHeight: '16px' }}>{cit.etaText}</span>}
+            {cit.nextLevel && (
+              <span role="img" aria-label={`Стройка ур. ${cit.nextLevel}: ${model.buildPct}%`} className="gw-bar">
+                <span style={{ width: `${model.buildPct}%`, background: 'var(--gold)' }} />
+              </span>
+            )}
             {cit.unlocks && <span className="gw-mini">Откроет: {cit.unlocks}</span>}
           </div>
-        )}
-
-        {war.length > 0 && (
-          <details className="gw-details">
-            <summary>
-              <svg aria-hidden="true" width={12} height={12} viewBox="0 0 24 24" style={{ fill: 'none', stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round' }}><path d={ICON.chevron} /></svg>
-              Подробнее
-            </summary>
-            <div className="gw-block">
-              <span className="gw-block-h">
-                Битва месяца
-                {model.city && <span className="gw-mini" style={{ marginLeft: 'auto' }}>у клана {model.city.warTotal} из {model.city.warMax} звёзд</span>}
-              </span>
-              {war.map(w => {
-                const stars = Math.max(0, Math.min(3, Math.round(w.stars)))
-                const lbl = model.byTown.has(w.townId) ? model.label(w.townId) : w.name
-                return (
-                  <div key={w.townId} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, lineHeight: '16px' }}>
-                    <span role="img" aria-label={`${lbl}: ${stars} ${plural(stars, 'звезда', 'звезды', 'звёзд')} из 3`} style={{ flex: 'none', display: 'inline-flex', gap: 1 }}>
-                      {[0, 1, 2].map(k => (
-                        <svg key={k} aria-hidden="true" width={14} height={14} viewBox="0 0 24 24" style={{ fill: k < stars ? 'var(--gold)' : 'none', stroke: 'var(--gold-text)', strokeWidth: 1.8, strokeLinejoin: 'round' }}><path d={ICON.star} /></svg>
-                      ))}
-                    </span>
-                    <b style={{ fontWeight: 600 }}>{lbl}</b>
-                    <span style={{ color: 'var(--muted)' }}>план {Math.round(w.planPct)}% · {w.nextText}</span>
-                  </div>
-                )
-              })}
-            </div>
-          </details>
         )}
 
         <dl className="gw-kv">

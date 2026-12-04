@@ -9,6 +9,8 @@
 // из команды сейчас на работе (по «Сменам»). На телефоне — карточки, без прокрутки вбок.
 // v3 (05.12.2026, п.12): в мини-доске правки нет — кнопка «Править схему» ведёт в город бизнеса,
 // формат «Схема», режим правки (?edit=schema). Там этап = дом в городе, связь = дорога.
+// v3.1: «Схема» — обзор всех бизнесов при входе: у карточки ещё движение (стрелка и слово, текст
+// сервера — в подсказке) и внимание основателя (кольцо); у WeBrand — доля задач, отданная проектам.
 import { useMemo, useRef, type CSSProperties } from 'react'
 import { Pencil } from 'lucide-react'
 import GameLink from '@/lib/game/GameLink'
@@ -16,9 +18,9 @@ import { tip } from '@/lib/game/tips'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
 import type { WorldView } from '@/types/game'
-import { MOMENTUM } from './town/portfolioUi'
+import { AttentionRing, MOMENTUM, attentionWarn } from './town/portfolioUi'
 import {
-  BOARD_W, BoardEdges, boardLayout, firstName, goalText, shapeBody, useWidth, type BoardLayout, type BoardNode,
+  BOARD_W, BoardEdges, boardLayout, firstName, goalText, readBoardPos, shapeBody, useWidth, type BoardLayout, type BoardNode,
 } from './town/TownSchema'
 import type { TownCalc, WorldCalc } from './town/townCalc'
 import { num, plural } from './town/townLib'
@@ -70,12 +72,13 @@ function MiniShape({ n, goal }: { n: BoardNode; goal: string }) {
 }
 
 /** Карточка бизнеса — article из Main.dc.html. */
-function BizCard({ world, calc, T }: { world: WorldView; calc: WorldCalc; T: TownCalc }) {
-  const L: BoardLayout = useMemo(() => boardLayout(T, [3, 5]), [T])
+function BizCard({ world, calc, T, invested = null }: { world: WorldView; calc: WorldCalc; T: TownCalc; invested?: number | null }) {
+  // этапы — там же, где человек поставил их на доске бизнеса (readBoardPos)
+  const L: BoardLayout = useMemo(() => boardLayout(T, [3, 5], readBoardPos(T.t.id)), [T])
   const box = useRef<HTMLElement>(null)
   const w = useWidth(box)
   // мини-доска в 0.31, как в макете; уже — уменьшаем, чтобы влезла целиком
-  const s = Math.min(0.31, w > 0 ? (w - 16) / BOARD_W : 0.31, (PREVIEW_H - 16) / L.H)
+  const s = Math.min(0.31, w > 0 ? (w - 16) / Math.max(BOARD_W, L.W) : 0.31, (PREVIEW_H - 16) / L.H)
   const team = teamOf(world, T)
   const workers = new Map(calc.workers.map(x => [x.id, x]))
   const free = team.filter(m => workers.get(m.id)?.free).length
@@ -88,6 +91,8 @@ function BizCard({ world, calc, T }: { world: WorldView; calc: WorldCalc; T: Tow
   const hot = [...T.buildings].sort((a, b) => b.lateN - a.lateN)[0]
   const href = `/game/town/${T.t.id}`
   const goal = goalText(T.t)
+  const pf = (world.portfolio ?? []).find(p => p.townId === T.t.id) ?? null
+  const mom = pf ? (MOMENTUM[pf.momentum.dir] ?? MOMENTUM.flat) : null
   return (
     <article ref={box} className="flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)]">
       <GameLink to={href} aria-label={`Открыть доску: ${T.t.name}`}
@@ -117,6 +122,28 @@ function BizCard({ world, calc, T }: { world: WorldView; calc: WorldCalc; T: Tow
           <span className="inline-flex items-center gap-1.5"><i aria-hidden className="inline-block h-2 w-2 rounded-sm bg-[var(--late)]" />просрочено <b className="font-semibold text-[var(--late)]">{T.late}</b></span>
           <span className="inline-flex items-center gap-1.5">план <b className="font-semibold tabular-nums text-[var(--text)]">{T.planPct}%</b></span>
         </div>
+        {(pf || invested != null) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] leading-[18px]">
+            {pf && mom && (
+              <span tabIndex={0} className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--card-2)] px-2 font-semibold" style={{ color: mom.color }}
+                {...tip(['Движение', pf.momentum.text])}>
+                <mom.Icon size={15} aria-hidden />{mom.word}<span className="sr-only">: {pf.momentum.text}</span>
+              </span>
+            )}
+            {pf && (
+              <span tabIndex={0} className="inline-flex items-center gap-1.5 text-[var(--muted)]"
+                {...tip(['Ваше внимание', `${pf.attention.text}. Цель — ${Math.round(pf.attention.target)}%.`])}>
+                <AttentionRing a={pf.attention} size={28} />
+                <span style={{ color: attentionWarn(pf.attention) ? 'var(--gold-text)' : undefined }}>внимание</span>
+              </span>
+            )}
+            {invested != null && (
+              <span tabIndex={0} className="text-[var(--muted)]" {...tip(['Проектам', 'Доля задач команды за неделю, отданная проектам.'])}>
+                проектам <b className="font-semibold tabular-nums text-[var(--text)]">{invested}%</b>
+              </span>
+            )}
+          </div>
+        )}
         <div className="flex items-end gap-3">
           {team.length > 0 && (
             <span className="flex flex-none items-end">
@@ -145,13 +172,15 @@ function BizCard({ world, calc, T }: { world: WorldView; calc: WorldCalc; T: Tow
   )
 }
 
-export function WorldSchema({ world, calc }: { world: WorldView; calc: WorldCalc }) {
+export function WorldSchema({ world, calc, invested = null }: { world: WorldView; calc: WorldCalc; invested?: number | null }) {
+  // доля «проектам» — одна на всё агентство: только у первой его карточки
+  const agencyId = calc.towns.find(T => T.t.kind === 'agency')?.t.id ?? null
   return (
     <div aria-label="Схема: все бизнесы" role="list" className="gs-board grid gap-5"
       style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(400px, 100%), 1fr))' }}>
       {calc.towns.map(T => (
         <div key={T.t.id} role="listitem" className="flex min-w-0">
-          <BizCard world={world} calc={calc} T={T} />
+          <BizCard world={world} calc={calc} T={T} invested={T.t.id === agencyId ? invested : null} />
         </div>
       ))}
       {calc.towns.length === 0 && <p className="m-0 text-sm text-[var(--muted)]">Бизнесов пока нет.</p>}

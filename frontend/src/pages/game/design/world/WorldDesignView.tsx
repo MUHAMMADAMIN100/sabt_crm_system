@@ -20,7 +20,7 @@ import type { CityView, WorldView } from '@/types/game'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { useStageFull } from '@/components/game/GameStage'
-import StageSide, { useInsetsRef, useMedia, useSideMode } from '@/components/game/StageSide'
+import StageSide, { useInsetsRef, useSideMode } from '@/components/game/StageSide'
 import WorldScene, { CapitalSign, DistrictSign, IslandSign, type PickKind } from './WorldScene'
 import { Hint } from '../../gameUi'
 import WorldTopBar from './WorldTopBar'
@@ -34,7 +34,7 @@ export type { PickKind } from './WorldScene'
 export interface WorldDesignViewProps {
   /** Ответ GET /game/world. */
   data: WorldView
-  /** Ответ GET /game/city: Цитадель, ресурсы клана, «Битва месяца». Нет — карта без них. */
+  /** Ответ GET /game/city: Цитадель на площади. Нет — карта без неё. */
   city?: CityView | null
   /** Выбранный бизнес: id бизнеса, CAPITAL_ID (столица целиком) или null (= столица, как в макете). */
   selectedTownId: string | null
@@ -73,9 +73,8 @@ export default function WorldDesignView({ data, city = null, selectedTownId, onS
   const full = useStageFull()
   const mode = useSideMode()
   const sheet = mode === 'sheet'
-  const low = useMedia('(max-height: 499px)')
-  // ресурсы чипами поверх карты: телефон и пейзаж телефона в полном экране
-  const chips = full && (sheet || low)
+  // v3.1: в полном экране (в оболочке игры — всегда) счётчики — чипами поверх карты, не полосой над ней
+  const chips = full
 
   // колбэки страницы могут меняться каждый рендер — сцене отдаём постоянные
   const cb = useRef({ onSelectTown, onPick, onOpenTown })
