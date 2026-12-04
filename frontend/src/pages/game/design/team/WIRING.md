@@ -1,0 +1,17 @@
+# «Команда» по макету — как подключить в `pages/game/TeamTownsPage.tsx`
+
+1. Импорт: `import TeamDesignView from './design/team/TeamDesignView'` (стили `team.css` вид подключает сам, префикс `gtm-`).
+2. В `TeamTowns()` оставить: `FounderGate`, `useQuery(gameKeys.team)`, `GameTabs`, скелет и ошибку при `!data`, `PraiseDialog`.
+3. Всё, что рисуется после `if (!data)` (шапка, `TeamEnergy`, фильтры, сетка `PersonCard`, `Moves`, `More`), заменить на
+   `<TeamDesignView data={data} onPick={onPick} filter={filter} onFilter={setFilter} />`. Фильтр — в адресе `?show=`
+   (`useUrlState('show', 'all', TEAM_FILTER_KEYS)`; ключи как в ссылках «Бизнесов» и «Итогов недели»: `lowEnergy`, `free`, `help`).
+   Без `filter`/`onFilter` вид помнит фильтр сам (`useState`).
+4. Окно над человеком: `const pop = useGamePopover<Person>()` и стабильный обработчик
+   `const onPick = useCallback((_k: 'person', id: string, el: HTMLElement) => { const p = q.data?.people.find(x => x.id === id); if (p) pop.toggle(el, p) }, [q.data, pop.toggle])`.
+5. Рядом с видом: `{pop.pop && <GamePopover anchor={pop.pop.el} onClose={pop.close} label={pop.pop.data.name}>…</GamePopover>}`.
+   В окне — то, что раньше было кнопками карточки и «Ходов»: «Похвалить» (`setPraise`), «1:1» (`/ceo?tab=week`), «Задачи» (`/tasks`),
+   энергия с советом. Кнопки «Открыть», «Разгрузить», «Назначить 1:1», «Похвалить», «Дать задачу» в виде зовут именно `onPick`.
+6. Ходы коммуналки (свет/вода/сад) — обычные ссылки в CRM (`/employee-access`, `/employees`, `/tasks`), обработчик не нужен.
+7. После отправленной звезды — `qc.invalidateQueries({ queryKey: gameKeys.team })`: вид сам ничего не хранит.
+8. Картинки уже новые: `components/game/art/NpcArt` и `art/BuildingArt`; `EnergyBattery`, `PresenceDot` — как были.
+9. Телефон: одна колонка, городок человека сверху карточки на всю ширину, 375 px без горизонтальной прокрутки — отдельной вёрстки не нужно.

@@ -1,8 +1,7 @@
-// «Игра» (04.12.2026): общее для страниц основателя — «Мой город» (/game/ceo),
-// «Города команды» (/game/team) и «Итоги недели» (/game/week): проверка
+// «Игра» (04.12.2026): общее для страниц основателя — «Мой день» (/game/ceo),
+// «Команда» (/game/team) и «Итоги недели» (/game/week): проверка
 // доступа, кольцо индекса, состояния загрузки/ошибки, окно «Похвалить» (лениво)
-// и плавность: счётчики чисел, полосы через scaleX, пауза анимаций вне экрана
-// (хуки — lib/game/gameMotion).
+// и плавность: счётчики чисел, полосы через scaleX (хуки — lib/game/gameMotion).
 // Индексы здесь НЕ считаются — только показываются цифры сервера.
 import { Suspense, lazy, useCallback, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -14,7 +13,7 @@ import { canSeeCeo } from '@/lib/permissions'
 import { INDEX_META } from '@/lib/ceo'
 import { errorText } from '@/components/sales/leadUtils'
 import type { CeoIndexColor } from '@/types/ceo'
-import { useCountUp, usePauseWhenHidden } from '@/lib/game/gameMotion'
+import { useCountUp } from '@/lib/game/gameMotion'
 
 export const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500'
 export const MUTED = 'text-surface-500 dark:text-surface-400'
@@ -180,23 +179,13 @@ export function PraiseDialog(props: { target: PraiseTarget | null; onClose: () =
 }
 
 // ─── Плавность (владелец 04.12.2026: «плавно, без лагов») ───────────────
-// Хуки — общие, из lib/game/gameMotion (агент «Плавность»).
-export { useCountUp, usePauseWhenHidden }
+// Хуки — общие, из lib/game/gameMotion.
 
 /** Число со счётчиком: «+68» доезжает от прошлого значения. */
 export function CountNumber({ value, prefix = '', className }: { value: number; prefix?: string; className?: string }) {
   const v = useCountUp(value)
   return <span className={clsx('tabular-nums', className)}>{prefix}{Math.round(v)}</span>
 }
-
-/**
- * Пауза анимаций внутри элемента, когда usePauseWhenHidden повесил на него game-paused
- * (вкладка скрыта или карта за краем экрана). Класс постоянный — переключает его хук.
- */
-export const PAUSABLE = '[&.game-paused_*]:![animation-play-state:paused]'
-
-/** Появление панели: opacity + сдвиг 8px за 200 мс (при «уменьшить движение» — сразу). */
-export const APPEAR = 'animate-[fadeIn_200ms_cubic-bezier(0.22,1,0.36,1)_backwards]'
 
 /** Данные игры: свежие 60 с, при смене — показываем прежние, без мигания. */
 export const GAME_QUERY = { staleTime: 60_000, placeholderData: keepPreviousData } as const

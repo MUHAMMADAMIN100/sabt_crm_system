@@ -2,9 +2,10 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// «Города команды» (04.12.2026): фильтры, раскрытие зарплаты, похвала, доступ.
+// «Команда» (04.12.2026, вид по макету): фильтры (и ?show= в адресе), зарплата в «Подробнее»
+// карточки, окно над человеком с «Похвалить» / «1:1» / «Дать задачу», доступ.
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
   team: vi.fn(), praise: vi.fn(),
@@ -67,15 +68,15 @@ const view = {
   },
 }
 
-const renderPage = () => render(
+const renderPage = (url = '/game/team') => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={['/game/team']}>
+    <MemoryRouter initialEntries={[url]}>
       <TeamTownsPage />
     </MemoryRouter>
   </QueryClientProvider>,
 )
 
-const cards = () => screen.getByRole('list', { name: /Города сотрудников/ })
+const cards = () => screen.getByRole('list', { name: /Городки сотрудников/ })
 
 describe('TeamTownsPage', () => {
   beforeEach(() => {
@@ -83,11 +84,12 @@ describe('TeamTownsPage', () => {
     mocks.team.mockReset().mockResolvedValue(view)
     mocks.praise.mockReset().mockResolvedValue({ ok: true })
   })
+  afterEach(() => { vi.restoreAllMocks() })
 
   it('фильтр «Нужна помощь» оставляет только людей с просрочками', async () => {
     const user = userEvent.setup()
     renderPage()
-    expect(await within(await screen.findByRole('list', { name: /Города сотрудников/ })).findByText('Мадина')).toBeInTheDocument()
+    expect(await within(await screen.findByRole('list', { name: /Городки сотрудников/ })).findByText('Мадина')).toBeInTheDocument()
     expect(within(cards()).getByText('Далер')).toBeInTheDocument()
 
     const filters = screen.getByRole('group', { name: 'Показать' })
@@ -99,30 +101,42 @@ describe('TeamTownsPage', () => {
     expect(within(cards()).getByText('Далер')).toBeInTheDocument()
   })
 
-  it('зарплата раскрывается по клику и сворачивается обратно', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    const card = await screen.findByRole('listitem', { name: /^Мадина,/ })
-    const btn = within(card).getByRole('button', { name: /Зарплата за/ })
-    expect(btn).toHaveAttribute('aria-expanded', 'false')
-    expect(within(card).queryByText('Оклад')).not.toBeInTheDocument()
-
-    await act(async () => { await user.click(btn) })
-    expect(btn).toHaveAttribute('aria-expanded', 'true')
-    expect(within(card).getByText('Оклад')).toBeInTheDocument()
-    expect(within(card).getByText('Аванс')).toBeInTheDocument()
-    expect(within(card).getByText(/Видите только вы и Мадина/)).toBeInTheDocument()
-
-    await act(async () => { await user.click(btn) })
-    expect(within(card).queryByText('Оклад')).not.toBeInTheDocument()
+  it('фильтр из адреса ?show=lowEnergy (ссылки «Бизнесов» и «Итогов недели»)', async () => {
+    renderPage('/game/team?show=lowEnergy')
+    const list = await screen.findByRole('list', { name: /Городки сотрудников/ })
+    expect(within(list).getByText('Далер')).toBeInTheDocument()
+    expect(within(list).queryByText('Мадина')).not.toBeInTheDocument()
+    const filters = screen.getByRole('group', { name: 'Показать' })
+    expect(within(filters).getByRole('button', { name: /Энергия на нуле\s*1/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('«Похвалить» отправляет текст через gameApi.praise', async () => {
+  it('зарплата — в свёрнутом «Подробнее» карточки', async () => {
+    renderPage()
+    const card = await screen.findByRole('listitem', { name: 'Мадина' })
+    const details = within(card).getByText('Оклад').closest('details')
+    expect(details).not.toBeNull()
+    expect(details).not.toHaveAttribute('open')
+    expect(within(details!).getByText('Подробнее')).toBeInTheDocument()
+    expect(within(details!).getByText('Аванс')).toBeInTheDocument()
+    expect(within(details!).getByText(/Видите только вы и Мадина/)).toBeInTheDocument()
+  })
+
+  it('окно над человеком: «Похвалить» отправляет текст через gameApi.praise; есть 1:1 и «Дать задачу»', async () => {
+    // jsdom не считает размеры — окно над объектом закрылось бы сразу («объект за краем экрана»).
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      { left: 100, top: 300, right: 180, bottom: 340, width: 80, height: 40, x: 100, y: 300, toJSON: () => ({}) } as DOMRect,
+    )
     const user = userEvent.setup()
     renderPage()
-    const card = await screen.findByRole('listitem', { name: /^Мадина,/ })
-    await act(async () => { await user.click(within(card).getByRole('button', { name: 'Похвалить: Мадина' })) })
-    const dialog = await screen.findByRole('dialog')
+    const card = await screen.findByRole('listitem', { name: 'Мадина' })
+    await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
+
+    const pop = await screen.findByRole('dialog', { name: 'Мадина' })
+    expect(within(pop).getByRole('link', { name: /Встреча 1:1 с сотрудником Мадина/ })).toHaveAttribute('href', '/ceo?tab=week')
+    expect(within(pop).getByRole('link', { name: /Дать задачу: Мадина/ })).toHaveAttribute('href', '/employees/week?issue=1')
+
+    await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Похвалить: Мадина' })) })
+    const dialog = await screen.findByRole('dialog', { name: /Похвалить: Мадина/ })
     await act(async () => { await user.type(within(dialog).getByLabelText('За что хвалите'), 'Все рилсы раньше срока') })
     await act(async () => { await user.click(within(dialog).getByRole('button', { name: /Отправить звезду/ })) })
     expect(mocks.praise).toHaveBeenCalledWith('u1', 'Все рилсы раньше срока')
@@ -131,12 +145,12 @@ describe('TeamTownsPage', () => {
   it('энергия: батарейка, причины, совет и «Работает в 3 бизнесах»; фильтр «Энергия на нуле»', async () => {
     const user = userEvent.setup()
     renderPage()
-    const card = await screen.findByRole('listitem', { name: /^Далер,/ })
+    const card = await screen.findByRole('listitem', { name: 'Далер' })
     expect(within(card).getByRole('img', { name: 'Энергия 18%' })).toBeInTheDocument()
-    expect(within(card).getByText(/7 задач на неделю при норме 5/)).toBeInTheDocument()
+    expect(within(card).getAllByText(/7 задач на неделю при норме 5/).length).toBeGreaterThan(0)
     expect(within(card).getByText('Совет: передайте 2 задачи')).toBeInTheDocument()
     expect(within(card).getByText('Работает в 3 бизнесах')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Энергия команды' })).toHaveTextContent(/На нуле:\s*Далер/)
+    expect(screen.getByRole('list', { name: 'Команда сейчас' })).toHaveTextContent(/на нуле\s*Далер/)
 
     const filters = screen.getByRole('group', { name: 'Показать' })
     await act(async () => { await user.click(within(filters).getByRole('button', { name: /Энергия на нуле\s*1/ })) })
