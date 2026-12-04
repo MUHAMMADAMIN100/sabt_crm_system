@@ -25,6 +25,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { FinanceService } from '../finance/finance.service';
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
+import { GOAL_XP_CAPS, GOAL_XP_MONTH_CAP } from './game-defaults';
 import { normalizeStoredTowns, withBuildingFact } from './game-views';
 import type { BusinessDoneRow, FactRequestRow, FounderActionRow, PropMark, WeekTaskRow } from './game-views';
 import type { GameEventKind } from './game.entity';
@@ -297,18 +298,42 @@ export class GameStoreService {
     );
   }
 
-  /** Опыт из событий (звезда, сундук) с дня fromIso — массово по людям. */
+  /**
+   * Опыт из событий (звезда, сундук, заявки, ремесло, цели) с дня fromIso — массово по людям.
+   * v3 (ревью): «Личное развитие» (game-goals) — с лимитами против накрутки самоотметками:
+   * отметка (dev_checkin) — опыт не больше 1 раза в день; цель выполнена (dev_done) — только
+   * цель от 14 дней и не больше 1 в неделю.
+   */
   async xpEvents(userIds: string[], fromIso: string): Promise<XpEventRow[]> {
     const ids = uniq(userIds);
     if (!ids.length || !isDay(fromIso)) return [];
     return this.safe('xpEvents', [] as XpEventRow[], async () => {
+      const day = `("createdAt" AT TIME ZONE '${TZ}')::date`;
       const rows: any[] = await this.ds.query(
-        `SELECT "userId"::text AS uid, kind, COALESCE(amount, 0)::float AS amount,
-                to_char(("createdAt" AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS day
-           FROM game_events
-          WHERE "userId"::text = ANY($1::text[]) AND kind IN ('praise', 'chest', 'result', 'craft', 'goal')
-            AND ("createdAt" AT TIME ZONE '${TZ}')::date >= $2::date
-          LIMIT ${MAX_ROWS}`,
+        `WITH ev AS (
+           SELECT "userId"::text AS uid, kind, COALESCE(amount, 0)::float AS amount, ${day} AS d, "createdAt", meta
+             FROM game_events
+            WHERE "userId"::text = ANY($1::text[])
+              AND kind IN ('praise', 'chest', 'result', 'craft', 'goal', 'dev_checkin', 'dev_done')
+              AND ${day} >= $2::date
+            LIMIT ${MAX_ROWS}
+         )
+         SELECT uid, kind, amount, to_char(d, 'YYYY-MM-DD') AS day FROM ev
+          WHERE kind NOT IN ('dev_checkin', 'dev_done')
+         UNION ALL
+         SELECT * FROM (
+           SELECT DISTINCT ON (uid, d) uid, kind, LEAST(amount, ${GOAL_XP_CAPS.checkin})::float AS amount, to_char(d, 'YYYY-MM-DD') AS day
+             FROM ev WHERE kind = 'dev_checkin' ORDER BY uid, d, "createdAt"
+         ) c
+         UNION ALL
+         SELECT * FROM (
+           SELECT DISTINCT ON (uid, date_trunc('week', d)) uid, kind, LEAST(amount, ${GOAL_XP_CAPS.done})::float AS amount,
+                  to_char(d, 'YYYY-MM-DD') AS day
+             FROM ev
+            WHERE kind = 'dev_done'
+              AND (CASE WHEN COALESCE(meta->>'targetDays', '') ~ '^[0-9]{1,4}$' THEN (meta->>'targetDays')::int ELSE 0 END) >= ${GOAL_XP_CAPS.doneMinDays}
+            ORDER BY uid, date_trunc('week', d), "createdAt"
+         ) w`,
         [ids, fromIso],
       );
       return rows.map(r => ({ userId: r.uid, kind: r.kind, amount: num(r.amount), day: r.day }));
@@ -770,6 +795,8 @@ export class GameStoreService {
         `WITH x AS (
            SELECT ("decidedAt" AT TIME ZONE '${TZ}')::date AS day FROM game_fact_requests
             WHERE status = 'approved' AND "decidedAt" IS NOT NULL
+              -- «изучил» и «идея» сверх недельного лимита (опыт 0) золото не дают (ревью)
+              AND (COALESCE(kind, 'result') = 'result' OR COALESCE(xp, 0) > 0)
            UNION ALL
            SELECT ("createdAt" AT TIME ZONE '${TZ}')::date FROM game_events WHERE kind = 'goal'
          )
@@ -783,20 +810,83 @@ export class GameStoreService {
 
   /**
    * v3: этапы бизнеса, дошедшие до плана месяца — событие goal один раз на здание и месяц
-   * (ключ в meta). Опыт — мэру бизнеса (нет мэра — без опыта). Возвращает, сколько добавлено.
+   * (ключ в meta; уникальный индекс + ON CONFLICT — параллельные запросы не задвоят). Опыт —
+   * мэру бизнеса (нет мэра — без опыта), не больше GOAL_XP_MONTH_CAP целей с опытом в месяц
+   * (meta.ym); сверх лимита — событие без опыта (золото клану есть). Возвращает, сколько добавлено.
    */
   async ensureGoals(items: { key: string; userId: string | null; xp: number; text: string; meta: Record<string, any> }[]): Promise<number> {
     let added = 0;
     for (const it of items) {
       const r: any[] = await this.ds.query(
         `INSERT INTO game_events ("userId", "actorId", kind, amount, text, meta)
-         SELECT $1::uuid, NULL, 'goal', $2::numeric, $3::varchar, $4::jsonb
+         SELECT $1::uuid, NULL, 'goal',
+                CASE WHEN $1::uuid IS NULL THEN 0
+                     WHEN (SELECT COUNT(*) FROM game_events g
+                            WHERE g.kind = 'goal' AND g."userId" = $1::uuid AND COALESCE(g.amount, 0) > 0
+                              AND g.meta->>'ym' = $6::text) >= $7::int THEN 0
+                     ELSE $2::numeric END,
+                $3::varchar, $4::jsonb
           WHERE NOT EXISTS (SELECT 1 FROM game_events WHERE kind = 'goal' AND meta->>'key' = $5::text)
+         ON CONFLICT DO NOTHING
+         RETURNING id`,
+        [it.userId, it.userId ? it.xp : 0, it.text.slice(0, 300), JSON.stringify({ ...it.meta, key: it.key }), it.key,
+          String(it.meta?.ym ?? ''), GOAL_XP_MONTH_CAP]);
+      added += rowsOf(r).length;
+    }
+    return added;
+  }
+
+  /**
+   * v3: бонус ремесла один раз на ключ (meta.key) — событие craft (опыт человеку) или метка без
+   * человека (userId null, опыт 0: «этот этап проекта уже видели»). Возвращает, сколько добавлено.
+   */
+  async ensureCraft(items: { key: string; userId: string | null; xp: number; text: string; meta: Record<string, any> }[]): Promise<number> {
+    let added = 0;
+    for (const it of items) {
+      const r: any[] = await this.ds.query(
+        `INSERT INTO game_events ("userId", "actorId", kind, amount, text, meta)
+         SELECT $1::uuid, NULL, 'craft', $2::numeric, $3::varchar, $4::jsonb
+          WHERE NOT EXISTS (SELECT 1 FROM game_events WHERE kind = 'craft' AND meta->>'key' = $5::text)
+         ON CONFLICT DO NOTHING
          RETURNING id`,
         [it.userId, it.userId ? it.xp : 0, it.text.slice(0, 300), JSON.stringify({ ...it.meta, key: it.key }), it.key]);
       added += rowsOf(r).length;
     }
     return added;
+  }
+
+  /** v3: ключи событий craft с префиксом (память бонусов ремесла: какие этапы уже видели). */
+  async craftKeys(prefix: string): Promise<Set<string> | null> {
+    return this.safe('craftKeys', null as Set<string> | null, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT meta->>'key' AS key FROM game_events WHERE kind = 'craft' AND meta ? 'key' AND meta->>'key' LIKE $1 LIMIT ${MAX_ROWS}`,
+        [`${prefix.replace(/[%_\\]/g, '')}%`]);
+      return new Set(rowsOf(rows).map(r => String(r.key)));
+    });
+  }
+
+  /**
+   * v3, цели мэра: ручные этапы, у которых в этом месяце (с fromIso) одобрены заявки «сделали
+   * результат» — ключ «townId:buildingId» → авторы заявок. Цель по ручной цифре засчитывается,
+   * только если факт двигали заявками команды, а не цифрой мэра.
+   */
+  async approvedResultAuthors(fromIso: string): Promise<Map<string, Set<string>> | null> {
+    if (!isDay(fromIso)) return null;
+    return this.safe('approvedResultAuthors', null as Map<string, Set<string>> | null, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT "townId" AS t, "buildingId" AS b, "userId"::text AS uid FROM game_fact_requests
+          WHERE status = 'approved' AND COALESCE(kind, 'result') = 'result' AND "buildingId" <> ''
+            AND COALESCE(delta, 0) > 0 AND "decidedAt" IS NOT NULL
+            AND ("decidedAt" AT TIME ZONE '${TZ}')::date >= $1::date
+          LIMIT ${MAX_ROWS}`, [fromIso]);
+      const out = new Map<string, Set<string>>();
+      for (const r of rowsOf(rows)) {
+        const k = `${r.t}:${r.b}`;
+        if (!out.has(k)) out.set(k, new Set());
+        out.get(k)!.add(String(r.uid));
+      }
+      return out;
+    });
   }
 
   /** v3, мэр: решения по заявкам за 24 часа (по дням решения) с дня fromIso. */
@@ -855,6 +945,20 @@ export class GameStoreService {
       const towns = [...world.towns];
       towns[i] = next;
       await m.query(`UPDATE game_settings SET value = $1::jsonb, "updatedAt" = now() WHERE key = 'world'`, [JSON.stringify({ ...world, towns })]);
+      return next;
+    });
+  }
+
+  /**
+   * v3, PUT /game/world: вся карта под той же блокировкой строки 'world', что правки мэра и
+   * цифры. fn получает сохранённую карту и возвращает новую (или бросает — ничего не пишется).
+   */
+  async replaceWorld(fn: (world: any) => Record<string, any>, fallbackWorld: unknown): Promise<Record<string, any>> {
+    return this.ds.transaction(async m => {
+      const next = fn(await this.lockWorld(m, fallbackWorld));
+      await m.query(
+        `INSERT INTO game_settings (key, value, "updatedAt") VALUES ('world', $1::jsonb, now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()`, [JSON.stringify(next)]);
       return next;
     });
   }

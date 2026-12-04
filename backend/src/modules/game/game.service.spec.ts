@@ -29,7 +29,8 @@ const by = <T>(ids: string[], f: (id: string) => T | undefined) =>
 
 function make(opts: {
   settings?: Record<string, any>; projects?: any[]; closed?: Record<string, any[]>; users?: any[]; requests?: any[]; approve?: string;
-  activity?: Record<string, any>; approvedWithXp?: number; states?: Record<string, any>;
+  activity?: Record<string, any>; approvedWithXp?: number; states?: Record<string, any>; jobs?: any[];
+  authors?: Map<string, Set<string>>;
 } = {}) {
   clearResponseCache();
   const calls: Record<string, any[]> = {
@@ -39,6 +40,7 @@ function make(opts: {
   };
   // Сохранённая карта (для правки схемы под блокировкой) — последнее, что записали.
   let storedWorld: any = opts.settings?.world ? JSON.parse(JSON.stringify(opts.settings.world)) : null;
+  let worldDirty = false;
   const people = [...active, ...(opts.users || [])];
   const reqs: any[] = opts.requests || [];
   const dueSoon = (n: number, overdue = 0) => Array.from({ length: n }, (_, i) => ({
@@ -63,6 +65,8 @@ function make(opts: {
     craftItems: async () => [],
     stepSignals: async () => ({ timeLog: false, card: false, lead: false, ids: [] }),
     leadSteps: async () => [],
+    shootDays: async () => [],
+    devStages: async () => [],
     bricksWeekByUser: async () => ({ u1: 4, u2: 1 }),
     buildingFacts: async () => ({ smm: { a: 12 } }),
     housesSmm: async () => [], housesPrep: async () => [], housesDev: async () => [], housesTasks: async () => [],
@@ -71,7 +75,8 @@ function make(opts: {
     ceoWeeks: async () => [],
   };
   const store: any = {
-    settings: async () => opts.settings || { citadel: { accountId: 'acc1' } },
+    // Карту, изменённую под блокировкой (правка схемы, PUT карты), читаем обратно — как база.
+    settings: async () => (worldDirty ? { ...(opts.settings || {}), world: storedWorld } : opts.settings || { citadel: { accountId: 'acc1' } }),
     saveSetting: async (k: string, v: any) => { calls.saveSetting.push([k, v]); if (k === 'world') storedWorld = JSON.parse(JSON.stringify(v)); },
     saveAutoWorld: async (v: any) => { calls.saveSetting.push(['world', v]); storedWorld = JSON.parse(JSON.stringify(v)); },
     crmProjects: async () => opts.projects || [],
@@ -105,6 +110,9 @@ function make(opts: {
     houseCounts: async () => ({ u1: { smm: 3, dev: 0, sales: 0, prep: 0, tasks: 1 }, u2: { smm: 0, dev: 2, sales: 0, prep: 0, tasks: 2 } }),
     gold: async () => ({ total: 12, last30: 6 }),
     ensureGoals: async (items: any[]) => { calls.goals.push(...items); return 0; },
+    ensureCraft: async () => 0,
+    craftKeys: async () => new Set<string>(),
+    approvedResultAuthors: async () => opts.authors || new Map(),
     quickDecisions: async () => [],
     approvedWithXp: async () => opts.approvedWithXp ?? 0,
     setRequestTask: async (...a: any[]) => { calls.setTask.push(a); },
@@ -119,10 +127,19 @@ function make(opts: {
       if (i < 0) return null;
       const next = fn(JSON.parse(JSON.stringify(w.towns[i])));
       w.towns[i] = next;
+      worldDirty = true;
       return next;
     },
     unlinkBuilding: async (...a: any[]) => { calls.unlink.push(a); },
-    jobs: async () => [],
+    // Вся карта под блокировкой (PUT /game/world): fn получает сохранённую карту.
+    replaceWorld: async (fn: (w: any) => any, fallback: any) => {
+      const next = fn(JSON.parse(JSON.stringify(storedWorld || fallback)));
+      storedWorld = JSON.parse(JSON.stringify(next));
+      worldDirty = true;
+      calls.saveSetting.push(['world', next]);
+      return next;
+    },
+    jobs: async () => opts.jobs || [],
     addEvent: async (e: any) => { calls.addEvent.push(e); },
     addLink: async (l: any) => { calls.addLink.push(l); },
     user: async (id: string) => [FOUNDER, SABRINA, TIMUR, ...(opts.users || [])].find(u => u.id === id) || null,
@@ -615,6 +632,64 @@ describe('GameService v3 — заявки «изучил» и «идея» (п.5
     expect(calls.unlink[0]).toEqual(['cast', 'f']);
     const r = await svc.road(asUser(SAMAD), 'cast', { rev: 4, from: 'a', to: 'e' }, 'add');
     expect(r.roads.some(x => x[0] === 'a' && x[1] === 'e')).toBe(true);
+  });
+
+  it('гонка: мэр добавил этап → PUT карты со старой версией — 409, этап мэра цел; основатель узнаёт о правке', async () => {
+    const { svc, calls } = mk();
+    const w = await svc.world(FOUNDER);
+    const draft: any[] = JSON.parse(JSON.stringify(w.towns)).map((t: any) => { delete t.jobs; return t; });
+    expect(draft.find(t => t.id === 'cast').rev).toBe(2);
+    calls.changed.length = 0;
+    await svc.addStage(asUser(SAMAD), 'cast', { rev: 2, name: 'Отзывы', unit: 'отзывов', plan: 10 } as any);
+    expect(calls.changed.some(([u]) => u === FOUNDER.id)).toBe(true);
+    const before = calls.saveSetting.filter(([k]) => k === 'world').length;
+    let err: any = null;
+    try { await svc.saveWorld(FOUNDER, draft); } catch (e) { err = e; }
+    expect(!!err).toBe(true);
+    if (typeof err?.getStatus === 'function' && typeof err.getStatus() === 'number') {
+      expect(err.getStatus()).toBe(409);
+      expect(err.getResponse().towns.find((t: any) => t.id === 'cast').buildings.some((b: any) => b.name === 'Отзывы')).toBe(true);
+    }
+    expect(calls.saveSetting.filter(([k]) => k === 'world')).toHaveLength(before);
+    // свежая карта — сохраняется; версия растёт только у изменённого города
+    const fresh: any[] = JSON.parse(JSON.stringify((await svc.world(FOUNDER)).towns)).map((t: any) => { delete t.jobs; return t; });
+    const cast = fresh.find(t => t.id === 'cast');
+    expect(cast.rev).toBe(3);
+    cast.goal = 'Цель: 10 отзывов';
+    const saved = await svc.saveWorld(FOUNDER, fresh);
+    expect(saved.towns.find(t => t.id === 'cast')!.rev).toBe(4);
+    expect(saved.towns.find(t => t.id === 'smm')!.rev || 0).toBe(fresh.find(t => t.id === 'smm').rev || 0);
+  });
+
+  it('город бизнеса: название чужой задачи команде не отдаётся, своя — видна, основателю — все', async () => {
+    const job = (npc: string, title: string) => ({ taskId: `t-${npc}`, townId: 'cast', buildingId: 'b', assigneeId: npc, title, amount: 2, unit: 'h', units: 1, late: false, deadlineAt: null });
+    const { svc } = mk({ jobs: [job(ALI.id, 'Сайт: форма'), job(SAMAD.id, 'Договор с клиникой')] });
+    const v = await svc.townView(asUser(ALI), 'cast');
+    expect(v.jobs.find(j => j.npc === ALI.id)!.title).toBe('Сайт: форма');
+    expect(v.jobs.find(j => j.npc === SAMAD.id)).toMatchObject({ title: '', b: 'b', units: 1 });
+    const f = await svc.townView(asUser(FOUNDER), 'cast');
+    expect(f.jobs.map(j => j.title).sort()).toEqual(['Договор с клиникой', 'Сайт: форма']);
+  });
+
+  it('цель месяца мэра: ручной этап — только если двигали заявки команды; новый план этого месяца — нет', async () => {
+    const reached = (extra: any = {}) => {
+      const w = world();
+      const cast = w.towns.find((t: any) => t.id === 'cast');
+      const b = cast.buildings.find((x: any) => x.id === 'b');
+      Object.assign(b, { plan: 1, fact: 1, ...extra });
+      return w;
+    };
+    const run = async (o: any) => {
+      const { svc, calls } = make({ settings: { citadel: {}, world: o.world }, users, authors: o.authors });
+      await svc.world(FOUNDER);
+      return calls.goals.filter((g: any) => g.key.startsWith('goal:cast:b:'));
+    };
+    expect(await run({ world: reached() })).toHaveLength(0);
+    expect(await run({ world: reached(), authors: new Map([['cast:b', new Set([SAMAD.id])]]) })).toHaveLength(0);
+    const ok = await run({ world: reached(), authors: new Map([['cast:b', new Set([ALI.id])]]) });
+    expect(ok).toHaveLength(1);
+    expect(ok[0]).toMatchObject({ userId: SAMAD.id, xp: 30 });
+    expect(await run({ world: reached({ planAt: '2026-12-02' }), authors: new Map([['cast:b', new Set([ALI.id])]]) })).toHaveLength(0);
   });
 });
 

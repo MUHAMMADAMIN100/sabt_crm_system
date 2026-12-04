@@ -7,7 +7,7 @@ import {
   deadlineAfterHours, energyFor, investedShareOf, milestoneOf, momentumInputs, normalizeStoredTowns, streakDays,
   townOfTask, validateWorldTowns, xpOfClosed, utilitiesOf, crmStatusOf, restartStartups, teamByRoles,
   canDecideTown, canRequestTown, defaultMayor, factRequestView, isMoneyBuilding, projectTownsFor, seasonState, startupsV3,
-  validateFactRequest, validateFactValue, withBuildingFact,
+  validateFactRequest, validateFactValue, withBuildingFact, mergeWorldSave,
   noMoneyTowns, noMoneyCitadel, validateRequestInput, personProps, utilitiesWithProps, validatePropsCatalog, activityOf,
   activityPublic, addStage, patchStage, deleteStage, roadOp, autoPlace, nextStageId, craftUnits, stepQuest, orderedBuildings,
   craftWeight, isMoneyUnit,
@@ -435,6 +435,10 @@ describe('заявки «сделали результат» и цифра мэ�
     expect(withBuildingFact(next, 'cast', 'e', { set: 7 })!.towns.find((t: Town) => t.id === 'cast').buildings.find((x: any) => x.id === 'e').fact).toBe(7);
     expect(withBuildingFact(stored, 'cast', 'zz', { add: 1 })).toBeNull();
     expect(withBuildingFact(null, 'cast', 'e', { add: 1 })).toBeNull();
+    // v3 (ревью): цифра поднимает версию только своего города — черновик со старой цифрой получит 409
+    const revOf = (w: any, id: string) => w.towns.find((t: Town) => t.id === id).rev || 0;
+    expect(revOf(again, 'cast')).toBe(revOf(stored, 'cast') + 2);
+    expect(revOf(again, 'smm')).toBe(revOf(stored, 'smm'));
   });
 
   it('бизнес-стройки v3: команда и мэр видят все здания (денег нет), canEdit — мэру', () => {
@@ -648,6 +652,13 @@ describe('v3: схема ↔ город (п.12)', () => {
     expect(hasRoad(ins.roads, 'b', 'e')).toBe(true);
     expect(hasRoad(ins.roads, 'e', 'c')).toBe(true);
     expect(hasRoad(ins.roads, 'b', 'c')).toBe(false);
+    // v3 (ревью): у этапа два выхода — режется именно выбранная связь; нет такой — ошибка
+    const fork = { ...sabt(), roads: [...sabt().roads, ['b', 'd']] as [string, string][] };
+    const ins2 = addStage(fork, { rev: 4, name: 'Демо', unit: 'демо', plan: 2, afterId: 'b', insertTo: 'd' }, { founder: false }).town;
+    expect(hasRoad(ins2.roads, 'b', 'c')).toBe(true);
+    expect(hasRoad(ins2.roads, 'b', 'd')).toBe(false);
+    expect(hasRoad(ins2.roads, 'b', 'e') && hasRoad(ins2.roads, 'e', 'd')).toBe(true);
+    expect(() => addStage(fork, { rev: 4, name: 'Демо', unit: 'демо', plan: 2, afterId: 'b', insert: true, insertTo: 'a' }, { founder: true })).toThrow(/Связь/);
     expect(() => addStage(sabt(), { rev: 4, name: 'Лиды', unit: 'лидов', plan: 5, source: { type: 'new_leads' } }, { founder: false })).toThrow(/основател/);
     const crm = addStage(sabt(), { rev: 4, name: 'Оплатили', unit: 'клиентов', plan: 5, source: { type: 'paid_clients' } }, { founder: true }).town;
     expect(crm.buildings.find(x => x.id === 'e')!.type).toBe('bank');
@@ -655,8 +666,13 @@ describe('v3: схема ↔ город (п.12)', () => {
     expect(() => addStage(sabt(), { rev: 4, name: 'Оплата', unit: 'шт', plan: 5, source: { type: 'revenue' } }, { founder: true })).toThrow(/нет денег/);
   });
   it('правка: x/y → auto = false; источник — только основатель; удалить этап — вместе с дорогами', () => {
-    const p = patchStage(sabt(), 'b', { rev: 4, name: 'Instagram и TikTok', x: 420, y: 130 }, { founder: false });
+    const p = patchStage(sabt(), 'b', { rev: 4, name: 'Instagram и TikTok', x: 420, y: 130 }, { founder: false, day: '2026-12-05' });
     expect(p.buildings.find(x => x.id === 'b')).toMatchObject({ name: 'Instagram и TikTok', x: 420, y: 130, auto: false });
+    expect(p.buildings.find(x => x.id === 'b')!.planAt).toBeUndefined();
+    // v3 (ревью): сменили план — день смены (цель этого месяца по этапу не засчитывается)
+    const lowered = patchStage(sabt(), 'b', { rev: 4, plan: 1 }, { founder: false, day: '2026-12-05' });
+    expect(lowered.buildings.find(x => x.id === 'b')!.planAt).toBe('2026-12-05');
+    expect(addStage(sabt(), { rev: 4, name: 'Отзывы', unit: 'шт', plan: 1 }, { founder: false, day: '2026-12-05' }).town.buildings.find(x => x.id === 'e')!.planAt).toBe('2026-12-05');
     expect(() => patchStage(sabt(), 'b', { rev: 4, source: { type: 'new_leads' } }, { founder: false })).toThrow();
     const d = deleteStage(sabt(), 'b');
     expect(d.buildings.map(x => x.id)).toEqual(['a', 'c', 'd']);
@@ -685,6 +701,30 @@ describe('v3: схема ↔ город (п.12)', () => {
     expect(clean[0].rev).toBe(3);
     expect(clean[0].buildings[0].auto).toBe(true);
     expect(clean[0].buildings[1].auto).toBeUndefined();
+  });
+  it('PUT карты: чужая версия — конфликт; rev растёт только у изменённых; своя цифра — без rev; planAt переносится', () => {
+    const stored = towns().map(x => ({ ...x, crm: { projectIds: [], directions: x.crm.directions }, rev: 3 }));
+    stored[0].buildings[0] = { ...stored[0].buildings[0], planAt: '2026-11-02' };
+    const sent = (list: Town[]) => new Map(list.map(t => [t.id, t.rev || 0]));
+    // мэр успел добавить этап (rev 4), основатель шлёт черновик с rev 3
+    const mayor = stored.map(t => (t.id === 'sabt' ? addStage(t, { rev: 3, name: 'Отзывы', unit: 'шт', plan: 1 }, { founder: false }).town : t));
+    expect(mergeWorldSave(validateWorldTowns(stored), mayor, sent(stored), '2026-12-05')).toEqual({ conflict: ['sabt'] });
+    // без изменений — версии те же; старый клиент без rev — без проверки
+    const same = mergeWorldSave(validateWorldTowns(stored), stored, sent(stored), '2026-12-05') as { towns: Town[] };
+    expect(same.towns.map(t => t.rev)).toEqual(stored.map(() => 3));
+    expect('towns' in mergeWorldSave(validateWorldTowns(stored), mayor, new Map(), '2026-12-05')).toBe(true);
+    // своя «быстрая цифра» — версия та же; новый план и новое здание — planAt = сегодня, старое — переносится
+    const edit = JSON.parse(JSON.stringify(stored));
+    const manual = edit[0].buildings.findIndex((b: any) => b.source.type === 'manual');
+    edit[0].buildings[manual].fact = 7;
+    const f = mergeWorldSave(validateWorldTowns(edit), stored, sent(stored), '2026-12-05') as { towns: Town[] };
+    expect(f.towns[0].rev).toBe(3);
+    edit[0].buildings[1].plan = (edit[0].buildings[1].plan || 0) + 5;
+    const g = mergeWorldSave(validateWorldTowns(edit), stored, sent(stored), '2026-12-05') as { towns: Town[] };
+    expect(g.towns[0].rev).toBe(4);
+    expect(g.towns[1].rev).toBe(3);
+    expect(g.towns[0].buildings[0].planAt).toBe('2026-11-02');
+    expect(g.towns[0].buildings[1].planAt).toBe('2026-12-05');
   });
 });
 
@@ -718,5 +758,9 @@ describe('v3: ремесло роли (п.3, 14)', () => {
     const u = craftUnits({ ...base, kind: 'edit', items: [item({ movedToday: true })] });
     expect(stepQuest(u, false)).toMatchObject({ kind: 'step', unitId: 'c1', done: true, title: 'Двинуть «Ролик: Открытие салона»' });
     expect(stepQuest([], true)).toBeNull();
+    // v3 (ревью): у СММ с двумя клиентами — любой шаг дня закрывает квест
+    const two = craftUnits({ ...base, kind: 'edit', items: [item(), item({ id: 'c2', deadlineAt: '2026-12-07T10:00:00.000Z' })] });
+    expect(stepQuest(two, false)!.done).toBe(false);
+    expect(stepQuest(two, true)!.done).toBe(true);
   });
 });

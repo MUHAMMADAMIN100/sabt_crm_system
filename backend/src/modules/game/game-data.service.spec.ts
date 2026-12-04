@@ -1,7 +1,7 @@
 // Чистые помощники чтения данных «Игры» (04.12.2026). SQL проверяется на
 // рабочей базе глазами; здесь — даты циклов, статусы и разбор графика.
 import {
-  GameDataService, inRow, lateMinutes, leadStageIndex, parseWorkdays, shiftStatusOf, smmCycleWindows, weekDaysOf,
+  CONTENT_WEIGHT_SQL, GameDataService, TASK_WEIGHT_SQL, inRow, lateMinutes, leadStageIndex, parseWorkdays, shiftStatusOf, smmCycleWindows, weekDaysOf,
 } from './game-data.service';
 
 describe('smmCycleWindows', () => {
@@ -122,6 +122,8 @@ describe('GameDataService — ошибка источника не роняет 
     await expect(svc.leadSteps(['u1'], '2026-12-01')).resolves.toEqual([]);
     await expect(svc.craftItems('u1', ['edit'])).resolves.toBeNull();
     await expect(svc.stepSignals('u1', '2026-12-04')).resolves.toEqual({ timeLog: false, card: false, lead: false, ids: [] });
+    await expect(svc.shootDays(['u1'], '2026-12-01')).resolves.toEqual([]);
+    await expect(svc.devStages()).resolves.toBeNull();
   });
 
   it('без сервисов соседних модулей — «нет данных»', async () => {
@@ -145,6 +147,25 @@ describe('GameDataService — ошибка источника не роняет 
     const sql = sqls.find(x => x.includes('finance_transactions'))!;
     expect(sql).toContain('COUNT(DISTINCT');
     expect(sql).not.toMatch(/SUM\(/i);
+  });
+
+  it('v3 (ревью): вес — без storyPoints (правит исполнитель) и без durationMin (длительность съёмки)', () => {
+    expect(TASK_WEIGHT_SQL('t')).not.toContain('storyPoints');
+    expect(TASK_WEIGHT_SQL('t')).toContain('estimatedHours');
+    expect(CONTENT_WEIGHT_SQL('ci')).not.toContain('durationMin');
+  });
+
+  it('v3 (ревью): шаги лидов — первое событие по всем людям, лимит в день, выигрыш только с проектом', async () => {
+    const sqls: string[] = [];
+    const ds = { query: jest.fn((sql: string) => { sqls.push(sql); return Promise.resolve([{ uid: 'u1', lead: 'l1', to: 'won', day: '2026-12-04', won_ok: false }]); }) } as any;
+    const rows = await new GameDataService(ds).leadSteps(['u1'], '2026-12-01');
+    expect(rows).toEqual([{ userId: 'u1', leadId: 'l1', to: 'won', day: '2026-12-04', wonOk: false }]);
+    const sql = sqls[0];
+    // DISTINCT ON — до фильтра по людям (в CTE firsts нет user_id = ANY)
+    expect(sql.slice(0, sql.indexOf('mine AS'))).not.toContain('ANY($1');
+    expect(sql).toContain('client_leads');
+    expect(sql).toContain('"projectId" IS NOT NULL');
+    expect(sql).toMatch(/n <= \d+/);
   });
 
   it('aiLight: нет журнала ai_usage — право всё равно считается', async () => {

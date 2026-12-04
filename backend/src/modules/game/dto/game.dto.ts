@@ -138,6 +138,10 @@ export class GameStageDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean()
   insert?: boolean;
 
+  @ApiPropertyOptional({ description: 'Вставка: какую связь afterId → insertTo разорвать' })
+  @IsOptional() @IsString() @Matches(/^([a-z0-9_-]{1,40})?$/i)
+  insertTo?: string | null;
+
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(-4000) @Max(4000)
   x?: number;
 

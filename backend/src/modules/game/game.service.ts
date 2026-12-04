@@ -86,7 +86,7 @@ import {
   canDecideTown, canRequestTown, factRequestView, projectTownsFor, seasonState, startupsV3,
   validateFactValue, townOfTask, directionOfProjectType,
   noMoneyTowns, noMoneyCitadel, validateRequestInput, normalizePropsCatalog, validatePropsCatalog, personProps, utilitiesWithProps,
-  activityOf, activityPublic, addStage, patchStage, deleteStage, roadOp, craftUnits, stepQuest,
+  activityOf, activityPublic, addStage, patchStage, deleteStage, roadOp, craftUnits, stepQuest, mergeWorldSave,
 } from './game-views';
 import type { ActivityWork, AutoProps, FactRequestRow, PersonAllocation, PersonViewer, PropMark, TownIndex } from './game-views';
 import type {
@@ -459,16 +459,32 @@ export class GameService implements OnModuleInit {
 
   /**
    * v3: этапы, дошедшие до плана месяца, — событие goal (раз на здание и месяц): +1 золото
-   * клану, +30 опыта мэру. Под «Войти как» не пишем. Новое — сброс кэша.
+   * клану, +30 опыта мэру (не больше GOAL_XP_MONTH_CAP в месяц). Под «Войти как» не пишем.
+   * v3 (ревью), анти-накрутка мэра: этап, созданный или с новым планом в этом месяце (planAt), не
+   * считается; ручная цифра и дом-продукт не месячные — считаются, только если в этом месяце их
+   * двигали одобренные заявки команды (не самого мэра). CRM-источники — месячный факт, как есть.
    */
   private async markGoals(towns: Town[], ym: string, user: GameViewer): Promise<void> {
     if (user.impersonatorId) return;
-    const items = towns.flatMap(t => (t.buildings || [])
-      .filter(b => b.plan > 0 && b.fact >= b.plan)
-      .map(b => ({
+    const from = `${ym}-01`;
+    const cand = towns.flatMap(t => (t.buildings || [])
+      .filter(b => b.plan > 0 && b.fact >= b.plan && !(b.planAt && b.planAt >= from))
+      .map(b => ({ t, b })));
+    if (!cand.length) return;
+    const hand = cand.some(x => !x.b.source || x.b.source.type === 'manual');
+    const authors = hand
+      ? await cachedResponse(`game:goalAuthors:${from}:${gameGen}`, TTL, () => this.store.approvedResultAuthors(from))
+      : null;
+    const items = cand
+      .filter(({ t, b }) => {
+        if (b.source && b.source.type !== 'manual') return true;
+        const who = authors?.get(`${t.id}:${b.id}`);
+        return !!who && [...who].some(uid => uid !== t.mayorId);
+      })
+      .map(({ t, b }) => ({
         key: `goal:${t.id}:${b.id}:${ym}`, userId: t.mayorId || null, xp: XP_POINTS.goal,
         text: `${t.name} · ${b.name}: план месяца`, meta: { townId: t.id, buildingId: b.id, ym },
-      })));
+      }));
     if (!items.length) return;
     try {
       const added = await this.store.ensureGoals(items);
@@ -639,16 +655,23 @@ export class GameService implements OnModuleInit {
     return out;
   }
 
-  /** Опыт ремесла из CRM (повторно и идемпотентно): шаги лидов (+5, договор +50), быстрые решения мэра (+3, до 10 в неделю). */
+  /**
+   * Опыт ремесла из CRM (повторно и идемпотентно): шаги лидов (+5, до 10 в день; договор +50 —
+   * только с проектом CRM), быстрые решения мэра (+3, до 10 в неделю), выезд снят в срок (+20).
+   * Бонус этапа разработки — событием craft (syncDevStages), его читает xpEvents.
+   */
   private async craftXpRows(userIds: string[], fromIso: string): Promise<XpEventRow[]> {
-    const [steps, quick] = await Promise.all([
+    const [steps, quick, shoots] = await Promise.all([
       this.data.leadSteps(userIds, fromIso),
       this.store.quickDecisions(userIds, fromIso),
+      this.data.shootDays(userIds, fromIso),
+      this.syncDevStages(),
     ]);
     const rows: XpEventRow[] = steps.map(s => ({
       userId: s.userId, kind: 'craft', day: s.day,
-      amount: XP_POINTS.leadStep + (s.to === 'won' ? XP_POINTS.wonDeal : 0),
+      amount: XP_POINTS.leadStep + (s.to === 'won' && s.wonOk ? XP_POINTS.wonDeal : 0),
     }));
+    for (const d of shoots) rows.push({ userId: d.userId, kind: 'craft', day: d.day, amount: XP_POINTS.shootDay });
     const perWeek = new Map<string, number>();
     for (const q of [...quick].sort((a, b) => a.day.localeCompare(b.day))) {
       const key = `${q.userId}|${weekStart(q.day)}`;
@@ -658,6 +681,38 @@ export class GameService implements OnModuleInit {
       rows.push({ userId: q.userId, kind: 'craft', day: q.day, amount: XP_POINTS.pmQuick });
     }
     return rows;
+  }
+
+  /**
+   * v3, разработка: проект перешёл на новый этап (devStage) — +30 каждому, у кого за 14 дней были
+   * его задачи; сдача (этап 6) — +100. Память — события craft с ключом dev:<проект>:<этап>:
+   * первый раз проект только запоминается (без опыта задним числом). Не чаще раза в 5 минут.
+   */
+  private devSyncAt = 0;
+  private async syncDevStages(): Promise<void> {
+    const now = this.now().getTime();
+    if (now - this.devSyncAt < HEAVY_TTL) return;
+    this.devSyncAt = now;
+    try {
+      const [projects, seen] = await Promise.all([this.data.devStages(), this.store.craftKeys('dev:')]);
+      if (!projects || !seen) return;
+      const items: { key: string; userId: string | null; xp: number; text: string; meta: Record<string, any> }[] = [];
+      for (const p of projects) {
+        if (!(p.stage >= 1 && p.stage <= 6)) continue;
+        const mark = `dev:${p.projectId}:${p.stage}`;
+        if (seen.has(mark)) continue;
+        const known = [...seen].some(k => k.startsWith(`dev:${p.projectId}:`));
+        const xp = p.stage >= 6 ? XP_POINTS.devDone : XP_POINTS.devStage;
+        const text = `${p.name || 'Проект'}: ${p.stage >= 6 ? 'проект сдан' : `этап ${p.stage}`}`.slice(0, 300);
+        if (known) {
+          for (const uid of p.people) items.push({ key: `${mark}:${uid}`, userId: uid, xp, text, meta: { projectId: p.projectId, devStage: p.stage } });
+        }
+        items.push({ key: mark, userId: null, xp: 0, text, meta: { projectId: p.projectId, devStage: p.stage } });
+      }
+      if (items.length && (await this.store.ensureCraft(items)) > 0) gameGen++;
+    } catch (e: any) {
+      this.logger.warn(`game dev stages failed: ${String(e?.message || e).slice(0, 160)}`);
+    }
   }
 
   /** Ремесло человека: единицы в работе, итог месяца, шаг дня (нет у основателя). */
@@ -1546,17 +1601,39 @@ export class GameService implements OnModuleInit {
     } catch (e: any) {
       throw new BadRequestException(String(e?.message || 'Неверная карта бизнесов'));
     }
+    // Какие версии городов прислал клиент: старый клиент без rev — без проверки версии.
+    const sentRev = new Map<string, number>();
+    for (const t of Array.isArray(towns) ? towns : []) {
+      if (t && typeof t === 'object' && typeof (t as any).id === 'string' && Number.isFinite((t as any).rev)) {
+        sentRev.set((t as any).id, Math.floor((t as any).rev));
+      }
+    }
     // Разовые правки сервера (сезон, стартапы v3, без денег) — до сохранения: потом отметки
     // стоят, и они уже не тронут карту основателя.
-    // v3: версия схемы растёт — открытые редакторы схемы узнают, что карту поменяли.
     const cur = await this.config();
-    const revOf = new Map(cur.towns.map(t => [t.id, t.rev || 0]));
-    clean = clean.map(t => ({ ...t, rev: Math.max(t.rev || 0, revOf.get(t.id) || 0) + 1 }));
     const day = this.today();
-    await this.store.saveSetting(GAME_SETTING_KEYS.world, {
-      towns: clean, crmAutoAt: day, factsCleanAt: day, startupsV2At: day, startupsV3At: day, season1At: day, noMoneyAt: day,
+    // v3: под блокировкой карты, как правки мэра и цифры: чужая версия города — 409 со свежей
+    // картой (мэр успел добавить этап, одобрили заявку). rev растёт только у изменённых городов.
+    let conflict: Town[] | null = null;
+    let saved: Town[] = clean;
+    await this.store.replaceWorld(world => {
+      const stored = normalizeStoredTowns(world, cur.towns);
+      const m = mergeWorldSave(clean, stored, sentRev, day);
+      if ('conflict' in m) {
+        conflict = noMoneyTowns(stored, { once: false });
+        throw new Error('rev');
+      }
+      saved = m.towns;
+      return {
+        ...(world && typeof world === 'object' && !Array.isArray(world) ? world : {}),
+        towns: m.towns, crmAutoAt: day, factsCleanAt: day, startupsV2At: day, startupsV3At: day, season1At: day, noMoneyAt: day,
+      };
+    }, this.worldValue(cur)).catch((e: any) => {
+      if (!conflict) throw e;
     });
-    this.changed([user.id]);
+    if (conflict) throw new ConflictException({ message: 'Карту уже поменяли — обновите', towns: conflict });
+    // Мэрам и командам открытых городов — обновить схему и город.
+    this.changed([user.id, ...saved.flatMap(t => [t.mayorId, ...(t.team || [])])]);
     return this.world(user);
   }
 
@@ -1744,6 +1821,11 @@ export class GameService implements OnModuleInit {
     return level ? '+1 улучшение' : `+${fmtNum(delta)}${unit ? ` ${unit}` : ''}`;
   }
 
+  /** Основатели (активные) — им тоже «game:changed»: открытая карта узнаёт о правке мэра. */
+  private async founderIds(): Promise<string[]> {
+    return ((await this.data.activeUsers()) || []).filter(u => u.isFounder).map(u => u.id);
+  }
+
   /** Колокольчик и Telegram по заявке; ошибка доставки не ломает действие. */
   private async notifyRequest(userId: string, title: string, message: string, link: string, alertKey?: string): Promise<void> {
     await this.notifications?.create({
@@ -1877,7 +1959,7 @@ export class GameService implements OnModuleInit {
     }
     const head = kind === 'learning' ? '📚 «Изучил» одобрено' : kind === 'idea' ? '💡 Идея одобрена' : '✅ Результат подтверждён';
     await this.notifyRequest(row.userId, head, `${what}${xp > 0 ? ` (+${xp} опыта)` : ''}`, '/game/me');
-    this.changed([user.id, row.userId, target?.id]);
+    this.changed([user.id, row.userId, target?.id, town?.mayorId, ...(town?.team || []), ...(await this.founderIds())]);
     const fresh = await this.store.factRequest(row.id);
     return factRequestView(fresh || { ...row, status: 'approved', xp, taskId }, cfg.towns);
   }
@@ -1951,7 +2033,9 @@ export class GameService implements OnModuleInit {
       canEdit: decide,
       canDecide: decide,
       town: { ...rest, rev: withFacts.rev || 0 },
-      jobs: jobs.filter(j => j.townId === town.id).map(j => this.jobOf(j)),
+      // Название задачи CRM — только себе и основателю (как «чем занят»); чужим — здание, срок, просрочка.
+      jobs: jobs.filter(j => j.townId === town.id).map(j => this.jobOf(j))
+        .map(j => (full || j.npc === user.id ? j : { ...j, title: '' })),
       people: users.map(u => {
         const role = normRole(u.role);
         const shift = shifts[u.id] ?? null;
@@ -2015,18 +2099,18 @@ export class GameService implements OnModuleInit {
     }
     if (bad) throw new BadRequestException(bad);
     if (!next) throw new BadRequestException('Бизнес не найден');
-    this.changed([user.id, ...(town.team || []), town.mayorId]);
+    this.changed([user.id, ...(town.team || []), town.mayorId, ...(await this.founderIds())]);
     return this.townForEditor(next, founder);
   }
 
   /** POST /game/towns/:id/stages — новый этап: в городе сразу дом на свободном участке. */
   async addStage(user: GameViewer, townId: string, body: StageInput): Promise<Town> {
-    return this.editTown(user, townId, body?.rev, 'mayor', (t, founder) => addStage(t, body, { founder }).town);
+    return this.editTown(user, townId, body?.rev, 'mayor', (t, founder) => addStage(t, body, { founder, day: this.today() }).town);
   }
 
   /** PATCH /game/towns/:id/stages/:bid — изменить этап (мэр — без источника цифры). */
   async patchStage(user: GameViewer, townId: string, bid: string, body: StagePatch): Promise<Town> {
-    return this.editTown(user, townId, body?.rev, 'mayor', (t, founder) => patchStage(t, String(bid || ''), body, { founder }));
+    return this.editTown(user, townId, body?.rev, 'mayor', (t, founder) => patchStage(t, String(bid || ''), body, { founder, day: this.today() }));
   }
 
   /** DELETE /game/towns/:id/stages/:bid — удалить этап и его дороги (только основатель); задачи CRM остаются. */
@@ -2122,7 +2206,7 @@ export class GameService implements OnModuleInit {
     }
     const ok = await this.store.setBuildingFact(town.id, building.id, fact, this.worldValue(cfg));
     if (!ok) throw new BadRequestException('Здание не найдено');
-    this.changed([user.id, ...(town.team || []), town.mayorId]);
+    this.changed([user.id, ...(town.team || []), town.mayorId, ...(await this.founderIds())]);
     return { ok: true };
   }
 }

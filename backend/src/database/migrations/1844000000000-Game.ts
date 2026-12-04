@@ -126,4 +126,8 @@ export const GAME_DDL: string[] = [
   `ALTER TABLE game_fact_requests ADD COLUMN IF NOT EXISTS xp smallint`,
   // Бонусы ремесла и цели бизнеса идемпотентны: один ключ — одно событие.
   `CREATE INDEX IF NOT EXISTS "IDX_game_events_key" ON game_events ((meta->>'key')) WHERE meta ? 'key'`,
+  // v3 (ревью): цель месяца и бонус ремесла — строго одно событие на ключ, даже при параллельных
+  // запросах (вставка — ON CONFLICT DO NOTHING). С начала сезона v3: старые строки не мешают.
+  `CREATE UNIQUE INDEX IF NOT EXISTS "UQ_game_events_kind_key" ON game_events (kind, (meta->>'key'))
+     WHERE kind IN ('goal', 'craft') AND meta ? 'key' AND "createdAt" >= '2026-12-05 00:00:00+05'`,
 ];

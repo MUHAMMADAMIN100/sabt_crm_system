@@ -571,6 +571,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 function text(v: unknown, max: number, what: string, required = false): string {
   if (v === undefined || v === null) {
@@ -1038,7 +1039,8 @@ export function validateFactValue(b: Pick<TownBuilding, 'source' | 'mode'>, fact
 
 /**
  * Изменить «сделано» здания в сохранённой карте (game_settings.world) — копия, без мутаций.
- * set — новая цифра, add — прибавить. Нет бизнеса или здания — null.
+ * set — новая цифра, add — прибавить. Нет бизнеса или здания — null. v3: версия города
+ * (rev) растёт — черновик основателя со старой цифрой не затрёт новую (409 при PUT /game/world).
  */
 export function withBuildingFact(
   world: unknown, townId: string, buildingId: string, change: { set: number } | { add: number },
@@ -1046,19 +1048,69 @@ export function withBuildingFact(
   if (!isObj(world) || !Array.isArray(world.towns)) return null;
   let found = false;
   const towns = world.towns.map((t: any) => {
-    if (!isObj(t) || t.id !== townId || !Array.isArray(t.buildings)) return t;
+    if (!isObj(t) || t.id !== townId || !Array.isArray(t.buildings) || !t.buildings.some((b: any) => isObj(b) && b.id === buildingId)) return t;
+    found = true;
     return {
       ...t,
       buildings: t.buildings.map((b: any) => {
         if (!isObj(b) || b.id !== buildingId) return b;
-        found = true;
         const cur = finite(b.fact) ? b.fact : 0;
         const next = 'set' in change ? change.set : cur + change.add;
         return { ...b, fact: Math.min(WORLD_LIMITS.number, Math.max(0, Math.round(next * 10) / 10)) };
       }),
+      rev: (finite(t.rev) && t.rev >= 0 ? Math.floor(t.rev) : 0) + 1,
     };
   });
   return found ? { ...world, towns } : null;
+}
+
+/**
+ * Канон города для сравнения «поменялся ли»: через тот же валидатор, без rev, planAt и цифр
+ * «сделано». Цифры сервер меняет атомарно (заявки, цифра мэра) и поднимает rev сам; своя
+ * «быстрая цифра» основателя версию не поднимает — его открытый черновик остаётся годным.
+ */
+function townCanon(t: unknown): string | null {
+  try {
+    const v = validateWorldTowns([t])[0];
+    return stableJson({ ...v, rev: 0, buildings: v.buildings.map(b => ({ ...b, fact: 0 })) });
+  } catch {
+    return null;
+  }
+}
+
+/** JSON с ключами по алфавиту (порядок ключей не влияет на сравнение). */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (isObj(v)) return `{${Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+
+/**
+ * v3, PUT /game/world под блокировкой карты: присланные города (next, после валидатора) против
+ * сохранённых (stored). sentRev — версии, которые прислал клиент (старый клиент без rev — без
+ * проверки). Версия не совпала — conflict (ids городов). Иначе: rev растёт только у изменённых
+ * городов; planAt этапов переносится из сохранённой карты, новый этап или новый план — day.
+ */
+export function mergeWorldSave(
+  next: Town[], stored: Town[], sentRev: Map<string, number>, day: string,
+): { towns: Town[] } | { conflict: string[] } {
+  const byId = new Map(stored.map(t => [t.id, t]));
+  const revOf = (t: Town | undefined) => (t && finite(t.rev) && t.rev >= 0 ? Math.floor(t.rev) : 0);
+  const conflict = next.filter(t => byId.has(t.id) && sentRev.has(t.id) && sentRev.get(t.id) !== revOf(byId.get(t.id))).map(t => t.id);
+  if (conflict.length) return { conflict };
+  return {
+    towns: next.map(t => {
+      const s = byId.get(t.id);
+      const sb = new Map((s?.buildings || []).map(b => [b.id, b]));
+      const buildings = t.buildings.map(b => {
+        const old = sb.get(b.id);
+        const planAt = !old || old.plan !== b.plan ? day : old.planAt;
+        return isDay(planAt) ? { ...b, planAt } : b;
+      });
+      const same = !!s && townCanon(t) !== null && townCanon(t) === townCanon(s);
+      return { ...t, buildings, rev: same ? revOf(s) : revOf(s) + 1 };
+    }),
+  };
 }
 
 /** Строка game_fact_requests с именами (game-store.factRequests). */
@@ -1526,7 +1578,7 @@ function stageFields(
 }
 
 /** Новый этап: id, тип по источнику, цвет города, авто-место, дорога после afterId (или в разрыв). */
-export function addStage(town: Town, input: StageInput, opts: { founder: boolean }): { town: Town; id: string } {
+export function addStage(town: Town, input: StageInput, opts: { founder: boolean; day?: string }): { town: Town; id: string } {
   const f = stageFields(input as any, false);
   const source: BuildingSource = f.source || { type: 'manual' };
   if (!opts.founder && source.type !== 'manual') throw new Error('Мэр добавляет этапы с ручной цифрой; связь с CRM — у основателя');
@@ -1549,9 +1601,14 @@ export function addStage(town: Town, input: StageInput, opts: { founder: boolean
   };
   if (mode) b.mode = mode;
   if (!own) b.auto = true;
+  if (isDay(opts.day)) b.planAt = opts.day;
   let roads = [...(town.roads || [])];
   if (anchor) {
-    const cut = input.insert && afterId ? roads.findIndex(r => r[0] === afterId) : -1;
+    // Вставка в связь: режем именно afterId → insertTo; без insertTo (старый клиент) — первую из afterId.
+    const insertTo = input.insertTo === undefined || input.insertTo === null || input.insertTo === '' ? null : String(input.insertTo);
+    const insert = !!afterId && (!!input.insert || !!insertTo);
+    const cut = !insert ? -1 : insertTo ? roads.findIndex(r => r[0] === afterId && r[1] === insertTo) : roads.findIndex(r => r[0] === afterId);
+    if (insertTo && insert && cut < 0) throw new Error('Связь для вставки не найдена — обновите схему');
     if (cut >= 0) {
       const to = roads[cut][1];
       roads.splice(cut, 1, [afterId!, id], [id, to]);
@@ -1564,13 +1621,15 @@ export function addStage(town: Town, input: StageInput, opts: { founder: boolean
 }
 
 /** Правка этапа: x/y → auto = false; источник меняет только основатель. */
-export function patchStage(town: Town, bid: string, patch: StagePatch, opts: { founder: boolean }): Town {
+export function patchStage(town: Town, bid: string, patch: StagePatch, opts: { founder: boolean; day?: string }): Town {
   const cur = (town.buildings || []).find(b => b.id === bid);
   if (!cur) throw new Error('Этап не найден');
   const f = stageFields(patch as any, true);
   if (f.source && !opts.founder) throw new Error('Связь этапа с CRM меняет основатель');
   const next: TownBuilding = { ...cur, ...f };
   if (f.source && f.source.type !== 'manual' && cur.source?.type === 'manual') next.fact = 0;
+  // Сменили план — цель этого месяца по этапу не засчитывается (анти-накрутка «снизил план»).
+  if (f.plan !== undefined && f.plan !== cur.plan && isDay(opts.day)) next.planAt = opts.day;
   if (next.mode === 'level' && next.source?.type !== 'manual') throw new Error('Дом-продукт (level) — только с ручной цифрой');
   if (patch.x !== undefined || patch.y !== undefined) {
     next.x = numIn(patch.x ?? cur.x, -WORLD_LIMITS.coord, WORLD_LIMITS.coord, 'x');
@@ -1765,13 +1824,17 @@ export function orderedBuildings<B extends Pick<TownBuilding, 'id'>>(t: { buildi
   return out;
 }
 
-/** Квест «шаг дня» по самой старой многодневной работе: done — сегодня по ней было движение. */
+/**
+ * Квест «шаг дня» по самой старой многодневной работе. done — любой шаг дня (LOGIC §1, п.14):
+ * время по задаче, карточка ушла дальше, лид поднялся, закрыта задача — по любой своей работе,
+ * не обязательно по этой (у СММ, разработчика и мэра единица — клиент, проект, бизнес).
+ */
 export function stepQuest(units: CraftView['units'], stepToday: boolean): QuestTask | null {
   const u = units[0];
   if (!u) return null;
   return {
     taskId: `step:${u.id}`, title: `Двинуть «${u.title}»`.slice(0, 120), deadline: u.deadline, late: u.late,
-    fromFounder: false, xp: 0, projectName: u.townName, done: u.movedToday || (units.length === 1 && stepToday),
+    fromFounder: false, xp: 0, projectName: u.townName, done: u.movedToday || stepToday,
     kind: 'step', weight: u.weight, unitId: u.id,
   };
 }
