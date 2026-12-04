@@ -27,7 +27,8 @@ export const clampText = (v: unknown, max: number): string | null => {
  *  служебный шум. Их не пишем — иначе журнал утонет. */
 const CLIENT_NOISE: RegExp[] = [
   /ResizeObserver loop/i,
-  /^Script error\.?$/i,
+  // Флаг m: проверяем «сообщение\nстек», и без него $ не совпадал бы с концом строки сообщения.
+  /^Script error\.?$/im,
   /Network Error/i,
   /Failed to fetch/i,
   /Load failed/i,
