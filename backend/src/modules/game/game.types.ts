@@ -4,8 +4,11 @@
 // кабинет CEO) или из настроек основателя; игра ничего не выдумывает.
 //
 // v3 (05.12.2026, отзыв владельца): В ИГРЕ НЕТ ДЕНЕГ — ни сумм, ни сомони, ни зарплаты,
-// ни выручки, ни штрафов, ни у кого (включая основателя). Денежные поля ниже помечены
-// @deprecated: сервер отдаёт null / 0, фронт их не рисует; удалить в v3.1.
+// ни выручки, ни прибыли, ни фонда, ни штрафов, ни обмена монет на деньги — ни у кого
+// (включая основателя). v3.1: денежные поля удалены из контракта (SalaryView, GamePerson.salary,
+// PortfolioTown.money, CitadelView.fund / configured).
+// v3.1: одна валюта — МОНЕТЫ (за свой результат в срок, по ролям); золото, кирпичи и кристаллы
+// помечены @deprecated (сервер их больше не считает как ресурсы) — удалить после волны.
 // Игра не пишет в «Финансы», зарплату, KPI и «Смены» — награды и монеты только игровые.
 // Сотруднику — просто: на экране уровень, монеты, сундук, дома; цифры и формулы — в подсказках.
 // Новое v3: ремесло роли (CraftView), развитие бизнеса (FactRequest.kind), свойства человека
@@ -191,20 +194,6 @@ export interface AllocationItem {
   tasks: number;
 }
 
-/**
- * @deprecated v3 (владелец 05.12.2026): зарплату в игре не показываем НИКОМУ — экран могут
- * увидеть другие. Сервер больше не заполняет (GamePerson.salary = null); удалить в v3.1.
- */
-export interface SalaryView {
-  ym: string;
-  salary: number;
-  bonus: number;
-  fine: number;
-  advance: number;
-  paid: number;
-  toPay: number;
-}
-
 export interface GamePerson {
   id: string;
   name: string;
@@ -225,11 +214,9 @@ export interface GamePerson {
   energy: EnergyView | null;
   /** null, если смотрящему не положено (чужой человек для не-основателя). */
   crm: CrmStatus | null;
-  /** @deprecated v3: всегда null — зарплаты в игре нет ни у кого (п.4). */
-  salary: SalaryView | null;
   /** v3: свойства / оснащение (п.10) — себе (без autoHas и note) и основателю; иначе нет поля. */
   props?: PersonPropertyView[];
-  /** v3: баланс монет — себе и основателю; иначе нет поля. */
+  /** v3: баланс монет — себе и основателю; иначе нет поля. У основателя монет нет. */
   coins?: number;
   /** v3: чем занят сейчас (п.7). */
   activity?: ActivityView;
@@ -329,7 +316,7 @@ export interface CraftView {
   kind: CraftKind;
   /** «Мастерская», «Лента», «Выезд», «Воронка», «Лаборатория», «Ратуша», «Задачи». */
   name: string;
-  /** Одна фраза-правило: «Каждый ролик — стройка на несколько дней. Сдал без правок — бонус.» */
+  /** Одна фраза-правило: «Ролик сдан к дате без правок — монеты.» */
   line: string;
   /** Работы в процессе, до 6 (старые первыми). */
   units: CraftUnit[];
@@ -367,13 +354,16 @@ export interface PraiseView {
   createdAt: string;
 }
 
+/** v3.1: ресурс клана один — 'coins' (монеты всей команды за сезон). Остальные ключи
+ *  @deprecated: сервер их больше не отдаёт — удалить после волны. */
+export type ResourceKey = 'coins' | 'gold' | 'bricks' | 'crystals';
+
 /**
- * Ресурс клана. v3: «Золото» — НЕ деньги и не счёт фонда, а результаты бизнесов (одобренные
- * заявки любого вида + этапы, дошедшие до плана месяца) — штуки, видят все. Кирпичи — задачи
- * в срок, кристаллы — выигранные сделки.
+ * Ресурс клана. v3.1: один — монеты всей команды за сезон (за работу в срок), видят все.
+ * Цитадель («Своя студия») растёт от них. Никогда не деньги.
  */
 export interface ResourceView {
-  key: 'gold' | 'bricks' | 'crystals';
+  key: ResourceKey;
   name: string;
   what: string;
   /** Сколько есть (штуки). v3: число для всех; null — источник не ответил. */
@@ -387,9 +377,8 @@ export interface ResourceView {
 export interface CitadelLevel {
   level: number;
   name: string;
-  /** v3: все три — штуки, для всех (золото = результаты бизнесов, по уровням 0/10/25/45/80).
-   *  null у золота остаётся в типе только для совместимости. */
-  need: { gold: number | null; bricks: number; crystals: number };
+  /** v3.1: монеты команды за сезон для уровня. gold / bricks / crystals — @deprecated, не приходят. */
+  need: { coins: number; gold?: number | null; bricks?: number; crystals?: number };
   task: string | null;
   unlocks: string;
   done: boolean;
@@ -402,27 +391,25 @@ export interface CitadelView {
   name: string;
   nextLevel: number | null;
   nextName: string | null;
-  /** Требования следующего уровня. */
-  req: { key: 'gold' | 'bricks' | 'crystals'; name: string; have: number | null; need: number | null; pct: number; days: number; etaText: string }[];
+  /** Требования следующего уровня. v3.1: одна строка — монеты команды (key 'coins'). */
+  req: { key: ResourceKey; name: string; have: number | null; need: number | null; pct: number; days: number; etaText: string }[];
   ready: boolean;
+  /** @deprecated v3.1: ресурс один — узкого места нет, всегда null. */
   bottleneck: string | null;
   etaText: string;
   task: string | null;
   unlocks: string | null;
-  /** @deprecated v3: денег в игре нет — счёт фонда не читается, всегда null. */
-  fund: { accountName: string; saved: number; need: number; left: number; months: { ym: string; amount: number }[]; etaPlan: string | null } | null;
   levels: CitadelLevel[];
-  /** @deprecated v3: счёт фонда больше не нужен — всегда true. */
-  configured: boolean;
 }
 
 export interface FeedItem {
   userId: string | null;
   name: string;
-  /** v3: + result (одобрена заявка: результат / изучил / идея), reward (вручена награда
-   *  из магазина — только public), craft (бонус ремесла: цикл СММ, выезд, этап проекта). */
+  /** v3: + result (одобрена заявка: результат / изучил / идея; этап бизнеса по плану), reward
+   *  (вручена награда из магазина — только public; бонус монетами — без числа), craft (бонус
+   *  ремесла). brick / crystal / gold — @deprecated v3.1, сервер их не отдаёт. */
   kind: 'brick' | 'crystal' | 'gold' | 'praise' | 'citadel' | 'levelup' | 'late' | 'result' | 'reward' | 'craft';
-  /** Штуки (кирпичи, кристаллы, золото-результаты, опыт, уровень). НИКОГДА не деньги. */
+  /** Служебное число (уровень и т.п.); на экране не рисовать (A13). НИКОГДА не деньги. */
   amount: number;
   text: string;
   at: string;
@@ -447,10 +434,27 @@ export interface CityHouse {
   /** По «Сменам», без опозданий для чужих: working — на работе, break — перерыв,
    *  away — дома (ушёл или ещё не отметился), vacation — отпуск/больничный, off — выходной. */
   presence: 'working' | 'break' | 'away' | 'vacation' | 'off';
-  bricksWeek: number;
+  /** @deprecated v3.1: кирпичей нет (одна валюта — монеты); пока приходит — не читать. */
+  bricksWeek?: number;
   isMe: boolean;
   /** v3: чем занят сейчас — главный город соединяет все города (п.8). */
   activity?: ActivityView;
+  /** v3.1: дома личного развития — только числа (строятся / достроены), без названий целей. */
+  devHouses?: { building: number; built: number };
+  /** v3.1: здания и декор, купленные за монеты в своём городе (без цен). */
+  owned?: OwnedHouseView[];
+}
+
+/**
+ * v3.1: купленное за монеты в своём городе (game_purchases) — без цен и сумм. styleKey — ключ
+ * рисунка магазина (ShopStyle в game-rewards: studio | office | workshop | library | tower | bank |
+ * lab | hall | tree | fountain | lamp | flowers).
+ */
+export interface OwnedHouseView {
+  itemId: string;
+  name: string;
+  kind: 'building' | 'decor';
+  styleKey: string;
 }
 
 // ---- v3: «чем занят сейчас» (п.7, 8) ----
@@ -504,7 +508,8 @@ export interface CityView {
   citadel: CitadelView;
   builders: { total: number; busy: number; text: string };
   houses: CityHouse[];
-  donations: { userId: string; name: string; bricks: number }[];
+  /** @deprecated v3.1: вклад кирпичами — кирпичей нет; пока приходит — не читать. */
+  donations?: { userId: string; name: string; bricks: number }[];
   feed: FeedItem[];
   war: WarItem[];
   warTotal: number;
@@ -527,22 +532,29 @@ export interface MyGameView {
   achievements: AchievementView[];
   praise: PraiseView[];
   builders: { total: number; busy: number };
-  bricksWeek: number;
+  /** @deprecated v3.1: кирпичей нет; пока приходит — не читать. */
+  bricksWeek?: number;
+  /** Прогресс Цитадели к следующему уровню, % (v3.1 — по монетам команды). */
   citadelPct: number;
   /** Нормы продаж месяца (только у менеджеров продаж). */
   norms: { key: string; label: string; value: number; target: number; percent: number }[] | null;
   /** v3: ремесло роли — многодневные работы и шаг дня (нет у основателя). */
   craft?: CraftView;
-  /** v3: монеты, цель-копилка и последние поступления. */
+  /** v3: монеты, цель-копилка и последние поступления (нет у основателя). */
   coins?: CoinsView;
+  /** v3.1: здания и декор, купленные за монеты (для карты «Моего города»). Сцена роли берёт
+   *  me.role, me.look, me.gender и me.activity (state, kindLabel, task). */
+  owned?: OwnedHouseView[];
 }
 
 // ---- v3: монеты и награды без денег (п.11, 14) ----
 
 /**
- * Монеты — игровая валюта для магазина наград. Заработано = floor(опыт сезона / 10) + бонусы
- * монетами от основателя. balance = заработано − held − потрачено (не меньше 0).
- * Видят только сам человек и основатель. В деньги не превращаются.
+ * Монеты — одна игровая валюта всех ролей. v3.1: заработано = монеты за свой результат в срок
+ * (по ролям: ролик к дате, публикация в срок, план съёмочного дня, оплаченная сделка, этап проекта,
+ * сундук дня, личное развитие) + бонусы основателя; опыт — только для уровня. balance = заработано −
+ * held − потрачено (не меньше 0). Тратятся на здания в своём городе и неденежные призы.
+ * Видят только сам человек и основатель. В деньги не меняются — ни курса, ни обмена.
  */
 export interface CoinsView {
   balance: number;
@@ -892,7 +904,7 @@ export interface Job {
 
 /**
  * Взгляд сверху на портфель (04.12.2026): куда движется каждый бизнес и куда уходит
- * внимание основателя. WeBrand — главный, приносит деньги; Namo, Sabt, Samad — проекты.
+ * внимание основателя. WeBrand — главный бизнес; Namo, Sabt, Samad — проекты.
  */
 export interface PortfolioTown {
   townId: string;
@@ -908,8 +920,6 @@ export interface PortfolioTown {
   energyAvg: number | null;
   /** Ближайшая веха: план месяца или следующая стадия стартапа. */
   milestone: string;
-  /** @deprecated v3: денег в игре нет — выручка и прибыль не читаются, всегда null. */
-  money: { revenue: number; profit: number; ym: string } | null;
 }
 
 export interface WorldView {

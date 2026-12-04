@@ -10,6 +10,7 @@
  * PUT /game/world и PUT /game/settings, сохраняется в game_settings.
  */
 import { UserRole } from '../users/user.entity';
+import { GOAL_COINS } from './game-goals.types';
 import type {
   AchievementView, BuildingKind, BuildingSource, CraftKind, GamePropertyDef, GameWorldConfig, NpcLook, RoleCraftRule, RulesView,
   Town, TownBuilding,
@@ -87,6 +88,45 @@ export const GOAL_XP_CAPS = { checkin: 5, done: 50, doneMinDays: 14 } as const;
 /** v3 (ревью): шагов лидов с опытом у одного человека за день — не больше. */
 export const LEAD_STEPS_DAY_CAP = 10;
 
+/**
+ * v3.1 (05.12.2026, владелец): МОНЕТЫ — одна валюта всех ролей, только за свой результат В СРОК
+ * (AUDIT.md C). Считаются из тех же событий CRM, что и опыт, но напрямую (не «опыт ÷ 10»):
+ * опоздание, шаг лида, быстрое решение мэра, «изучил», идея и звезда монет не дают (только опыт
+ * для уровня). Задача самому себе — без монет (как кирпич раньше). Основатель монет не зарабатывает.
+ */
+export const COIN_POINTS = {
+  /** Задача (ролик, публикация, съёмка, этап) закрыта в срок или раньше — × вес. */
+  onTime: 1,
+  /** Монтаж / дизайн прошёл проверку без правок — бонус × вес. */
+  cleanPerWeight: 1,
+  /** Сундук дня: все дела дня закрыты. */
+  chest: 2,
+  /** Заявка «сделали результат» подтверждена («изучил» и идея — без монет). */
+  result: 1,
+  /** Съёмка: снято 100% плана съёмочного дня в срок. */
+  shootDay: 3,
+  /** Продажи: сделка выиграна и оплачена (с проектом CRM). */
+  wonDeal: 5,
+  /** Мэр: этап бизнеса принят в срок (дошёл до плана месяца). */
+  goal: 3,
+  /** Разработка: проект перешёл на новый этап — каждому из команды проекта. */
+  devStage: 3,
+  /** Разработка: проект сдан клиенту. */
+  devDone: 10,
+  /** Личное развитие: отметка дня (не чаще раза в день). */
+  goalCheckin: GOAL_COINS.checkin,
+  /** Личное развитие: цель выполнена (от GOAL_XP_CAPS.doneMinDays дней, раз в неделю). */
+  goalDone: GOAL_COINS.done,
+} as const;
+
+/** «1 монета», «2 монеты», «5 монет» — для подсказок правил. */
+export function coinsLabel(n: number): string {
+  const a = Math.abs(Math.round(n)) % 100;
+  const b = a % 10;
+  const w = a > 10 && a < 20 ? 'монет' : b === 1 ? 'монета' : b >= 2 && b <= 4 ? 'монеты' : 'монет';
+  return `+${n} ${w}`;
+}
+
 /** v3: сложность работы ×1 / ×2 / ×3 умножает опыт задачи (своя задача — без веса). */
 export const CRAFT_WEIGHT_RULES = {
   /** storyPoints — больше не источник веса (исполнитель правит их сам); оставлено для совместимости. */
@@ -135,7 +175,7 @@ export const XP_RULES: [string, string][] = [
   ['Все квесты дня закрыты — сундук', `+${XP_POINTS.chest} и украшение`],
   ['Результат бизнеса подтвердил мэр («сделали результат»)', `+${XP_POINTS.result}`],
   ['«Изучил» или идея по бизнесу одобрены', `+${XP_POINTS.learning} (до ${WEEK_CAPS.learning} в неделю)`],
-  ['Монеты', 'опыт ÷ 10 — меняются на призы'],
+  ['Монеты', 'за работу в срок (не за опыт) — тратятся на здания и призы'],
   ['Серия прервалась — закройте просрочку за 24 ч', 'серия вернётся (раз в неделю)'],
   ['Переработка (больше 45 ч в неделю)', 'опыта не даёт — сад завянет'],
 ];
@@ -248,13 +288,10 @@ export const UTILITY_NAMES: { key: 'ai' | 'tg' | 'shift' | 'rest'; name: string 
   { key: 'rest', name: 'Сад' },
 ];
 
-/** Ресурсы клана: что это в CRM (ТЗ §2). Продлений как факта в CRM нет —
- *  кристаллы пока только выигранные сделки. */
+/** Ресурс клана (ТЗ §2). v3.1 (владелец 05.12.2026): одна валюта — монеты команды за сезон;
+ *  золота, кирпичей и кристаллов как ресурсов больше нет. */
 export const RESOURCES = {
-  // v3 (05.12.2026, владелец): денег в игре нет — золото = результаты бизнесов (штуки).
-  gold: { name: 'Золото', what: 'результаты бизнесов: одобренные заявки и этапы по плану' },
-  bricks: { name: 'Кирпичи', what: 'задачи, закрытые в срок всей командой' },
-  crystals: { name: 'Кристаллы', what: 'выигранные сделки в «Продажах»' },
+  coins: { name: 'Монеты', what: 'монеты всей команды за сезон — за работу в срок' },
 } as const;
 
 /** Этажи дома продажника = этапы воронки (как LEAD_FUNNEL в clients/client-lead.entity.ts),
@@ -267,10 +304,15 @@ export const LEAD_STAGE_LABELS: Record<string, string> = {
 /** Украшения за сундук — по порядку (выбор украшений — этап 2). */
 export const CHEST_DECORATIONS = ['Фонарь', 'Клумба', 'Скамейка', 'Дерево', 'Флаг', 'Колодец', 'Беседка', 'Фонтан'];
 
+/** Что нужно для уровня Цитадели. v3.1: только монеты команды за сезон. */
 export interface CitadelNeed {
-  gold: number;
-  bricks: number;
-  crystals: number;
+  coins: number;
+  /** @deprecated v3.1: ресурсов кроме монет нет — в старых сохранённых настройках, не читается. */
+  gold?: number;
+  /** @deprecated v3.1: см. gold. */
+  bricks?: number;
+  /** @deprecated v3.1: см. gold. */
+  crystals?: number;
 }
 
 /** Уровень Цитадели в настройках. */
@@ -301,23 +343,31 @@ export interface GameCitadelSettings {
 export const DEFAULT_CITADEL: GameCitadelSettings = {
   title: 'Своя студия',
   accountId: null,
-  // v3: золото — результаты бизнесов (штуки), а не сомони: 0 / 10 / 25 / 45 / 80.
   need: 0,
   // 05.12.2026, «сезон с нуля»: Цитадель начинается с первого уровня.
   level: 1,
+  // v3.1: каждый уровень — монеты всей команды за сезон (одна валюта, без денег).
   levels: [
-    { level: 1, name: 'Котлован', need: { gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: 'Клан основан' },
-    { level: 2, name: 'Фундамент', need: { gold: 10, bricks: 600, crystals: 8 }, task: null,
+    { level: 1, name: 'Котлован', need: { coins: 0 }, task: null, unlocks: 'Клан основан' },
+    { level: 2, name: 'Фундамент', need: { coins: 1000 }, task: null,
       unlocks: 'Украшения: фонари и сад во всех городах' },
-    { level: 3, name: 'Стены', need: { gold: 25, bricks: 1500, crystals: 20 },
+    { level: 3, name: 'Стены', need: { coins: 3000 },
       task: 'Найти помещение для студии — 3 варианта к 20 декабря',
-      unlocks: 'Квартал «Студия» в каждом городе, у сотрудников 3 строителя вместо 2', employeeBuilders: 3 },
-    { level: 4, name: 'Башни', need: { gold: 45, bricks: 2500, crystals: 30 }, task: 'Купить свет, камеры и фон',
+      unlocks: 'Квартал «Студия» в каждом городе', employeeBuilders: 3 },
+    { level: 4, name: 'Башни', need: { coins: 6000 }, task: 'Купить свет, камеры и фон',
       unlocks: 'Здания 5-го уровня, праздник команды (решает основатель)' },
-    { level: 5, name: 'Флаг', need: { gold: 80, bricks: 4000, crystals: 40 }, task: 'Открыть студию',
+    { level: 5, name: 'Флаг', need: { coins: 10000 }, task: 'Открыть студию',
       unlocks: 'Своя студия WeBrand открыта' },
   ],
 };
+
+/** Монет команды для уровня по умолчанию (старые настройки без coins); выше 5-го — +5000 за уровень. */
+export function defaultCitadelCoins(level: number): number {
+  const d = DEFAULT_CITADEL.levels.find(l => l.level === level);
+  if (d) return d.need.coins;
+  const top = DEFAULT_CITADEL.levels[DEFAULT_CITADEL.levels.length - 1];
+  return level > top.level ? top.need.coins + (level - top.level) * 5000 : 0;
+}
 
 // ─── Бизнесы (города) ──────────────────────────────────────────────────
 
@@ -574,65 +624,66 @@ export function defaultLook(userId: string, role: string, gender: 'm' | 'f'): Np
 export const CRAFT_RULES: RoleCraftRule[] = [
   {
     kind: 'edit', name: 'Мастерская', roles: ['video_editor', 'designer'],
-    line: 'Каждый ролик — стройка на несколько дней. Сдал без правок — бонус.',
+    line: 'Ролик сдан к дате без правок — монеты.',
     tips: [
-      ['Ролик или макет сдан в срок', `+${XP_POINTS.onTime} × вес`],
-      ['Сдан без правок', `+${XP_POINTS.cleanPerWeight} × вес`],
+      ['Ролик или макет сдан в срок', `${coinsLabel(COIN_POINTS.onTime)} × вес`],
+      ['Сдан без правок', `ещё ${coinsLabel(COIN_POINTS.cleanPerWeight)} × вес`],
       ['Вес: макет, пост, сторис / рилс, карусель / видео', '×1 / ×2 / ×3'],
-      ['Двинул работу сегодня', 'шаг дня — сундук ближе'],
+      ['Сдан с опозданием', 'без монет'],
     ],
   },
   {
     kind: 'smm', name: 'Лента', roles: ['smm_specialist', 'smm_director', 'stories_checker'],
-    line: 'Каждый клиент — дом. Публикации по плану достраивают его к концу цикла.',
+    line: 'Публикации клиента вышли в срок — монеты.',
     tips: [
-      ['Публикация в срок', `+${XP_POINTS.onTime}`],
+      ['Публикация в срок', coinsLabel(COIN_POINTS.onTime)],
       ['Цикл клиента выполнен по плану', 'дом растёт на этаж'],
+      ['Публикация с опозданием', 'без монет'],
     ],
   },
   {
     kind: 'shoot', name: 'Выезд', roles: ['videographer', 'producer'],
-    line: 'Каждый съёмочный день — выезд. Снял всё по плану — бонус.',
+    line: 'Снял весь план дня — монеты.',
     tips: [
-      ['Съёмка в срок', `+${XP_POINTS.onTime} × вес`],
+      ['Съёмка в срок', `${coinsLabel(COIN_POINTS.onTime)} × вес`],
       ['Вес: пост / рилс / видео', '×1 / ×2 / ×3'],
-      ['Все карточки выезда сняты в срок', `+${XP_POINTS.shootDay}`],
+      ['Снято 100% плана съёмочного дня', `ещё ${coinsLabel(COIN_POINTS.shootDay)}`],
     ],
   },
   {
     kind: 'sales', name: 'Воронка', roles: ['sales_manager_smm', 'sales_manager_dev'],
-    line: 'Каждый лид — башня. Шаг по воронке — этаж, договор — флаг.',
+    line: 'Клиент подписал и оплатил — монеты.',
     tips: [
-      ['Лид поднялся на этаж воронки', `+${XP_POINTS.leadStep} (до ${LEAD_STEPS_DAY_CAP} в день)`],
-      ['Сделка выиграна, проект создан', `+${XP_POINTS.wonDeal} и кристалл клану`],
-      ['Откат лида назад', 'опыт не отнимает'],
+      ['Сделка выиграна и оплачена (проект создан)', coinsLabel(COIN_POINTS.wonDeal)],
+      ['Задача в срок', `${coinsLabel(COIN_POINTS.onTime)} × вес`],
+      ['Лид поднялся на этаж воронки', 'башня растёт'],
     ],
   },
   {
     kind: 'dev', name: 'Лаборатория', roles: ['developer', 'dev_director'],
-    line: 'Проект растёт этажами. Новый этап — бонус всей команде.',
+    line: 'Этап проекта сдан в срок — монеты всей команде проекта.',
     tips: [
-      ['Задача в срок', `+${XP_POINTS.onTime} × вес`],
+      ['Задача в срок', `${coinsLabel(COIN_POINTS.onTime)} × вес`],
       ['Вес по часам оценки: до 3 / 3–8 / больше 8', '×1 / ×2 / ×3'],
-      ['Проект перешёл на новый этап', `+${XP_POINTS.devStage}`],
-      ['Проект сдан', `+${XP_POINTS.devDone}`],
+      ['Проект перешёл на новый этап', coinsLabel(COIN_POINTS.devStage)],
+      ['Проект сдан', coinsLabel(COIN_POINTS.devDone)],
     ],
   },
   {
     kind: 'pm', name: 'Ратуша', roles: ['pm_dev'],
-    line: 'Твои бизнесы двигаются — ты получаешь бонус.',
+    line: 'Этап бизнеса принят в срок — монеты.',
     tips: [
-      ['Решил заявку команды за 24 часа', `+${XP_POINTS.pmQuick} (до ${WEEK_CAPS.pmQuick} в неделю)`],
-      ['Этап бизнеса дошёл до плана месяца', `+${XP_POINTS.goal} (до ${GOAL_XP_MONTH_CAP} в месяц)`],
-      ['Задача в срок', `+${XP_POINTS.onTime} × вес`],
+      ['Этап бизнеса дошёл до плана месяца', `${coinsLabel(COIN_POINTS.goal)} (до ${GOAL_XP_MONTH_CAP} в месяц)`],
+      ['Задача в срок', `${coinsLabel(COIN_POINTS.onTime)} × вес`],
+      ['Решил заявку команды за 24 часа', 'команда не ждёт'],
     ],
   },
   {
     kind: 'tasks', name: 'Задачи', roles: [],
-    line: 'Каждая задача в срок — кирпич в твой город.',
+    line: 'Каждая задача в срок — монеты.',
     tips: [
-      ['Задача в срок', `+${XP_POINTS.onTime} × вес`],
-      ['Раньше срока', `+${XP_POINTS.early} × вес`],
+      ['Задача в срок или раньше', `${coinsLabel(COIN_POINTS.onTime)} × вес`],
+      ['С опозданием', 'без монет'],
     ],
   },
 ];

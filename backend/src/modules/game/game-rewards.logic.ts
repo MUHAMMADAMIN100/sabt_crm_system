@@ -4,8 +4,10 @@
  * вид заявки и строка ленты. База и уведомления — game-rewards.service.ts.
  *
  * Правила (LOGIC.md §5):
- *  - заработано = floor(опыт сезона / 10) + бонусы монетами от основателя; опыт пересчитывается
- *    из CRM и может упасть — монеты из опыта не отнимаются (память game_coin_peaks);
+ *  - v3.1: заработано = монеты за свой результат в срок (считает ядро — GameService.seasonCoins:
+ *    задачи в срок × вес, без правок, сундук, выезд, оплаченная сделка, этап проекта, развитие)
+ *    + бонусы монетами от основателя; опыт — только для уровня. Результаты пересчитываются из CRM
+ *    и могут упасть — заработанные монеты не отнимаются (память game_coin_peaks);
  *  - balance = заработано − held (заявки ждут) − потрачено (вручено), не меньше 0;
  *  - цена — только в монетах; суммы денег в названии, описании, причинах сервер не пускает;
  *  - монеты и награды не пишут ничего в «Финансы», зарплату, KPI и «Смены»;
@@ -179,18 +181,17 @@ export function coinsWord(n: number): string {
   return 'монет';
 }
 
-/** Монеты из опыта: каждые 10 опыта — монета. */
-export function coinsFromXp(xp: number): number {
-  return Math.floor(Math.max(0, Number(xp) || 0) / 10);
+/** Целое неотрицательное число монет. */
+export const coinsOf = (v: unknown): number => Math.max(0, Math.floor(Number(v) || 0));
+
+/** Заработанные монеты, которые уже не отнять: результаты пересчитались вниз — остаётся память (peak). */
+export function keptEarned(earned: number, peak?: number | null): number {
+  return Math.max(coinsOf(earned), coinsOf(peak));
 }
 
-/** Монеты из опыта, которые уже не отнять: опыт упал после пересчёта — остаётся заработанное (peak). */
-export function earnedFromXp(xp: number, peak?: number | null): number {
-  return Math.max(coinsFromXp(xp), Math.max(0, Math.floor(Number(peak) || 0)));
-}
-
-export function coinBalance(i: { xp: number; granted: number; held: number; spent: number; peak?: number | null }): number {
-  const earned = earnedFromXp(i.xp, i.peak) + Math.max(0, i.granted || 0);
+/** Баланс: заработано за результат в срок (с памятью) + бонусы − заморожено − потрачено, не меньше 0. */
+export function coinBalance(i: { earned: number; granted: number; held: number; spent: number; peak?: number | null }): number {
+  const earned = keptEarned(i.earned, i.peak) + Math.max(0, i.granted || 0);
   return Math.max(0, earned - Math.max(0, i.held || 0) - Math.max(0, i.spent || 0));
 }
 
@@ -252,10 +253,12 @@ export interface CoinGrantRow {
 }
 
 export interface CoinsInput {
-  xp: number;
-  /** Уже заработано из опыта в этом сезоне (game_coin_peaks); опыт ниже — монеты не отнимаются. */
+  /** v3.1: монеты за результат в срок за сезон (GameService.seasonCoins). */
+  earned: number;
+  /** Уже заработано в этом сезоне (game_coin_peaks); результаты ниже — монеты не отнимаются. */
   peak?: number | null;
-  weekXp: number;
+  /** Монеты за результат за эту неделю. */
+  weekEarned: number;
   level: number | null;
   grants: CoinGrantRow[];
   held: number;
@@ -264,13 +267,13 @@ export interface CoinsInput {
   weekStart: string;
   catalog: RewardDef[];
   goalId: string | null;
-  /** Поступления из опыта, если их считает GameService (задачи в срок, сундук). */
+  /** Поступления за результат, если их считает GameService (задачи в срок, сундук, выезд). */
   extra?: CoinIncome[];
 }
 
 export function buildCoinsView(i: CoinsInput): CoinsView {
   const granted = i.grants.reduce((s, g) => s + Math.max(0, g.coins || 0), 0);
-  const balance = coinBalance({ xp: i.xp, granted, held: i.held, spent: i.spent, peak: i.peak });
+  const balance = coinBalance({ earned: i.earned, granted, held: i.held, spent: i.spent, peak: i.peak });
   const grantedWeek = i.grants.filter(g => g.day >= i.weekStart).reduce((s, g) => s + Math.max(0, g.coins || 0), 0);
   const recent: CoinIncome[] = [
     ...i.grants.map(g => ({ text: g.reason ? `бонус: ${g.reason.slice(0, 60)}` : 'бонус от основателя', delta: g.coins, at: g.at })),
@@ -279,7 +282,7 @@ export function buildCoinsView(i: CoinsInput): CoinsView {
   return {
     balance,
     held: Math.max(0, i.held || 0),
-    earnedWeek: coinsFromXp(i.weekXp) + grantedWeek,
+    earnedWeek: coinsOf(i.weekEarned) + grantedWeek,
     recent,
     goal: goalOf(i.catalog, i.goalId, balance, i.level),
   };

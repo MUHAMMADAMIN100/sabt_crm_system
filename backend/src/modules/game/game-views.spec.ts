@@ -10,9 +10,9 @@ import {
   validateFactRequest, validateFactValue, withBuildingFact, mergeWorldSave,
   noMoneyTowns, noMoneyCitadel, validateRequestInput, personProps, utilitiesWithProps, validatePropsCatalog, activityOf,
   activityPublic, addStage, patchStage, deleteStage, roadOp, autoPlace, nextStageId, craftUnits, stepQuest, orderedBuildings,
-  craftWeight, isMoneyUnit,
+  craftWeight, isMoneyUnit, eventCoins, normalizeCitadel, validateCitadelLevels,
 } from './game-views';
-import { DEFAULT_CITADEL, DEFAULT_PROPS } from './game-defaults';
+import { COIN_POINTS, DEFAULT_CITADEL, DEFAULT_PROPS } from './game-defaults';
 import { attentionOf } from './game.logic';
 import type { Town } from './game.types';
 
@@ -125,6 +125,8 @@ describe('xpOfClosed — правило «сам себе» (решение вл
     ]);
     expect(r.xp).toBe(10 + 5 + 3);
     expect(r.bricks).toBe(1);
+    // v3.1: монеты — только своя-не-себе задача в срок.
+    expect(r.coins).toBe(1);
     expect(r.early).toBe(0);
     expect(r.onTimePct).toBe(67);
   });
@@ -171,21 +173,21 @@ describe('energyFor', () => {
 
 describe('applyPersonPrivacy (ТЗ §7)', () => {
   const base: any = { id: 'u1', name: 'Сабрина' };
-  const hidden: any = { energy: { value: 50 }, crm: { status: 'working' }, salary: { toPay: 100 } };
-  it('чужой человек для сотрудника — без энергии, статуса CRM и зарплаты', () => {
+  const hidden: any = { energy: { value: 50 }, crm: { status: 'working' } };
+  it('чужой человек для сотрудника — без энергии и статуса CRM; поля зарплаты нет вовсе', () => {
     const p = applyPersonPrivacy(base, hidden, { id: 'u2', founderView: false, payHidden: false });
     expect(p.energy).toBeNull();
     expect(p.crm).toBeNull();
-    expect(p.salary).toBeNull();
+    expect('salary' in p).toBe(false);
   });
-  it('себе — энергия и статус; зарплаты нет (v3: никому, экран могут увидеть другие)', () => {
+  it('себе — энергия и статус; зарплаты нет (v3.1: поля нет в контракте)', () => {
     const own = applyPersonPrivacy(base, hidden, { id: 'u1', founderView: false, payHidden: false });
-    expect(own.salary).toBeNull();
+    expect('salary' in own).toBe(false);
     expect(own.energy).toEqual({ value: 50 });
   });
   it('основателю — энергия и статус CRM, но не зарплата', () => {
     const p = applyPersonPrivacy(base, hidden, { id: 'f1', founderView: true, payHidden: false });
-    expect(p.salary).toBeNull();
+    expect('salary' in p).toBe(false);
     expect(p.crm).toEqual({ status: 'working' });
   });
 });
@@ -509,15 +511,46 @@ describe('v3: денег в игре нет (п.15)', () => {
     expect(isMoneyUnit('сом.')).toBe(true);
   });
 
-  it('Цитадель: золото в сомони → результаты бизнесов по уровням 0/10/25/45/80, счёта фонда нет', () => {
-    const old = { ...DEFAULT_CITADEL, accountId: 'acc1', need: 180000, levels: DEFAULT_CITADEL.levels.map((l, i) => ({ ...l, need: { ...l.need, gold: [0, 45000, 72000, 108000, 180000][i] } })) };
+  it('Цитадель v3.1: старые уровни (золото в сомони, кирпичи, кристаллы) → только монеты команды; счёта фонда нет', () => {
+    const legacy = [0, 1, 2, 3, 4].map(i => ({
+      ...DEFAULT_CITADEL.levels[i], need: { gold: [0, 45000, 72000, 108000, 180000][i], bricks: 600 * i, crystals: 8 * i } as any,
+    }));
+    const old = { ...DEFAULT_CITADEL, accountId: 'acc1', need: 180000, levels: legacy };
     const c = noMoneyCitadel(old);
     expect(c.accountId).toBeNull();
     expect(c.need).toBe(0);
-    expect(c.levels.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
-    expect(c.levels.map(l => l.need.bricks)).toEqual(old.levels.map(l => l.need.bricks));
+    expect(c.levels.map(l => l.need)).toEqual([0, 1000, 3000, 6000, 10000].map(coins => ({ coins })));
     expect(noMoneyCitadel(c)).toEqual(c);
-    expect(DEFAULT_CITADEL.levels.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
+    expect(JSON.stringify(c)).not.toMatch(/gold|bricks|crystals/);
+    // Сохранённые настройки без coins → монеты по уровню по умолчанию; свои coins основателя — как есть.
+    const n = normalizeCitadel({ level: 2, levels: [{ ...legacy[0] }, { ...legacy[1], need: { coins: 777 } }, { ...legacy[2] }] }, DEFAULT_CITADEL);
+    expect(n.levels.map(l => l.need.coins)).toEqual([0, 777, 3000]);
+    expect(DEFAULT_CITADEL.levels.map(l => l.need.coins)).toEqual([0, 1000, 3000, 6000, 10000]);
+  });
+
+  it('v3.1: уровни Цитадели от основателя — только монеты (gold / bricks / crystals не сохраняются)', () => {
+    const lv = validateCitadelLevels([
+      { level: 1, name: 'Котлован', need: { coins: 0 }, unlocks: 'Клан' },
+      { level: 2, name: 'Фундамент', need: { coins: 1200, gold: 45000, bricks: 600 }, unlocks: 'Фонари' },
+    ]);
+    expect(lv.map(l => l.need)).toEqual([{ coins: 0 }, { coins: 1200 }]);
+    expect(() => validateCitadelLevels([{ level: 1, name: 'А', need: { coins: -1 }, unlocks: '' }, { level: 2, name: 'Б', need: {}, unlocks: '' }])).toThrow();
+  });
+
+  it('v3.1: монеты за события — только результат в срок', () => {
+    expect(eventCoins({ kind: 'chest', amount: 20 })).toBe(COIN_POINTS.chest);
+    expect(eventCoins({ kind: 'result', amount: 10, sub: 'result' })).toBe(COIN_POINTS.result);
+    expect(eventCoins({ kind: 'result', amount: 5, sub: 'idea' })).toBe(0);
+    expect(eventCoins({ kind: 'result', amount: 5, sub: 'learning' })).toBe(0);
+    expect(eventCoins({ kind: 'goal', amount: 30 })).toBe(COIN_POINTS.goal);
+    expect(eventCoins({ kind: 'goal', amount: 0 })).toBe(0);
+    expect(eventCoins({ kind: 'craft', amount: 30, stage: '3' })).toBe(COIN_POINTS.devStage);
+    expect(eventCoins({ kind: 'craft', amount: 100, stage: 6 })).toBe(COIN_POINTS.devDone);
+    expect(eventCoins({ kind: 'craft', amount: 0, stage: 3 })).toBe(0);
+    expect(eventCoins({ kind: 'dev_checkin', amount: 5 })).toBe(COIN_POINTS.goalCheckin);
+    expect(eventCoins({ kind: 'dev_done', amount: 50 })).toBe(COIN_POINTS.goalDone);
+    expect(COIN_POINTS.goalDone).toBeGreaterThan(COIN_POINTS.goalCheckin);
+    expect(eventCoins({ kind: 'praise', amount: 20 })).toBe(0);
   });
 
   it('статус CRM: штрафы — 0 (это деньги)', () => {
@@ -536,6 +569,11 @@ describe('v3: вес сложности и «чистовик» (п.3)', () => {
     expect(xpOfClosed([row({ weight: 3, clean: true, factDay: '2026-12-07' })]).xp).toBe(9);
     expect(xpOfClosed([row({ weight: 3, selfMade: true, clean: true })]).xp).toBe(5);
     expect(xpOfClosed([row({ weight: 2 })]).bricks).toBe(1);
+    // v3.1: монеты — в срок × вес, без правок — ещё × вес; опоздание и своя задача — 0.
+    expect(xpOfClosed([row({ weight: 2 })]).coins).toBe(2);
+    expect(xpOfClosed([row({ weight: 3, clean: true })]).coins).toBe(6);
+    expect(xpOfClosed([row({ weight: 3, clean: true, factDay: '2026-12-07' })]).coins).toBe(0);
+    expect(xpOfClosed([row({ weight: 3, selfMade: true, clean: true })]).coins).toBe(0);
     expect(craftWeight(undefined)).toBe(1);
     expect(craftWeight(7)).toBe(3);
   });

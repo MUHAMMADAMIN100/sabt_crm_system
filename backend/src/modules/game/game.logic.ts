@@ -9,7 +9,7 @@
  * Все даты — календарные дни по Душанбе в виде YYYY-MM-DD (сервер и CI живут в
  * UTC): переводить момент времени в день — dushanbeDayOf().
  */
-import { addDays, daysBetween, shiftYm, weekStart } from '../goals/goals.logic';
+import { addDays, daysBetween, weekStart } from '../goals/goals.logic';
 import {
   ACHIEVEMENTS, BUILDERS, CEO_LEADER_XP_FROM, CEO_XP_POINTS, CHEST_DECORATIONS, DEFAULT_TITLES,
   GAME_FUNNEL, LEAD_STAGE_LABELS, OVERWORK_HOURS, QUESTS_MAX, RESOURCES, TITLES, UTILITY_NAMES,
@@ -43,13 +43,6 @@ export function plural(n: number, one: string, few: string, many: string): strin
 export function fmtNum(v: number): string {
   const r = Math.round((Number(v) || 0) * 10) / 10;
   return String(r).replace('.', ',');
-}
-
-/** Деньги как в «Финансах»: «180 000 с.» — пробелы неразрывные, без копеек. */
-export function money(v: number | null | undefined): string {
-  const n = Math.round(Number(v) || 0);
-  const digits = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
-  return `${n < 0 ? '-' : ''}${digits}${NBSP}с.`;
 }
 
 /** «6 дек» */
@@ -649,17 +642,13 @@ export function presenceOf(status: CrmStatus['status']): CityHouse['presence'] {
 // ─── Цитадель и ресурсы ─────────────────────────────────────────────────
 
 export interface CitadelResources {
-  /** v3: результаты бизнесов (штуки, не деньги); null — источник не ответил. */
-  gold: number | null;
-  bricks: number;
-  crystals: number;
+  /** v3.1: монеты всей команды за сезон (за работу в срок); null — источник не ответил. */
+  coins: number | null;
 }
 
 export interface CitadelRates {
-  /** v3: результатов бизнесов за последние 30 дней; null/0 — нет данных. */
-  goldPerMonth: number | null;
-  bricksPerDay: number;
-  crystalsPerWeek: number;
+  /** v3.1: монет команды в день (среднее за последние 30 дней). */
+  coinsPerDay: number;
 }
 
 export type CitadelReq = CitadelView['req'][number];
@@ -684,6 +673,8 @@ function daysTo(have: number | null, need: number, perDay: number): number {
 }
 
 const levelByNum = (levels: CitadelLevelDef[], n: number) => (levels || []).find(l => l.level === n) ?? null;
+/** Монеты уровня: v3.1 need.coins; старые настройки без coins — 0 (normalizeCitadel их дополняет). */
+const coinsNeed = (l: CitadelLevelDef | null | undefined): number => Math.max(0, Number(l?.need?.coins) || 0);
 
 export interface CitadelReqResult {
   nextLevel: number | null;
@@ -692,22 +683,20 @@ export interface CitadelReqResult {
   unlocks: string | null;
   req: CitadelReq[];
   ready: boolean;
+  /** @deprecated v3.1: ресурс один — всегда null. */
   bottleneck: string | null;
   etaText: string;
 }
 
 /**
- * Требования следующего уровня Цитадели (логика clanOut() из people-methods.js):
- * у каждого ресурса — сколько есть, сколько нужно, через сколько дней при
- * текущем приросте; узкое место — ресурс, которого ждать дольше всех.
- * showGold = false — суммы золота скрыты (null), проценты и сроки остаются.
+ * Требование следующего уровня Цитадели (v3.1): одна строка — монеты всей команды за сезон:
+ * сколько есть, сколько нужно, через сколько дней при текущем приросте.
  */
 export function citadelReq(
   resources: CitadelResources,
   level: number,
   levels: CitadelLevelDef[],
   rates: CitadelRates,
-  showGold = true,
 ): CitadelReqResult {
   const next = levelByNum(levels, level + 1);
   if (!next) {
@@ -716,54 +705,37 @@ export function citadelReq(
       etaText: 'Цитадель построена полностью',
     };
   }
-  const goldDays = daysTo(resources.gold, next.need.gold, pos(rates.goldPerMonth) / 30);
-  const rows: { key: CitadelReq['key']; have: number | null; need: number; days: number; noAccount?: boolean }[] = [
-    { key: 'gold', have: resources.gold, need: next.need.gold, days: goldDays, noAccount: resources.gold === null },
-    { key: 'bricks', have: pos(resources.bricks), need: next.need.bricks, days: daysTo(pos(resources.bricks), next.need.bricks, pos(rates.bricksPerDay)) },
-    { key: 'crystals', have: pos(resources.crystals), need: next.need.crystals, days: daysTo(pos(resources.crystals), next.need.crystals, pos(rates.crystalsPerWeek) / 7) },
-  ];
-  const req: CitadelReq[] = rows.map(r => {
-    const hide = r.key === 'gold' && !showGold;
-    return {
-      key: r.key,
-      name: RESOURCES[r.key].name,
-      have: hide ? null : r.have,
-      need: hide ? null : r.need,
-      pct: r.have === null ? 0 : r.need > 0 ? Math.min(100, Math.round((r.have / r.need) * 100)) : 100,
-      days: r.days,
-      etaText: r.noAccount ? 'нет данных' : daysText(r.days),
-    };
-  });
-  // Узкое место: «не растёт» (−1) хуже любого срока.
-  const weight = (d: number) => (d < 0 ? Number.POSITIVE_INFINITY : d);
-  let worst: CitadelReq | null = null;
-  for (const q of req) if (!worst || weight(q.days) > weight(worst.days)) worst = q;
-  const ready = req.every(q => q.days === 0);
-  let etaText = 'Можно улучшать!';
-  if (!ready && worst) {
-    const what = RESOURCES[worst.key].what;
-    etaText = worst.days > 0
-      ? `Цитадель ур. ${next.level} ${worst.etaText} — узкое место: ${worst.name.toLowerCase()} (${what})`
-      : `Цитадель ур. ${next.level} — узкое место: ${worst.name.toLowerCase()} (${worst.etaText})`;
-  }
+  const have = resources.coins === null || resources.coins === undefined ? null : pos(resources.coins);
+  const need = coinsNeed(next);
+  const days = daysTo(have, need, pos(rates.coinsPerDay));
+  const row: CitadelReq = {
+    key: 'coins',
+    name: RESOURCES.coins.name,
+    have,
+    need,
+    pct: have === null ? 0 : need > 0 ? Math.min(100, Math.round((have / need) * 100)) : 100,
+    days,
+    etaText: have === null ? 'нет данных' : daysText(days),
+  };
+  const ready = days === 0;
   return {
     nextLevel: next.level,
     nextName: next.name,
     task: next.task ?? null,
     unlocks: next.unlocks ?? null,
-    req,
+    req: [row],
     ready,
-    bottleneck: ready || !worst ? null : worst.name,
-    etaText,
+    bottleneck: null,
+    etaText: ready ? 'Можно улучшать!' : `Цитадель ур. ${next.level} ${row.etaText}`,
   };
 }
 
-/** Уровни Цитадели для экрана: золото — только основателю. */
-export function citadelLevelsView(levels: CitadelLevelDef[], current: number, showGold: boolean): CitadelLevel[] {
+/** Уровни Цитадели для экрана: монеты команды на уровень. */
+export function citadelLevelsView(levels: CitadelLevelDef[], current: number): CitadelLevel[] {
   return [...(levels || [])].sort((a, b) => a.level - b.level).map(l => ({
     level: l.level,
     name: l.name,
-    need: { gold: showGold ? l.need.gold : null, bricks: l.need.bricks, crystals: l.need.crystals },
+    need: { coins: coinsNeed(l) },
     task: l.task ?? null,
     unlocks: l.unlocks,
     done: l.level <= current,
@@ -771,53 +743,24 @@ export function citadelLevelsView(levels: CitadelLevelDef[], current: number, sh
   }));
 }
 
-/** Три ресурса клана: процент — от требования следующего уровня (максимум — 100). */
+/** Ресурс клана — один: монеты команды; процент — от требования следующего уровня (максимум — 100). */
 export function resourceViews(
   resources: CitadelResources,
   level: number,
   levels: CitadelLevelDef[],
   rates: CitadelRates,
-  showGold: boolean,
 ): ResourceView[] {
   const next = levelByNum(levels, level + 1);
-  const pctTo = (have: number | null, need: number | undefined) =>
-    have === null ? 0 : !next || !(Number(need) > 0) ? 100 : Math.min(100, Math.round((have / Number(need)) * 100));
-  const bricksRate = pos(rates.bricksPerDay);
-  const crystalsRate = pos(rates.crystalsPerWeek);
-  const goldRate = pos(rates.goldPerMonth);
-  return [
-    {
-      key: 'gold', name: RESOURCES.gold.name, what: RESOURCES.gold.what,
-      value: showGold ? resources.gold : null,
-      need: showGold && next ? next.need.gold : null,
-      pct: pctTo(resources.gold, next?.need.gold),
-      // v3: золото — штуки (результаты бизнесов), не сомони.
-      rateText: showGold && goldRate > 0 ? `+${fmtNum(goldRate)} в месяц` : null,
-    },
-    {
-      key: 'bricks', name: RESOURCES.bricks.name, what: RESOURCES.bricks.what,
-      value: pos(resources.bricks), need: next ? next.need.bricks : null,
-      pct: pctTo(pos(resources.bricks), next?.need.bricks),
-      rateText: bricksRate > 0 ? `+${fmtNum(bricksRate)} в день` : null,
-    },
-    {
-      key: 'crystals', name: RESOURCES.crystals.name, what: RESOURCES.crystals.what,
-      value: pos(resources.crystals), need: next ? next.need.crystals : null,
-      pct: pctTo(pos(resources.crystals), next?.need.crystals),
-      rateText: crystalsRate > 0 ? `+${fmtNum(crystalsRate)} в неделю` : null,
-    },
-  ];
-}
-
-/** Прогноз фонда (только основателю): «при 20 000 с. в месяц — к концу июня 2027 (6 мес.)».
- *  Взносы — в конце месяца, текущий месяц не считается (как whenAt() в макете).
- *  Накоплено — «нужная сумма собрана»; взносов нет — null. */
-export function fundEtaText(left: number, perMonth: number | null, todayIso: string): string | null {
-  if (!(left > 0)) return 'нужная сумма собрана';
-  if (!(Number(perMonth) > 0)) return null;
-  const m = Math.ceil(left / Number(perMonth));
-  const ym = shiftYm(todayIso.slice(0, 7), m);
-  return `при ${money(Number(perMonth))} в месяц — к концу ${MONTHS_GEN[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)} (${m} мес.)`;
+  const have = resources.coins === null || resources.coins === undefined ? null : pos(resources.coins);
+  const need = next ? coinsNeed(next) : null;
+  const rate = pos(rates.coinsPerDay);
+  return [{
+    key: 'coins', name: RESOURCES.coins.name, what: RESOURCES.coins.what,
+    value: have,
+    need,
+    pct: have === null ? 0 : !next || !(Number(need) > 0) ? 100 : Math.min(100, Math.round((have / Number(need)) * 100)),
+    rateText: rate > 0 ? `+${fmtNum(rate)} в день` : null,
+  }];
 }
 
 /** Строители сотрудника: 2, а с уровня Цитадели с employeeBuilders — больше. */

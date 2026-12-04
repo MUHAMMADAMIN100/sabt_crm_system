@@ -4,7 +4,6 @@ import { GatewayModule } from '../gateway/gateway.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { WorkShiftsModule } from '../work-shifts/work-shifts.module';
-import { FinanceModule } from '../finance/finance.module';
 import { KpiModule } from '../kpi/kpi.module';
 import { CeoModule } from '../ceo/ceo.module';
 import { ClientsModule } from '../clients/clients.module';
@@ -23,7 +22,7 @@ import { GameGoalsService } from './game-goals.service';
 
 /**
  * «Игра» — городок-стратегия поверх CRM (04.12.2026, docs/GAME_SPEC.md).
- * Читает соседние модули только через их сервисы (смены, финансы, KPI,
+ * Читает соседние модули только через их сервисы (смены, KPI,
  * кабинет CEO, продажи — см. шапку game-data.service.ts), задачи для
  * «закрепить» создаёт обычным TasksService.create. TelegramService — из
  * глобального TelegramModule. Схему создаёт миграция 1844 и дублирует
@@ -36,7 +35,6 @@ import { GameGoalsService } from './game-goals.service';
     NotificationsModule,
     TasksModule,
     WorkShiftsModule,
-    FinanceModule,
     KpiModule,
     CeoModule,
     ClientsModule,

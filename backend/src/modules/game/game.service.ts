@@ -54,7 +54,7 @@ import { isCeo } from '../ceo/ceo-access';
 import type { CeoWeekView } from '../ceo/ceo.types';
 import { addDays, dayOfWeek, monthEnd, monthStart, todayDushanbe, weekStart, ymOf } from '../goals/goals.logic';
 import {
-  BUILDERS, CEO_CHECKIN_DAY, CEO_XP_RULES, CRAFT_RULES, GAME_SETTING_KEYS, RULES_SIMPLE, START_DATE, STARTUP_PATH, TITLES, WEEK_CAPS,
+  BUILDERS, CEO_CHECKIN_DAY, CEO_XP_RULES, COIN_POINTS, CRAFT_RULES, GAME_SETTING_KEYS, RULES_SIMPLE, START_DATE, STARTUP_PATH, TITLES, WEEK_CAPS,
   XP_POINTS, XP_RULES, SELF_MADE_XP_CAP, ATTENTION_LOOKBACK_DAYS, craftOfRole, defaultCitadel, defaultLook, defaultProps, defaultWorld,
   roleLabel,
 } from './game-defaults';
@@ -64,10 +64,11 @@ import {
   GameDataService,
 } from './game-data.service';
 import type {
-  ActiveUserFact, ActivityFact, ClosedTaskFact, LateMonthFact, OpenTaskFact, ResourceCountFact, BuildingFacts, ShiftTodayFact,
+  ActiveUserFact, ActivityFact, ClosedTaskFact, LateMonthFact, OpenTaskFact, BuildingFacts, ShiftTodayFact,
   WeekHoursFact, CeoWeekFact, SalesNormsFact,
 } from './game-data.service';
 import { GameStoreService } from './game-store.service';
+import { GameGoalsService } from './game-goals.service';
 import type { JobRow, OpenTaskRow, UserStateRow, XpEventRow } from './game-store.service';
 import { canManageGame, canSeeGame, GAME_FORBIDDEN } from './game-access';
 import type { GameUser } from './game-access';
@@ -91,7 +92,7 @@ import {
 import type { ActivityWork, AutoProps, FactRequestRow, PersonAllocation, PersonViewer, PropMark, TownIndex } from './game-views';
 import type {
   ActivityView, CeoTownView, CitadelView, CityActivityView, CityHouse, CityView, CoinsView, CraftKind, CraftView, CrmStatus, EnergyView,
-  FactRequest, FeedItem, GamePerson, GamePropertyDef, House, Job, MyGameView, NpcLook, PersonPropertyView, PortfolioTown, PropsView,
+  FactRequest, FeedItem, GamePerson, GamePropertyDef, House, Job, MyGameView, NpcLook, OwnedHouseView, PersonPropertyView, PortfolioTown, PropsView,
   QuestTask, ResourceView, RewardClaim, RewardDef, RulesView, StageInput, StagePatch, TeamView, Town, TownMemberView, Utilities, WarItem,
   WorldView,
 } from './game.types';
@@ -111,20 +112,46 @@ const maxDay = (a: string, b: string) => (a > b ? a : b);
 const inWeek = (day: string | null | undefined, ws: string) => !!day && day >= ws && day <= addDays(ws, 6);
 /** Свои заявки в «Моём городе» — за 30 дней. */
 const MY_REQUESTS_DAYS = 30;
+/** v3.1: подписи поступлений монет по виду события (без чисел). */
+const COIN_EVENT_TEXT: Record<string, string> = {
+  chest: 'сундук дня', result: 'результат принят', goal: 'этап бизнеса по плану', craft: 'этап проекта сдан',
+  dev_checkin: 'отметка развития', dev_done: 'цель развития выполнена',
+};
 
 /**
  * v3: крючок магазина наград (зона наград, game-rewards.*). Регистрируется своим сервисом через
  * GameService.registerRewards(hook) в onModuleInit; нет крючка — монет и заявок в ответах нет.
  */
 export interface GameRewardsHook {
-  /** Монеты человека по опыту сезона (заработано = floor(xp/10) + бонусы − held − потрачено). */
-  coins(userId: string, xp: number, weekXp: number): Promise<CoinsView | null>;
-  /** Баланс монет многих (экран «Команда»). */
-  balances?(items: { userId: string; xp: number; weekXp: number }[]): Promise<Record<string, number>>;
+  /** Монеты человека (v3.1): заработано за результат в срок (earned) + бонусы − held − потрачено.
+   *  recent — последние поступления из CRM («+1 · Рилс для Namo»). */
+  coins(userId: string, earned: EarnedCoins, recent?: CoinIncomeRow[]): Promise<CoinsView | null>;
+  /** Баланс монет многих (экран «Команда»): заработано за сезон по людям. */
+  balances?(items: { userId: string; coins: number; weekCoins: number }[]): Promise<Record<string, number>>;
+  /** v3.1: купленные за монеты здания и декор по людям (главный город, «Мой город»). */
+  owned?(userIds: string[]): Promise<Record<string, OwnedHouseView[]>>;
   /** Заявки на награды, ждущие решения основателя. */
   pendingClaims?(): Promise<RewardClaim[]>;
   /** Активные награды магазина (экран «Правила»). */
   catalog?(): Promise<RewardDef[]>;
+}
+
+/** v3.1: монеты за результат в срок (не «опыт ÷ 10») и опыт — только для уровня. */
+export interface EarnedCoins {
+  /** Монеты за сезон и за эту неделю (пн–вс). */
+  coins: number;
+  weekCoins: number;
+  /** Опыт сезона и уровень по нему (для минимального уровня наград). */
+  xp: number;
+  weekXp: number;
+  level: number | null;
+}
+
+/** Поступление монет для «последних»: текст без числа (фронт рисует «+delta ·»), момент ISO. */
+export interface CoinIncomeRow {
+  text: string;
+  delta: number;
+  at: string;
 }
 
 /** Кто смотрит: req.user (полная учётка из JwtStrategy). */
@@ -144,10 +171,8 @@ interface GameConfig {
 }
 
 interface ClanFacts {
-  bricks: ResourceCountFact | null;
-  crystals: ResourceCountFact | null;
-  /** v3: результаты бизнесов (одобренные заявки + цели) — «золото», штуки. */
-  gold: { total: number; last30: number } | null;
+  /** v3.1: монеты всей команды (без основателей) за сезон и за последние 30 дней; null — сбой. */
+  coins: { total: number; last30: number } | null;
 }
 
 interface WorldFacts {
@@ -202,6 +227,8 @@ export class GameService implements OnModuleInit {
     @Optional() private notifications?: NotificationsService,
     @Optional() private telegram?: TelegramService,
     @Optional() private tasks?: TasksService,
+    // v3.1: дома личного развития в главном городе (только числа, без названий целей).
+    @Optional() private goals?: GameGoalsService,
   ) {}
 
   /** Схема — как миграция 1844: если миграция отстала, игра не падает. Всё идемпотентно. */
@@ -282,10 +309,11 @@ export class GameService implements OnModuleInit {
   }
 
   /**
-   * Опыт сезона по людям (основатель — по неделям CEO не считается: 0) — для монет:
-   * заработано = floor(xp / 10). Те же правила, что в «Моём городе» и «Команде».
+   * v3.1: монеты сезона по людям — за свой результат в срок (COIN_POINTS: задачи в срок × вес,
+   * без правок, сундук, выезд, оплаченная сделка, этап проекта, личное развитие) — и опыт для
+   * уровня. Те же правила, что в «Моём городе» и «Команде». Источник для магазина наград.
    */
-  async seasonXp(userIds: string[]): Promise<Record<string, { xp: number; weekXp: number }>> {
+  async seasonCoins(userIds: string[]): Promise<Record<string, EarnedCoins>> {
     const ids = [...new Set((userIds || []).filter(Boolean))];
     if (!ids.length) return {};
     const cfg = await this.config();
@@ -296,10 +324,10 @@ export class GameService implements OnModuleInit {
       this.store.xpEvents(ids, cfg.startDate),
       this.craftXpRows(ids, cfg.startDate),
     ]);
-    const out: Record<string, { xp: number; weekXp: number }> = {};
+    const out: Record<string, EarnedCoins> = {};
     for (const id of ids) {
       const ex = this.employeeXp(facts[id]?.closed || [], [...xpEv, ...craft].filter(e => e.userId === id), ws);
-      out[id] = { xp: ex.xp, weekXp: ex.weekXp };
+      out[id] = { coins: ex.coins, weekCoins: ex.weekCoins, xp: ex.xp, weekXp: ex.weekXp, level: levelOf(ex.xp, null).level };
     }
     return out;
   }
@@ -418,12 +446,40 @@ export class GameService implements OnModuleInit {
 
   // ─── Общие тяжёлые факты (5 мин, без личного) ──────────────────────────
 
-  private loadClan(cfg: GameConfig): Promise<ClanFacts> {
-    return Promise.all([
-      this.data.bricks({ fromIso: cfg.startDate }),
-      this.data.crystals({ fromIso: cfg.startDate }),
-      this.store.gold(cfg.startDate),
-    ]).then(([bricks, crystals, gold]) => ({ bricks, crystals, gold }));
+  /**
+   * v3.1: Цитадель растёт от монет всей команды за сезон (без основателей) — по тем же правилам,
+   * что и личные монеты (seasonCoins): потраченные монеты из Цитадели не вычитаются.
+   */
+  private async loadClan(cfg: GameConfig): Promise<ClanFacts> {
+    try {
+      const users = await this.data.activeUsers();
+      if (!users) return { coins: null };
+      const ids = users.filter(u => !u.isFounder).map(u => u.id);
+      if (!ids.length) return { coins: { total: 0, last30: 0 } };
+      const today = this.today();
+      const from30 = maxDay(cfg.startDate, addDays(today, -29));
+      const [facts, xpEv, craft] = await Promise.all([
+        this.data.taskFacts(ids, cfg.startDate, today),
+        this.store.xpEvents(ids, cfg.startDate),
+        this.craftXpRows(ids, cfg.startDate),
+      ]);
+      let total = 0;
+      let last30 = 0;
+      for (const id of ids) {
+        const closed = facts[id]?.closed || [];
+        total += xpOfClosed(closed).coins;
+        last30 += xpOfClosed(closed.filter(c => c.factDay >= from30)).coins;
+      }
+      for (const e of [...xpEv, ...craft]) {
+        const c = Math.max(0, Number(e.coins) || 0);
+        total += c;
+        if (e.day >= from30) last30 += c;
+      }
+      return { coins: { total, last30 } };
+    } catch (e: any) {
+      this.logger.warn(`game clan coins failed: ${String(e?.message || e).slice(0, 160)}`);
+      return { coins: null };
+    }
   }
 
   private clan(cfg: GameConfig): Promise<ClanFacts> {
@@ -496,21 +552,12 @@ export class GameService implements OnModuleInit {
 
   // ─── Цитадель ──────────────────────────────────────────────────────────
 
-  /** v3: золото — результаты бизнесов (штуки), числа видят все; счёта фонда нет. */
+  /** v3.1: Цитадель — одна полоса из монет всей команды за сезон (видят все); денег и фонда нет. */
   private citadelParts(cfg: GameConfig, clan: ClanFacts): { resources: ResourceView[]; citadel: CitadelView; pct: number } {
-    const showGold = true;
-    const res: CitadelResources = {
-      gold: clan.gold ? clan.gold.total : null,
-      bricks: clan.bricks?.total ?? 0,
-      crystals: clan.crystals?.total ?? 0,
-    };
-    const rates = {
-      goldPerMonth: clan.gold?.last30 ? clan.gold.last30 : null,
-      bricksPerDay: (clan.bricks?.last30 ?? 0) / 30,
-      crystalsPerWeek: ((clan.crystals?.last30 ?? 0) / 30) * 7,
-    };
+    const res: CitadelResources = { coins: clan.coins ? clan.coins.total : null };
+    const rates = { coinsPerDay: (clan.coins?.last30 ?? 0) / 30 };
     const { level, levels, title } = cfg.citadel;
-    const req = citadelReq(res, level, levels, rates, showGold);
+    const req = citadelReq(res, level, levels, rates);
     const cur = levels.find(l => l.level === level);
     const citadel: CitadelView = {
       title,
@@ -520,16 +567,14 @@ export class GameService implements OnModuleInit {
       nextName: req.nextName,
       req: req.req,
       ready: req.ready,
-      bottleneck: req.bottleneck,
+      bottleneck: null,
       etaText: req.etaText,
       task: req.task,
       unlocks: req.unlocks,
-      fund: null,
-      levels: citadelLevelsView(levels, level, showGold),
-      configured: true,
+      levels: citadelLevelsView(levels, level),
     };
     return {
-      resources: resourceViews(res, level, levels, rates, showGold),
+      resources: resourceViews(res, level, levels, rates),
       citadel,
       pct: req.req.length ? Math.round(avg(req.req.map(r => r.pct))) : 100,
     };
@@ -590,7 +635,7 @@ export class GameService implements OnModuleInit {
       streak: p.streak,
       bestStreak: p.bestStreak,
       util: p.util,
-    }, { energy: p.energy, crm: p.crm, salary: null }, viewer);
+    }, { energy: p.energy, crm: p.crm }, viewer);
   }
 
   // ─── v3: свойства, активность, ремесло ─────────────────────────────────
@@ -667,18 +712,27 @@ export class GameService implements OnModuleInit {
       this.data.shootDays(userIds, fromIso),
       this.syncDevStages(),
     ]);
-    const rows: XpEventRow[] = steps.map(s => ({
-      userId: s.userId, kind: 'craft', day: s.day,
-      amount: XP_POINTS.leadStep + (s.to === 'won' && s.wonOk ? XP_POINTS.wonDeal : 0),
-    }));
-    for (const d of shoots) rows.push({ userId: d.userId, kind: 'craft', day: d.day, amount: XP_POINTS.shootDay });
+    // v3.1: монеты — только оплаченная сделка (договор с проектом CRM) и выезд со 100% плана дня;
+    // шаг лида и быстрое решение мэра — опыт для уровня, без монет.
+    const rows: XpEventRow[] = steps.map(s => {
+      const won = s.to === 'won' && s.wonOk;
+      return {
+        userId: s.userId, kind: 'craft', day: s.day,
+        amount: XP_POINTS.leadStep + (won ? XP_POINTS.wonDeal : 0),
+        coins: won ? COIN_POINTS.wonDeal : 0,
+        ...(won ? { text: 'сделка оплачена' } : {}),
+      };
+    });
+    for (const d of shoots) {
+      rows.push({ userId: d.userId, kind: 'craft', day: d.day, amount: XP_POINTS.shootDay, coins: COIN_POINTS.shootDay, text: 'выезд снят по плану' });
+    }
     const perWeek = new Map<string, number>();
     for (const q of [...quick].sort((a, b) => a.day.localeCompare(b.day))) {
       const key = `${q.userId}|${weekStart(q.day)}`;
       const n = perWeek.get(key) || 0;
       if (n >= WEEK_CAPS.pmQuick) continue;
       perWeek.set(key, n + 1);
-      rows.push({ userId: q.userId, kind: 'craft', day: q.day, amount: XP_POINTS.pmQuick });
+      rows.push({ userId: q.userId, kind: 'craft', day: q.day, amount: XP_POINTS.pmQuick, coins: 0 });
     }
     return rows;
   }
@@ -776,17 +830,40 @@ export class GameService implements OnModuleInit {
     return quests;
   }
 
-  /** Опыт сотрудника: задачи (с правилом «сам себе») + звёзды и сундуки; за неделю и прошлую. */
+  /** Опыт сотрудника: задачи (с правилом «сам себе») + звёзды и сундуки; за неделю и прошлую.
+   *  v3.1: монеты — отдельно, только за результат в срок (xpOfClosed.coins + монеты событий). */
   private employeeXp(closed: ClosedTaskFact[], events: XpEventRow[], ws: string) {
     const lastWs = addDays(ws, -7);
     const ev = (from?: string) => sum(events.filter(e => !from || inWeek(e.day, from)).map(e => e.amount));
+    const evCoins = (from?: string) => sum(events.filter(e => !from || inWeek(e.day, from)).map(e => Math.max(0, Number(e.coins) || 0)));
     const all = xpOfClosed(closed);
+    const week = xpOfClosed(closed.filter(c => inWeek(c.factDay, ws)));
     return {
       all,
       xp: all.xp + ev(),
-      weekXp: xpOfClosed(closed.filter(c => inWeek(c.factDay, ws))).xp + ev(ws),
+      weekXp: week.xp + ev(ws),
       lastWeekXp: xpOfClosed(closed.filter(c => inWeek(c.factDay, lastWs))).xp + ev(lastWs),
+      coins: all.coins + evCoins(),
+      weekCoins: week.coins + evCoins(ws),
     };
+  }
+
+  /**
+   * v3.1: последние поступления монет из CRM (до 10): задачи в срок — название задачи, события —
+   * короткая подпись. Текст без числа: фронт рисует «+delta · text».
+   */
+  private coinIncomes(closed: ClosedTaskFact[], events: XpEventRow[]): CoinIncomeRow[] {
+    const out: CoinIncomeRow[] = [];
+    for (const c of closed) {
+      const one = xpOfClosed([c]);
+      if (one.coins > 0) out.push({ text: (c.title || 'задача в срок').slice(0, 60), delta: one.coins, at: c.factAt || `${c.factDay}T12:00:00.000Z` });
+    }
+    for (const e of events) {
+      const delta = Math.max(0, Number(e.coins) || 0);
+      if (!delta) continue;
+      out.push({ text: e.text || COIN_EVENT_TEXT[e.kind] || 'монеты', delta, at: e.at || `${e.day}T12:00:00.000Z` });
+    }
+    return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 10);
   }
 
   /** Опыт основателя (ТЗ §4): отправленные недели «Кабинета CEO» + текущая неотправленная. */
@@ -974,13 +1051,19 @@ export class GameService implements OnModuleInit {
 
     await this.levelUp(user, me.level.level, me.level.title);
 
-    // v3: монеты — у магазина наград (если подключён).
-    const coins = this.rewards && !founder
-      ? await this.rewards.coins(uid, xp, me.weekXp).catch((e: any) => {
-        this.logger.warn(`game coins failed: ${String(e?.message || e).slice(0, 160)}`);
-        return null;
-      })
-      : null;
+    // v3: монеты — у магазина наград (если подключён). v3.1: заработано — за результат в срок
+    // (ex.coins), а не «опыт ÷ 10»; последние поступления — из задач и событий CRM.
+    const [coins, ownedBy] = await Promise.all([
+      this.rewards && !founder
+        ? this.rewards.coins(uid, {
+          coins: ex.coins, weekCoins: ex.weekCoins, xp, weekXp: me.weekXp, level: me.level.level,
+        }, this.coinIncomes(closed, [...xpEv, ...craftXp])).catch((e: any) => {
+          this.logger.warn(`game coins failed: ${String(e?.message || e).slice(0, 160)}`);
+          return null;
+        })
+        : Promise.resolve(null),
+      this.ownedOf([uid]),
+    ]);
     if (coins) me.coins = coins.balance;
 
     const parts = this.citadelParts(cfg, clan);
@@ -1021,7 +1104,28 @@ export class GameService implements OnModuleInit {
         : null,
       ...(craft ? { craft } : {}),
       ...(coins ? { coins } : {}),
+      owned: ownedBy[uid] || [],
     };
+  }
+
+  /** v3.1: дома личного развития по людям (строятся / достроены) — без названий; сбой — пусто. */
+  private async devHouseCounts(userIds: string[]): Promise<Record<string, { building: number; built: number }>> {
+    if (!this.goals || !userIds.length) return {};
+    try {
+      return (await this.goals.houseCounts(userIds)) || {};
+    } catch (e: any) {
+      this.logger.warn(`game dev houses failed: ${String(e?.message || e).slice(0, 160)}`);
+      return {};
+    }
+  }
+
+  /** v3.1: купленное за монеты (без цен) — у магазина наград; нет крючка или сбой — пусто. */
+  private async ownedOf(userIds: string[]): Promise<Record<string, OwnedHouseView[]>> {
+    if (!this.rewards?.owned || !userIds.length) return {};
+    return this.rewards.owned(userIds).catch((e: any) => {
+      this.logger.warn(`game owned failed: ${String(e?.message || e).slice(0, 160)}`);
+      return {} as Record<string, OwnedHouseView[]>;
+    });
   }
 
   private questsOf(open: OpenTaskFact[], closed: ClosedTaskFact[], today: string) {
@@ -1074,7 +1178,7 @@ export class GameService implements OnModuleInit {
       const ws = weekStart(today);
       const users = this.withGameNames((await this.data.activeUsers()) || []);
       const ids = users.map(u => u.id);
-      const [shifts, ai, tg, hours, states, bricksWeek, act] = await Promise.all([
+      const [shifts, ai, tg, hours, states, bricksWeek, act, devHouses, owned] = await Promise.all([
         this.data.shiftToday(ids),
         this.data.aiLight(ids),
         this.data.telegramLinked(ids),
@@ -1082,6 +1186,8 @@ export class GameService implements OnModuleInit {
         this.store.userStates(ids),
         this.bricksWeek(ws),
         this.data.activityFacts(ids),
+        this.devHouseCounts(ids),
+        this.ownedOf(ids),
       ]);
       const gender: Record<string, 'm' | 'f'> = {};
       for (const u of users) gender[u.id] = this.genderOf(u.fullName, states[u.id]);
@@ -1100,6 +1206,9 @@ export class GameService implements OnModuleInit {
           presence: shift ? presenceOf(shift.status) : 'off',
           bricksWeek: bricksWeek[u.id] ?? 0,
           activity: activity[u.id],
+          // v3.1: дома развития — числа (без названий целей), купленное за монеты — без цен.
+          devHouses: { building: devHouses[u.id]?.building ?? 0, built: devHouses[u.id]?.built ?? 0 },
+          owned: owned[u.id] || [],
         } as Omit<CityHouse, 'isMe'>;
       });
       return { houses, members: users.length };
@@ -1216,7 +1325,8 @@ export class GameService implements OnModuleInit {
       };
     }
     if (e.kind === 'goal') {
-      return { userId: null, name: e.text?.split(' · ')[0] || 'Бизнес', kind: 'gold', amount: 1, text: e.text || 'план месяца', at: e.createdAt };
+      // v3.1: золота нет — этап бизнеса по плану месяца идёт в ленту как результат.
+      return { userId: null, name: e.text?.split(' · ')[0] || 'Бизнес', kind: 'result', amount: 1, text: e.text || 'план месяца', at: e.createdAt };
     }
     if (e.kind === 'reward') {
       // Вручена награда из магазина (пишет зона наград; только публичные).
@@ -1309,10 +1419,12 @@ export class GameService implements OnModuleInit {
     ]);
     const viewer = this.viewerOf(user);
     const allXp = [...xpEv, ...craftXp];
+    const earned: Record<string, { coins: number; weekCoins: number }> = {};
     const people: TeamView['people'] = core.team.map(u => {
       const closed = facts[u.id]?.closed || [];
       const shift = core.shifts[u.id] ?? null;
       const ex = this.employeeXp(closed, allXp.filter(e => e.userId === u.id), ws);
+      earned[u.id] = { coins: ex.coins, weekCoins: ex.weekCoins };
       const st = streakOf(streakDays(cal[u.id], facts[u.id]?.missed || [], streakFrom, yesterday).days);
       const monthClosed = xpOfClosed(closed.filter(c => c.factDay.slice(0, 7) === ym));
       const pu = this.utilWithProps(cfg, utilitiesOf({ ai: ai[u.id], tg: tg[u.id], shift, weekHours: core.hours[u.id]?.hours }),
@@ -1334,9 +1446,10 @@ export class GameService implements OnModuleInit {
         allocation: allocationItems(core.alloc[u.id], cfg.towns),
       };
     });
-    // v3: монеты команды — у магазина наград (если подключён).
+    // v3: монеты команды — у магазина наград (если подключён); v3.1 — заработано за результат в срок.
     if (this.rewards?.balances) {
-      const bal = await this.rewards.balances(people.map(p => ({ userId: p.id, xp: p.xp, weekXp: p.weekXp }))).catch(() => null);
+      const bal = await this.rewards.balances(people.map(p => ({ userId: p.id, coins: earned[p.id]?.coins ?? 0, weekCoins: earned[p.id]?.weekCoins ?? 0 })))
+        .catch(() => null);
       if (bal) for (const p of people) if (bal[p.id] !== undefined) p.coins = bal[p.id];
     }
     const names = (pred: (p: GamePerson) => boolean) => people.filter(pred).map(p => p.name);
@@ -1419,8 +1532,7 @@ export class GameService implements OnModuleInit {
         team,
         energyAvg: team.length ? Math.round(avg(team.map(x => x.energy))) : null,
         milestone: milestoneOf(t),
-        // v3 (владелец 05.12.2026): денег в игре нет — ни выручки, ни прибыли, даже основателю.
-        money: null,
+        // Денег в игре нет — ни выручки, ни прибыли, даже основателю (v3.1: поля нет в контракте).
       };
     });
 
@@ -1581,7 +1693,7 @@ export class GameService implements OnModuleInit {
         levels: levelThresholds(15),
         titles: TITLES,
         achievements: achievementViews({}, 'ceo'),
-        citadelLevels: citadelLevelsView(cfg.citadel.levels, cfg.citadel.level, true),
+        citadelLevels: citadelLevelsView(cfg.citadel.levels, cfg.citadel.level),
         simple: RULES_SIMPLE,
         myCraft: my,
         crafts: my ? [my, ...CRAFT_RULES.filter(c => c.kind !== my.kind)] : CRAFT_RULES,
@@ -1719,9 +1831,9 @@ export class GameService implements OnModuleInit {
   }
 
   /**
-   * PUT /game/settings — уровни Цитадели и дата начала игры. v3: денег в игре нет — счёт
-   * фонда и сумма на студию больше не принимаются (accountId / need игнорируются), золото
-   * в уровнях — результаты бизнесов (штуки, не больше 1000).
+   * PUT /game/settings — уровни Цитадели и дата начала игры. Денег в игре нет: счёт фонда и
+   * сумма на студию не принимаются (accountId / need игнорируются); v3.1 — в уровнях только
+   * монеты команды за сезон (need.coins).
    */
   async saveSettings(user: GameViewer, body: { accountId?: string | null; need?: number; levels?: unknown; startDate?: string }): Promise<CityView> {
     this.assertFounder(user);
@@ -1732,9 +1844,6 @@ export class GameService implements OnModuleInit {
         next.levels = validateCitadelLevels(body.levels);
       } catch (e: any) {
         throw new BadRequestException(String(e?.message || 'Неверные уровни Цитадели'));
-      }
-      if (next.levels.some(l => l.need.gold > 1000)) {
-        throw new BadRequestException('Золото — результаты бизнесов (штуки), не больше 1000: в игре нет денег');
       }
       const max = Math.max(...next.levels.map(l => l.level));
       if (next.level > max) next.level = max;

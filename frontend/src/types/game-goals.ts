@@ -83,8 +83,12 @@ export const GOAL_LIMITS = {
   reasonMax: 300,
 } as const;
 
-/** Опыт: за отметку и за выполненную цель (флаг). */
+/** Опыт (только для уровня): за отметку и за выполненную цель (флаг). */
 export const GOAL_XP = { checkin: 5, done: 50 } as const;
+
+/** v3.1: монеты — немного за отметку дня, больше за выполненную цель (лимиты — как у опыта:
+ *  отметка раз в день; цель от 14 дней, не больше одной в неделю). */
+export const GOAL_COINS = { checkin: 1, done: 5 } as const;
 
 export const GOAL_STAGE_LABELS: Record<GoalStage, string> = {
   0: 'Участок',

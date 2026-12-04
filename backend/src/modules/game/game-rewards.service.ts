@@ -11,9 +11,10 @@
  * Игра не пишет в CRM-деньги: ни «Финансов», ни зарплаты, ни KPI, ни «Смен». Выходной из
  * магазина основатель оформляет в «Сменах» сам.
  *
- * Опыт берём из того же расчёта, что видит человек: GameService.me / team (b1). Ссылка —
- * лениво через ModuleRef, без цикла в DI. GameService может передать себя сам: useXpSource.
- * Опыт пересчитывается из CRM и может упасть — монеты из опыта не отнимаются (game_coin_peaks).
+ * v3.1: заработанные монеты (за свой результат в срок, по ролям) и уровень — из ядра:
+ * GameService.seasonCoins (те же правила, что в «Моём городе»). Ссылка — лениво через ModuleRef,
+ * без цикла в DI; тесты подставляют свой источник: useXpSource. Результаты пересчитываются из
+ * CRM и могут упасть — заработанные монеты не отнимаются (game_coin_peaks).
  *
  * Здания и декор в своём городе (владелец 05.12.2026, game_purchases): списание сразу, без
  * одобрения, под той же блокировкой человека, что и заявки, — баланс не уходит в минус, позиция
@@ -21,8 +22,8 @@
  *
  * Подключение к ядру (b1): в onModuleInit — GameService.registerRewards(rewardsHook()):
  * coins → CoinsView в /game/me; balances → people[].coins в /game/team; pendingClaims →
- * rewardClaims в team/world; catalog → rules.rewards. REWARD_FEED_KINDS + rewardFeedItem
- * (logic) — лента города; ownedBuildings — купленное в «Моём городе».
+ * rewardClaims в team/world; catalog → rules.rewards; owned → купленное в «Моём городе» и
+ * главном городе (без цен). REWARD_FEED_KINDS + rewardFeedItem (logic) — лента города.
  */
 import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
@@ -37,36 +38,37 @@ import { todayDushanbe, weekStart } from '../goals/goals.logic';
 import { GAME_FORBIDDEN, canManageGame, canSeeGame } from './game-access';
 import { GameDataService } from './game-data.service';
 import { GAME_SETTING_KEYS, START_DATE } from './game-defaults';
-import { firstName, gameNames, levelOf } from './game.logic';
+import { firstName, gameNames } from './game.logic';
 import { GAME_REWARDS_DDL, GAME_REWARD_NOTIFICATION_TYPES } from './game-rewards.ddl';
 import {
   MY_CLAIMS_DAYS, REWARD_EVENT_KINDS, REWARD_SETTING_KEYS,
-  buildCoinsView, buyBlock, claimBlock, claimView, coinBalance, coinsFromXp, coinsWord, normalizeCatalog,
+  buildCoinsView, buyBlock, claimBlock, claimView, coinBalance, coinsOf, coinsWord, normalizeCatalog,
   normalizeShop, ownedView,
   validateClaimNote, validateDecision, validateGrant, validateRewardCatalog, validateShopCatalog,
 } from './game-rewards.logic';
 import type { CoinGrantRow, CoinIncome, PurchaseRow, RewardClaimRow } from './game-rewards.logic';
 import type { OwnedBuilding, ShopItem, ShopView } from './game-rewards.types';
-import type { GameRewardsHook, GameViewer } from './game.service';
-import type { CoinsView, MyGameView, RewardClaim, RewardDef, RewardsView, TeamView } from './game.types';
+import type { EarnedCoins, GameRewardsHook, GameViewer } from './game.service';
+import type { CoinsView, OwnedHouseView, RewardClaim, RewardDef, RewardsView } from './game.types';
 
 const TZ = 'Asia/Dushanbe';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ROWS = 5000;
 
-/** Откуда опыт: GameService (b1) — me() для себя, team() основателю для других. */
+/** Откуда заработанные монеты и уровень: GameService.seasonCoins (v3.1). */
 export interface RewardsXpSource {
-  me(user: GameViewer): Promise<MyGameView>;
-  team(user: GameViewer): Promise<TeamView>;
+  seasonCoins(userIds: string[]): Promise<Record<string, EarnedCoins>>;
 }
 
 /** Ядро игры: источник опыта и место, куда магазин регистрирует свой крючок. */
 type GameCore = RewardsXpSource & { registerRewards(hook: GameRewardsHook | null): void };
 
-/** Опыт сезона для монет. level null — неизвестен (проверка уровня тогда не мешает). */
-export interface XpInfo {
-  xp: number;
-  weekXp?: number;
+/** v3.1: заработанные монеты (за результат в срок) и уровень. level null — неизвестен (проверка уровня не мешает). */
+export interface EarnedInfo {
+  /** Монеты за результат в срок за сезон. */
+  coins: number;
+  /** За эту неделю (пн–вс). */
+  weekCoins?: number;
   level?: number | null;
 }
 
@@ -130,15 +132,16 @@ export class GameRewardsService implements OnModuleInit {
   }
 
   /**
-   * Крючок для GameService.registerRewards: сигнатуры ядра → методы магазина. Уровень — по опыту
-   * сезона, как в ядре (levelOf; роль влияет только на звание). recent — поступления, если ядро
-   * их передаст («+2 · рилс в срок»).
+   * Крючок для GameService.registerRewards: сигнатуры ядра → методы магазина. v3.1: ядро передаёт
+   * заработанные за результат монеты и уровень (по опыту); recent — поступления («+1 · рилс в срок»).
    */
   rewardsHook(): GameRewardsHook {
     return {
-      coins: (userId: string, xp: number, weekXp: number, recent?: CoinIncome[]) =>
-        this.coinsFor(userId, { xp: num(xp), weekXp: num(weekXp), level: levelOf(num(xp), null).level }, Array.isArray(recent) ? recent : undefined),
-      balances: items => this.balances(Object.fromEntries((items || []).map(i => [String(i.userId), num(i.xp)]))),
+      coins: (userId: string, earned: EarnedCoins, recent?: CoinIncome[]) =>
+        this.coinsFor(userId, { coins: num(earned?.coins), weekCoins: num(earned?.weekCoins), level: earned?.level ?? null },
+          Array.isArray(recent) ? recent : undefined),
+      balances: items => this.balances(Object.fromEntries((items || []).map(i => [String(i.userId), num(i.coins)]))),
+      owned: ids => this.ownedMany(ids),
       pendingClaims: () => this.pendingClaims(),
       catalog: () => this.activeCatalog(),
     };
@@ -186,28 +189,28 @@ export class GameRewardsService implements OnModuleInit {
 
   // ─── Чтение для GameService (b1) ────────────────────────────────────────
 
-  /** CoinsView человека по его опыту сезона (для /game/me). Сбой базы — пустой вид, игра не падает. */
-  async coinsFor(userId: string, xp: XpInfo, extra?: CoinIncome[]): Promise<CoinsView> {
+  /** CoinsView человека по заработанному за сезон (для /game/me). Сбой базы — пустой вид, игра не падает. */
+  async coinsFor(userId: string, earned: EarnedInfo, extra?: CoinIncome[]): Promise<CoinsView> {
     try {
       const [catalog, start, goals] = await Promise.all([this.catalog(), this.startDate(), this.goals()]);
-      return await this.coinsView(this.ds, userId, xp, start, catalog, goals[userId] || null, extra);
+      return await this.coinsView(this.ds, userId, earned, start, catalog, goals[userId] || null, extra);
     } catch (e: any) {
       this.logger.warn(`game coins failed: ${String(e?.message || e).slice(0, 160)}`);
       return { balance: 0, held: 0, earnedWeek: 0, recent: [], goal: null };
     }
   }
 
-  /** Балансы монет по людям (для /game/team people[].coins): { userId: опыт сезона } → { userId: монеты }. */
-  async balances(xpByUser: Record<string, number>): Promise<Record<string, number>> {
-    const ids = Object.keys(xpByUser || {});
+  /** Балансы монет по людям (для /game/team people[].coins): { userId: заработано за сезон } → { userId: баланс }. */
+  async balances(earnedByUser: Record<string, number>): Promise<Record<string, number>> {
+    const ids = Object.keys(earnedByUser || {});
     if (!ids.length) return {};
     try {
       const start = await this.startDate();
       const [sums, grants, peaks] = await Promise.all([
-        this.sums(this.ds, ids, start), this.grants(this.ds, ids, start), this.peaks(xpByUser, start),
+        this.sums(this.ds, ids, start), this.grants(this.ds, ids, start), this.peaks(earnedByUser, start),
       ]);
       return Object.fromEntries(ids.map(id => [id, coinBalance({
-        xp: num(xpByUser[id]),
+        earned: num(earnedByUser[id]),
         peak: peaks[id],
         granted: (grants[id] || []).reduce((s, g) => s + g.coins, 0),
         held: sums[id]?.held || 0,
@@ -244,20 +247,20 @@ export class GameRewardsService implements OnModuleInit {
   async view(user: GameViewer): Promise<RewardsView> {
     this.assertMember(user);
     const founder = canManageGame(user);
-    const [catalog, start, goals, xp, mine, toReview, names] = await Promise.all([
+    const [catalog, start, goals, earned, mine, toReview, names] = await Promise.all([
       this.catalog(),
       this.startDate(),
       this.goals(),
-      this.xpOf(user, user.id),
+      this.earnedOf(user, user.id),
       this.claimRows({ userId: user.id, sinceDays: MY_CLAIMS_DAYS }),
       founder ? this.claimRows({ status: 'pending' }) : Promise.resolve([] as RewardClaimRow[]),
       this.names(),
     ]);
     const [coins, used] = await Promise.all([
-      this.coinsView(this.ds, user.id, xp, start, catalog, goals[user.id] || null),
+      this.coinsView(this.ds, user.id, earned, start, catalog, goals[user.id] || null),
       this.usedMonth(this.ds, user.id),
     ]);
-    const level = xp.level ?? null;
+    const level = earned.level ?? null;
     return {
       coins,
       catalog: catalog.filter(r => founder || r.active).map(r => {
@@ -285,13 +288,13 @@ export class GameRewardsService implements OnModuleInit {
     const [catalog, start] = await Promise.all([this.catalog(), this.startDate()]);
     const def = catalog.find(r => r.id === String(body?.rewardId || '') && r.active);
     if (!def) throw new BadRequestException('Такой награды нет в магазине');
-    const xp = await this.xpOf(user, user.id);
-    const peak = (await this.peaks({ [user.id]: xp.xp }, start))[user.id];
+    const earned = await this.earnedOf(user, user.id);
+    const peak = (await this.peaks({ [user.id]: earned.coins }, start))[user.id];
     const row = await this.ds.transaction(async m => {
       // Одна трата человека за раз: двойное нажатие не потратит монеты дважды.
       await this.lockCoins(m, user.id);
-      const [balance, used] = await Promise.all([this.balanceOf(m, user.id, xp, start, peak), this.usedMonth(m, user.id)]);
-      const why = claimBlock(def, { balance, level: xp.level ?? null, usedMonth: used[def.id] || 0, founder: false });
+      const [balance, used] = await Promise.all([this.balanceOf(m, user.id, earned, start, peak), this.usedMonth(m, user.id)]);
+      const why = claimBlock(def, { balance, level: earned.level ?? null, usedMonth: used[def.id] || 0, founder: false });
       if (why) throw new BadRequestException(`Пока нельзя: ${why}`);
       const r = await m.query(
         `INSERT INTO game_reward_claims ("userId", "rewardId", "rewardName", icon, price, note)
@@ -351,8 +354,7 @@ export class GameRewardsService implements OnModuleInit {
       );
     }
     this.changed([user.id]);
-    const xp = await this.xpOf(user, user.id);
-    return this.coinsFor(user.id, xp);
+    return this.coinsFor(user.id, await this.earnedOf(user, user.id));
   }
 
   // ─── Основатель ───────────────────────────────────────────────────────
@@ -431,8 +433,7 @@ export class GameRewardsService implements OnModuleInit {
     await this.notify(target.id, NotificationType.GAME_REWARD_DECIDED, '🪙 Бонус от основателя',
       `+${clean.coins} ${coinsWord(clean.coins)}: «${clean.reason}»`, '/game/me');
     this.changed([user.id, target.id]);
-    const xp = await this.xpOf(user, target.id);
-    return this.coinsFor(target.id, xp);
+    return this.coinsFor(target.id, await this.earnedOf(user, target.id));
   }
 
   // ─── Здания за монеты ─────────────────────────────────────────────────
@@ -447,10 +448,32 @@ export class GameRewardsService implements OnModuleInit {
     }
   }
 
-  /** GET /game/shop — каталог, купленное, баланс; курс — только себе. */
+  /** v3.1: купленное многими (главный город) — одним запросом, без цен. Сбой базы — пусто. */
+  async ownedMany(userIds: string[]): Promise<Record<string, OwnedHouseView[]>> {
+    const ids = [...new Set((userIds || []).filter(Boolean).map(String))];
+    if (!ids.length) return {};
+    try {
+      const r = await this.ds.query(
+        `SELECT "userId"::text AS uid, "itemId", name, kind, style, "createdAt" FROM game_purchases
+          WHERE "userId"::text = ANY($1::text[]) ORDER BY "createdAt" LIMIT ${MAX_ROWS}`,
+        [ids],
+      );
+      const out: Record<string, OwnedHouseView[]> = {};
+      for (const row of rowsOf(r) as (PurchaseRow & { uid: string })[]) {
+        const o = ownedView(row);
+        (out[String(row.uid)] ||= []).push({ itemId: o.itemId, name: o.name, kind: o.kind, styleKey: o.styleKey });
+      }
+      return out;
+    } catch (e: any) {
+      this.logger.warn(`game owned many failed: ${String(e?.message || e).slice(0, 160)}`);
+      return {};
+    }
+  }
+
+  /** GET /game/shop — каталог, купленное, баланс (без денег и курса). */
   async shop(user: GameViewer): Promise<ShopView> {
     this.assertMember(user);
-    return this.shopView(user, await this.xpOf(user, user.id));
+    return this.shopView(user, await this.earnedOf(user, user.id));
   }
 
   /** POST /game/shop/buy — списание сразу, атомарно; не в минус, каждая позиция один раз. */
@@ -460,11 +483,11 @@ export class GameRewardsService implements OnModuleInit {
     const [catalog, start] = await Promise.all([this.shopCatalog(), this.startDate()]);
     const item = catalog.find(i => i.id === String(body?.itemId || '') && i.active);
     if (!item) throw new BadRequestException('Такого здания нет в магазине');
-    const xp = await this.xpOf(user, user.id);
-    const peak = (await this.peaks({ [user.id]: xp.xp }, start))[user.id];
+    const earned = await this.earnedOf(user, user.id);
+    const peak = (await this.peaks({ [user.id]: earned.coins }, start))[user.id];
     await this.ds.transaction(async m => {
       await this.lockCoins(m, user.id);
-      const [balance, rows] = await Promise.all([this.balanceOf(m, user.id, xp, start, peak), this.purchaseRows(m, user.id)]);
+      const [balance, rows] = await Promise.all([this.balanceOf(m, user.id, earned, start, peak), this.purchaseRows(m, user.id)]);
       const why = buyBlock(item, { balance, owned: rows.some(r => r.itemId === item.id) });
       if (why) throw new BadRequestException(`Пока нельзя: ${why}`);
       const r = await m.query(
@@ -475,7 +498,7 @@ export class GameRewardsService implements OnModuleInit {
       if (!rowsOf(r)[0]) throw new BadRequestException('Пока нельзя: уже есть в вашем городе');
     });
     this.changed([user.id]);
-    return this.shopView(user, xp);
+    return this.shopView(user, earned);
   }
 
   /** PUT /game/shop/catalog { buildings } — весь каталог зданий (до 40), без сумм денег → ShopView. */
@@ -489,7 +512,7 @@ export class GameRewardsService implements OnModuleInit {
     }
     await this.saveSetting(REWARD_SETTING_KEYS.shop, list);
     this.changed([user.id]);
-    return this.shopView(user, await this.xpOf(user, user.id));
+    return this.shopView(user, await this.earnedOf(user, user.id));
   }
 
   // ─── Внутреннее ───────────────────────────────────────────────────────
@@ -500,10 +523,10 @@ export class GameRewardsService implements OnModuleInit {
   }
 
   /** Баланс внутри транзакции: peak читают заранее (вне транзакции — его запись не должна её сорвать). */
-  private async balanceOf(q: Querier, userId: string, xp: XpInfo, start: string, peak?: number): Promise<number> {
+  private async balanceOf(q: Querier, userId: string, earned: EarnedInfo, start: string, peak?: number): Promise<number> {
     const [sums, grants] = await Promise.all([this.sums(q, [userId], start), this.grants(q, [userId], start)]);
     return coinBalance({
-      xp: num(xp?.xp),
+      earned: num(earned?.coins),
       peak,
       granted: (grants[userId] || []).reduce((s, g) => s + g.coins, 0),
       held: sums[userId]?.held || 0,
@@ -511,11 +534,11 @@ export class GameRewardsService implements OnModuleInit {
     });
   }
 
-  private async shopView(user: GameViewer, xp: XpInfo): Promise<ShopView> {
+  private async shopView(user: GameViewer, earned: EarnedInfo): Promise<ShopView> {
     const founder = canManageGame(user);
     const [catalog, start, rows] = await Promise.all([this.shopCatalog(), this.startDate(), this.purchaseRows(this.ds, user.id)]);
-    const peak = (await this.peaks({ [user.id]: num(xp?.xp) }, start))[user.id];
-    const balance = await this.balanceOf(this.ds, user.id, xp, start, peak);
+    const peak = (await this.peaks({ [user.id]: num(earned?.coins) }, start))[user.id];
+    const balance = await this.balanceOf(this.ds, user.id, earned, start, peak);
     const owned = rows.map(r => r.itemId);
     const mine = new Set(owned);
     return {
@@ -571,16 +594,16 @@ export class GameRewardsService implements OnModuleInit {
   }
 
   private async coinsView(
-    q: Querier, userId: string, xp: XpInfo, start: string, catalog: RewardDef[], goalId: string | null, extra?: CoinIncome[],
+    q: Querier, userId: string, earned: EarnedInfo, start: string, catalog: RewardDef[], goalId: string | null, extra?: CoinIncome[],
   ): Promise<CoinsView> {
     const [sums, grants, peaks] = await Promise.all([
-      this.sums(q, [userId], start), this.grants(q, [userId], start), this.peaks({ [userId]: num(xp?.xp) }, start),
+      this.sums(q, [userId], start), this.grants(q, [userId], start), this.peaks({ [userId]: num(earned?.coins) }, start),
     ]);
     return buildCoinsView({
-      xp: num(xp?.xp),
+      earned: num(earned?.coins),
       peak: peaks[userId],
-      weekXp: num(xp?.weekXp),
-      level: xp?.level ?? null,
+      weekEarned: num(earned?.weekCoins),
+      level: earned?.level ?? null,
       grants: grants[userId] || [],
       held: sums[userId]?.held || 0,
       spent: sums[userId]?.spent || 0,
@@ -591,21 +614,20 @@ export class GameRewardsService implements OnModuleInit {
     });
   }
 
-  /** Опыт и уровень — из того же расчёта, что видит человек (GameService). Нет источника — 0. */
-  private async xpOf(viewer: GameViewer, userId: string): Promise<XpInfo> {
-    const zero: XpInfo = { xp: 0, weekXp: 0, level: null };
+  /**
+   * v3.1: заработанные монеты и уровень — из ядра (GameService.seasonCoins, те же правила, что в
+   * «Моём городе»). Чужие — только основателю. Нет источника или сбой — 0.
+   */
+  private async earnedOf(viewer: GameViewer, userId: string): Promise<EarnedInfo> {
+    const zero: EarnedInfo = { coins: 0, weekCoins: 0, level: null };
+    if (userId !== viewer.id && !canManageGame(viewer)) return zero;
     const src = await this.source();
     if (!src) return zero;
     try {
-      if (userId === viewer.id) {
-        const me = (await src.me(viewer))?.me;
-        return me ? { xp: num(me.xp), weekXp: num(me.weekXp), level: me.level?.level ?? null } : zero;
-      }
-      if (!canManageGame(viewer)) return zero;
-      const p = (await src.team(viewer))?.people?.find(x => x.id === userId);
-      return p ? { xp: num(p.xp), weekXp: num(p.weekXp), level: p.level?.level ?? null } : zero;
+      const e = (await src.seasonCoins([userId]))?.[userId];
+      return e ? { coins: num(e.coins), weekCoins: num(e.weekCoins), level: e.level ?? null } : zero;
     } catch (e: any) {
-      this.logger.warn(`game rewards xp failed: ${String(e?.message || e).slice(0, 160)}`);
+      this.logger.warn(`game rewards earned failed: ${String(e?.message || e).slice(0, 160)}`);
       return zero;
     }
   }
@@ -661,8 +683,8 @@ export class GameRewardsService implements OnModuleInit {
    * её, если опыт вырос. Опыт упал (задачу переоткрыли, карточку сняли) — память остаётся.
    * Только вне транзакций трат; сбой — пусто (тогда считаем по текущему опыту).
    */
-  private async peaks(xpByUser: Record<string, number>, start: string): Promise<Record<string, number>> {
-    const ids = Object.keys(xpByUser || {});
+  private async peaks(earnedByUser: Record<string, number>, start: string): Promise<Record<string, number>> {
+    const ids = Object.keys(earnedByUser || {});
     if (!ids.length) return {};
     let peak: Record<string, number> = {};
     try {
@@ -676,7 +698,7 @@ export class GameRewardsService implements OnModuleInit {
       this.logger.warn(`game coin peaks failed: ${String(e?.message || e).slice(0, 160)}`);
       return {};
     }
-    const up = ids.filter(id => coinsFromXp(xpByUser[id]) > (peak[id] || 0));
+    const up = ids.filter(id => coinsOf(earnedByUser[id]) > (peak[id] || 0));
     if (up.length) {
       // Сбой записи не теряет прочитанную память: считаем по ней и текущему опыту.
       await this.ds.query(
@@ -685,7 +707,7 @@ export class GameRewardsService implements OnModuleInit {
          ON CONFLICT ("userId") DO UPDATE
            SET "seasonStart" = EXCLUDED."seasonStart", coins = EXCLUDED.coins, "updatedAt" = now()
          WHERE game_coin_peaks."seasonStart" <> EXCLUDED."seasonStart" OR game_coin_peaks.coins < EXCLUDED.coins`,
-        [up, up.map(id => coinsFromXp(xpByUser[id])), start],
+        [up, up.map(id => coinsOf(earnedByUser[id])), start],
       ).catch((e: any) => this.logger.warn(`game coin peaks save failed: ${String(e?.message || e).slice(0, 160)}`));
     }
     return peak;

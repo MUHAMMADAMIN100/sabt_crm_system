@@ -21,12 +21,11 @@
  * Цифры зданий от заявок и мэра (05.12.2026) пишутся в транзакции с блокировкой строки
  * game_settings 'world' (SELECT … FOR UPDATE): два одобрения разом не теряют друг друга.
  */
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
-import { FinanceService } from '../finance/finance.service';
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import { GOAL_XP_CAPS, GOAL_XP_MONTH_CAP } from './game-defaults';
-import { normalizeStoredTowns, withBuildingFact } from './game-views';
+import { eventCoins, normalizeStoredTowns, withBuildingFact } from './game-views';
 import type { BusinessDoneRow, FactRequestRow, FounderActionRow, PropMark, WeekTaskRow } from './game-views';
 import type { GameEventKind } from './game.entity';
 import type { NpcLook, Town } from './game.types';
@@ -79,6 +78,12 @@ export interface XpEventRow {
   amount: number;
   /** День события по Душанбе. */
   day: string;
+  /** v3.1: монеты за событие (за результат в срок, eventCoins); нет — 0. Опыт (amount) — только для уровня. */
+  coins?: number;
+  /** v3.1: момент события (ISO) — для «последних поступлений» монет. */
+  at?: string;
+  /** v3.1: подпись поступления («выезд снят по плану»); нет — по виду события. */
+  text?: string;
 }
 
 export interface GameEventView {
@@ -149,11 +154,8 @@ export interface TargetUser {
 export class GameStoreService {
   private readonly logger = new Logger(GameStoreService.name);
 
-  constructor(
-    private ds: DataSource,
-    // v3: денег в игре нет — «Финансы» не читаются; параметр оставлен для совместимости.
-    @Optional() private finance?: FinanceService,
-  ) {}
+  // v3.1: денег в игре нет — «Финансы» не читаются и не пишутся (зависимость убрана).
+  constructor(private ds: DataSource) {}
 
   private async safe<T>(what: string, fallback: T, fn: () => Promise<T>): Promise<T> {
     try {
@@ -318,17 +320,19 @@ export class GameStoreService {
               AND ${day} >= $2::date
             LIMIT ${MAX_ROWS}
          )
-         SELECT uid, kind, amount, to_char(d, 'YYYY-MM-DD') AS day FROM ev
+         SELECT uid, kind, amount, to_char(d, 'YYYY-MM-DD') AS day, "createdAt" AS at,
+                meta->>'kind' AS sub, meta->>'devStage' AS stage FROM ev
           WHERE kind NOT IN ('dev_checkin', 'dev_done')
          UNION ALL
          SELECT * FROM (
-           SELECT DISTINCT ON (uid, d) uid, kind, LEAST(amount, ${GOAL_XP_CAPS.checkin})::float AS amount, to_char(d, 'YYYY-MM-DD') AS day
+           SELECT DISTINCT ON (uid, d) uid, kind, LEAST(amount, ${GOAL_XP_CAPS.checkin})::float AS amount, to_char(d, 'YYYY-MM-DD') AS day,
+                  "createdAt" AS at, NULL::text AS sub, NULL::text AS stage
              FROM ev WHERE kind = 'dev_checkin' ORDER BY uid, d, "createdAt"
          ) c
          UNION ALL
          SELECT * FROM (
            SELECT DISTINCT ON (uid, date_trunc('week', d)) uid, kind, LEAST(amount, ${GOAL_XP_CAPS.done})::float AS amount,
-                  to_char(d, 'YYYY-MM-DD') AS day
+                  to_char(d, 'YYYY-MM-DD') AS day, "createdAt" AS at, NULL::text AS sub, NULL::text AS stage
              FROM ev
             WHERE kind = 'dev_done'
               AND (CASE WHEN COALESCE(meta->>'targetDays', '') ~ '^[0-9]{1,4}$' THEN (meta->>'targetDays')::int ELSE 0 END) >= ${GOAL_XP_CAPS.doneMinDays}
@@ -336,7 +340,14 @@ export class GameStoreService {
          ) w`,
         [ids, fromIso],
       );
-      return rows.map(r => ({ userId: r.uid, kind: r.kind, amount: num(r.amount), day: r.day }));
+      return rows.map(r => {
+        const at = r.at instanceof Date ? r.at.toISOString() : r.at ? String(r.at) : undefined;
+        return {
+          userId: r.uid, kind: r.kind, amount: num(r.amount), day: r.day,
+          coins: eventCoins({ kind: r.kind, amount: num(r.amount), sub: r.sub ?? null, stage: r.stage ?? null }),
+          ...(at ? { at } : {}),
+        };
+      });
     });
   }
 

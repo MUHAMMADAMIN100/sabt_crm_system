@@ -14,8 +14,8 @@
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 import { addDays, dayOfWeek, daysBetween, monthEnd, monthStart, weekStart } from '../goals/goals.logic';
 import {
-  ATTENTION_POINTS, CRAFT_LABELS, CRM_NAME_PATTERNS, DEFAULT_MAYOR, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STAGE_TYPE_BY_SOURCE, STARTUP_PATH,
-  STARTUP_TEAM_ROLES, STARTUP_TOWN_IDS, STARTUP_V2_GOALS, UTILITY_CHANNELS, WORKDAY_HOURS, XP_POINTS,
+  ATTENTION_POINTS, COIN_POINTS, CRAFT_LABELS, CRM_NAME_PATTERNS, DEFAULT_MAYOR, DEFAULT_TOWNS, SELF_MADE_XP_CAP, STAGE_TYPE_BY_SOURCE,
+  STARTUP_PATH, STARTUP_TEAM_ROLES, STARTUP_TOWN_IDS, STARTUP_V2_GOALS, UTILITY_CHANNELS, WORKDAY_HOURS, XP_POINTS, defaultCitadelCoins,
 } from './game-defaults';
 import type { CitadelLevelDef, GameCitadelSettings } from './game-defaults';
 import {
@@ -25,7 +25,7 @@ import {
 import type {
   ActivityView, AllocationItem, AutoPropertyKey, BuildingKind, BuildingSource, CityHouse, CraftKind, CraftView, CraftWeight, CrmStatus,
   EnergyView, FactRequest, FactRequestKind, GamePerson, GamePropertyDef, House, MyProjectTown, PersonPropertyView, PropertyIcon,
-  QuestTask, SalaryView, StageInput, StagePatch, Town, TownBuilding, UtilityChannel, UtilityKey, Utilities,
+  QuestTask, StageInput, StagePatch, Town, TownBuilding, UtilityChannel, UtilityKey, Utilities,
 } from './game.types';
 
 // ─── Бизнес задачи ─────────────────────────────────────────────────────
@@ -256,6 +256,8 @@ export interface ClosedForXp {
 
 export interface ClosedXp {
   xp: number;
+  /** v3.1: монеты за задачи в срок (× вес, + без правок); опоздание и задача самому себе — 0. */
+  coins: number;
   /** Кирпичи: закрыто в срок или раньше, НЕ самому себе. */
   bricks: number;
   /** Закрытых задач со сроком (для «в срок, %»). */
@@ -274,7 +276,7 @@ export interface ClosedXp {
  * чтение данных). «В срок, %» считается по всем задачам со сроком.
  */
 export function xpOfClosed(rows: ClosedForXp[]): ClosedXp {
-  const r: ClosedXp = { xp: 0, bricks: 0, counted: 0, onTimePct: null, early: 0, founderOnTime: 0 };
+  const r: ClosedXp = { xp: 0, coins: 0, bricks: 0, counted: 0, onTimePct: null, early: 0, founderOnTime: 0 };
   let onTime = 0;
   for (const row of rows || []) {
     const t = taskTiming(row.deadlineDay, row.factDay);
@@ -286,13 +288,39 @@ export function xpOfClosed(rows: ClosedForXp[]): ClosedXp {
     if (!row.selfMade && row.clean && t !== 'late') r.xp += XP_POINTS.cleanPerWeight * w;
     if (t !== 'late') {
       onTime++;
-      if (!row.selfMade) r.bricks++;
+      if (!row.selfMade) {
+        r.bricks++;
+        r.coins += COIN_POINTS.onTime * w + (row.clean ? COIN_POINTS.cleanPerWeight * w : 0);
+      }
       if (!row.selfMade && row.fromFounder) r.founderOnTime++;
     }
     if (t === 'early' && !row.selfMade) r.early++;
   }
   r.onTimePct = r.counted ? Math.round((onTime / r.counted) * 100) : null;
   return r;
+}
+
+/**
+ * v3.1: монеты за событие игры (game_events) — только за результат в срок (COIN_POINTS):
+ * сундук дня, принятый результат бизнеса (не «изучил» и не идея), этап бизнеса по плану (мэру,
+ * в пределах лимита — amount > 0), этап / сдача проекта разработки (craft с devStage), личное
+ * развитие (отметка, выполненная цель — лимиты уже в выборке). Звезда и прочее — 0 (только опыт).
+ */
+export function eventCoins(e: { kind: string; amount: number; sub?: string | null; stage?: string | number | null }): number {
+  const amount = Number(e.amount) || 0;
+  switch (e.kind) {
+    case 'chest': return COIN_POINTS.chest;
+    case 'result': return e.sub === 'learning' || e.sub === 'idea' || amount <= 0 ? 0 : COIN_POINTS.result;
+    case 'goal': return amount > 0 ? COIN_POINTS.goal : 0;
+    case 'craft': {
+      const stage = Number(e.stage);
+      if (!(amount > 0) || !Number.isFinite(stage) || stage < 1) return 0;
+      return stage >= 6 ? COIN_POINTS.devDone : COIN_POINTS.devStage;
+    }
+    case 'dev_checkin': return COIN_POINTS.goalCheckin;
+    case 'dev_done': return COIN_POINTS.goalDone;
+    default: return 0;
+  }
 }
 
 // ─── Серия ─────────────────────────────────────────────────────────────
@@ -423,12 +451,11 @@ export interface PersonViewer {
 /**
  * Что смотрящему положено (ТЗ §7):
  *  - энергия и статус CRM (смена, опоздания, KPI) — сам человек и основатель;
- *  - зарплата — v3 (владелец 05.12.2026): НИКОМУ, даже себе и основателю — экран могут
- *    увидеть другие. Поле осталось в контракте для совместимости, всегда null.
+ *  - зарплаты в игре нет НИКОМУ (владелец 05.12.2026, v3.1 — поле удалено из контракта).
  */
 export function applyPersonPrivacy(
-  p: Omit<GamePerson, 'energy' | 'crm' | 'salary'>,
-  hidden: { energy: EnergyView | null; crm: CrmStatus | null; salary: SalaryView | null },
+  p: Omit<GamePerson, 'energy' | 'crm'>,
+  hidden: { energy: EnergyView | null; crm: CrmStatus | null },
   viewer: PersonViewer,
 ): GamePerson {
   const self = viewer.id === p.id;
@@ -437,7 +464,6 @@ export function applyPersonPrivacy(
     ...p,
     energy: own ? hidden.energy : null,
     crm: own ? hidden.crm : null,
-    salary: null,
   };
 }
 
@@ -869,11 +895,8 @@ export function validateCitadelLevels(input: unknown): CitadelLevelDef[] {
     const def: CitadelLevelDef = {
       level,
       name: text(raw.name, 40, `${w}, название`, true),
-      need: {
-        gold: numIn(need.gold ?? 0, 0, WORLD_LIMITS.number, `${w}, золото`),
-        bricks: Math.round(numIn(need.bricks ?? 0, 0, 1e6, `${w}, кирпичи`)),
-        crystals: Math.round(numIn(need.crystals ?? 0, 0, 1e5, `${w}, кристаллы`)),
-      },
+      // v3.1: одна валюта — монеты команды за сезон; старые gold / bricks / crystals не принимаются.
+      need: { coins: Math.round(numIn(need.coins ?? 0, 0, 1e7, `${w}, монеты`)) },
       task: text(raw.task, 200, `${w}, задача`) || null,
       unlocks: text(raw.unlocks, 200, `${w}, что открывает`),
     };
@@ -888,7 +911,12 @@ export function validateCitadelLevels(input: unknown): CitadelLevelDef[] {
 /** Сохранённые настройки Цитадели → полные (пусто — по умолчанию). */
 export function normalizeCitadel(value: unknown, fallback: GameCitadelSettings): GameCitadelSettings {
   if (!isObj(value)) return fallback;
-  const levels = Array.isArray(value.levels) && value.levels.length ? (value.levels as CitadelLevelDef[]) : fallback.levels;
+  const raw = Array.isArray(value.levels) && value.levels.length ? (value.levels as CitadelLevelDef[]) : fallback.levels;
+  // v3.1: старые уровни (золото / кирпичи / кристаллы) → монеты команды по уровню по умолчанию.
+  const levels = raw.map(l => {
+    const c = Number((l?.need as any)?.coins);
+    return { ...l, need: { coins: Number.isFinite(c) && c >= 0 ? Math.round(c) : defaultCitadelCoins(Number(l?.level)) } };
+  });
   return {
     title: typeof value.title === 'string' && value.title ? value.title : fallback.title,
     accountId: typeof value.accountId === 'string' && value.accountId ? value.accountId : null,
@@ -1250,23 +1278,20 @@ export function noMoneyTowns(towns: Town[], opts: { once?: boolean } = { once: t
   }));
 }
 
-/** Золото Цитадели в v3 — результаты бизнесов (штуки) по уровням. */
-export const CITADEL_GOLD_V3 = [0, 10, 25, 45, 80];
-
 /**
- * Разовая правка Цитадели (citadel.noMoneyAt): золото в сомони (> 1000 у любого уровня) →
- * штуки по уровням [0, 10, 25, 45, 80]; счёта фонда и суммы на студию больше нет.
+ * Цитадель без денег (идемпотентно): счёта фонда и суммы на студию нет; v3.1 — в уровнях только
+ * монеты команды (золото в сомони, кирпичи и кристаллы из старых настроек не сохраняются).
  */
 export function noMoneyCitadel(c: GameCitadelSettings): GameCitadelSettings {
-  const money = (c.levels || []).some(l => Number(l.need?.gold) > 1000);
   const sorted = [...(c.levels || [])].sort((a, b) => a.level - b.level);
   return {
     ...c,
     accountId: null,
     need: 0,
-    levels: money
-      ? sorted.map((l, i) => ({ ...l, need: { ...l.need, gold: CITADEL_GOLD_V3[Math.min(i, CITADEL_GOLD_V3.length - 1)] + Math.max(0, i - 4) * 40 } }))
-      : sorted,
+    levels: sorted.map(l => {
+      const coins = Number(l.need?.coins);
+      return { ...l, need: { coins: Number.isFinite(coins) && coins >= 0 ? Math.round(coins) : defaultCitadelCoins(l.level) } };
+    }),
   };
 }
 

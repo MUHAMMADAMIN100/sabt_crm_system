@@ -5,8 +5,8 @@
 import {
   achievementViews, buildersText, buildUtilities, byGender, ceoWeekXp, chestReady, citadelLevelsView,
   citadelReq, dayLabel, dayLabelLong, daysText, dayWord, dushanbeDayOf, employeeBuilders, expectedByNow,
-  fmtHours, fmtMinutes, fmtNum, fundEtaText, funnelView, genderize, guessGender, houseLevel, houseStage,
-  houseState, levelOf, levelStart, levelThresholds, money, nextDecoration, normRole, paceText, pctOf,
+  fmtHours, fmtMinutes, fmtNum, funnelView, genderize, guessGender, houseLevel, houseStage,
+  houseState, levelOf, levelStart, levelThresholds, nextDecoration, normRole, paceText, pctOf,
   firstName, gameNames, looksLikeSurname, nameParts, pickQuests, plural, presenceOf, QuestCandidate, resourceViews, restOk, restoreAllowed, restoreText,
   shiftMood, shiftStatusText, streakOf, taskTiming, titleOf, townPlanPct, trendOf, utilitiesSummary,
   warNextText, warStars, xpOfCeoWeeks, xpOfTasks,
@@ -20,7 +20,6 @@ import { GAME_DDL, GAME_NOTIFICATION_TYPES } from '../../database/migrations/184
 import { NotificationType } from '../notifications/notification.entity';
 import { UserRole } from '../users/user.entity';
 
-const NB = ' ';
 const LEVELS = DEFAULT_CITADEL.levels;
 
 describe('числа и слова', () => {
@@ -31,16 +30,6 @@ describe('числа и слова', () => {
     expect(plural(11, 'кирпич', 'кирпича', 'кирпичей')).toBe('кирпичей');
     expect(plural(21, 'кирпич', 'кирпича', 'кирпичей')).toBe('кирпич');
     expect(plural(112, 'кирпич', 'кирпича', 'кирпичей')).toBe('кирпичей');
-  });
-
-  it('money — пробелы тысяч неразрывные, «с.»', () => {
-    expect(money(180000)).toBe(`180${NB}000${NB}с.`);
-    expect(money(72400.6)).toBe(`72${NB}401${NB}с.`);
-    expect(money(999)).toBe(`999${NB}с.`);
-    expect(money(1234567)).toBe(`1${NB}234${NB}567${NB}с.`);
-    expect(money(0)).toBe(`0${NB}с.`);
-    expect(money(null)).toBe(`0${NB}с.`);
-    expect(money(-5000)).toBe(`-5${NB}000${NB}с.`);
   });
 
   it('fmtNum — запятая', () => {
@@ -446,9 +435,9 @@ describe('смена', () => {
 });
 
 describe('Цитадель', () => {
-  // v3: золото — результаты бизнесов (штуки): 30 (+6 в месяц), кирпичи 1260 (+48 в день), кристаллы 14 (+2 в неделю).
-  const res = { gold: 30, bricks: 1260, crystals: 14 };
-  const rates = { goldPerMonth: 6, bricksPerDay: 48, crystalsPerWeek: 2 };
+  // v3.1: одна валюта — монеты команды за сезон: 2400 (+40 в день).
+  const res = { coins: 2400 };
+  const rates = { coinsPerDay: 40 };
 
   it('daysText', () => {
     expect(daysText(0)).toBe('готово');
@@ -459,46 +448,30 @@ describe('Цитадель', () => {
     expect(daysText(44970)).toBe('при нынешнем темпе — больше года');
   });
 
-  it('citadelReq — требования ур. 3 и узкое место (как clanOut)', () => {
+  it('citadelReq — ур. 3: одна строка «Монеты», срок по темпу команды, узкого места нет', () => {
     const r = citadelReq(res, 2, LEVELS, rates);
     expect(r.nextLevel).toBe(3);
     expect(r.nextName).toBe('Стены');
     expect(r.task).toContain('помещение');
-    expect(r.req).toEqual([
-      { key: 'gold', name: 'Золото', have: 30, need: 25, pct: 100, days: 0, etaText: 'готово' },
-      // (1500 − 1260) / 48 = 5
-      { key: 'bricks', name: 'Кирпичи', have: 1260, need: 1500, pct: 84, days: 5, etaText: 'через 5 дн' },
-      // (20 − 14) / (2/7) = 21
-      { key: 'crystals', name: 'Кристаллы', have: 14, need: 20, pct: 70, days: 21, etaText: 'через ~3 нед' },
-    ]);
+    // (3000 − 2400) / 40 = 15 дней
+    expect(r.req).toEqual([{ key: 'coins', name: 'Монеты', have: 2400, need: 3000, pct: 80, days: 15, etaText: 'через ~2 нед' }]);
     expect(r.ready).toBe(false);
-    expect(r.bottleneck).toBe('Кристаллы');
-    expect(r.etaText).toBe('Цитадель ур. 3 через ~3 нед — узкое место: кристаллы (выигранные сделки в «Продажах»)');
+    expect(r.bottleneck).toBeNull();
+    expect(r.etaText).toBe('Цитадель ур. 3 через ~2 нед');
   });
 
-  it('citadelReq — золото узкое место: штуки и срок по темпу результатов', () => {
-    const r = citadelReq({ gold: 13, bricks: 1500, crystals: 20 }, 2, LEVELS, rates);
-    // (25 − 13) / (6 / 30) = 60 дней
-    expect(r.req[0]).toEqual({ key: 'gold', name: 'Золото', have: 13, need: 25, pct: 52, days: 60, etaText: 'через ~2 мес' });
-    expect(r.bottleneck).toBe('Золото');
-    expect(r.etaText).toContain('результаты бизнесов');
-  });
-
-  it('citadelReq — всё набрано: можно улучшать', () => {
-    const r = citadelReq({ gold: 26, bricks: 1600, crystals: 25 }, 2, LEVELS, rates);
+  it('citadelReq — набрано: можно улучшать', () => {
+    const r = citadelReq({ coins: 3100 }, 2, LEVELS, rates);
     expect(r.ready).toBe(true);
     expect(r.bottleneck).toBeNull();
     expect(r.etaText).toBe('Можно улучшать!');
   });
 
-  it('citadelReq — нет данных о золоте и ресурс не растёт', () => {
-    const r = citadelReq({ gold: null, bricks: 1600, crystals: 10 }, 2, LEVELS, { goldPerMonth: null, bricksPerDay: 0, crystalsPerWeek: 0 });
-    expect(r.req[0]).toMatchObject({ have: null, pct: 0, days: -1, etaText: 'нет данных' });
-    expect(r.req[1]).toMatchObject({ days: 0, etaText: 'готово' });
-    expect(r.req[2]).toMatchObject({ days: -1, etaText: 'не растёт' });
+  it('citadelReq — нет данных и не растёт', () => {
+    expect(citadelReq({ coins: null }, 2, LEVELS, { coinsPerDay: 0 }).req[0]).toMatchObject({ have: null, pct: 0, days: -1, etaText: 'нет данных' });
+    const r = citadelReq({ coins: 100 }, 2, LEVELS, { coinsPerDay: 0 });
+    expect(r.req[0]).toMatchObject({ days: -1, etaText: 'не растёт' });
     expect(r.ready).toBe(false);
-    expect(r.bottleneck).toBe('Золото');
-    expect(r.etaText).toBe('Цитадель ур. 3 — узкое место: золото (нет данных)');
   });
 
   it('citadelReq — высший уровень', () => {
@@ -506,37 +479,22 @@ describe('Цитадель', () => {
     expect(r).toMatchObject({ nextLevel: null, req: [], ready: false, bottleneck: null, etaText: 'Цитадель построена полностью' });
   });
 
-  it('citadelLevelsView — v3: золото штуками (результаты бизнесов)', () => {
-    const ceo = citadelLevelsView(LEVELS, 2, true);
-    expect(ceo).toHaveLength(5);
-    expect(ceo[1]).toMatchObject({ level: 2, done: true, current: true, need: { gold: 10, bricks: 600, crystals: 8 } });
-    expect(ceo.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
-    expect(ceo[2]).toMatchObject({ level: 3, done: false, current: false });
-    const emp = citadelLevelsView(LEVELS, 2, false);
-    expect(emp.every(l => l.need.gold === null)).toBe(true);
-    expect(emp[2].need.bricks).toBe(1500);
+  it('citadelLevelsView — v3.1: монеты команды на уровень, без золота / кирпичей / кристаллов', () => {
+    const v = citadelLevelsView(LEVELS, 2);
+    expect(v).toHaveLength(5);
+    expect(v[1]).toMatchObject({ level: 2, done: true, current: true, need: { coins: 1000 } });
+    expect(v.map(l => l.need.coins)).toEqual([0, 1000, 3000, 6000, 10000]);
+    expect(v[2]).toMatchObject({ level: 3, done: false, current: false });
+    expect(JSON.stringify(v)).not.toMatch(/gold|bricks|crystals/);
   });
 
-  it('resourceViews — проценты к следующему уровню; золото — штуки, без «с.»', () => {
-    const ceo = resourceViews(res, 2, LEVELS, rates, true);
-    expect(ceo.map(r => [r.key, r.value, r.need, r.pct])).toEqual([
-      ['gold', 30, 25, 100], ['bricks', 1260, 1500, 84], ['crystals', 14, 20, 70],
-    ]);
-    expect(ceo[0].rateText).toBe('+6 в месяц');
-    expect(ceo[0].what).toBe('результаты бизнесов: одобренные заявки и этапы по плану');
-    expect(ceo[1].rateText).toBe('+48 в день');
-    expect(ceo[2].rateText).toBe('+2 в неделю');
-    const emp = resourceViews(res, 2, LEVELS, rates, false);
-    expect(emp[0]).toMatchObject({ value: null, need: null, pct: 100, rateText: null });
-    const top = resourceViews(res, 5, LEVELS, rates, true);
-    expect(top.every(r => r.pct === 100)).toBe(true);
-  });
-
-  it('fundEtaText — как whenAt() макета', () => {
-    // осталось 107 600 при 20 000 в месяц → 6 мес. → конец июня 2027
-    expect(fundEtaText(107600, 20000, '2026-12-04')).toBe(`при 20${NB}000${NB}с. в месяц — к концу июня 2027 (6 мес.)`);
-    expect(fundEtaText(0, 20000, '2026-12-04')).toBe('нужная сумма собрана');
-    expect(fundEtaText(1000, 0, '2026-12-04')).toBeNull();
+  it('resourceViews — один ресурс «Монеты», процент к следующему уровню, без «с.»', () => {
+    const v = resourceViews(res, 2, LEVELS, rates);
+    expect(v.map(r => [r.key, r.value, r.need, r.pct])).toEqual([['coins', 2400, 3000, 80]]);
+    expect(v[0].rateText).toBe('+40 в день');
+    expect(v[0].what).toContain('монеты всей команды');
+    expect(resourceViews(res, 5, LEVELS, rates)[0]).toMatchObject({ pct: 100, need: null });
+    expect(JSON.stringify(v)).not.toMatch(/\d\s?(с\.|сомони)/);
   });
 
   it('строители: сотруднику 2, с Цитадели ур. 3 — 3', () => {

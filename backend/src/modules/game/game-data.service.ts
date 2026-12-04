@@ -8,8 +8,8 @@
  *
  * Модулю игры (game.module.ts) для этого сервиса нужны импорты модулей:
  *   WorkShiftsModule  — WorkShiftsService (my/team/month/schedules);
- *   FinanceModule     — v3: денег в игре нет (зарплата, фонд, выручка не читаются);
- *                       сервис оставлен необязательным параметром для совместимости;
+ *   (FinanceModule не нужен: денег в игре нет — зарплата, фонд, выручка не читаются; «Оплатили» —
+ *   только число клиентов с доходом из finance_transactions, без сумм.)
  *   KpiModule         — KpiService (getUserKpi, getAllKpi, offDaysBulk);
  *   CeoModule         — CeoService (week), экспорт добавлен 04.12.2026;
  *   ClientsModule     — ClientsService (kpi — нормы продаж).
@@ -34,7 +34,6 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { WorkShiftsService } from '../work-shifts/work-shifts.service';
 import { shiftDayStats } from '../work-shifts/shift-day-stats';
-import { FinanceService } from '../finance/finance.service';
 import { KpiService } from '../kpi/kpi.service';
 import { CeoService } from '../ceo/ceo.service';
 import { isCeo } from '../ceo/ceo-access';
@@ -610,7 +609,6 @@ export class GameDataService {
     // Сервисы соседних модулей необязательные: забыли импорт модуля или
     // источник недоступен — метод вернёт «нет данных», сервер поднимется.
     @Optional() private shifts?: WorkShiftsService,
-    @Optional() private finance?: FinanceService,
     @Optional() private kpiService?: KpiService,
     @Optional() private ceo?: CeoService,
     @Optional() private clients?: ClientsService,

@@ -95,8 +95,10 @@ export class GameUserState {
 
 /** praise | chest | citadel | levelup (§3); result — подтверждённая заявка «сделали результат» (05.12.2026).
  *  v3: craft — бонус ремесла (опыт), goal — этап бизнеса дошёл до плана месяца (золото клану, опыт мэру),
- *  coins — бонус монетами от основателя, reward — вручена награда (зона наград). */
-export type GameEventKind = 'praise' | 'chest' | 'citadel' | 'levelup' | 'result' | 'craft' | 'goal' | 'coins' | 'reward';
+ *  coins — бонус монетами от основателя, reward — вручена награда (зона наград).
+ *  v3.1: dev_checkin / dev_done — личное развитие (game-goals): отметка дня и выполненная цель. */
+export type GameEventKind =
+  | 'praise' | 'chest' | 'citadel' | 'levelup' | 'result' | 'craft' | 'goal' | 'coins' | 'reward' | 'dev_checkin' | 'dev_done';
 
 /** События игры: лента главного города и похвала в «Моём городе». */
 @Entity('game_events')

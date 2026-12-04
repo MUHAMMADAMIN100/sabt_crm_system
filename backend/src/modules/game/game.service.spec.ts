@@ -36,7 +36,7 @@ function make(opts: {
   const calls: Record<string, any[]> = {
     saveSetting: [], addEvent: [], addLink: [], notify: [], telegram: [], create: [], changed: [],
     season: [], bricks: [], events: [], createReq: [], approve: [], reject: [], setFact: [], reqQuery: [],
-    goals: [], setTask: [], setProps: [], mutate: [], unlink: [],
+    goals: [], setTask: [], setProps: [], mutate: [], unlink: [], facts: [],
   };
   // Сохранённая карта (для правки схемы под блокировкой) — последнее, что записали.
   let storedWorld: any = opts.settings?.world ? JSON.parse(JSON.stringify(opts.settings.world)) : null;
@@ -49,7 +49,10 @@ function make(opts: {
   }));
   const data: any = {
     activeUsers: async () => people,
-    taskFacts: async (ids: string[]) => by(ids, id => ({ closed: opts.closed?.[id] || [], missed: [] })),
+    taskFacts: async (ids: string[], from: string) => {
+      calls.facts.push(from);
+      return by(ids, id => ({ closed: opts.closed?.[id] || [], missed: [] }));
+    },
     openTasks: async (id: string) => (id === 'u2' ? dueSoon(7, 2).map(t => ({ ...t, deadlineAt: null, fromFounder: false, projectName: null, priority: 'medium', createdById: 'f1' })) : []),
     workCalendar: async (ids: string[]) => by(ids, () => ({ workdays: [1, 2, 3, 4, 5, 6], floating: false, offDays: [] })),
     shiftToday: async (ids: string[]) => by(ids, id => (id === 'f1' ? undefined : shift('working', id === 'u2' ? { late: true, lateMin: 12, startedLabel: '09:12' } : {}))),
@@ -168,28 +171,39 @@ async function rejects(p: Promise<unknown>): Promise<boolean> {
 }
 
 describe('GameService — приватность (ТЗ §7)', () => {
-  it('v3: зарплаты нет ни у кого — ни себе, ни основателю; свой статус CRM — есть', async () => {
+  it('v3.1: зарплаты нет ни у кого — поля нет вовсе; свой статус CRM — есть', async () => {
     const { svc } = make();
     const v = await svc.me(SABRINA);
-    expect(v.me.salary).toBeNull();
+    expect('salary' in v.me).toBe(false);
     expect(v.me.crm!.status).toBe('working');
     expect(v.me.crm!.fined).toBe(0);
     expect(v.me.energy).toBeTruthy();
-    expect((await svc.me({ ...SABRINA, impersonatorId: 'f1' })).me.salary).toBeNull();
-    expect((await svc.ceo(FOUNDER)).me.salary).toBeNull();
+    expect('salary' in (await svc.me({ ...SABRINA, impersonatorId: 'f1' })).me).toBe(false);
+    expect('salary' in (await svc.ceo(FOUNDER)).me).toBe(false);
   });
 
-  it('v3: золото — результаты бизнесов (штуки) для всех; фонда нет', async () => {
-    const { svc } = make();
+  it('v3.1: Цитадель — монеты всей команды за сезон (одна валюта) для всех; фонда нет', async () => {
+    const t = (taskId: string, deadlineDay: string, factDay: string, extra: any = {}) => ({
+      taskId, title: taskId, projectId: null, fromFounder: false, selfMade: false, deadlineDay, deadlineAt: null, factDay, factAt: '', ...extra,
+    });
+    const { svc } = make({
+      closed: {
+        // Рилс ×2 в срок и без правок: 2 + 2; поздняя задача — 0; своя задача — 0.
+        u1: [t('reel', '2026-12-04', '2026-12-04', { weight: 2, clean: true }), t('late', '2026-12-01', '2026-12-03'), t('self', '2026-12-05', '2026-12-04', { selfMade: true })],
+        u2: [t('stage', '2026-12-05', '2026-12-04')],
+      },
+    });
     for (const who of [SABRINA, FOUNDER]) {
       const c = await svc.city(who);
-      const gold = c.resources.find(r => r.key === 'gold')!;
-      expect(gold.value).toBe(12);
-      expect(gold.need).toBe(10);
-      expect(gold.rateText).toBe('+6 в месяц');
-      expect(c.citadel.fund).toBeNull();
-      expect(c.citadel.configured).toBe(true);
-      expect(c.citadel.levels.map(l => l.need.gold)).toEqual([0, 10, 25, 45, 80]);
+      expect(c.resources).toHaveLength(1);
+      expect(c.resources[0]).toMatchObject({ key: 'coins', name: 'Монеты', value: 5, need: 1000 });
+      expect(c.citadel.req).toHaveLength(1);
+      expect(c.citadel.req[0]).toMatchObject({ key: 'coins', have: 5, need: 1000 });
+      expect('fund' in c.citadel).toBe(false);
+      expect('configured' in c.citadel).toBe(false);
+      expect(c.citadel.bottleneck).toBeNull();
+      expect(c.citadel.levels.map(l => l.need)).toEqual([0, 1000, 3000, 6000, 10000].map(coins => ({ coins })));
+      expect(JSON.stringify(c)).not.toMatch(/"(gold|crystals)"/);
     }
   });
 
@@ -240,7 +254,7 @@ describe('GameService — энергия команды', () => {
     expect(t.people.map(p => p.id).sort()).toEqual(['u1', 'u2']);
     const timur = t.people.find(p => p.id === 'u2')!;
     expect(timur.energy!.level).toBe('low');
-    expect(timur.salary).toBeNull();
+    expect('salary' in timur).toBe(false);
     expect(timur.crm!.lateMonth).toBe(3);
     expect(timur.houses).toBe(2);
     expect(t.energy.low).toEqual(['Тимур']);
@@ -272,7 +286,7 @@ describe('GameService — портфель основателя', () => {
     const w = await svc.world(FOUNDER);
     expect(w.portfolio.map(p => p.townId)).toEqual(['smm', 'dev', 'cast', 'sabt', 'samad']);
     const smm = w.portfolio.find(p => p.townId === 'smm')!;
-    expect(w.portfolio.every(p => p.money === null)).toBe(true);
+    expect(w.portfolio.every(p => !('money' in p))).toBe(true);
     expect(smm.momentum.dir).toBe('up');
     expect(smm.attention.points).toBe(3);
     expect(smm.attention.share).toBe(100);
@@ -344,7 +358,7 @@ describe('GameService — изменения', () => {
 const ALL_MARKS = { crmAutoAt: '2026-12-04', factsCleanAt: '2026-12-04', startupsV2At: '2026-12-04', startupsV3At: '2026-12-05', noMoneyAt: '2026-12-05' };
 
 describe('GameService — сезон с нуля (05.12.2026)', () => {
-  it('один раз: дата начала 2026-12-05, Цитадель уровень 1, отметка season1At; кирпичи и лента — с даты начала', async () => {
+  it('один раз: дата начала 2026-12-05, Цитадель уровень 1, отметка season1At; монеты команды и лента — с даты начала', async () => {
     const { svc, calls } = make({
       settings: {
         citadel: { accountId: 'acc1', level: 3 }, start: { startDate: '2026-10-01' },
@@ -355,8 +369,9 @@ describe('GameService — сезон с нуля (05.12.2026)', () => {
     expect(calls.season).toEqual([['2026-12-05', 1]]);
     const saved = calls.saveSetting.filter(([k]) => k === 'world').map(([, v]) => v);
     expect(saved.some(v => v.season1At === TODAY && v.startupsV3At === '2026-12-05')).toBe(true);
-    expect(calls.bricks).toContain('2026-12-05');
-    expect(calls.bricks).not.toContain('2026-10-01');
+    // v3.1: Цитадель — монеты команды с даты начала сезона.
+    expect(calls.facts).toContain('2026-12-05');
+    expect(calls.facts).not.toContain('2026-10-01');
     expect(calls.events.find(e => e.kinds.includes('result'))).toMatchObject({ fromIso: '2026-12-05' });
     expect(c.citadel.level).toBe(1);
   });
@@ -370,7 +385,7 @@ describe('GameService — сезон с нуля (05.12.2026)', () => {
     });
     const c = await svc.city(FOUNDER);
     expect(calls.season).toEqual([]);
-    expect(calls.bricks).toContain('2026-12-10');
+    expect(calls.facts).toContain('2026-12-10');
     expect(c.citadel.level).toBe(3);
   });
 
@@ -518,6 +533,8 @@ describe('GameService v3 — денег в игре нет (п.15, п.4)', () =>
       expect(MONEY_RE.test(json)).toBe(false);
       expect(/"salary":\{/.test(json)).toBe(false);
       expect(/"revenue"/.test(json)).toBe(false);
+      // v3.1: ни зарплаты, ни выручки / прибыли, ни фонда, ни курса обмена — даже полей.
+      expect(/"(salary|money|profit|fund|rate|exchange)"/.test(json)).toBe(false);
     }
   });
 
@@ -540,18 +557,23 @@ describe('GameService v3 — денег в игре нет (п.15, п.4)', () =>
     expect(w.towns.find(t => t.id === 'cast')!.buildings.find(b => b.id === 'e')).toMatchObject({ name: 'Платящие клиенты', plan: 3, fact: 0, unit: 'клиентов' });
     const cit = calls.saveSetting.filter(([k]) => k === 'citadel').pop()![1];
     expect(cit).toMatchObject({ accountId: null, need: 0 });
-    expect(cit.levels.map((l: any) => l.need.gold)).toEqual([0, 10, 25]);
+    // v3.1: старые уровни (золото в сомони, кирпичи, кристаллы) → только монеты команды.
+    expect(cit.levels.map((l: any) => l.need)).toEqual([{ coins: 0 }, { coins: 1000 }, { coins: 3000 }]);
   });
 
-  it('настройки: счёт фонда и сумма игнорируются; золото уровня больше 1000 — 400', async () => {
+  it('настройки: счёт фонда и сумма игнорируются; уровни — только монеты (золото и прочее не сохраняются)', async () => {
     const { svc, calls } = make();
     await svc.saveSettings(FOUNDER, { accountId: 'acc9', need: 500000 });
     expect(calls.saveSetting.filter(([k]) => k === 'citadel').every(([, v]) => v.accountId === null)).toBe(true);
     const levels = [
-      { level: 1, name: 'А', need: { gold: 0, bricks: 0, crystals: 0 }, unlocks: '' },
-      { level: 2, name: 'Б', need: { gold: 45000, bricks: 1, crystals: 1 }, unlocks: '' },
+      { level: 1, name: 'А', need: { coins: 0 }, unlocks: '' },
+      { level: 2, name: 'Б', need: { coins: 800, gold: 45000, bricks: 1, crystals: 1 }, unlocks: '' },
     ];
-    expect(await rejects(svc.saveSettings(FOUNDER, { levels }))).toBe(true);
+    const from = calls.saveSetting.length;
+    await svc.saveSettings(FOUNDER, { levels });
+    const saved = calls.saveSetting.slice(from).find(([k]) => k === 'citadel')![1];
+    expect(saved.levels.map((l: any) => l.need)).toEqual([{ coins: 0 }, { coins: 800 }]);
+    expect(await rejects(svc.saveSettings(FOUNDER, { levels: [{ level: 1, name: 'А', need: { coins: -5 }, unlocks: '' }, levels[1]] }))).toBe(true);
   });
 });
 
@@ -746,7 +768,7 @@ describe('GameService v3 — свойства, «чем занят», ремес
     const { svc } = make();
     const claim: any = { id: 'c1', rewardId: 'lunch', rewardName: 'Обед с командой', status: 'pending' };
     svc.registerRewards({
-      coins: async (_uid, xp) => ({ balance: Math.floor(xp / 10), held: 0, earnedWeek: 0, recent: [], goal: null }),
+      coins: async (_uid, earned) => ({ balance: earned.coins, held: 0, earnedWeek: earned.weekCoins, recent: [], goal: null }),
       balances: async items => Object.fromEntries(items.map(i => [i.userId, 7])),
       pendingClaims: async () => [claim],
       catalog: async () => [{ id: 'lunch', name: 'Обед с командой', icon: 'lunch', price: 60, note: '', active: true, stockMonth: null, minLevel: null, public: true, order: 1 }],
@@ -759,6 +781,49 @@ describe('GameService v3 — свойства, «чем занят», ремес
     expect(team.rewardClaims).toEqual([claim]);
     expect((await svc.world(FOUNDER)).rewardClaims).toEqual([claim]);
     expect((await svc.rules(SABRINA)).rewards!.map(r => r.id)).toEqual(['lunch']);
-    expect(Object.keys(await svc.seasonXp(['u1', 'u2'])).sort()).toEqual(['u1', 'u2']);
+    expect(Object.keys(await svc.seasonCoins(['u1', 'u2'])).sort()).toEqual(['u1', 'u2']);
+  });
+
+  it('v3.1: монеты за результат в срок (не опыт ÷ 10), последние поступления — в магазин', async () => {
+    const t = (taskId: string, deadlineDay: string, factDay: string, extra: any = {}) => ({
+      taskId, title: `Задача ${taskId}`, projectId: null, fromFounder: false, selfMade: false, deadlineDay, deadlineAt: null, factDay,
+      factAt: `${factDay}T06:00:00.000Z`, ...extra,
+    });
+    const { svc, store, data } = make({ closed: { u1: [t('a', '2026-12-04', '2026-12-04', { weight: 3 }), t('b', '2026-12-01', '2026-12-02')] } });
+    store.xpEvents = async () => [
+      { userId: 'u1', kind: 'chest', amount: 20, day: '2026-12-03', coins: 2, at: '2026-12-03T10:00:00.000Z' },
+      { userId: 'u1', kind: 'praise', amount: 20, day: '2026-12-03', coins: 0 },
+    ];
+    data.shootDays = async () => [{ userId: 'u1', day: '2026-12-02' }];
+    data.leadSteps = async () => [{ userId: 'u1', day: '2026-12-02', to: 'meeting', wonOk: false }, { userId: 'u1', day: '2026-12-02', to: 'won', wonOk: true }];
+    let got: any = null;
+    svc.registerRewards({ coins: async (_uid, earned, recent) => { got = { earned, recent }; return { balance: earned.coins, held: 0, earnedWeek: 0, recent: [], goal: null }; } });
+    const me = await svc.me(SABRINA);
+    // 3 (задача ×3 в срок) + 2 (сундук) + 3 (выезд) + 5 (оплаченная сделка); поздняя задача, звезда, шаг лида — 0.
+    expect(got.earned.coins).toBe(3 + 2 + 3 + 5);
+    expect(got.earned.xp).toBe(me.me.xp);
+    expect(got.earned.xp).not.toBe(got.earned.coins * 10);
+    expect(got.recent.map((r: any) => [r.text, r.delta])).toEqual([
+      ['Задача a', 3], ['сундук дня', 2], ['сделка оплачена', 5], ['выезд снят по плану', 3],
+    ]);
+    expect((await svc.seasonCoins(['u1'])).u1).toMatchObject({ coins: 13 });
+  });
+
+  it('v3.1: купленное за монеты и дома развития — в «Моём городе» и главном городе, без цен и названий целей', async () => {
+    const { svc } = make();
+    const w = { itemId: 'workshop', name: 'Мастерская', kind: 'building' as const, styleKey: 'workshop' };
+    svc.registerRewards({
+      coins: async () => ({ balance: 0, held: 0, earnedWeek: 0, recent: [], goal: null }),
+      owned: async ids => Object.fromEntries(ids.filter(id => id === 'u1').map(id => [id, [w]])),
+    });
+    (svc as any).goals = { houseCounts: async () => ({ u1: { building: 1, built: 2 } }) };
+    expect((await svc.me(SABRINA)).owned).toEqual([w]);
+    expect((await svc.me(TIMUR as any)).owned).toEqual([]);
+    const c = await svc.city(SABRINA);
+    const u1 = c.houses.find(h => h.userId === 'u1')!;
+    expect(u1.owned).toEqual([w]);
+    expect(u1.devHouses).toEqual({ building: 1, built: 2 });
+    expect(c.houses.find(h => h.userId === 'u2')!.devHouses).toEqual({ building: 0, built: 0 });
+    expect(JSON.stringify(c.houses)).not.toMatch(/price/);
   });
 });
