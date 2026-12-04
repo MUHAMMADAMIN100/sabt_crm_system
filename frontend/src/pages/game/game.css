@@ -1,0 +1,183 @@
+/* «Игра» (04.12.2026): цвета и общие классы страниц игры — по макетам
+   MainCity / EmployeeTown / GameRules (biz-design). Фон и карточки берут
+   палитру CRM (surface-*), здесь — только «игровые» цвета: золото, кирпич,
+   кристалл, земля карты. Тёмная тема в CRM всегда, светлые значения — на
+   случай, если её когда-нибудь вернут. Движение — в lib/game/motion.css. */
+.game-root {
+  --g-gold: #FBBF24;
+  --g-gold-text: #FCD34D;
+  --g-gold-ink: #1F1503;
+  --g-gold-soft: rgba(251, 191, 36, .16);
+  --g-gold-line: rgba(251, 191, 36, .55);
+  --g-brick: #E57A4E;
+  --g-crystal: #22D3EE;
+  --g-late: #FB923C;
+  --g-late-ink: #1F1206;
+  --g-late-soft: rgba(251, 146, 60, .13);
+  --g-late-line: rgba(251, 146, 60, .5);
+  --g-ok: #4ADE80;
+  --g-ok-soft: rgba(74, 222, 128, .12);
+  --g-accent-text: #BAD0E6;
+  --g-track: rgba(255, 255, 255, .10);
+  /* карта */
+  --g-water: #121A26;
+  --g-sea-hi: rgba(70, 112, 152, .16);
+  --g-ground: #18202B;
+  --g-ground-2: #1C2533;
+  --g-tile: rgba(255, 255, 255, .035);
+  --g-road: #2B3342;
+  --g-road-line: #4B5568;
+  --g-curb: #222A37;
+  --g-tree: #1F3B2E;
+  --g-tree-top: #2E5A45;
+  --g-trunk: #3A2E24;
+  --g-tree-shadow: rgba(0, 0, 0, .38);
+  --g-lamp: rgba(253, 214, 140, .32);
+  --g-lamp-head: #FDE68A;
+  --g-lamp-post: #4B5568;
+  --g-warm: rgba(255, 184, 92, .22);
+  --g-smoke: rgba(214, 220, 230, .62);
+  --g-pad: rgba(255, 255, 255, .04);
+  --g-pad-line: rgba(255, 255, 255, .08);
+  --g-label-bg: rgba(25, 28, 34, .92);
+  --g-plot: rgba(186, 208, 230, .10);
+  --g-lot: rgba(255, 255, 255, .06);
+  --g-win-on: #FCD34D;
+  --g-win-off: #2A3140;
+  --g-ring: #8DB0D2;
+  /* облака над картой и их тени на земле */
+  --g-cloud: #D6E0EC;
+  --g-cloud-shadow: #000000;
+}
+html:not(.dark) .game-root {
+  --g-gold: #D97706;
+  --g-gold-text: #92400E;
+  --g-gold-ink: #FFFFFF;
+  --g-gold-soft: #FEF3C7;
+  --g-gold-line: #F59E0B;
+  --g-late: #C2410C;
+  --g-late-ink: #FFFFFF;
+  --g-late-soft: #FFEDD5;
+  --g-late-line: #FDBA74;
+  --g-ok: #15803D;
+  --g-ok-soft: #F0FDF4;
+  --g-accent-text: #1E4263;
+  --g-track: #E2E7ED;
+  --g-water: #CFE3F0;
+  --g-sea-hi: rgba(255, 255, 255, .35);
+  --g-ground: #DDE7D3;
+  --g-ground-2: #D3DFC8;
+  --g-tile: rgba(0, 0, 0, .04);
+  --g-road: #C7CDD5;
+  --g-road-line: #FFFFFF;
+  --g-curb: #EEF2E8;
+  --g-tree: #5E9A5A;
+  --g-tree-top: #7DB878;
+  --g-trunk: #8A6A4A;
+  --g-tree-shadow: rgba(40, 60, 30, .2);
+  --g-lamp: rgba(253, 214, 140, 0);
+  --g-lamp-head: #A3ACB8;
+  --g-lamp-post: #9AA3AE;
+  --g-warm: rgba(255, 220, 150, 0);
+  --g-smoke: rgba(110, 120, 135, .45);
+  --g-pad: rgba(255, 255, 255, .38);
+  --g-pad-line: rgba(30, 66, 99, .14);
+  --g-label-bg: rgba(255, 255, 255, .95);
+  --g-plot: rgba(30, 66, 99, .08);
+  --g-lot: rgba(30, 66, 99, .06);
+  --g-win-off: #8FA3B8;
+  --g-ring: #345A7C;
+  --g-cloud: #FFFFFF;
+  --g-cloud-shadow: #1E3A55;
+}
+
+/* Полоска прогресса (Bar в gameUi.tsx, role="progressbar"), цвет — --g-fill.
+   Плавность 04.12.2026: заливка — полная полоса со скруглением, сдвинутая transform: translateX
+   (класс g-fill из lib/game/motion.css даёт плавный доезд), а не ширина. */
+.g-bar {
+  display: block;
+  inline-size: 100%;
+  block-size: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--g-track);
+}
+.g-bar-fill { background: var(--g-fill, var(--g-gold)); }
+
+/* Длинные списки и разделы ниже первого экрана: браузер не рисует их, пока не доскроллили.
+   Высота-заглушка — --g-cis (по умолчанию 320px), потом браузер запоминает настоящую. */
+.g-cv {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--g-cis, 320px);
+}
+
+/* Карта: море вокруг, доска масштабируется под ширину (useFitScale).
+   contain: layout paint (04.12.2026) — карта отдельный слой: её анимации не заставляют
+   браузер пересчитывать и перерисовывать остальную страницу. */
+.g-map {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  contain: layout paint;
+  background-color: var(--g-water);
+  background-image: radial-gradient(ellipse 70% 60% at 50% 46%, var(--g-sea-hi), transparent 70%);
+}
+.g-board {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+/* Подписи на карте всегда ≥ 12px на экране: размер делим на масштаб доски. */
+.g-maptext {
+  font-size: calc(12px * var(--g-inv, 1));
+  line-height: 1.3;
+}
+.g-maptext-sm {
+  font-size: calc(12px * var(--g-inv, 1));
+  line-height: 1.25;
+}
+.g-label {
+  position: absolute;
+  transform: translateX(-50%);
+  padding: 0 .55em;
+  border-radius: .5em;
+  background: var(--g-label-bg);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .18);
+}
+/* Кнопка-объект на карте: прозрачная, с видимым фокусом. */
+.g-hit {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.g-hit:focus-visible {
+  outline: 3px solid var(--g-ring);
+  outline-offset: 2px;
+}
+.g-tree { position: absolute; pointer-events: none; }
+
+/* Окно Цитадели — родной <dialog> (фокус, Esc, верхний слой — от браузера). */
+.g-dialog {
+  width: min(940px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--g-gold-line);
+  border-radius: 20px;
+  background: rgb(var(--surf-800));
+  color: rgb(var(--surf-50));
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+}
+html:not(.dark) .g-dialog { background: rgb(var(--surf-50)); color: rgb(var(--surf-900)); }
+dialog.g-dialog:modal { overscroll-behavior: contain; }
+.g-dialog::backdrop {
+  background: rgba(8, 10, 14, .62);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

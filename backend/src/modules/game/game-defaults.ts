@@ -1,0 +1,468 @@
+/**
+ * «Игра» — начальные данные и постоянные правила (04.12.2026, docs/GAME_SPEC.md).
+ *
+ * Перенесено из макета (biz-tools/world-methods.js → seed(), people-methods.js →
+ * seedPeople()). Числа опыта — по ТЗ §4: в макете были ещё «указ +25», «цель +100»
+ * и «серия ×1,1» — их нет ни в ТЗ, ни в расчёте, поэтому и в правилах их нет
+ * (игра не обещает того, чего не считает).
+ *
+ * Бизнесы и Цитадель — только начальное значение: основатель меняет их через
+ * PUT /game/world и PUT /game/settings, сохраняется в game_settings.
+ */
+import { UserRole } from '../users/user.entity';
+import type { AchievementView, BuildingKind, BuildingSource, GameWorldConfig, NpcLook, Town, TownBuilding } from './game.types';
+
+// ─── Ключи game_settings ────────────────────────────────────────────────
+
+export const GAME_SETTING_KEYS = {
+  /** Бизнесы, здания, дороги, ручные цифры — GameWorldConfig. */
+  world: 'world',
+  /** Счёт фонда, сумма, уровень и уровни Цитадели — GameCitadelSettings. */
+  citadel: 'citadel',
+  /** Дата начала игры — GameStartSettings. */
+  start: 'start',
+} as const;
+
+/** С какого дня считаются опыт и кирпичи (ТЗ §2). */
+export const START_DATE = '2026-10-01';
+
+export interface GameStartSettings {
+  startDate: string;
+}
+
+// ─── Опыт ───────────────────────────────────────────────────────────────
+
+/** Опыт сотрудника (ТЗ §4). День сдачи и дедлайна — по Душанбе. */
+export const XP_POINTS = {
+  /** Закрыта в день дедлайна. */
+  onTime: 10,
+  /** Закрыта на день и больше раньше дедлайна. */
+  early: 15,
+  /** Закрыта после дня дедлайна. */
+  late: 3,
+  /** Звезда (похвала) от основателя. */
+  praise: 20,
+  /** Сундук: все квесты дня закрыты. */
+  chest: 20,
+} as const;
+
+/** Опыт основателя — из недель «Кабинета CEO» (ТЗ §4). */
+export const CEO_XP_POINTS = {
+  priority: 30,
+  oneOnOne: 20,
+  delegated: 15,
+  checkin: 25,
+  leader: 50,
+  strategyHour: 5,
+} as const;
+
+/** С какого индекса руководителя даётся +50. */
+export const CEO_LEADER_XP_FROM = 70;
+
+/**
+ * Решение владельца 04.12.2026 — чтобы опыт и кирпичи не накручивали:
+ *  - задача, которую человек поставил сам себе (selfMade: createdById = исполнитель),
+ *    даёт не больше SELF_MADE_XP_CAP опыта и НЕ даёт кирпича;
+ *  - кирпич считается за пару «задача — исполнитель» (у задачи с очередью
+ *    исполнителей кирпич получает каждый, кто закрыл свой шаг в срок);
+ *  - личные задачи (scope='personal' — заметки создателя) не считаются вовсе.
+ */
+export const SELF_MADE_XP_CAP = 5;
+
+/** Правила опыта — видны всем на экране «Правила». */
+export const XP_RULES: [string, string][] = [
+  ['Задача закрыта в срок (в день дедлайна)', `+${XP_POINTS.onTime}`],
+  ['Задача закрыта раньше срока (на день и больше)', `+${XP_POINTS.early}`],
+  ['Задача закрыта с опозданием', `+${XP_POINTS.late}`],
+  ['Задача, которую вы поставили сами себе', `не больше +${SELF_MADE_XP_CAP}, без кирпича`],
+  ['Личная задача (заметка)', 'не считается'],
+  ['Задача без дедлайна', 'не считается (как в KPI)'],
+  ['Звезда от основателя', `+${XP_POINTS.praise}`],
+  ['Все квесты дня закрыты — сундук', `+${XP_POINTS.chest} и украшение`],
+  ['Серия прервалась — закройте просрочку за 24 ч', 'серия вернётся (раз в неделю)'],
+  ['Переработка (больше 45 ч в неделю)', 'опыта не даёт — сад завянет'],
+];
+
+export const CEO_XP_RULES: [string, string][] = [
+  ['Приоритет недели выполнен', `+${CEO_XP_POINTS.priority}`],
+  ['Встреча 1:1 проведена', `+${CEO_XP_POINTS.oneOnOne}`],
+  ['Задача делегирована', `+${CEO_XP_POINTS.delegated} за каждую`],
+  ['Итоги недели отправлены', `+${CEO_XP_POINTS.checkin}`],
+  [`Индекс руководителя ${CEO_LEADER_XP_FROM}+`, `+${CEO_XP_POINTS.leader}`],
+  ['Час на стратегию', `+${CEO_XP_POINTS.strategyHour} за каждый полный час`],
+];
+
+// ─── Звания ─────────────────────────────────────────────────────────────
+
+/** Звания по роли (ключ UserRole): у сотрудников новое каждые 3 уровня, у
+ *  основателя — каждые 4. Списки СММ, видеографа, монтажёра-дизайнера, продаж,
+ *  разработчика и основателя — из макета; остальные роли — дописаны 04.12.2026
+ *  в том же духе (в макете их не было). designer упразднена → video_editor. */
+export const TITLES: Record<string, string[]> = {
+  founder: ['Староста', 'Мэр', 'Губернатор', 'Магнат', 'Император'],
+  admin: ['Смотритель', 'Управляющий', 'Хранитель порядка', 'Мастер систем', 'Легенда порядка'],
+  smm_director: ['Старший автор', 'Шеф контента', 'Директор ленты', 'Стратег соцсетей', 'Легенда СММ'],
+  smm_specialist: ['Новичок ленты', 'Автор', 'Контент-мейкер', 'Мастер контента', 'Гуру соцсетей'],
+  sales_manager_smm: ['Стажёр продаж', 'Переговорщик', 'Охотник за сделками', 'Мастер продаж', 'Легенда продаж'],
+  sales_manager_dev: ['Стажёр продаж', 'Переговорщик', 'Охотник за сделками', 'Мастер продаж', 'Легенда продаж'],
+  dev_director: ['Тимлид', 'Техлид', 'Главный архитектор', 'Директор кода', 'Легенда разработки'],
+  pm_dev: ['Стажёр проектов', 'Контролёр', 'Хранитель качества', 'Мастер проектов', 'Легенда проектов'],
+  developer: ['Джуниор', 'Разработчик', 'Мастер кода', 'Архитектор', 'Легенда кода'],
+  videographer: ['Стажёр-оператор', 'Оператор', 'Режиссёр рилсов', 'Мастер кадра', 'Легенда съёмок'],
+  video_editor: ['Стажёр монтажа', 'Монтажёр', 'Мастер склейки', 'Художник монтажа', 'Легенда монтажа'],
+  producer: ['Помощник продюсера', 'Продюсер', 'Организатор съёмок', 'Мастер продакшна', 'Легенда продакшна'],
+  targetologist: ['Стажёр рекламы', 'Таргетолог', 'Охотник за охватами', 'Мастер рекламы', 'Легенда рекламы'],
+  stories_checker: ['Наблюдатель', 'Контролёр сторис', 'Страж сторис', 'Мастер контроля', 'Легенда контроля'],
+  employee: ['Помощник', 'Менеджер', 'Друг клиентов', 'Мастер сервиса', 'Легенда сервиса'],
+};
+
+/** Если роли нет в TITLES. */
+export const DEFAULT_TITLES = ['Новичок', 'Мастер', 'Эксперт', 'Профи', 'Легенда'];
+
+/** Подписи ролей в игре («СММ-специалист»). */
+export const ROLE_LABELS: Record<UserRole, string> = {
+  [UserRole.ADMIN]: 'Администратор',
+  [UserRole.FOUNDER]: 'Основатель',
+  [UserRole.SMM_DIRECTOR]: 'Руководитель СММ',
+  [UserRole.SMM_SPECIALIST]: 'СММ-специалист',
+  // Упразднена 18.11.2026 — её люди теперь «Монтажёр-дизайнер».
+  [UserRole.DESIGNER]: 'Монтажёр-дизайнер',
+  [UserRole.SALES_MANAGER_SMM]: 'Менеджер продаж (СММ)',
+  [UserRole.SALES_MANAGER_DEV]: 'Менеджер продаж (разработка)',
+  [UserRole.DEV_DIRECTOR]: 'Руководитель разработки',
+  [UserRole.PM_DEV]: 'Проект-менеджер (разработка)',
+  [UserRole.DEVELOPER]: 'Разработчик',
+  [UserRole.VIDEOGRAPHER]: 'Видеограф',
+  [UserRole.VIDEO_EDITOR]: 'Монтажёр-дизайнер',
+  [UserRole.PRODUCER]: 'Продюсер',
+  [UserRole.TARGETOLOGIST]: 'Таргетолог',
+  [UserRole.STORIES_CHECKER]: 'Проверяющий сторис',
+  [UserRole.EMPLOYEE]: 'Сотрудник',
+};
+
+export function roleLabel(role: string | null | undefined): string {
+  return (ROLE_LABELS as Record<string, string>)[role || ''] || 'Сотрудник';
+}
+
+// ─── Награды ────────────────────────────────────────────────────────────
+
+/** 12 наград из макета: tier bronze|silver|gold, who all|ceo. */
+export const ACHIEVEMENTS: Omit<AchievementView, 'unlocked'>[] = [
+  { id: 'first-100', name: 'Сотня', rule: '100 задач закрыто', tier: 'bronze', who: 'all', icon: 'check' },
+  { id: 'streak-7', name: 'Неделя чистоты', rule: '7 дней без просрочек', tier: 'bronze', who: 'all', icon: 'flame' },
+  { id: 'streak-30', name: 'Месяц без просрочек', rule: '30 дней без просрочек', tier: 'gold', who: 'all', icon: 'flame' },
+  { id: 'early-bird', name: 'Раньше срока', rule: '10 задач сдано раньше срока', tier: 'silver', who: 'all', icon: 'clock' },
+  { id: 'goal-hit', name: 'Цель взята', rule: 'Цель месяца выполнена', tier: 'silver', who: 'all', icon: 'target' },
+  { id: 'team-quest', name: 'Командный игрок', rule: 'Командный квест выполнен', tier: 'silver', who: 'all', icon: 'users' },
+  { id: 'mayor-order', name: 'Указ выполнен', rule: '5 указов основателя в срок', tier: 'bronze', who: 'all', icon: 'scroll' },
+  { id: 'level-10', name: 'Легенда', rule: '10-й уровень', tier: 'gold', who: 'all', icon: 'star' },
+  { id: 'fire-fighter', name: 'Пожарный', rule: '3 пожара потушено делегированием', tier: 'bronze', who: 'ceo', icon: 'drop' },
+  { id: 'delegator', name: 'Делегатор', rule: '5 задач делегировано за неделю', tier: 'silver', who: 'ceo', icon: 'share' },
+  { id: 'one-on-one', name: 'Ближе к людям', rule: 'Все 1:1 месяца проведены', tier: 'silver', who: 'ceo', icon: 'chat' },
+  { id: 'strategist', name: 'Стратег', rule: '30% времени на стратегию 4 недели подряд', tier: 'gold', who: 'ceo', icon: 'compass' },
+];
+
+// ─── Город, ресурсы, Цитадель ───────────────────────────────────────────
+
+/** Рабочий день в часах — для «через сколько» (как H = 8 в макете). */
+export const WORKDAY_HOURS = 8;
+
+/** Сад вянет, если за календарную неделю пн–вс в «Сменах» больше стольких часов. */
+export const OVERWORK_HOURS = 45;
+
+/** Свет горит, если к ИИ обращались за столько последних дней. */
+export const AI_LIGHT_DAYS = 7;
+
+/** Квестов дня не больше. */
+export const QUESTS_MAX = 3;
+
+/** Строители: у основателя — 3 (= приоритеты недели), у сотрудника — 2
+ *  (одновременно в работе). Цитадель ур. 3 даёт сотрудникам 3 (см. levels). */
+export const BUILDERS = { ceo: 3, employee: 2 } as const;
+
+/** Битва месяца: ★ — план бизнеса 50%+, ★★ — 75%+, ★★★ — 100%. */
+export const WAR_STARS = [50, 75, 100];
+
+/** Коммуналка дома: свет = ИИ, вода = Telegram, тепло = смена, сад = без переработок. */
+export const UTILITY_NAMES: { key: 'ai' | 'tg' | 'shift' | 'rest'; name: string }[] = [
+  { key: 'ai', name: 'Свет' },
+  { key: 'tg', name: 'Вода' },
+  { key: 'shift', name: 'Тепло' },
+  { key: 'rest', name: 'Сад' },
+];
+
+/** Ресурсы клана: что это в CRM (ТЗ §2). Продлений как факта в CRM нет —
+ *  кристаллы пока только выигранные сделки. */
+export const RESOURCES = {
+  gold: { name: 'Золото', what: 'деньги на счёте фонда «Студия» в «Финансах»' },
+  bricks: { name: 'Кирпичи', what: 'задачи, закрытые в срок всей командой' },
+  crystals: { name: 'Кристаллы', what: 'выигранные сделки в «Продажах»' },
+} as const;
+
+/** Этажи дома продажника = этапы воронки (как LEAD_FUNNEL в clients/client-lead.entity.ts),
+ *  подписи — как на сайте (frontend/src/lib/salesStages.ts). */
+export const GAME_FUNNEL = ['new', 'waiting', 'meeting', 'proposal', 'contract', 'won'] as const;
+export const LEAD_STAGE_LABELS: Record<string, string> = {
+  new: 'Новый', waiting: 'Контакт', meeting: 'Встреча', proposal: 'КП', contract: 'Договор', won: 'Выиграно',
+};
+
+/** Украшения за сундук — по порядку (выбор украшений — этап 2). */
+export const CHEST_DECORATIONS = ['Фонарь', 'Клумба', 'Скамейка', 'Дерево', 'Флаг', 'Колодец', 'Беседка', 'Фонтан'];
+
+export interface CitadelNeed {
+  gold: number;
+  bricks: number;
+  crystals: number;
+}
+
+/** Уровень Цитадели в настройках. */
+export interface CitadelLevelDef {
+  level: number;
+  name: string;
+  need: CitadelNeed;
+  /** Задача уровня («Найти помещение…»), null — нет. */
+  task: string | null;
+  unlocks: string;
+  /** Сколько строителей у сотрудников с этого уровня (иначе BUILDERS.employee). */
+  employeeBuilders?: number;
+}
+
+/** game_settings['citadel']. */
+export interface GameCitadelSettings {
+  title: string;
+  /** Счёт фонда в «Финансах» (finance accounts id); null — не выбран. */
+  accountId: string | null;
+  /** Сколько всего нужно на студию, сомони. */
+  need: number;
+  /** Текущий уровень (улучшает основатель, когда требования выполнены). */
+  level: number;
+  levels: CitadelLevelDef[];
+}
+
+/** Цитадель «Своя студия» — уровни из макета (people-methods.js, clan.levels). */
+export const DEFAULT_CITADEL: GameCitadelSettings = {
+  title: 'Своя студия',
+  accountId: null,
+  need: 180000,
+  level: 2,
+  levels: [
+    { level: 1, name: 'Котлован', need: { gold: 0, bricks: 0, crystals: 0 }, task: null, unlocks: 'Клан основан' },
+    { level: 2, name: 'Фундамент', need: { gold: 45000, bricks: 600, crystals: 8 }, task: null,
+      unlocks: 'Украшения: фонари и сад во всех городах' },
+    { level: 3, name: 'Стены', need: { gold: 72000, bricks: 1500, crystals: 20 },
+      task: 'Найти помещение для студии — 3 варианта к 20 декабря',
+      unlocks: 'Квартал «Студия» в каждом городе, у сотрудников 3 строителя вместо 2', employeeBuilders: 3 },
+    { level: 4, name: 'Башни', need: { gold: 108000, bricks: 2500, crystals: 30 }, task: 'Купить свет, камеры и фон',
+      unlocks: 'Здания 5-го уровня, праздник команды (решает основатель)' },
+    { level: 5, name: 'Флаг', need: { gold: 180000, bricks: 4000, crystals: 40 }, task: 'Открыть студию',
+      unlocks: 'Своя студия WeBrand открыта' },
+  ],
+};
+
+// ─── Бизнесы (города) ──────────────────────────────────────────────────
+
+/** Путь стартапа (WorldView.startupPath). */
+export const STARTUP_PATH = ['Идея', 'Исследование', 'MVP', 'Пилоты', 'Первые деньги', 'Рост'];
+
+/**
+ * Внимание основателя за неделю (04.12.2026, цель владельца — «моё внимание всем
+ * проектам»): очки за его действия в CRM по бизнесу. Задача, поставленная им, — 3;
+ * его комментарий к задаче бизнеса — 1; встреча по проекту бизнеса — 3; приоритет
+ * недели («Кабинет CEO»), привязанный к задаче бизнеса, — 5.
+ */
+export const ATTENTION_POINTS = { task: 3, comment: 1, meeting: 3, priority: 5 } as const;
+
+/** Сколько дней назад искать последнее действие основателя («N дней без внимания»). */
+export const ATTENTION_LOOKBACK_DAYS = 60;
+
+/**
+ * Автоподбор проектов CRM для бизнесов-проектов при первом чтении карты (04.12.2026):
+ * имя проекта содержит одно из слов (без учёта регистра, как ILIKE '%…%').
+ * Подобранное сохраняется в game_settings.world, дальше правит основатель.
+ */
+export const CRM_NAME_PATTERNS: Record<string, string[]> = {
+  cast: ['namo'],
+  sabt: ['sabt', 'сабт'],
+  samad: ['samad', 'самад'],
+};
+
+/** День чек-ина CEO по умолчанию (пятница, как DEFAULT_REMINDERS.checkin в ceo.logic). */
+export const CEO_CHECKIN_DAY = 5;
+
+const MANUAL: BuildingSource = { type: 'manual' };
+
+/** Здание = этап бизнеса. x, y — левый верхний угол картинки 132×132 на карте 1264×740. */
+function B(
+  id: string, type: BuildingKind, color: string, name: string, unit: string,
+  fact: number, plan: number, level: number, x: number, y: number, source: BuildingSource = MANUAL,
+): TownBuilding {
+  return { id, type, color, name, unit, fact, plan, level, x, y, source };
+}
+
+/**
+ * Пять городов из макета (world-methods.js → seed(), без задач — задачи
+ * берутся из CRM через game_task_links). WeBrand — столица: районы СММ и
+ * Разработка; Namo, Sabt, Samad.
+ *
+ * Источники (ТЗ §5): заявки, договоры, публикации и оплата СММ, заявки, сдача и
+ * оплата разработки — из CRM; у них fact = 0 (его подставляет сервер). Остальное
+ * manual — fact/plan как в макете, пока основатель не впишет свои.
+ * Оплата (revenue) считается в сомони: план 0 = «не задан» — сервер берёт план
+ * дохода направления из «Финансов» или основатель вписывает свой.
+ */
+export const DEFAULT_TOWNS: Town[] = [
+  {
+    id: 'smm', brand: 'WeBrand', name: 'WeBrand · СММ', kind: 'agency', stage: 'Бизнес',
+    sub: 'Маркетинговое агентство: ведение соцсетей клиентов', color: '#2DD4BF',
+    goal: 'Цель декабря: 8 новых договоров и ни одного просроченного отчёта', hall: { x: 70, y: 440 },
+    districts: [['Квартал продаж', 90, 28], ['Производство', 600, 24], ['Клиенты и деньги', 520, 410]],
+    buildings: [
+      B('a', 'post', '#60A5FA', 'Заявки', 'заявок', 0, 40, 3, 90, 70, { type: 'new_leads', direction: 'smm' }),
+      B('b', 'office', '#60A5FA', 'Договоры', 'договоров', 0, 8, 2, 330, 110, { type: 'won_deals', direction: 'smm' }),
+      B('c', 'library', '#A78BFA', 'Контент-план', 'планов', 11, 11, 2, 570, 70),
+      B('d', 'studio', '#2DD4BF', 'Съёмка', 'рилсов', 28, 36, 3, 810, 110),
+      B('e', 'workshop', '#2DD4BF', 'Монтаж', 'рилсов', 22, 36, 2, 1050, 70),
+      // Публикации СММ = рилсы и посты за месяц, поэтому единица — «публикаций».
+      B('f', 'tower', '#2DD4BF', 'Публикация', 'публикаций', 0, 36, 2, 1060, 360, { type: 'content_published' }),
+      B('g', 'archive', '#FB7185', 'Отчёт клиенту', 'отчётов', 4, 11, 1, 820, 450),
+      B('h', 'crossroad', '#FBBF24', 'Продлили договор?', 'клиентов', 8, 11, 1, 580, 490),
+      B('i', 'bank', '#4ADE80', 'Оплата', 'с.', 0, 0, 2, 330, 460, { type: 'revenue', direction: 'smm' }),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f'], ['f', 'g'], ['g', 'h'], ['h', 'i']],
+    crm: { projectIds: [], directions: ['smm'] },
+    attentionTarget: 30,
+  },
+  {
+    id: 'dev', brand: 'WeBrand', name: 'WeBrand · Разработка', kind: 'agency', stage: 'Бизнес',
+    sub: 'Сайты и приложения для клиентов агентства', color: '#A78BFA',
+    goal: 'Цель декабря: сдать сайт клиники до 10 числа', hall: { x: 110, y: 450 },
+    districts: [['Продажи', 110, 40], ['Мастерские', 640, 40], ['Сдача и деньги', 600, 410]],
+    buildings: [
+      B('a', 'post', '#60A5FA', 'Заявки', 'заявок', 0, 12, 2, 110, 90, { type: 'new_leads', direction: 'development' }),
+      B('b', 'office', '#60A5FA', 'ТЗ и смета', 'смет', 4, 5, 1, 360, 70),
+      B('c', 'workshop', '#A78BFA', 'Дизайн', 'макетов', 3, 4, 2, 610, 110),
+      B('d', 'lab', '#A78BFA', 'Разработка', 'проектов', 2, 4, 1, 860, 70),
+      B('e', 'archive', '#FB7185', 'Сдача', 'проектов', 0, 3, 1, 860, 430, { type: 'won_deals', direction: 'development' }),
+      B('f', 'bank', '#4ADE80', 'Оплата', 'с.', 0, 0, 2, 590, 460, { type: 'revenue', direction: 'development' }),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f']],
+    crm: { projectIds: [], directions: ['development'] },
+    attentionTarget: 25,
+  },
+  {
+    id: 'cast', brand: 'Namo', name: 'Namo', kind: 'marketplace', stage: 'Запуск',
+    sub: 'Бренды и модели, актёры, UGC-авторы находят друг друга через нас', color: '#FB7185',
+    goal: 'Цель декабря: пополнить базу лиц на 30 человек', hall: { x: 110, y: 450 },
+    districts: [['Бренды', 110, 40], ['Лица и пробы', 640, 40], ['Съёмка и деньги', 600, 410]],
+    buildings: [
+      B('a', 'post', '#60A5FA', 'Заявки брендов', 'заявок', 5, 6, 2, 110, 90),
+      B('b', 'library', '#A78BFA', 'Подбор лиц', 'подборок', 4, 5, 2, 360, 110),
+      B('c', 'studio', '#2DD4BF', 'Пробы', 'проб', 2, 4, 1, 610, 70),
+      B('d', 'crossroad', '#FBBF24', 'Утверждение', 'кастингов', 2, 4, 1, 860, 110),
+      B('e', 'studio', '#2DD4BF', 'Съёмка', 'съёмок', 1, 3, 1, 860, 440),
+      B('f', 'bank', '#4ADE80', 'Оплата', 'оплат', 3, 5, 2, 590, 460),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f']],
+    crm: { projectIds: [], directions: [] },
+    attentionTarget: 15,
+  },
+  {
+    id: 'sabt', brand: 'Sabt', name: 'Sabt', kind: 'startup', stage: 'MVP',
+    sub: 'Сервис для тех, кто работает по записи: запись, продажи, СММ', color: '#38BDF8',
+    goal: 'Цель квартала: 10 платящих клиентов', hall: { x: 110, y: 450 },
+    districts: [['Продукт', 110, 40], ['Пилоты и продажи', 640, 40], ['Маркетинг и деньги', 600, 410]],
+    buildings: [
+      B('a', 'library', '#38BDF8', 'Интервью с клиентами', 'интервью', 18, 30, 2, 110, 90),
+      B('b', 'lab', '#38BDF8', 'MVP: функции', 'функций', 6, 10, 2, 360, 70),
+      B('c', 'studio', '#2DD4BF', 'Пилоты (салоны, барберы)', 'пилотов', 2, 5, 1, 610, 110),
+      B('d', 'office', '#60A5FA', 'Продажи', 'клиентов', 0, 10, 1, 860, 70),
+      B('e', 'tower', '#A78BFA', 'Маркетинг', 'лидов', 12, 50, 1, 860, 430),
+      B('f', 'bank', '#4ADE80', 'Выручка в месяц', 'с.', 0, 5000, 1, 590, 460),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['e', 'd'], ['d', 'f']],
+    crm: { projectIds: [], directions: [] },
+    attentionTarget: 15,
+  },
+  {
+    id: 'samad', brand: 'Samad', name: 'Samad', kind: 'startup', stage: 'Исследование',
+    sub: 'Продукт для застройщиков', color: '#F59E0B',
+    goal: 'Цель квартала: пилот с одним застройщиком', hall: { x: 110, y: 450 },
+    districts: [['Исследование', 110, 40], ['Пилот', 640, 40]],
+    buildings: [
+      B('a', 'library', '#F59E0B', 'Интервью с застройщиками', 'интервью', 7, 20, 1, 110, 90),
+      B('b', 'lab', '#F59E0B', 'Прототип', 'экранов', 4, 12, 1, 360, 70),
+      B('c', 'office', '#60A5FA', 'Пилот с застройщиком', 'пилотов', 0, 1, 1, 610, 110),
+      B('d', 'bank', '#4ADE80', 'Первые договоры', 'договоров', 0, 2, 1, 860, 110),
+    ],
+    roads: [['a', 'b'], ['b', 'c'], ['c', 'd']],
+    crm: { projectIds: [], directions: [] },
+    attentionTarget: 15,
+  },
+];
+
+/** game_settings['world'] по умолчанию. Копия — чтобы правки не портили константу. */
+export const DEFAULT_WORLD: GameWorldConfig = { towns: DEFAULT_TOWNS };
+
+export function defaultWorld(): GameWorldConfig {
+  return JSON.parse(JSON.stringify(DEFAULT_WORLD));
+}
+
+export function defaultCitadel(): GameCitadelSettings {
+  return JSON.parse(JSON.stringify(DEFAULT_CITADEL));
+}
+
+// ─── Внешность по умолчанию ────────────────────────────────────────────
+
+/** Палитры — из персонажей макета. */
+const SKINS = ['#F5D3B8', '#F1C9A5', '#E0AC83', '#C98E66'];
+const HAIRS = ['#1B1B1F', '#2F3A4A', '#2B1E16', '#4A2F23', '#6B4A2E'];
+const SHIRTS = ['#2DD4BF', '#FB7185', '#A78BFA', '#60A5FA', '#FBBF24', '#4ADE80', '#94A3B8'];
+const STYLES_M: NpcLook['hairStyle'][] = ['short', 'cap', 'curly'];
+const STYLES_F: NpcLook['hairStyle'][] = ['long', 'bun', 'curly'];
+/** Рубашка основателя — как у «Вы» в макете. */
+const FOUNDER_SHIRT = '#1E4263';
+
+/** Аксессуар по роли: камера — видеограф, телефон — СММ, наушники — монтаж,
+ *  планшет — руководители и менеджеры проектов, у разработчика — ничего. */
+const ROLE_ACC: Record<string, NpcLook['acc']> = {
+  videographer: 'camera',
+  smm_specialist: 'phone',
+  targetologist: 'phone',
+  stories_checker: 'phone',
+  video_editor: 'headphones',
+  designer: 'headphones',
+  pm_dev: 'clipboard',
+  smm_director: 'clipboard',
+  dev_director: 'clipboard',
+  producer: 'clipboard',
+  admin: 'clipboard',
+  developer: 'none',
+};
+
+/** Галстук — у продажников и основателя. */
+const TIE_ROLES = new Set<string>(['sales_manager_smm', 'sales_manager_dev', 'founder']);
+
+/** FNV-1a: одно и то же число для одного id на сервере и в тестах. */
+function hash32(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/** Внешность по умолчанию: цвет кожи, волос, причёска и рубашка — из id
+ *  (у одного человека всегда одинаково), аксессуар и галстук — по роли. */
+export function defaultLook(userId: string, role: string, gender: 'm' | 'f'): NpcLook {
+  const h = hash32(String(userId || ''));
+  const styles = gender === 'f' ? STYLES_F : STYLES_M;
+  return {
+    skin: SKINS[h % SKINS.length],
+    hair: HAIRS[(h >>> 4) % HAIRS.length],
+    hairStyle: styles[(h >>> 8) % styles.length],
+    shirt: role === 'founder' ? FOUNDER_SHIRT : SHIRTS[(h >>> 12) % SHIRTS.length],
+    acc: ROLE_ACC[role] ?? 'none',
+    tie: TIE_ROLES.has(role),
+  };
+}

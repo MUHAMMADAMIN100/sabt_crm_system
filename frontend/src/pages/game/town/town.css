@@ -1,0 +1,76 @@
+/* «Игра» — карта бизнесов и город бизнеса (04.12.2026). Цвета — тёмная палитра
+   утверждённых макетов World.dc.html / Town.dc.html (CRM всегда в тёмной теме).
+   Всё внутри .gm, чтобы переменные не протекали в остальную CRM. */
+.gm {
+  --bg: #191C22; --card: #22262E; --card-2: #2A2F38; --line: #3E4553; --text: #F3F5F8; --muted: #9AA5B3;
+  --accent: #467098; --accent-text: #BAD0E6; --ring: #8DB0D2; --late: #FB923C; --late-ink: #1F1206;
+  --work: #7DB3F0; --ok: #4ADE80; --track: rgba(255,255,255,.08); --field: #191C22;
+  --ground: #18202B; --ground-2: #1C2533; --tile: rgba(255,255,255,.035); --road: #2B3342; --road-line: #4B5568;
+  --tree: #1F3B2E; --tree-top: #2E5A45; --water: #121A26; --gold: #FBBF24; --gold-ink: #1F1503;
+  --curb: #222A37; --slab-l: #0F151E; --slab-r: #0C1219; --plaque: rgba(30,34,41,.94); --hud: rgba(28,32,39,.96);
+  --strip: #1E222A; --warm: rgba(255,184,92,.22); --sel-fill: rgba(141,176,210,.16); --tree-shadow: rgba(0,0,0,.38);
+  --dz1: rgba(96,165,250,.06); --dz2: rgba(45,212,191,.06); --dz3: rgba(74,222,128,.055); --dz4: rgba(251,191,36,.05);
+  --dz-line: rgba(255,255,255,.10); --gold-soft: rgba(251,191,36,.16); --gold-text: #FCD34D; --gold-line: rgba(251,191,36,.55);
+  --gold-btn-ink: #1F1503; --ok-soft: rgba(74,222,128,.12); --tip-bg: rgba(125,179,240,.10); --tip-line: rgba(125,179,240,.42);
+  --sea-hi: rgba(70,112,152,.16); --cloud: rgba(196,210,232,.075); --tag: rgba(24,28,35,.9); --tag-line: rgba(255,255,255,.08);
+  --pop: #FCD34D; --pop-ink: #1F1503; --bubble: #F3F5F8; --bubble-ink: #161E28;
+  /* карта бизнесов */
+  --panel: #1E2229; --panel-head: #262B34; --shore: rgba(120,160,200,.07); --cliff-l: #111821; --cliff-r: #0B1017;
+  --wave: rgba(154,180,210,.045); --wave-line: rgba(150,185,225,.6); --bridge: #8B7559; --bridge-deck: #3A3128;
+  --late-soft: rgba(251,146,60,.16); --lvl-bg: rgba(251,191,36,.14); --lvl-fg: #FCD34D; --sign: rgba(30,34,41,.96);
+  --chip: rgba(25,28,35,.92); --plateau: #1F2937; --plaza: #2A303B; --plaza-edge: #3C4452;
+  --ground-dim: #121923; --ground-dim-2: #151D28; --vac-bg: rgba(15,19,26,.94); --vac-line: #8792A2; --vac-ink: #D5DBE3;
+  --who-bg: rgba(18,22,29,.9); --free-ink: #0B2414; --leader: rgba(154,165,179,.55);
+  color: var(--text);
+}
+.gm :is(button, a, input, select, [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.gm button:disabled { cursor: default; }
+.gm-field {
+  height: 40px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--field); color: var(--text); font-size: 14px; width: 100%;
+}
+.gm-field[readonly] { background: transparent; border-style: dashed; color: var(--muted); }
+.gm-scroll { scrollbar-width: thin; }
+
+/* подсказка у человека на карте — при наведении и фокусе */
+.gm .npc-pin .npc-tip { opacity: 0; visibility: hidden; transform: translate(-50%, 4px); transition: opacity .16s cubic-bezier(.16,1,.3,1), transform .16s cubic-bezier(.16,1,.3,1), visibility .16s; }
+.gm .npc-pin:hover, .gm .npc-pin:focus-visible { z-index: 6; }
+.gm .npc-pin:hover .npc-tip, .gm .npc-pin:focus-visible .npc-tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.gm .walker:hover, .gm .walker:focus-visible { animation-play-state: paused; }
+
+@keyframes gm-fl-in { 0% { opacity: 0; transform: translate(-50%, 6px); } 100% { opacity: 1; transform: translate(-50%, 0); } }
+.gm-fl-in { animation: gm-fl-in .35s cubic-bezier(.16,1,.3,1) both; }
+@keyframes gm-sel-pulse { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+.gm-sel-pulse { animation: gm-sel-pulse 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .gm-fl-in, .gm-sel-pulse { animation: none; }
+  .gm .npc-pin .npc-tip { transition: none; }
+}
+
+/* острова на карте бизнесов: выключенные (нет людей) здания приглушены */
+.gm .w-idle { filter: brightness(.5) saturate(.35); }
+/* остров/район — ссылка по форме острова (clip-path), рамка фокуса — соседним svg */
+.gm .w-isle-btn { position: absolute; display: block; border-radius: 0; }
+.gm .w-isle-btn:focus-visible { outline: none; }
+.gm .w-focus { opacity: 0; transition: opacity .15s; }
+.gm .w-isle-btn:hover + .w-focus, .gm .w-isle-btn:focus-visible + .w-focus { opacity: 1; }
+.gm .w-sign { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 5px; padding: 8px 10px 9px; border-radius: 10px; background: var(--sign); border: 1px solid var(--line); box-shadow: 0 8px 22px rgba(0,0,0,.3); }
+.gm .w-who { position: absolute; transform: translateX(-50%); height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: var(--who-bg); color: var(--muted); font-size: 12px; line-height: 18px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.25); pointer-events: none; }
+.gm .w-row:hover { background: var(--card-2); }
+@media (prefers-reduced-motion: reduce) { .gm .w-focus { transition: none; } }
+
+/* ===== Плавность (владелец 04.12.2026: «плавно, без лагов»): только transform и opacity ===== */
+.gm-bar-fill { transform-origin: left center; transition: transform .6s cubic-bezier(.16,1,.3,1); }
+@keyframes gm-panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.gm-panel-in { animation: gm-panel-in .2s cubic-bezier(.16,1,.3,1) both; }
+/* улучшение здания — лёгкий «прыжок» 1 → 1.06 → 1 за 400 мс */
+@keyframes gm-jump { 0%, 100% { transform: scale(1); } 45% { transform: scale(1.06); } }
+.gm-jump { transform-origin: 50% 85%; animation: gm-jump .4s cubic-bezier(.16,1,.3,1); }
+/* карта — отдельный слой: её перерисовка не трогает страницу */
+.gm-map { contain: layout paint; }
+/* вкладка скрыта или карта вне экрана — всё движение стоит */
+.game-paused * { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .gm-bar-fill { transition: none; }
+  .gm-panel-in, .gm-jump { animation: none; }
+}

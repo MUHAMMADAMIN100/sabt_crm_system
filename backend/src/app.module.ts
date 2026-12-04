@@ -55,6 +55,7 @@ import { GoalsModule } from './modules/goals/goals.module';
 import { CastingModule } from './modules/casting/casting.module';
 import { CeoModule } from './modules/ceo/ceo.module';
 import { CrmFeedbackModule } from './modules/crm-feedback/crm-feedback.module';
+import { GameModule } from './modules/game/game.module';
 import { DbIndexesService } from './common/db-indexes.service';
 
 @Module({
@@ -151,6 +152,8 @@ import { DbIndexesService } from './common/db-indexes.service';
     GoalsModule,
     CastingModule,
     CeoModule,
+    // «Игра» — городок-стратегия поверх CRM (04.12.2026, docs/GAME_SPEC.md).
+    GameModule,
     // Журнал ошибок CRM и отзывы сотрудников (03.12.2026).
     CrmFeedbackModule,
   ],

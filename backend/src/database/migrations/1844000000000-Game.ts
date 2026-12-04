@@ -1,0 +1,95 @@
+import { MigrationInterface, QueryRunner } from 'typeorm';
+import { addEnumValues } from '../migration-helpers';
+
+/**
+ * «Игра» — городок-стратегия поверх CRM (04.12.2026, docs/GAME_SPEC.md §3).
+ *
+ * game_settings   — настройки основателя по ключам: 'world' (бизнесы, здания,
+ *                   дороги, ручные цифры), 'citadel' (счёт фонда, сумма,
+ *                   уровень, уровни), 'start' (дата начала игры).
+ * game_task_links — задача CRM, закреплённая за зданием бизнеса («закрепить»):
+ *                   сколько времени и сколько единиц плана она даст.
+ * game_user_state — сундуки, украшения, когда последний раз восстанавливали серию
+ *                   и выбранная внешность с полом (look; null — по умолчанию из id и роли).
+ * game_events     — похвала основателя, открытый сундук, улучшение Цитадели,
+ *                   новый уровень (лента главного города).
+ * ai_usage        — одна строка на запрос к ИИ-помощнику («свет» в доме).
+ *
+ * Кирпичи, кристаллы и опыт НЕ хранятся — считаются из CRM при чтении.
+ * Плюс три типа уведомлений: game_praise, game_levelup, game_citadel.
+ *
+ * Всё IF NOT EXISTS: GameService.onModuleInit дублирует эту схему, чтобы
+ * сервер не падал, если миграция отстала. Существующие таблицы не меняются.
+ */
+export class Game1844000000000 implements MigrationInterface {
+  name = 'Game1844000000000';
+
+  async up(q: QueryRunner): Promise<void> {
+    for (const sql of GAME_DDL) await q.query(sql);
+    if (await q.hasTable('notifications')) {
+      await addEnumValues(q, 'notifications', 'type', GAME_NOTIFICATION_TYPES);
+    }
+  }
+
+  async down(): Promise<void> {
+    // 04.12.2026: откат НЕ удаляет таблицы игры — в них настройки основателя,
+    // сундуки и похвала. Таблицы новые и ни на что не влияют; если они
+    // действительно не нужны — убрать вручную. Значения enum в Postgres
+    // не удаляются — они безвредны.
+  }
+}
+
+/** Новые типы уведомлений «Игры» (то же — в enum NotificationType). */
+export const GAME_NOTIFICATION_TYPES = ['game_praise', 'game_levelup', 'game_citadel'];
+
+/** Схема модуля — общая для миграции и GameService.onModuleInit. */
+export const GAME_DDL: string[] = [
+  `CREATE TABLE IF NOT EXISTS game_settings (
+     key varchar(40) PRIMARY KEY,
+     value jsonb NOT NULL DEFAULT '{}',
+     "updatedAt" timestamptz DEFAULT now()
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS game_task_links (
+     "taskId" uuid PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+     "townId" varchar(40) NOT NULL,
+     "buildingId" varchar(40) NOT NULL,
+     amount numeric(6,1) NOT NULL,
+     unit varchar(1) NOT NULL DEFAULT 'h',
+     units numeric(8,1) NOT NULL DEFAULT 1,
+     "createdAt" timestamptz DEFAULT now()
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS game_user_state (
+     "userId" uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     chests jsonb NOT NULL DEFAULT '{}',
+     decorations jsonb NOT NULL DEFAULT '[]',
+     "restoreUsedAt" timestamptz,
+     look jsonb,
+     "updatedAt" timestamptz DEFAULT now()
+   )`,
+  // Последний уровень, о котором человеку уже сказали (04.12.2026): вырос —
+  // событие levelup, колокольчик и Telegram. NULL — ещё не смотрели, без поздравления.
+  `ALTER TABLE game_user_state ADD COLUMN IF NOT EXISTS "lastLevel" smallint`,
+
+  `CREATE TABLE IF NOT EXISTS game_events (
+     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+     "userId" uuid REFERENCES users(id) ON DELETE CASCADE,
+     "actorId" uuid,
+     kind varchar(20) NOT NULL,
+     amount numeric(12,1),
+     text varchar(300),
+     meta jsonb NOT NULL DEFAULT '{}',
+     "createdAt" timestamptz DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS "IDX_game_events_created" ON game_events ("createdAt" DESC)`,
+  // Похвала и события одного человека («Мой город») — без полного просмотра ленты.
+  `CREATE INDEX IF NOT EXISTS "IDX_game_events_user" ON game_events ("userId", "createdAt" DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS ai_usage (
+     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+     "userId" uuid NOT NULL,
+     "createdAt" timestamptz DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS "IDX_ai_usage_user" ON ai_usage ("userId", "createdAt" DESC)`,
+];

@@ -339,3 +339,21 @@ describe('«Сотрудник» и загрузка файлов', () => {
     expect(userCan({ ...employee, deniedPermissions: ['files.upload'] }, 'files.view')).toBe(true)
   })
 })
+
+// «Игра» (04.12.2026, GAME_SPEC §1): главный город, свой город и правила — всем;
+// экраны основателя — только основной роли founder.
+describe('раздел «Игра» (/game)', () => {
+  it.each(['founder', 'smm_specialist', 'videographer', 'sales_manager_smm', 'developer', 'employee'] as UserRole[])('роль «%s» открывает /game, /game/me, /game/rules', (role) => {
+    expect(canAccessRoute(role, '/game')).toBe(true)
+    expect(canAccessRoute(role, '/game/me')).toBe(true)
+    expect(canAccessRoute(role, '/game/rules')).toBe(true)
+  })
+
+  it('экраны основателя — только founder', () => {
+    for (const r of ['/game/ceo', '/game/team', '/game/week', '/game/world', '/game/town/smm']) {
+      expect(canAccessRoute('founder', r)).toBe(true)
+      expect(canAccessRoute('admin', r)).toBe(false)
+      expect(canAccessRoute('smm_specialist', r)).toBe(false)
+    }
+  })
+})

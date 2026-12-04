@@ -66,6 +66,15 @@ const CompassDepartmentPage = lazy(() => import('@/pages/compass/DepartmentPage'
 // «Кабинет CEO» (28.11.2026, docs/CEO_SPEC.md): неделя, динамика, настройки —
 // только основателю (canSeeCeo; «Войти как» страница отсекает сама).
 const CeoPage           = lazy(() => import('@/pages/ceo/CeoPage'))
+// «Игра» (04.12.2026, docs/GAME_SPEC.md) — городок-стратегия поверх CRM; страницы ленивые.
+const GameCityPage      = lazy(() => import('@/pages/game/GameCityPage'))
+const GameMyTownPage    = lazy(() => import('@/pages/game/MyTownPage'))
+const GameCeoTownPage   = lazy(() => import('@/pages/game/CeoTownPage'))
+const GameTeamPage      = lazy(() => import('@/pages/game/TeamTownsPage'))
+const GameWeekPage      = lazy(() => import('@/pages/game/WeekRecapPage'))
+const GameWorldPage     = lazy(() => import('@/pages/game/WorldPage'))
+const GameTownPage      = lazy(() => import('@/pages/game/TownPage'))
+const GameRulesPage     = lazy(() => import('@/pages/game/RulesPage'))
 // Отзывы сотрудников о CRM и журнал ошибок (03.12.2026) — только основатель.
 const CrmFeedbackPage   = lazy(() => import('@/pages/crm-feedback/CrmFeedbackPage'))
 // «Кастинг» (17.11.2026, docs/CASTING_SPEC.md §5): база актёров, блогеров и
@@ -245,6 +254,14 @@ export default function App() {
           <Route path="compass" element={<RoleGuard><CompassPage /></RoleGuard>} />
           <Route path="compass/:dept" element={<RoleGuard><CompassDepartmentPage /></RoleGuard>} />
           <Route path="ceo" element={<RoleGuard><CeoPage /></RoleGuard>} />
+          <Route path="game" element={<RoleGuard><GameCityPage /></RoleGuard>} />
+          <Route path="game/me" element={<RoleGuard><GameMyTownPage /></RoleGuard>} />
+          <Route path="game/ceo" element={<RoleGuard><GameCeoTownPage /></RoleGuard>} />
+          <Route path="game/team" element={<RoleGuard><GameTeamPage /></RoleGuard>} />
+          <Route path="game/week" element={<RoleGuard><GameWeekPage /></RoleGuard>} />
+          <Route path="game/world" element={<RoleGuard><GameWorldPage /></RoleGuard>} />
+          <Route path="game/town/:id" element={<RoleGuard><GameTownPage /></RoleGuard>} />
+          <Route path="game/rules" element={<RoleGuard><GameRulesPage /></RoleGuard>} />
           <Route path="crm-feedback" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />
           <Route path="crm-errors" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />
           <Route path="casting" element={<RoleGuard><CastingPage /></RoleGuard>} />

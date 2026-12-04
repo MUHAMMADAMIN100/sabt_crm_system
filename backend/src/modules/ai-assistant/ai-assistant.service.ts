@@ -1,6 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { Task } from '../tasks/task.entity';
 import { Project } from '../projects/project.entity';
 import { User, UserRole } from '../users/user.entity';
@@ -20,6 +20,9 @@ import { RiskAnalyticsService } from '../risk-analytics/risk-analytics.service';
 export interface AiUserContext {
   id: string;
   role: UserRole;
+  /** Запрос через «Войти как» — в журнал ИИ не пишем (13.11.2026: «Войти
+   *  как» не оставляет следов). */
+  impersonatorId?: string | null;
 }
 
 /** Пользователи, которым доступна полная картина по БД. */
@@ -91,6 +94,9 @@ export class AiAssistantService {
     @InjectRepository(FileAttachment) private fileRepo: Repository<FileAttachment>,
     @InjectRepository(WorkSession) private sessionRepo: Repository<WorkSession>,
     private riskAnalytics: RiskAnalyticsService,
+    // Журнал использования ИИ для «Игры» (04.12.2026) — в конце и необязательный,
+    // чтобы сборка сервиса по позициям в тестах не ломалась.
+    @Optional() private ds?: DataSource,
   ) {
     const geminiKey = process.env.GEMINI_API_KEY;
     if (geminiKey) {
@@ -102,6 +108,22 @@ export class AiAssistantService {
     if (!this.gemini && !this.groqKey) {
       this.logger.warn('No AI provider configured (GEMINI_API_KEY or GROQ_API_KEY)');
     }
+  }
+
+  /** Успешный ответ ИИ (04.12.2026, docs/GAME_SPEC.md §2 «Свет»): одна строка
+   *  в ai_usage — «Игра» зажигает свет в доме, если запрос был за 7 дней.
+   *  Запись не ждём и её ошибку глотаем: ответ пользователю важнее журнала.
+   *  Под «Войти как» не пишем — вход от чужого имени следов не оставляет. */
+  private answered(userCtx: AiUserContext, text: string): string {
+    const warn = (e: any) => this.logger.warn(`ai_usage insert failed: ${String(e?.message || e).slice(0, 160)}`);
+    try {
+      if (this.ds && userCtx?.id && !userCtx.impersonatorId) {
+        this.ds.query(`INSERT INTO ai_usage ("userId") VALUES ($1)`, [userCtx.id]).catch(warn);
+      }
+    } catch (e: any) {
+      warn(e);
+    }
+    return text;
   }
 
   /** List available models with their availability status */
@@ -188,14 +210,14 @@ ${context}
             const text = result.response.text();
             if (text) {
               this.logger.log(`Response from selected Gemini (${found.id})`);
-              return text;
+              return this.answered(userCtx, text);
             }
           }
           if (found.provider === 'groq' && this.groqKey) {
             const text = await this.callGroq(found.id, systemPrompt);
             if (text) {
               this.logger.log(`Response from selected Groq (${found.id})`);
-              return text;
+              return this.answered(userCtx, text);
             }
           }
         } catch (error: any) {
@@ -217,7 +239,7 @@ ${context}
           const text = result.response.text();
           if (text) {
             this.logger.log(`Response from Gemini (${modelName})`);
-            return text;
+            return this.answered(userCtx, text);
           }
         } catch (error: any) {
           const msg = error?.message || '';
@@ -237,7 +259,7 @@ ${context}
           const text = await this.callGroq(modelName, systemPrompt);
           if (text) {
             this.logger.log(`Response from Groq (${modelName})`);
-            return text;
+            return this.answered(userCtx, text);
           }
         } catch (error: any) {
           errors.push(`groq/${modelName}: ${error?.message || error}`);

@@ -30,7 +30,8 @@ export class AiAssistantController {
     // остальные — только свои проекты/задачи/отчёты.
     const reply = await this.service.chat(
       body.message.trim(),
-      { id: req.user.id, role: req.user.role },
+      // impersonatorId (04.12.2026): под «Войти как» журнал ИИ не пишется.
+      { id: req.user.id, role: req.user.role, impersonatorId: req.user.impersonatorId ?? null },
       body.model,
     );
     return { reply };

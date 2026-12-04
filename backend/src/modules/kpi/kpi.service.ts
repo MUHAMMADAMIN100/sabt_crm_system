@@ -264,8 +264,10 @@ export class KpiService {
    *  (ClientsService.offDays): отметки табеля (shift_absences: отгул, отпуск,
    *  больничный, праздник), отпуска из карточки (employee_vacations) и
    *  текущий статус «В отпуске». Каждый источник отдельно: нет таблицы —
-   *  считаем без него. */
-  private async offDaysBulk(userIds: string[], fromIso: string, toIso: string): Promise<Map<string, Set<string>>> {
+   *  считаем без него.
+   *  Публичный с 04.12.2026: серия в «Игре» пропускает те же дни отсутствия,
+   *  что и KPI, — правило одно, второй копии SQL нет. */
+  async offDaysBulk(userIds: string[], fromIso: string, toIso: string): Promise<Map<string, Set<string>>> {
     const out = new Map<string, Set<string>>();
     if (!userIds.length || fromIso > toIso) return out;
     const q = (sql: string, params: unknown[]): Promise<any[]> =>

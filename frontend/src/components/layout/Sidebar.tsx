@@ -136,6 +136,8 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
     '/employees', '/clients', '/sales', '/ai',
     // «Кабинет CEO» (28.11.2026) — на виду: вход в кабинет по решению владельца.
     '/ceo',
+    // «Игра» (04.12.2026) — на виду: взгляд сверху на все проекты и энергию команды.
+    '/game',
   ])
   const coreItems = isFounder ? filtered.filter(i => FOUNDER_CORE.has(i.to)) : filtered
   const moreItems = isFounder ? filtered.filter(i => !FOUNDER_CORE.has(i.to)) : []

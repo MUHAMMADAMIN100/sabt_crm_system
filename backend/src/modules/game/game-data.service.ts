@@ -1,0 +1,1383 @@
+/**
+ * «Игра» — чтение данных CRM (04.12.2026, docs/GAME_SPEC.md §2, §7).
+ *
+ * Только сырые факты, без текстов и без игровых формул: формулы — в
+ * game.logic.ts, оформление — в game.service.ts. Игра ничего не выдумывает:
+ * каждое число отсюда — из таблицы CRM или из сервиса соседнего модуля.
+ * Только чтение (кроме журнала ИИ, который пишет сам ai-assistant).
+ *
+ * Модулю игры (game.module.ts) для этого сервиса нужны импорты модулей:
+ *   WorkShiftsModule  — WorkShiftsService (my/team/month/schedules);
+ *   FinanceModule     — FinanceService (accountsBalances, mySalary);
+ *   KpiModule         — KpiService (getUserKpi, getAllKpi, offDaysBulk);
+ *   CeoModule         — CeoService (week), экспорт добавлен 04.12.2026;
+ *   ClientsModule     — ClientsService (kpi — нормы продаж).
+ * DataSource — из TypeOrmModule.forRoot (глобальный). Функции «Компаса»
+ * (goals/goal-sources.ts) — обычные функции, модуль целей не нужен.
+ *
+ * Правила (04.12.2026):
+ *  - часовой пояс — Asia/Dushanbe. Колонки `timestamp` без зоны (tasks,
+ *    task_assignees) хранят UTC — день считаем как в KPI:
+ *    `x AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe'`;
+ *  - каждый метод переживает ошибку источника: warn в лог и «нет данных».
+ *    Для чисел и списков «нет данных» = null; для словарей по людям —
+ *    отсутствие ключа (при успехе ключ есть у каждого запрошенного);
+ *  - задачи: без встреч (kind='meeting'), без отменённых и без личных
+ *    (scope='personal' — заметки создателя, видны только ему);
+ *  - приватность (§7) решает слой API: зарплата, опоздания, KPI и цифры CEO
+ *    отсюда отдаются как есть — кому их показывать, решает game.service.
+ */
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { WorkShiftsService } from '../work-shifts/work-shifts.service';
+import { shiftDayStats } from '../work-shifts/shift-day-stats';
+import { FinanceService } from '../finance/finance.service';
+import { FinanceTransaction } from '../finance/finance-transaction.entity';
+import { KpiService } from '../kpi/kpi.service';
+import { CeoService } from '../ceo/ceo.service';
+import { isCeo } from '../ceo/ceo-access';
+import type { CeoUser } from '../ceo/ceo-access';
+import type { CeoWeekView } from '../ceo/ceo.types';
+import { ClientsService } from '../clients/clients.service';
+import { ClientLeadDirection, LEAD_FUNNEL } from '../clients/client-lead.entity';
+import { newLeads, revenue, wonDeals } from '../goals/goal-sources';
+import {
+  addDays, dayOfWeek, daysBetween, isYm, monthEnd, monthStart, shiftYm, todayDushanbe, weekStart as mondayOf, ymOf,
+} from '../goals/goals.logic';
+import { cycleOf } from '../smm-control/smm-control.service';
+import { effectiveLimits } from '../projects/tariff-limits';
+import { vacationNow } from '../employees/vacation';
+import { hasGrant } from '../auth/permissions';
+import { TIKTOK_FROM, tiktokOffRanges } from '../../common/tiktok';
+import { DEV_PROJECT_TYPES, salesRoleOf } from '../../common/sales-segment';
+import type { GameWorldConfig } from './game.types';
+
+// ─── Формы ответов ──────────────────────────────────────────────────────
+
+/** Задача, закрытая человеком (основной исполнитель или шаг очереди). */
+export interface ClosedTaskFact {
+  taskId: string;
+  title: string;
+  projectId: string | null;
+  fromFounder: boolean;
+  /** Поставил сам себе (createdById = исполнитель). */
+  selfMade: boolean;
+  /** День дедлайна по Душанбе; null — задача без срока. */
+  deadlineDay: string | null;
+  deadlineAt: string | null;
+  /** День и момент факта: COALESCE(doneAt шага, completedAt, reviewedAt, updatedAt). */
+  factDay: string;
+  factAt: string;
+}
+
+/** Пропущенный дедлайн: срок в этот день, к концу дня не закрыто. */
+export interface MissedDeadlineFact {
+  /** День дедлайна по Душанбе (только прошедшие дни — сегодня ещё идёт). */
+  day: string;
+  taskId: string;
+  title: string;
+  deadlineAt: string;
+  /** Когда всё-таки закрыли (для «спасения» серии за 24 ч); null — открыта. */
+  closedAt: string | null;
+  closedDay: string | null;
+}
+
+export interface UserTaskFacts {
+  closed: ClosedTaskFact[];
+  missed: MissedDeadlineFact[];
+}
+
+/** Открытая задача человека — для квестов и «строителей». */
+export interface OpenTaskFact {
+  taskId: string;
+  title: string;
+  status: 'new' | 'in_progress';
+  priority: string;
+  deadlineAt: string | null;
+  deadlineDay: string | null;
+  /** Срок уже прошёл (сейчас, по времени сервера). */
+  overdue: boolean;
+  fromFounder: boolean;
+  projectId: string | null;
+  projectName: string | null;
+  createdById: string | null;
+}
+
+/** Кирпичи или кристаллы: всего с даты начала и за последние 7 / 30 дней. */
+export interface ResourceCountFact {
+  total: number;
+  last7: number;
+  last30: number;
+}
+
+export interface FundBalanceFact {
+  accountId: string;
+  name: string;
+  balance: number;
+}
+
+/** Взнос в фонд за месяц = изменение остатка счёта (может быть < 0). */
+export interface FundMonthFact {
+  ym: string;
+  amount: number;
+  /** Остаток на конец месяца (у текущего — на сегодня). */
+  balance: number;
+}
+
+/** Отправленная неделя CEO — вход для опыта основателя (CeoWeekXpInput). */
+export interface CeoWeekFact {
+  weekStart: string;
+  submitted: boolean;
+  prioritiesDone: number;
+  prioritiesTotal: number;
+  oneOnOneHeld: number | null;
+  oneOnOnePlanned: number | null;
+  delegated: number | null;
+  fires: number | null;
+  strategyHours: number | null;
+  workHours: number | null;
+  leaderIndex: number | null;
+  growthIndex: number | null;
+}
+
+export interface SmmHouseFact {
+  projectId: string;
+  name: string;
+  /** Начало проекта (startDate или создание). */
+  since: string | null;
+  /** Цикл, в который попадает ref (cycleStartDay; не задан — месяц). */
+  cycle: { start: string; end: string; ref: string; day: number | null; elapsedDays: number; totalDays: number };
+  /** План цикла: нормы проекта, запасной вариант — тариф. */
+  norm: { reels: number; posts: number; total: number; source: 'project' | 'tariff' | 'none' };
+  /** Опубликовано в цикле до ref (рилсы: reel+video; посты: post/design/carousel). */
+  done: { reels: number; posts: number; total: number };
+  /** Сколько должно было выйти к ref (как «по плану» в «Контроле»). */
+  expected: number;
+  /** Прошлые циклы, новые первыми (до 6). existed=false — проекта ещё не было. */
+  history: { start: string; end: string; done: number; met: boolean; existed: boolean }[];
+  /** Закрытых циклов подряд по плану (с самого свежего). */
+  streak: number;
+  /** Текущий цикл уже выполнен. */
+  currentMet: boolean;
+}
+
+export type PrepStage = 'shoot' | 'edit' | 'design';
+
+export interface PrepHouseFact {
+  projectId: string;
+  name: string;
+  plan: number;
+  done: number;
+  /** Не готово, а день карточки уже прошёл. */
+  overdue: number;
+  /** stage = null — старые карточки без этапа. */
+  parts: { stage: PrepStage | null; plan: number; done: number; overdue: number }[];
+}
+
+export interface SalesLeadFact {
+  leadId: string;
+  name: string;
+  status: string;
+  /** Этаж воронки 0..5: new, waiting, meeting, proposal, contract, won. */
+  stage: number;
+  onHold: boolean;
+  direction: string | null;
+  wonAt: string | null;
+  nextStepAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface SalesNormsFact {
+  overallPercent: number;
+  /** Нет рабочих дней в периоде (выходной/отпуск) — норм нет. */
+  restDay: boolean;
+  items: { key: string; label: string; target: number; value: number; percent: number; done: boolean }[];
+}
+
+export interface SalesHousesFact {
+  direction: 'smm' | 'development' | null;
+  leads: SalesLeadFact[];
+  /** Нормы месяца через ClientsService.kpi; null — не менеджер продаж или ошибка. */
+  norms: SalesNormsFact | null;
+}
+
+export interface DevHouseFact {
+  projectId: string;
+  name: string;
+  projectType: string;
+  /** 1..6; null — этап не выставлен. */
+  devStage: number | null;
+  status: string;
+  endDate: string | null;
+  openTasks: number;
+  overdueTasks: number;
+}
+
+export interface TaskHouseFact {
+  /** null — задачи без проекта. */
+  projectId: string | null;
+  projectName: string | null;
+  /** Задачи со сроком в месяце. */
+  plan: number;
+  done: number;
+  onTime: number;
+  overdue: number;
+}
+
+export interface ShiftTodayFact {
+  status: 'working' | 'paused' | 'closed' | 'absent' | 'off' | 'vacation' | 'sick';
+  /** Рабочий ли сегодня день по его графику. */
+  workday: boolean;
+  startedLabel: string | null;
+  /** Начало смены по графику 'HH:MM'. */
+  startsAt: string | null;
+  floating: boolean;
+  late: boolean;
+  /** Минут от начала смены по графику (только если late). */
+  lateMin: number | null;
+  /** Одобренная заранее просьба «приду позже». */
+  excused: boolean;
+  absenceKind: string | null;
+  pauseKind: string | null;
+  todayMinutes: number;
+  vacation: { from: string | null; until: string | null } | null;
+}
+
+export interface LateMonthFact {
+  /** Дни опозданий месяца (уже без оправданных), 'YYYY-MM-DD'. */
+  lateDays: string[];
+  late: number;
+  fined: number;
+  forgiven: number;
+}
+
+export interface WeekHoursFact {
+  minutes: number;
+  hours: number;
+  /** Минуты по дням пн–вс. */
+  days: Record<string, number>;
+}
+
+export interface KpiFact {
+  /** null — нет оценки (noData) или руководство. */
+  pct: number | null;
+  noData: boolean;
+  items: { key: string; label: string; target: number; value: number; percent: number; done: boolean }[];
+}
+
+export interface SalaryFact {
+  ym: string;
+  salary: number;
+  bonus: number;
+  fine: number;
+  advance: number;
+  vacation: number;
+  installment: number;
+  paid: number;
+  toPay: number;
+}
+
+export interface AiLightFact {
+  /** Право ai.chat (роль, вторая роль, доп. права, запреты). */
+  allowed: boolean;
+  lastUsedAt: string | null;
+  usedLast7: boolean;
+}
+
+export interface ActiveUserFact {
+  id: string;
+  name: string;
+  role: string;
+  secondaryRole: string | null;
+  isFounder: boolean;
+  /** Пола в CRM нет — придёт из настройки внешности игры; пока null. */
+  gender: 'm' | 'f' | null;
+  avatar: string | null;
+}
+
+export interface WorkCalendarFact {
+  /** Рабочие дни недели по текущему графику: 1 — пн … 7 — вс. */
+  workdays: number[];
+  floating: boolean;
+  /** Дни отсутствия в окне (отгул, отпуск, больничный, праздник) — как у KPI. */
+  offDays: string[];
+}
+
+/** Факт здания из CRM: townId → buildingId → число (null — источник не ответил). */
+export type BuildingFacts = Record<string, Record<string, number | null>>;
+
+// ─── Чистые помощники (покрыты game-data.service.spec.ts) ─────────────────
+
+const TZ = 'Asia/Dushanbe';
+/** Начало игры по умолчанию (§2: game_settings.start, иначе 2026-10-01). */
+export const GAME_DEFAULT_START = '2026-10-01';
+/** Предохранитель от огромных выборок. */
+const MAX_ROWS = 20000;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PREP_STAGES: PrepStage[] = ['shoot', 'edit', 'design'];
+
+const isDay = (v: unknown): v is string => typeof v === 'string' && DAY_RE.test(v);
+const uniq = (ids: unknown): string[] =>
+  Array.isArray(ids) ? [...new Set(ids.filter((x): x is string => typeof x === 'string' && !!x))] : [];
+const num = (v: unknown): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const iso = (v: unknown): string | null => {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return isNaN(d.getTime()) ? null : d.toISOString();
+};
+/** День по Душанбе для колонки `timestamp` без зоны, где лежит UTC. */
+const DAY = (expr: string) => `((${expr}) AT TIME ZONE 'UTC' AT TIME ZONE '${TZ}')::date`;
+/** «Сейчас» в той же записи, что и колонки `timestamp` (UTC без зоны). */
+const NOW_UTC = `(now() AT TIME ZONE 'UTC')`;
+
+/** Окна циклов СММ-проекта: текущий (с днём ref) и `back` прошлых, новые
+ *  первыми. День старта цикла не задан — циклы = календарные месяцы (как
+ *  в «Контроле», smm-control.service.ts). */
+export function smmCycleWindows(
+  ref: string, ym: string, cycleStartDay: number | null, back = 6,
+): { start: string; end: string }[] {
+  const out: { start: string; end: string }[] = [];
+  if (cycleStartDay && cycleStartDay >= 1) {
+    let w = cycleOf(ref, cycleStartDay);
+    out.push(w);
+    for (let i = 0; i < back; i++) {
+      w = cycleOf(addDays(w.start, -1), cycleStartDay);
+      out.push(w);
+    }
+    return out;
+  }
+  let m = ym;
+  out.push({ start: monthStart(m), end: monthEnd(m) });
+  for (let i = 0; i < back; i++) {
+    m = shiftYm(m, -1);
+    out.push({ start: monthStart(m), end: monthEnd(m) });
+  }
+  return out;
+}
+
+/** Сколько подряд true с начала списка (список — от свежего к старому). */
+export function inRow(list: boolean[]): number {
+  let n = 0;
+  for (const ok of list) {
+    if (!ok) break;
+    n++;
+  }
+  return n;
+}
+
+/** Этаж воронки лида: 0 «Новый» … 5 «Выигран». Устаревшие статусы — туда,
+ *  куда их перенесла миграция 1835 (negotiating, on_hold → waiting; unknown → new). */
+export function leadStageIndex(status: string | null | undefined): number {
+  const legacy: Record<string, string> = { negotiating: 'waiting', on_hold: 'waiting', unknown: 'new' };
+  const s = legacy[String(status || '')] || String(status || '');
+  const i = (LEAD_FUNNEL as readonly string[]).indexOf(s);
+  return i < 0 ? 0 : i;
+}
+
+const minutesOf = (hhmm: string | null | undefined): number | null => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+/** Минут опоздания от начала смены по графику; null — не опоздал или нет данных. */
+export function lateMinutes(late: boolean, startedLabel: string | null, startsAt: string | null): number | null {
+  if (!late) return null;
+  const a = minutesOf(startedLabel);
+  const b = minutesOf(startsAt);
+  if (a === null || b === null) return null;
+  return Math.max(0, a - b);
+}
+
+/** Статус дня для игры: строка WorkShiftsService.team() + отпуск из карточки
+ *  + рабочий ли день по графику. Отработанная смена важнее отпуска. */
+export function shiftStatusOf(
+  row: { status?: string | null; absenceKind?: string | null } | null | undefined,
+  onVacation: boolean,
+  workday: boolean,
+): ShiftTodayFact['status'] {
+  const s = row?.status;
+  if (s === 'working' || s === 'paused' || s === 'closed') return s;
+  const kind = row?.absenceKind;
+  if (kind === 'vacation') return 'vacation';
+  if (kind === 'sick') return 'sick';
+  if (kind) return 'off';
+  if (onVacation) return 'vacation';
+  if (!workday) return 'off';
+  return 'absent';
+}
+
+/** Семь дней недели пн–вс начиная с понедельника недели дня `iso`. */
+export function weekDaysOf(dayIso: string): string[] {
+  const mon = mondayOf(dayIso);
+  return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
+}
+
+/** Рабочие дни графика '1,2,3,4,5,6' → [1..6]; пусто — пн–сб (как DEFAULT_SCHEDULE смен). */
+export function parseWorkdays(v: unknown): number[] {
+  const days = String(v ?? '').split(',').map(x => Number(x.trim())).filter(n => n >= 1 && n <= 7);
+  return days.length ? [...new Set(days)].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6];
+}
+
+/** Публикация в TikTok не нужна или есть — как tiktokOk в smm-control.service.ts. */
+const tiktokOkSql = (param: string) => `AND (ci."tiktokAt" IS NOT NULL OR ci."publishDate"::date < '${TIKTOK_FROM}'::date
+    OR EXISTS (SELECT 1 FROM jsonb_to_recordset(${param}::jsonb) AS toff(pid text, f date, t date)
+                WHERE toff.pid = ci."projectId"::text AND ci."publishDate"::date >= toff.f
+                  AND (toff.t IS NULL OR ci."publishDate"::date < toff.t)))`;
+
+/** Типы, которые идут в план СММ (рилсы и посты), — как в «Контроле». */
+const SMM_PLAN_TYPES = `('reel', 'video', 'post', 'design', 'carousel')`;
+
+/**
+ * Пары «задача — человек» и факт закрытия (как KPI, kpi.service.ts:430-460):
+ * исполнитель — основной (assigneeId) и каждый из очереди (task_assignees).
+ * Если человек есть в очереди — берём его шаг: закрыт, когда закрыты все его
+ * шаги или вся задача. Факт = COALESCE(doneAt шага, completedAt, reviewedAt,
+ * updatedAt). uidParam — имя параметра с text[] или null (все люди).
+ */
+function taskFactsCte(uidParam: string | null): string {
+  const byT = uidParam ? `AND t."assigneeId"::text = ANY(${uidParam})` : '';
+  const byA = uidParam ? `WHERE ta."userId"::text = ANY(${uidParam})` : '';
+  return `
+  pairs AS (
+    SELECT t.id AS tid, t."assigneeId"::text AS uid, false AS step_done, NULL::timestamp AS step_at
+      FROM tasks t
+     WHERE t."assigneeId" IS NOT NULL ${byT}
+       AND NOT EXISTS (SELECT 1 FROM task_assignees x
+                        WHERE x."taskId" = t.id AND x."userId"::text = t."assigneeId"::text)
+    UNION ALL
+    SELECT ta."taskId", ta."userId"::text, bool_and(ta."isDone"), MAX(ta."doneAt") FILTER (WHERE ta."isDone")
+      FROM task_assignees ta ${byA}
+     GROUP BY ta."taskId", ta."userId"
+  ),
+  facts AS (
+    SELECT p.uid, t.id::text AS "taskId", t.title, t."projectId"::text AS "projectId",
+           COALESCE(t."fromFounder", false) AS "fromFounder",
+           COALESCE(t."createdById"::text = p.uid, false) AS "selfMade",
+           t.deadline,
+           ${DAY('t.deadline')} AS deadline_day,
+           CASE WHEN p.step_done THEN COALESCE(p.step_at, t."completedAt", t."reviewedAt", t."updatedAt")
+                WHEN t.status::text = 'done' THEN COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")
+           END AS fact_at
+      FROM pairs p
+      JOIN tasks t ON t.id = p.tid
+     WHERE t.status::text <> 'cancelled'
+       AND COALESCE(t.kind, 'task') <> 'meeting'
+       AND COALESCE(t.scope::text, '') <> 'personal'
+  )`;
+}
+
+// ─── Сервис ───────────────────────────────────────────────────────────────
+
+@Injectable()
+export class GameDataService {
+  private readonly logger = new Logger(GameDataService.name);
+
+  constructor(
+    private ds: DataSource,
+    // Сервисы соседних модулей необязательные: забыли импорт модуля или
+    // источник недоступен — метод вернёт «нет данных», сервер поднимется.
+    @Optional() private shifts?: WorkShiftsService,
+    @Optional() private finance?: FinanceService,
+    @Optional() private kpiService?: KpiService,
+    @Optional() private ceo?: CeoService,
+    @Optional() private clients?: ClientsService,
+  ) {}
+
+  /** Ошибка источника не роняет игру: warn и запасное значение. */
+  private async safe<T>(what: string, fallback: T, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e: any) {
+      this.logger.warn(`game data: ${what} failed: ${String(e?.message || e).slice(0, 200)}`);
+      return fallback;
+    }
+  }
+
+  // ── Задачи ─────────────────────────────────────────────────────────────
+
+  /**
+   * По каждому человеку: задачи, закрытые в окне [fromIso, toIso] (день факта
+   * по Душанбе), и пропущенные дедлайны с днём срока в окне (только прошедшие
+   * дни: срок в этот день, а к его концу не закрыто — или закрыто позже).
+   */
+  async taskFacts(userIds: string[], fromIso: string, toIso: string): Promise<Record<string, UserTaskFacts>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(fromIso) || !isDay(toIso) || fromIso > toIso) {
+      return Object.fromEntries(ids.map(id => [id, { closed: [], missed: [] }]));
+    }
+    return this.safe('taskFacts', {} as Record<string, UserTaskFacts>, async () => {
+      const yesterday = addDays(todayDushanbe(), -1);
+      const [closed, missed] = await Promise.all([
+        this.ds.query(
+          `WITH ${taskFactsCte('$1::text[]')}
+           SELECT uid, "taskId", title, "projectId", "fromFounder", "selfMade",
+                  to_char(deadline_day, 'YYYY-MM-DD') AS "deadlineDay",
+                  (deadline AT TIME ZONE 'UTC') AS "deadlineAt",
+                  to_char(${DAY('fact_at')}, 'YYYY-MM-DD') AS "factDay",
+                  (fact_at AT TIME ZONE 'UTC') AS "factAt"
+             FROM facts
+            WHERE fact_at IS NOT NULL
+              AND ${DAY('fact_at')} BETWEEN $2::date AND $3::date
+            ORDER BY fact_at
+            LIMIT ${MAX_ROWS}`,
+          [ids, fromIso, toIso],
+        ),
+        this.ds.query(
+          `WITH ${taskFactsCte('$1::text[]')}
+           SELECT uid, "taskId", title,
+                  to_char(deadline_day, 'YYYY-MM-DD') AS day,
+                  (deadline AT TIME ZONE 'UTC') AS "deadlineAt",
+                  (fact_at AT TIME ZONE 'UTC') AS "closedAt",
+                  to_char(${DAY('fact_at')}, 'YYYY-MM-DD') AS "closedDay"
+             FROM facts
+            WHERE deadline IS NOT NULL
+              AND deadline_day BETWEEN $2::date AND LEAST($3::date, $4::date)
+              AND (fact_at IS NULL OR ${DAY('fact_at')} > deadline_day)
+            ORDER BY deadline
+            LIMIT ${MAX_ROWS}`,
+          [ids, fromIso, toIso, yesterday],
+        ),
+      ]);
+      const out: Record<string, UserTaskFacts> = Object.fromEntries(ids.map(id => [id, { closed: [], missed: [] }]));
+      for (const r of closed as any[]) {
+        out[r.uid]?.closed.push({
+          taskId: r.taskId, title: r.title ?? '', projectId: r.projectId ?? null,
+          fromFounder: !!r.fromFounder, selfMade: !!r.selfMade,
+          deadlineDay: r.deadlineDay ?? null, deadlineAt: iso(r.deadlineAt),
+          factDay: r.factDay, factAt: iso(r.factAt),
+        });
+      }
+      for (const r of missed as any[]) {
+        out[r.uid]?.missed.push({
+          day: r.day, taskId: r.taskId, title: r.title ?? '',
+          deadlineAt: iso(r.deadlineAt), closedAt: iso(r.closedAt), closedDay: r.closedDay ?? null,
+        });
+      }
+      return out;
+    });
+  }
+
+  /** Открытые задачи человека (new / in_progress): шаг очереди — только
+   *  пока его шаг не закрыт. Для квестов дня и «строителей» (in_progress). */
+  async openTasks(userId: string): Promise<OpenTaskFact[] | null> {
+    if (!userId) return [];
+    return this.safe('openTasks', null, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT t.id::text AS "taskId", t.title, t.status::text AS status, t.priority::text AS priority,
+                (t.deadline AT TIME ZONE 'UTC') AS "deadlineAt",
+                to_char(${DAY('t.deadline')}, 'YYYY-MM-DD') AS "deadlineDay",
+                (t.deadline IS NOT NULL AND t.deadline < ${NOW_UTC}) AS overdue,
+                COALESCE(t."fromFounder", false) AS "fromFounder",
+                t."projectId"::text AS "projectId", p.name AS "projectName",
+                t."createdById"::text AS "createdById"
+           FROM tasks t
+           LEFT JOIN projects p ON p.id = t."projectId"
+          WHERE t.status::text IN ('new', 'in_progress')
+            AND COALESCE(t.kind, 'task') <> 'meeting'
+            AND COALESCE(t.scope::text, '') <> 'personal'
+            AND ((t."assigneeId"::text = $1
+                  AND NOT EXISTS (SELECT 1 FROM task_assignees x WHERE x."taskId" = t.id AND x."userId"::text = $1))
+              OR EXISTS (SELECT 1 FROM task_assignees ta
+                          WHERE ta."taskId" = t.id AND ta."userId"::text = $1 AND NOT ta."isDone"))
+          ORDER BY t.deadline ASC NULLS LAST, t."createdAt" ASC
+          LIMIT 500`,
+        [userId],
+      );
+      return rows.map(r => ({
+        taskId: r.taskId, title: r.title ?? '',
+        status: r.status === 'in_progress' ? 'in_progress' : 'new',
+        priority: r.priority ?? 'medium',
+        deadlineAt: iso(r.deadlineAt), deadlineDay: r.deadlineDay ?? null,
+        overdue: !!r.overdue, fromFounder: !!r.fromFounder,
+        projectId: r.projectId ?? null, projectName: r.projectName ?? null,
+        createdById: r.createdById ?? null,
+      }));
+    });
+  }
+
+  /** Кирпичи клана: пары «задача — исполнитель», закрытые в срок (день
+   *  факта ≤ дня дедлайна по Душанбе) с fromIso. Задачи без срока — не кирпич.
+   *  Решение владельца 04.12.2026: задача, поставленная самому себе (selfMade),
+   *  кирпича не даёт — чтобы не накручивали. */
+  async bricks(opts: { fromIso: string }): Promise<ResourceCountFact | null> {
+    const from = isDay(opts?.fromIso) ? opts.fromIso : GAME_DEFAULT_START;
+    return this.safe('bricks', null, async () => {
+      const today = todayDushanbe();
+      const r: any[] = await this.ds.query(
+        `WITH ${taskFactsCte(null)},
+         ontime AS (
+           SELECT ${DAY('fact_at')} AS day FROM facts
+            WHERE fact_at IS NOT NULL AND deadline IS NOT NULL
+              AND NOT "selfMade"
+              AND ${DAY('fact_at')} <= deadline_day
+              AND ${DAY('fact_at')} >= $1::date
+         )
+         SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE day > $2::date)::int AS last7,
+                COUNT(*) FILTER (WHERE day > $3::date)::int AS last30
+           FROM ontime`,
+        [from, addDays(today, -7), addDays(today, -30)],
+      );
+      return { total: num(r[0]?.total), last7: num(r[0]?.last7), last30: num(r[0]?.last30) };
+    });
+  }
+
+  /** Вклад недели: кирпичи каждого за неделю пн–вс, в которую входит день
+   *  (без задач самому себе — решение владельца 04.12.2026). */
+  async bricksWeekByUser(weekStartIso: string): Promise<Record<string, number>> {
+    if (!isDay(weekStartIso)) return {};
+    return this.safe('bricksWeekByUser', {} as Record<string, number>, async () => {
+      const days = weekDaysOf(weekStartIso);
+      const r: any[] = await this.ds.query(
+        `WITH ${taskFactsCte(null)}
+         SELECT uid, COUNT(*)::int AS n FROM facts
+          WHERE fact_at IS NOT NULL AND deadline IS NOT NULL
+            AND NOT "selfMade"
+            AND ${DAY('fact_at')} <= deadline_day
+            AND ${DAY('fact_at')} BETWEEN $1::date AND $2::date
+          GROUP BY uid`,
+        [days[0], days[6]],
+      );
+      return Object.fromEntries(r.map(x => [String(x.uid), num(x.n)]));
+    });
+  }
+
+  // ── Ресурсы клана ──────────────────────────────────────────────────────
+
+  /** Кристаллы: выигранные сделки с fromIso — функцией «Компаса» wonDeals
+   *  (goal-sources.ts:307), без своей копии SQL. */
+  async crystals(opts: { fromIso: string }): Promise<ResourceCountFact | null> {
+    const from = isDay(opts?.fromIso) ? opts.fromIso : GAME_DEFAULT_START;
+    return this.safe('crystals', null, async () => {
+      const today = todayDushanbe();
+      const since = (d: string) => (d > from ? d : from);
+      const [total, last7, last30] = await Promise.all([
+        wonDeals(this.ds, { from, to: today }),
+        wonDeals(this.ds, { from: since(addDays(today, -6)), to: today }),
+        wonDeals(this.ds, { from: since(addDays(today, -29)), to: today }),
+      ]);
+      if (total.value === null) return null;
+      return { total: num(total.value), last7: num(last7.value), last30: num(last30.value) };
+    });
+  }
+
+  /** Золото: баланс счёта фонда по правилам «Финансов» (accountsBalances). */
+  async fundBalance(accountId: string | null | undefined): Promise<FundBalanceFact | null> {
+    if (!accountId || !this.finance) return null;
+    return this.safe('fundBalance', null, async () => {
+      const b = await this.finance.accountsBalances();
+      const a = (b?.perAccount || []).find(x => x.id === accountId);
+      return a ? { accountId: a.id, name: a.name, balance: num(a.balance) } : null;
+    });
+  }
+
+  /** Взносы в фонд по месяцам (для прогноза Цитадели): изменение остатка
+   *  счёта за месяц = остаток на конец месяца − на конец прошлого. Остатки
+   *  считает сам FinanceService.accountsBalances по операциям с датой до
+   *  конца месяца — правила проводок «Финансов», без копии SQL. Последние
+   *  `months` месяцев, текущий — последним (остаток на сегодня). */
+  async fundMonths(accountId: string | null | undefined, months = 6): Promise<FundMonthFact[] | null> {
+    if (!accountId || !this.finance) return null;
+    return this.safe('fundMonths', null, async () => {
+      const n = Math.max(1, Math.min(24, Math.floor(Number(months)) || 6));
+      const cur = ymOf(todayDushanbe());
+      const yms = Array.from({ length: n + 1 }, (_, i) => shiftYm(cur, i - n));
+      const all = await this.ds.getRepository(FinanceTransaction).find();
+      const balances: number[] = [];
+      for (const ym of yms) {
+        const end = monthEnd(ym);
+        const b = await this.finance.accountsBalances(
+          Promise.resolve(all.filter(t => String(t.date || '').slice(0, 10) <= end)),
+        );
+        const acc = (b?.perAccount || []).find(x => x.id === accountId);
+        if (!acc) return null;
+        balances.push(num(acc.balance));
+      }
+      return yms.slice(1).map((ym, i) => ({
+        ym,
+        amount: Math.round((balances[i + 1] - balances[i]) * 100) / 100,
+        balance: balances[i + 1],
+      }));
+    });
+  }
+
+  // ── Дома ───────────────────────────────────────────────────────────────
+
+  /**
+   * Дома СММ-специалиста: его SMM-проекты (smmData.smmSpecialistIds), как в
+   * «Контроле» (smm-control.service.ts:88-282): план цикла = normReels +
+   * normPosts (запасной — тариф, effectiveLimits), сделано = опубликованные
+   * рилсы и посты в цикле с учётом TikTok. Плюс до 6 прошлых циклов.
+   */
+  async housesSmm(userId: string, ym: string): Promise<SmmHouseFact[] | null> {
+    if (!userId) return [];
+    return this.safe('housesSmm', null, async () => {
+      const today = todayDushanbe();
+      const month = isYm(ym) ? ym : ymOf(today);
+      const mEnd = monthEnd(month);
+      const ref = mEnd < today ? mEnd : today;
+      const projects: any[] = await this.ds.query(
+        `SELECT p.id::text AS id, p.name, p."smmData" AS "smmData", p."customTariff" AS "customTariff",
+                to_char(COALESCE(p."startDate", p."createdAt"::date), 'YYYY-MM-DD') AS since,
+                st."reelsPerMonth" AS "tReels", st."postsPerMonth" AS "tPosts",
+                COALESCE(st."isCustom", false) AS "tCustom", (st.id IS NOT NULL) AS "hasTariff"
+           FROM projects p
+           LEFT JOIN smm_tariffs st ON st.id::text = p."tariffId"::text
+          WHERE p."projectType" = 'SMM'
+            AND p."isArchived" = false
+            AND p.status::text <> 'archived'
+            AND COALESCE(p."isOneOffSystem", false) = false
+            AND jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $1::text)
+          ORDER BY p.name`,
+        [userId],
+      );
+      if (!projects.length) return [];
+
+      const plan = projects.map(p => {
+        const sd: any = p.smmData || {};
+        const day = Number(sd.cycleStartDay);
+        const cycleDay = Number.isFinite(day) && day >= 1 ? day : null;
+        let reels = num(sd.normReels);
+        let posts = num(sd.normPosts);
+        let source: SmmHouseFact['norm']['source'] = reels + posts > 0 ? 'project' : 'none';
+        if (source === 'none' && p.hasTariff) {
+          const lim = effectiveLimits(
+            { reelsPerMonth: num(p.tReels), postsPerMonth: num(p.tPosts), isCustom: !!p.tCustom },
+            p.customTariff,
+          );
+          reels = lim.reelsPerMonth;
+          posts = lim.postsPerMonth;
+          if (reels + posts > 0) source = 'tariff';
+        }
+        return { p, cycleDay, windows: smmCycleWindows(ref, month, cycleDay, 6), reels, posts, source };
+      });
+      const minStart = plan.reduce((a, x) => {
+        const s = x.windows[x.windows.length - 1].start;
+        return s < a ? s : a;
+      }, monthStart(month));
+      const tiktokOff = JSON.stringify(projects.flatMap(p =>
+        tiktokOffRanges(p.smmData).map(r => ({ pid: p.id, f: r.from, t: r.to }))));
+      const pubs: Array<{ pid: string; d: string; kind: 'reel' | 'post' }> = await this.ds.query(
+        `SELECT ci."projectId"::text AS pid, to_char(ci."publishDate"::date, 'YYYY-MM-DD') AS d,
+                CASE WHEN ci."contentType"::text IN ('reel', 'video') THEN 'reel' ELSE 'post' END AS kind
+           FROM content_plan_items ci
+          WHERE ci."projectId"::text = ANY($1::text[])
+            AND ci."shootForItemId" IS NULL
+            AND ci.status::text = 'published'
+            AND ci."contentType"::text IN ${SMM_PLAN_TYPES}
+            AND ci."publishDate"::date BETWEEN $2::date AND $3::date
+            ${tiktokOkSql('$4')}`,
+        [projects.map(p => p.id), minStart, ref, tiktokOff],
+      );
+      const byProject = new Map<string, Array<{ d: string; kind: string }>>();
+      for (const r of pubs) {
+        const list = byProject.get(r.pid) || [];
+        list.push(r);
+        byProject.set(r.pid, list);
+      }
+
+      return plan.map(({ p, cycleDay, windows, reels, posts, source }) => {
+        const list = byProject.get(p.id) || [];
+        const cur = windows[0];
+        const inWin = (a: string, b: string) => list.filter(x => x.d >= a && x.d <= b);
+        const nowList = inWin(cur.start, ref);
+        const doneReels = nowList.filter(x => x.kind === 'reel').length;
+        const donePosts = nowList.length - doneReels;
+        const norm = reels + posts;
+        const totalDays = daysBetween(cur.start, cur.end) + 1;
+        const elapsedDays = Math.max(0, Math.min(totalDays, daysBetween(cur.start, ref) + 1));
+        const since: string | null = p.since || null;
+        const history = windows.slice(1).map(w => {
+          const done = inWin(w.start, w.end).length;
+          return { start: w.start, end: w.end, done, met: norm > 0 && done >= norm, existed: !since || w.end >= since };
+        });
+        return {
+          projectId: p.id, name: p.name ?? '', since,
+          cycle: { start: cur.start, end: cur.end, ref, day: cycleDay, elapsedDays, totalDays },
+          norm: { reels, posts, total: norm, source },
+          done: { reels: doneReels, posts: donePosts, total: nowList.length },
+          expected: norm > 0 ? Math.floor(norm * elapsedDays / totalDays) : 0,
+          history,
+          streak: inRow(history.filter(h => h.existed).map(h => h.met)),
+          currentMet: norm > 0 && nowList.length >= norm,
+        };
+      });
+    });
+  }
+
+  /** Дома видеографа / монтажёра-дизайнера: карточки подготовки месяца
+   *  (shootForItemId задан, исполнитель — он), по проектам. План — карточки
+   *  с днём в месяце, сделано — published. Старые карточки без этапа
+   *  (prepStage пуст) идут в любой запрошенный этап, как в CONTENT_ON_TIME_SQL. */
+  async housesPrep(userId: string, ym: string, stages: PrepStage[]): Promise<PrepHouseFact[] | null> {
+    if (!userId) return [];
+    const want = (Array.isArray(stages) ? stages : []).filter(s => PREP_STAGES.includes(s));
+    const list = want.length ? want : PREP_STAGES;
+    return this.safe('housesPrep', null, async () => {
+      const today = todayDushanbe();
+      const month = isYm(ym) ? ym : ymOf(today);
+      const rows: any[] = await this.ds.query(
+        `SELECT ci."projectId"::text AS pid, p.name, ci."prepStage" AS stage,
+                COUNT(*)::int AS plan,
+                COUNT(*) FILTER (WHERE ci.status::text = 'published')::int AS done,
+                COUNT(*) FILTER (WHERE ci.status::text <> 'published' AND ci."publishDate"::date < $4::date)::int AS overdue
+           FROM content_plan_items ci
+           JOIN projects p ON p.id = ci."projectId" AND p."isArchived" = false
+          WHERE ci."shootForItemId" IS NOT NULL
+            AND ci."assigneeId"::text = $1
+            AND ci.status::text <> 'cancelled'
+            AND (ci."prepStage" IS NULL OR ci."prepStage" = ANY($5::text[]))
+            AND ci."publishDate" IS NOT NULL
+            AND ci."publishDate"::date BETWEEN $2::date AND $3::date
+          GROUP BY ci."projectId", p.name, ci."prepStage"
+          ORDER BY p.name`,
+        [userId, monthStart(month), monthEnd(month), today, list],
+      );
+      const byProject = new Map<string, PrepHouseFact>();
+      for (const r of rows) {
+        const h = byProject.get(r.pid) || { projectId: r.pid, name: r.name ?? '', plan: 0, done: 0, overdue: 0, parts: [] };
+        const part = { stage: (PREP_STAGES.includes(r.stage) ? r.stage : null) as PrepStage | null, plan: num(r.plan), done: num(r.done), overdue: num(r.overdue) };
+        h.parts.push(part);
+        h.plan += part.plan;
+        h.done += part.done;
+        h.overdue += part.overdue;
+        byProject.set(r.pid, h);
+      }
+      return [...byProject.values()];
+    });
+  }
+
+  /** Дома продажника: его лиды не в проигрыше; выигранные — не старше 30
+   *  дней (дата выигрыша — как wonDeals: первая веха won в lead_progress,
+   *  иначе handoffAt, иначе updatedAt). Нормы месяца — ClientsService.kpi. */
+  async housesSales(userId: string): Promise<SalesHousesFact | null> {
+    if (!userId) return { direction: null, leads: [], norms: null };
+    return this.safe('housesSales', null, async () => {
+      const today = todayDushanbe();
+      const wonSince = new Date(Date.now() - 30 * 86_400_000);
+      const select = (wonAt: string) => `
+        SELECT c.id::text AS id, c.name, c.status::text AS status, COALESCE(c."onHold", false) AS "onHold",
+               c.direction::text AS direction, c."nextStepAt" AS "nextStepAt", c."updatedAt" AS "updatedAt",
+               CASE WHEN c.status::text = 'won' THEN ${wonAt} END AS "wonAt"
+          FROM client_leads c
+         WHERE c."ownerId"::text = $1 AND c.status::text <> 'lost'
+         ORDER BY c."updatedAt" DESC
+         LIMIT 1000`;
+      let leads: any[];
+      try {
+        leads = await this.ds.query(select(`COALESCE(
+                 (SELECT MIN(lp.created_at) FROM lead_progress lp
+                   WHERE lp.lead_id = c.id AND lp.delta > 0
+                     AND (lp.status_to = 'won' OR lp.stage_to = 'implementation')),
+                 c."handoffAt", c."updatedAt")`), [userId]);
+      } catch (e: any) {
+        // Без журнала вех (старая база) — как запасной путь wonDeals.
+        this.logger.warn(`game data: housesSales lead_progress failed: ${String(e?.message || e).slice(0, 160)}`);
+        leads = await this.ds.query(select(`COALESCE(c."handoffAt", c."updatedAt")`), [userId]);
+      }
+      const facts: SalesLeadFact[] = leads
+        .filter(r => r.status !== 'won' || (r.wonAt && new Date(r.wonAt).getTime() >= wonSince.getTime()))
+        .map(r => ({
+          leadId: r.id, name: r.name ?? '', status: r.status, stage: leadStageIndex(r.status),
+          onHold: !!r.onHold, direction: r.direction ?? null,
+          wonAt: iso(r.wonAt), nextStepAt: iso(r.nextStepAt), updatedAt: iso(r.updatedAt),
+        }));
+
+      const user: any = (await this.ds.query(
+        `SELECT role::text AS role, "secondaryRole"::text AS "secondaryRole" FROM users WHERE id::text = $1`, [userId],
+      ))[0];
+      const salesRole = salesRoleOf(user);
+      const direction = salesRole === 'sales_manager_smm' ? 'smm'
+        : salesRole === 'sales_manager_dev' ? 'development' : null;
+      const month = ymOf(today);
+      const norms = salesRole && this.clients
+        ? await this.safe('housesSales norms', null as SalesNormsFact | null, async () => {
+          const k: any = await this.clients.kpi(
+            userId, (direction as ClientLeadDirection) || undefined, monthStart(month), monthEnd(month),
+          );
+          return {
+            overallPercent: num(k?.overallPercent),
+            restDay: !!k?.restDay,
+            items: (k?.items || []).map((i: any) => ({
+              key: String(i.key), label: String(i.label ?? i.key), target: num(i.target),
+              value: num(i.value), percent: num(i.percent), done: !!i.done,
+            })),
+          };
+        })
+        : null;
+      return { direction, leads: facts, norms };
+    });
+  }
+
+  /** Дома разработчика: dev-проекты (DEV_PROJECT_TYPES), где он менеджер
+   *  или участник. Завершённые — 30 дней после последней правки. */
+  async housesDev(userId: string): Promise<DevHouseFact[] | null> {
+    if (!userId) return [];
+    return this.safe('housesDev', null, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT p.id::text AS id, p.name, p."projectType" AS "projectType", p."devStage" AS "devStage",
+                p.status::text AS status, to_char(p."endDate", 'YYYY-MM-DD') AS "endDate",
+                (SELECT COUNT(*)::int FROM tasks t
+                  WHERE t."projectId" = p.id AND t.status::text IN ('new', 'in_progress')
+                    AND COALESCE(t.kind, 'task') <> 'meeting'
+                    AND (t."assigneeId"::text = $1 OR EXISTS (SELECT 1 FROM task_assignees ta
+                          WHERE ta."taskId" = t.id AND ta."userId"::text = $1))) AS "openTasks",
+                (SELECT COUNT(*)::int FROM tasks t
+                  WHERE t."projectId" = p.id AND t.status::text IN ('new', 'in_progress')
+                    AND COALESCE(t.kind, 'task') <> 'meeting'
+                    AND t.deadline IS NOT NULL AND t.deadline < ${NOW_UTC}
+                    AND (t."assigneeId"::text = $1 OR EXISTS (SELECT 1 FROM task_assignees ta
+                          WHERE ta."taskId" = t.id AND ta."userId"::text = $1))) AS "overdueTasks"
+           FROM projects p
+          WHERE p."projectType" = ANY($2::text[])
+            AND p."isArchived" = false
+            AND p.status::text <> 'archived'
+            AND (p.status::text <> 'completed' OR p."updatedAt" >= ${NOW_UTC} - interval '30 days')
+            AND (p."managerId"::text = $1
+              OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId"::text = $1))
+          ORDER BY p.name`,
+        [userId, DEV_PROJECT_TYPES],
+      );
+      return rows.map(r => {
+        const stage = Number(r.devStage);
+        return {
+          projectId: r.id, name: r.name ?? '', projectType: r.projectType ?? '',
+          devStage: Number.isFinite(stage) && stage >= 1 && stage <= 6 ? stage : null,
+          status: r.status ?? '', endDate: r.endDate ?? null,
+          openTasks: num(r.openTasks), overdueTasks: num(r.overdueTasks),
+        };
+      });
+    });
+  }
+
+  /** Запасной дом для остальных ролей: задачи человека со сроком в месяце
+   *  по проектам (без проекта — projectId null). */
+  async housesTasks(userId: string, ym: string): Promise<TaskHouseFact[] | null> {
+    if (!userId) return [];
+    return this.safe('housesTasks', null, async () => {
+      const month = isYm(ym) ? ym : ymOf(todayDushanbe());
+      const rows: any[] = await this.ds.query(
+        `WITH ${taskFactsCte('$1::text[]')}
+         SELECT f."projectId", p.name AS "projectName",
+                COUNT(*)::int AS plan,
+                COUNT(*) FILTER (WHERE f.fact_at IS NOT NULL)::int AS done,
+                COUNT(*) FILTER (WHERE f.fact_at IS NOT NULL AND ${DAY('f.fact_at')} <= f.deadline_day)::int AS "onTime",
+                COUNT(*) FILTER (WHERE f.fact_at IS NULL AND f.deadline < ${NOW_UTC})::int AS overdue
+           FROM facts f
+           LEFT JOIN projects p ON p.id::text = f."projectId"
+          WHERE f.deadline IS NOT NULL
+            AND f.deadline_day BETWEEN $2::date AND $3::date
+          GROUP BY f."projectId", p.name
+          ORDER BY plan DESC`,
+        [[userId], monthStart(month), monthEnd(month)],
+      );
+      return rows.map(r => ({
+        projectId: r.projectId ?? null, projectName: r.projectName ?? null,
+        plan: num(r.plan), done: num(r.done), onTime: num(r.onTime), overdue: num(r.overdue),
+      }));
+    });
+  }
+
+  // ── Смены ──────────────────────────────────────────────────────────────
+
+  /** Статус смены сегодня: WorkShiftsService.team() (вся команда без
+   *  основателя), отпуск из карточки (vacationNow), отсутствия, график.
+   *  У основателя смен нет — его ключ = null. */
+  async shiftToday(userIds: string[]): Promise<Record<string, ShiftTodayFact | null>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !this.shifts) return {};
+    return this.safe('shiftToday', {} as Record<string, ShiftTodayFact | null>, async () => {
+      const today = todayDushanbe();
+      const [team, scheds, emps] = await Promise.all([
+        this.shifts.team(today),
+        this.safe('shiftToday schedules', null as any, () => this.shifts.schedules()),
+        this.safe('shiftToday vacations', [] as any[], () => this.ds.query(
+          `SELECT "userId"::text AS uid, status::text AS status,
+                  to_char("vacationFrom", 'YYYY-MM-DD') AS "vacationFrom",
+                  to_char("vacationUntil", 'YYYY-MM-DD') AS "vacationUntil"
+             FROM employees WHERE "userId"::text = ANY($1::text[])`,
+          [ids],
+        )),
+      ]);
+      const rowOf = new Map<string, any>((team?.items || []).map((i: any) => [String(i.id), i]));
+      const schedOf = new Map<string, any>((scheds?.items || []).map((i: any) => [String(i.id), i]));
+      const empOf = new Map<string, any>(emps.map((e: any) => [String(e.uid), e]));
+      const dow = dayOfWeek(today);
+      const out: Record<string, ShiftTodayFact | null> = {};
+      for (const id of ids) {
+        const row = rowOf.get(id);
+        if (!row) { out[id] = null; continue; }
+        const sc = schedOf.get(id) || scheds?.company || null;
+        const workday = parseWorkdays(sc?.workdays).includes(dow);
+        const vac = vacationNow(empOf.get(id), today);
+        const late = !!row.late;
+        out[id] = {
+          status: shiftStatusOf(row, !!vac, workday),
+          workday,
+          startedLabel: row.startedLabel ?? null,
+          startsAt: row.startsAt ?? null,
+          floating: !!row.floating,
+          late,
+          lateMin: lateMinutes(late, row.startedLabel ?? null, row.startsAt ?? null),
+          excused: !!row.excused,
+          absenceKind: row.absenceKind ?? null,
+          pauseKind: row.pauseKind ?? null,
+          todayMinutes: num(row.todayMinutes),
+          vacation: vac ? { from: vac.from, until: vac.until } : null,
+        };
+      }
+      return out;
+    });
+  }
+
+  /** Опоздания месяца: lateDays табеля (уже без оправданных) + решения по
+   *  штрафам (late_fine_decisions) с днём в месяце. */
+  async lateMonth(userIds: string[], ym: string): Promise<Record<string, LateMonthFact>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !this.shifts) return {};
+    return this.safe('lateMonth', {} as Record<string, LateMonthFact>, async () => {
+      const month = isYm(ym) ? ym : ymOf(todayDushanbe());
+      // Один человек — его табель (дёшево), несколько — табель команды.
+      const items: any[] = ids.length === 1
+        ? [(await this.shifts.myMonth(ids[0], month)).item]
+        : (await this.shifts.month(month)).items;
+      const decisions: any[] = await this.safe('lateMonth decisions', [] as any[], () => this.ds.query(
+        `SELECT "userId"::text AS uid, decision, COUNT(*)::int AS n
+           FROM late_fine_decisions
+          WHERE "userId"::text = ANY($1::text[]) AND date BETWEEN $2::date AND $3::date
+          GROUP BY 1, 2`,
+        [ids, monthStart(month), monthEnd(month)],
+      ));
+      const itemOf = new Map(items.filter(Boolean).map(i => [String(i.id), i]));
+      const out: Record<string, LateMonthFact> = {};
+      for (const id of ids) {
+        const days: number[] = Array.isArray(itemOf.get(id)?.lateDays) ? itemOf.get(id).lateDays : [];
+        const dec = (kind: string) => num(decisions.find(d => d.uid === id && d.decision === kind)?.n);
+        out[id] = {
+          lateDays: days.map(d => `${month}-${String(d).padStart(2, '0')}`),
+          late: days.length,
+          fined: dec('fined'),
+          forgiven: dec('forgiven'),
+        };
+      }
+      return out;
+    });
+  }
+
+  /** Часы смен за календарную неделю пн–вс (правило дня — shiftDayStats,
+   *  как в табеле и кабинете CEO). Идущая смена считается до «сейчас». */
+  async weekHours(userIds: string[], weekStartIso: string): Promise<Record<string, WeekHoursFact>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(weekStartIso)) return {};
+    return this.safe('weekHours', {} as Record<string, WeekHoursFact>, async () => {
+      const days = weekDaysOf(weekStartIso);
+      const rows: any[] = await this.ds.query(
+        `SELECT "employeeId"::text AS uid, "startedAt", "endedAt", "pauseKind", to_char(date, 'YYYY-MM-DD') AS day
+           FROM work_shifts
+          WHERE "employeeId"::text = ANY($1::text[]) AND date BETWEEN $2::date AND $3::date`,
+        [ids, days[0], days[6]],
+      );
+      const groups = new Map<string, any[]>();
+      for (const r of rows) {
+        const k = `${r.uid}|${r.day}`;
+        const list = groups.get(k) || [];
+        list.push(r);
+        groups.set(k, list);
+      }
+      const out: Record<string, WeekHoursFact> = {};
+      for (const id of ids) {
+        const byDay: Record<string, number> = {};
+        let minutes = 0;
+        for (const d of days) {
+          const list = groups.get(`${id}|${d}`);
+          const m = list ? Math.round(shiftDayStats(list).totalMinutes) : 0;
+          byDay[d] = m;
+          minutes += m;
+        }
+        out[id] = { minutes, hours: Math.round(minutes / 6) / 10, days: byDay };
+      }
+      return out;
+    });
+  }
+
+  /** Для серии: рабочие дни по текущему графику и дни отсутствия в окне —
+   *  тем же правилом, что KPI (KpiService.offDaysBulk). */
+  async workCalendar(userIds: string[], fromIso: string, toIso: string): Promise<Record<string, WorkCalendarFact>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(fromIso) || !isDay(toIso) || fromIso > toIso) return {};
+    return this.safe('workCalendar', {} as Record<string, WorkCalendarFact>, async () => {
+      const [scheds, off] = await Promise.all([
+        this.shifts ? this.shifts.schedules() : Promise.resolve(null as any),
+        this.kpiService ? this.kpiService.offDaysBulk(ids, fromIso, toIso) : Promise.resolve(new Map<string, Set<string>>()),
+      ]);
+      const schedOf = new Map<string, any>((scheds?.items || []).map((i: any) => [String(i.id), i]));
+      const out: Record<string, WorkCalendarFact> = {};
+      for (const id of ids) {
+        const sc = schedOf.get(id) || scheds?.company || null;
+        out[id] = {
+          workdays: parseWorkdays(sc?.workdays),
+          floating: !!sc?.floating,
+          offDays: [...(off.get(id) || [])].sort(),
+        };
+      }
+      return out;
+    });
+  }
+
+  // ── KPI, зарплата, коммуналка ──────────────────────────────────────────
+
+  /** KPI месяца: KpiService (у основателя и админа KPI нет → pct null). */
+  async kpi(userIds: string[], ym: string): Promise<Record<string, KpiFact>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !this.kpiService) return {};
+    return this.safe('kpi', {} as Record<string, KpiFact>, async () => {
+      const month = isYm(ym) ? ym : ymOf(todayDushanbe());
+      const from = monthStart(month);
+      const to = monthEnd(month);
+      const list: any[] = ids.length <= 2
+        ? await Promise.all(ids.map(id => this.kpiService.getUserKpi(id, from, to)))
+        : await this.kpiService.getAllKpi(from, to);
+      const byId = new Map(list.filter(Boolean).map(k => [String(k.userId), k]));
+      const out: Record<string, KpiFact> = {};
+      for (const id of ids) {
+        const k = byId.get(id);
+        const noData = !k || !!k.noData;
+        out[id] = {
+          pct: noData ? null : num(k.overallPercent),
+          noData,
+          items: (k?.items || []).map((i: any) => ({
+            key: String(i.key), label: String(i.label ?? i.key), target: num(i.target),
+            value: num(i.value), percent: num(i.percent), done: !!i.done,
+          })),
+        };
+      }
+      return out;
+    });
+  }
+
+  /** Зарплата месяца — тем же кодом строки ведомости, что «Моя зарплата».
+   *  Проверку «Войти как» / временного пароля (loadPayHiddenReason) делает
+   *  вызывающий слой: этот метод отдаёт цифры как есть. */
+  async salary(userId: string, ym: string): Promise<SalaryFact | null> {
+    if (!userId || !this.finance) return null;
+    return this.safe('salary', null, async () => {
+      const res: any = await this.finance.mySalary(userId, isYm(ym) ? ym : undefined);
+      const r = res?.row;
+      if (!res?.linked || !r) return null;
+      return {
+        ym: res.ym, salary: num(r.salary), bonus: num(r.bonus), fine: num(r.fine), advance: num(r.advance),
+        vacation: num(r.vacation), installment: num(r.installment), paid: num(r.paid), toPay: num(r.toPay),
+      };
+    });
+  }
+
+  /** Свет: право ai.chat (hasGrant: запрет > роль > доп. права) и запрос
+   *  к ИИ за 7 дней (ai_usage). Нет таблицы — lastUsedAt null. */
+  async aiLight(userIds: string[]): Promise<Record<string, AiLightFact>> {
+    const ids = uniq(userIds);
+    if (!ids.length) return {};
+    return this.safe('aiLight', {} as Record<string, AiLightFact>, async () => {
+      const [users, usage] = await Promise.all([
+        this.ds.query(
+          `SELECT id::text AS id, role::text AS role, "secondaryRole"::text AS "secondaryRole",
+                  "extraPermissions", "deniedPermissions"
+             FROM users WHERE id::text = ANY($1::text[])`,
+          [ids],
+        ) as Promise<any[]>,
+        this.safe('aiLight usage', [] as any[], () => this.ds.query(
+          `SELECT "userId"::text AS uid, MAX("createdAt") AS last
+             FROM ai_usage WHERE "userId"::text = ANY($1::text[]) GROUP BY 1`,
+          [ids],
+        )),
+      ]);
+      const userOf = new Map(users.map(u => [u.id, u]));
+      const lastOf = new Map(usage.map((u: any) => [String(u.uid), iso(u.last)]));
+      const weekAgo = Date.now() - 7 * 86_400_000;
+      const out: Record<string, AiLightFact> = {};
+      for (const id of ids) {
+        const u = userOf.get(id);
+        const last = lastOf.get(id) ?? null;
+        out[id] = {
+          allowed: !!u && hasGrant({
+            role: u.role, secondaryRole: u.secondaryRole,
+            extraPermissions: Array.isArray(u.extraPermissions) ? u.extraPermissions : null,
+            deniedPermissions: Array.isArray(u.deniedPermissions) ? u.deniedPermissions : null,
+          }, 'ai.chat'),
+          lastUsedAt: last,
+          usedLast7: !!last && new Date(last).getTime() >= weekAgo,
+        };
+      }
+      return out;
+    });
+  }
+
+  /** Вода: привязан ли Telegram (employees.telegramChatId по employees.userId). */
+  async telegramLinked(userIds: string[]): Promise<Record<string, boolean>> {
+    const ids = uniq(userIds);
+    if (!ids.length) return {};
+    return this.safe('telegramLinked', {} as Record<string, boolean>, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT "userId"::text AS uid,
+                bool_or(NULLIF(TRIM("telegramChatId"), '') IS NOT NULL) AS linked
+           FROM employees WHERE "userId"::text = ANY($1::text[]) GROUP BY 1`,
+        [ids],
+      );
+      const linked = new Map(rows.map(r => [String(r.uid), !!r.linked]));
+      return Object.fromEntries(ids.map(id => [id, linked.get(id) ?? false]));
+    });
+  }
+
+  // ── Бизнесы ────────────────────────────────────────────────────────────
+
+  /**
+   * Факты зданий с source ≠ manual за месяц:
+   *  - won_deals / new_leads / revenue — функциями «Компаса» (goal-sources);
+   *  - content_published — опубликованные рилсы и посты SMM-проектов с днём
+   *    в месяце (те же типы и правило TikTok, что в «Контроле»);
+   *  - tasks_done — сумма units закрытых в месяце задач из game_task_links
+   *    этого здания (формула макета: работа задачи добавляет её units).
+   */
+  async buildingFacts(world: GameWorldConfig, ym: string): Promise<BuildingFacts> {
+    const out: BuildingFacts = {};
+    const towns = Array.isArray(world?.towns) ? world.towns : [];
+    if (!towns.length) return out;
+    return this.safe('buildingFacts', out, async () => {
+      const month = isYm(ym) ? ym : ymOf(todayDushanbe());
+      const win = { from: monthStart(month), to: monthEnd(month) };
+      const memo = new Map<string, Promise<number | null>>();
+      const once = (key: string, fn: () => Promise<number | null>) => {
+        if (!memo.has(key)) memo.set(key, this.safe(`buildingFacts ${key}`, null as number | null, fn));
+        return memo.get(key)!;
+      };
+      const leadDir = (d: unknown) => (d === 'smm' || d === 'development' ? d : null);
+      const finDir = (d: unknown) => (d === 'smm' || d === 'development' || d === 'design' || d === 'maintenance' ? d : null);
+      let links: Promise<Map<string, number> | null> | null = null;
+      const linkUnits = () => (links ||= this.safe('buildingFacts tasks_done', null as Map<string, number> | null, async () => {
+        const rows: any[] = await this.ds.query(
+          `SELECT l."townId" AS town, l."buildingId" AS building, COALESCE(SUM(l.units), 0)::float AS units
+             FROM game_task_links l
+             JOIN tasks t ON t.id = l."taskId"
+            WHERE t.status::text = 'done'
+              AND ${DAY('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")')} BETWEEN $1::date AND $2::date
+            GROUP BY 1, 2`,
+          [win.from, win.to],
+        );
+        return new Map(rows.map(r => [`${r.town}|${r.building}`, num(r.units)]));
+      }));
+
+      for (const town of towns) {
+        if (!town?.id) continue;
+        const facts: Record<string, number | null> = {};
+        for (const b of Array.isArray(town.buildings) ? town.buildings : []) {
+          const type = b?.source?.type;
+          if (!b?.id || !type || type === 'manual') continue;
+          const dir = b.source.direction;
+          if (type === 'won_deals') {
+            facts[b.id] = await once(`won_deals:${leadDir(dir) || ''}`, async () =>
+              (await wonDeals(this.ds, win, { direction: leadDir(dir) })).value);
+          } else if (type === 'new_leads') {
+            facts[b.id] = await once(`new_leads:${leadDir(dir) || ''}`, async () =>
+              (await newLeads(this.ds, win, { direction: leadDir(dir) })).value);
+          } else if (type === 'revenue') {
+            facts[b.id] = await once(`revenue:${finDir(dir) || ''}`, async () =>
+              (await revenue(this.ds, win, { direction: finDir(dir) })).value);
+          } else if (type === 'content_published') {
+            facts[b.id] = await once('content_published', () => this.contentPublished(win.from, win.to));
+          } else if (type === 'tasks_done') {
+            const map = await linkUnits();
+            facts[b.id] = map ? (map.get(`${town.id}|${b.id}`) ?? 0) : null;
+          }
+        }
+        out[town.id] = facts;
+      }
+      return out;
+    });
+  }
+
+  /** Опубликованные рилсы и посты всех SMM-проектов с днём в [from, to]. */
+  private async contentPublished(from: string, to: string): Promise<number> {
+    const projects: any[] = await this.ds.query(
+      `SELECT id::text AS id, "smmData" FROM projects WHERE "projectType" = 'SMM'`,
+    );
+    const tiktokOff = JSON.stringify(projects.flatMap(p =>
+      tiktokOffRanges(p.smmData).map(r => ({ pid: p.id, f: r.from, t: r.to }))));
+    const r: any[] = await this.ds.query(
+      `SELECT COUNT(*)::int AS n
+         FROM content_plan_items ci
+         JOIN projects p ON p.id = ci."projectId" AND p."projectType" = 'SMM'
+        WHERE ci."shootForItemId" IS NULL
+          AND ci.status::text = 'published'
+          AND ci."contentType"::text IN ${SMM_PLAN_TYPES}
+          AND ci."publishDate"::date BETWEEN $1::date AND $2::date
+          ${tiktokOkSql('$3')}`,
+      [from, to, tiktokOff],
+    );
+    return num(r[0]?.n);
+  }
+
+  // ── Основатель и люди ──────────────────────────────────────────────────
+
+  /** Неделя CEO — CeoService.week (формулы индексов не дублируем). Только
+   *  основатель и не через «Войти как»: иначе null. */
+  async ceoWeek(founderUser: CeoUser): Promise<CeoWeekView | null> {
+    if (!this.ceo || !founderUser?.id || founderUser.impersonatorId || !isCeo(founderUser)) return null;
+    return this.safe('ceoWeek', null, () => this.ceo.week(founderUser));
+  }
+
+  /** Отправленные недели CEO с понедельника недели fromIso — для опыта
+   *  основателя (§4). Цифры — те, что кабинет сам записал при отправке
+   *  (ceo_weeks); приоритет выполнен — отметка done, как в CeoService.trend.
+   *  Текущую неотправленную неделю берите из ceoWeek(). Только для основателя:
+   *  проверку isCeo / «Войти как» делает вызывающий слой. */
+  async ceoWeeks(founderId: string, fromIso: string): Promise<CeoWeekFact[] | null> {
+    if (!founderId) return [];
+    const from = mondayOf(isDay(fromIso) ? fromIso : GAME_DEFAULT_START);
+    return this.safe('ceoWeeks', null, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT w."weekStart"::text AS ws, w."strategyHours", w."workHours", w."oneOnOneHeld",
+                w."oneOnOnePlanned", w.delegated, w.fires, w."leaderIndex", w."growthIndex",
+                (SELECT count(*) FROM ceo_week_priorities p WHERE p."weekId" = w.id)::int AS "pTotal",
+                (SELECT count(*) FROM ceo_week_priorities p WHERE p."weekId" = w.id AND p.done)::int AS "pDone"
+           FROM ceo_weeks w
+          WHERE w."userId"::text = $1 AND w.status = 'submitted' AND w."weekStart" >= $2::date
+          ORDER BY w."weekStart"`,
+        [founderId, from],
+      );
+      const numOrNull = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+      return rows.map(r => ({
+        weekStart: String(r.ws).slice(0, 10),
+        submitted: true,
+        prioritiesDone: num(r.pDone),
+        prioritiesTotal: num(r.pTotal),
+        oneOnOneHeld: numOrNull(r.oneOnOneHeld),
+        oneOnOnePlanned: numOrNull(r.oneOnOnePlanned),
+        delegated: numOrNull(r.delegated),
+        fires: numOrNull(r.fires),
+        strategyHours: numOrNull(r.strategyHours),
+        workHours: numOrNull(r.workHours),
+        leaderIndex: numOrNull(r.leaderIndex),
+        growthIndex: numOrNull(r.growthIndex),
+      }));
+    });
+  }
+
+  /** Активные сотрудники (не заблокированные). Основатель — isFounder
+   *  (основная роль founder, как isCeo). */
+  async activeUsers(): Promise<ActiveUserFact[] | null> {
+    return this.safe('activeUsers', null, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT id::text AS id, name, role::text AS role, "secondaryRole"::text AS "secondaryRole", avatar
+           FROM users
+          WHERE "isActive" = true AND COALESCE("isBlocked", false) = false
+          ORDER BY name`,
+      );
+      return rows.map(r => ({
+        id: r.id, name: r.name ?? '', role: r.role ?? '', secondaryRole: r.secondaryRole ?? null,
+        isFounder: r.role === 'founder', gender: null, avatar: r.avatar ?? null,
+      }));
+    });
+  }
+}

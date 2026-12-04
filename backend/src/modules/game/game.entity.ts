@@ -1,0 +1,140 @@
+import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import type { NpcLook } from './game.types';
+
+/**
+ * «Игра» (04.12.2026, docs/GAME_SPEC.md §3): настройки, связи задач со
+ * зданиями, состояние игрока, события и журнал запросов к ИИ. Таблицы создаёт
+ * миграция 1844000000000-Game (и дублирует GameService.onModuleInit). Связи —
+ * простые uuid, внешние ключи живут в миграции (как у «Кабинета CEO»).
+ *
+ * Кирпичи, кристаллы и опыт здесь НЕ хранятся — считаются из CRM при чтении.
+ */
+
+/** numeric из Postgres приходит строкой — отдаём числом. */
+const numeric = {
+  to: (v: number | null | undefined) => v,
+  from: (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v)),
+};
+
+/** Настройки основателя по ключам: 'world', 'citadel', 'start' (game-defaults.ts). */
+@Entity('game_settings')
+export class GameSetting {
+  @PrimaryColumn({ type: 'varchar', length: 40 })
+  key: string;
+
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  value: any;
+
+  @UpdateDateColumn({ type: 'timestamptz', nullable: true })
+  updatedAt: Date | null;
+}
+
+/** Задача CRM, закреплённая за зданием бизнеса («закрепить» в городе бизнеса). */
+@Entity('game_task_links')
+export class GameTaskLink {
+  @PrimaryColumn('uuid')
+  taskId: string;
+
+  @Column({ type: 'varchar', length: 40 })
+  townId: string;
+
+  @Column({ type: 'varchar', length: 40 })
+  buildingId: string;
+
+  /** Сколько займёт: число часов или дней (см. unit). */
+  @Column({ type: 'numeric', precision: 6, scale: 1, transformer: numeric })
+  amount: number;
+
+  /** 'h' — часы, 'd' — рабочие дни (8 ч). */
+  @Column({ type: 'varchar', length: 1, default: 'h' })
+  unit: 'h' | 'd';
+
+  /** Сколько единиц плана здания даст задача. */
+  @Column({ type: 'numeric', precision: 8, scale: 1, default: 1, transformer: numeric })
+  units: number;
+
+  @CreateDateColumn({ type: 'timestamptz', nullable: true })
+  createdAt: Date | null;
+}
+
+/** Личное состояние игрока: сундуки по дням, украшения, восстановление серии. */
+@Entity('game_user_state')
+export class GameUserState {
+  @PrimaryColumn('uuid')
+  userId: string;
+
+  /** { 'YYYY-MM-DD': true } — в какие дни сундук уже открыт. */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  chests: Record<string, any>;
+
+  /** Полученные украшения (названия). */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  decorations: string[];
+
+  /** Когда последний раз «спасли» серию (раз в неделю). */
+  @Column({ type: 'timestamptz', nullable: true })
+  restoreUsedAt: Date | null;
+
+  /** Внешность и пол, выбранные человеком (04.12.2026: в ТЗ пол «из настройки
+   *  внешности», а хранить её было негде). null — defaultLook() и guessGender(). */
+  @Column({ type: 'jsonb', nullable: true })
+  look: (Partial<NpcLook> & { gender?: 'm' | 'f' }) | null;
+
+  /** Последний уровень, о котором уже поздравили (04.12.2026). null — ещё не
+   *  смотрел «Мой город»: первый раз уровень запоминается без поздравления. */
+  @Column({ type: 'smallint', nullable: true })
+  lastLevel: number | null;
+
+  @UpdateDateColumn({ type: 'timestamptz', nullable: true })
+  updatedAt: Date | null;
+}
+
+/** praise | chest | citadel | levelup (§3). */
+export type GameEventKind = 'praise' | 'chest' | 'citadel' | 'levelup';
+
+/** События игры: лента главного города и похвала в «Моём городе». */
+@Entity('game_events')
+@Index('IDX_game_events_created', ['createdAt'])
+@Index('IDX_game_events_user', ['userId', 'createdAt'])
+export class GameEvent {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  /** Чьё событие (кого похвалили, кто открыл сундук); у Цитадели — null. */
+  @Column({ type: 'uuid', nullable: true })
+  userId: string | null;
+
+  /** Кто сделал (основатель при похвале и улучшении Цитадели). */
+  @Column({ type: 'uuid', nullable: true })
+  actorId: string | null;
+
+  @Column({ type: 'varchar', length: 20 })
+  kind: GameEventKind;
+
+  /** Опыт (похвала, сундук) или новый уровень. */
+  @Column({ type: 'numeric', precision: 12, scale: 1, nullable: true, transformer: numeric })
+  amount: number | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  text: string | null;
+
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  meta: Record<string, any>;
+
+  @CreateDateColumn({ type: 'timestamptz', nullable: true })
+  createdAt: Date | null;
+}
+
+/** Одна строка на запрос к ИИ-помощнику — «свет» в доме (за 7 дней). */
+@Entity('ai_usage')
+@Index('IDX_ai_usage_user', ['userId', 'createdAt'])
+export class AiUsage {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column('uuid')
+  userId: string;
+
+  @CreateDateColumn({ type: 'timestamptz', nullable: true })
+  createdAt: Date | null;
+}

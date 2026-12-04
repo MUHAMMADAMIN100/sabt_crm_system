@@ -1,0 +1,640 @@
+/**
+ * «Игра» — свои таблицы и массовые чтения для фокуса основателя (04.12.2026,
+ * docs/GAME_SPEC.md §3, §5; требование владельца «быстрее»).
+ *
+ * Здесь:
+ *  - game_settings, game_user_state, game_events, game_task_links — чтение и запись;
+ *  - факты портфеля одним SQL на всех людей (без запросов в цикле по человеку):
+ *    задачи недели по людям, движение бизнесов, действия основателя, открытые
+ *    задачи команды, счётчики домов, зарплаты месяца одной ведомостью.
+ * Формулы и тексты — в game-views.ts / game.logic.ts, сборка — в game.service.ts.
+ *
+ * Правила (как game-data.service.ts):
+ *  - колонки `timestamp` без зоны (tasks, comments, task_assignees) хранят UTC —
+ *    день по Душанбе: `x AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe'`;
+ *  - задачи без встреч (kind='meeting'), без отменённых и без личных (scope='personal');
+ *  - каждый метод чтения переживает ошибку источника: warn и пустой ответ.
+ * Деструктивного SQL нет: только SELECT, INSERT … ON CONFLICT и точечные UPDATE своих таблиц.
+ */
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { FinanceService } from '../finance/finance.service';
+import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
+import type { BusinessDoneRow, FounderActionRow, WeekTaskRow } from './game-views';
+import type { GameEventKind } from './game.entity';
+import type { NpcLook } from './game.types';
+
+const TZ = 'Asia/Dushanbe';
+const DAY = (expr: string) => `((${expr}) AT TIME ZONE 'UTC' AT TIME ZONE '${TZ}')::date`;
+const NOW_UTC = `(now() AT TIME ZONE 'UTC')`;
+const MAX_ROWS = 20000;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isDay = (v: unknown): v is string => typeof v === 'string' && DAY_RE.test(v);
+const uniq = (ids: unknown): string[] =>
+  Array.isArray(ids) ? [...new Set(ids.filter((x): x is string => typeof x === 'string' && !!x))] : [];
+const num = (v: unknown): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const iso = (v: unknown): string | null => {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return isNaN(d.getTime()) ? null : d.toISOString();
+};
+/** Связь задачи с бизнесом: проект и его тип, закрепление в «Игре». */
+const BIZ_JOINS = (alias: string) => `
+  LEFT JOIN projects pr ON pr.id = ${alias}."projectId"
+  LEFT JOIN game_task_links l ON l."taskId" = ${alias}.id`;
+
+// ─── Формы ──────────────────────────────────────────────────────────────
+
+export interface UserStateRow {
+  userId: string;
+  chests: Record<string, any>;
+  decorations: string[];
+  restoreUsedAt: string | null;
+  look: (Partial<NpcLook> & { gender?: 'm' | 'f' }) | null;
+  lastLevel: number | null;
+}
+
+export interface XpEventRow {
+  userId: string;
+  kind: string;
+  amount: number;
+  /** День события по Душанбе. */
+  day: string;
+}
+
+export interface GameEventView {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  actorId: string | null;
+  actorName: string | null;
+  kind: GameEventKind;
+  amount: number;
+  text: string | null;
+  meta: Record<string, any>;
+  createdAt: string;
+}
+
+/** Открытая задача человека (пара «задача — исполнитель», его шаг не закрыт). */
+export interface OpenTaskRow {
+  uid: string;
+  taskId: string;
+  title: string;
+  status: 'new' | 'in_progress';
+  deadlineDay: string | null;
+  overdue: boolean;
+  projectId: string | null;
+  projectType: string | null;
+  linkTown: string | null;
+}
+
+/** Задача CRM, закреплённая за зданием и ещё не закрытая (WorldView.towns[].jobs). */
+export interface JobRow {
+  taskId: string;
+  townId: string;
+  buildingId: string;
+  amount: number;
+  unit: 'h' | 'd';
+  units: number;
+  title: string;
+  assigneeId: string | null;
+  deadlineAt: string | null;
+  late: boolean;
+}
+
+export interface CrmProjectRow {
+  id: string;
+  name: string;
+  projectType: string | null;
+  archived: boolean;
+}
+
+/** Сколько «домов» у человека по каждому виду — одним SQL на всех. */
+export interface HouseCountRow {
+  smm: number;
+  dev: number;
+  sales: number;
+  prep: number;
+  tasks: number;
+}
+
+export interface SalaryRow {
+  ym: string;
+  salary: number;
+  bonus: number;
+  fine: number;
+  advance: number;
+  paid: number;
+  toPay: number;
+}
+
+export interface FinanceMonth {
+  ym: string;
+  income: number;
+  profit: number;
+  /** План дохода месяца по направлениям (smm, development, …) — для зданий «Оплата» с планом 0. */
+  plans: Record<string, number>;
+}
+
+export interface TargetUser {
+  id: string;
+  name: string;
+  role: string;
+  isActive: boolean;
+  isBlocked: boolean;
+}
+
+@Injectable()
+export class GameStoreService {
+  private readonly logger = new Logger(GameStoreService.name);
+
+  constructor(
+    private ds: DataSource,
+    @Optional() private finance?: FinanceService,
+  ) {}
+
+  private async safe<T>(what: string, fallback: T, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e: any) {
+      this.logger.warn(`game store: ${what} failed: ${String(e?.message || e).slice(0, 200)}`);
+      return fallback;
+    }
+  }
+
+  // ── Настройки ─────────────────────────────────────────────────────────
+
+  /** Все ключи game_settings разом: { world, citadel, start }. Нет таблицы — пусто. */
+  async settings(keys: string[]): Promise<Record<string, any>> {
+    return this.safe('settings', {} as Record<string, any>, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT key, value FROM game_settings WHERE key = ANY($1::text[])`, [keys]);
+      return Object.fromEntries(rows.map(r => [String(r.key), r.value]));
+    });
+  }
+
+  /** Записать ключ настроек (ошибка записи — наверх: основатель должен её увидеть). */
+  async saveSetting(key: string, value: unknown): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO game_settings (key, value, "updatedAt") VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()`,
+      [key, JSON.stringify(value ?? {})],
+    );
+  }
+
+  /**
+   * Автоподбор проектов CRM сохраняет карту, только если основатель её ещё не
+   * сохранял (нет отметки crmAutoAt): гонка с PUT /game/world не затрёт его карту.
+   */
+  async saveAutoWorld(value: unknown): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO game_settings (key, value, "updatedAt") VALUES ('world', $1::jsonb, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "updatedAt" = now()
+        WHERE game_settings.value->>'crmAutoAt' IS NULL`,
+      [JSON.stringify(value ?? {})],
+    );
+  }
+
+  // ── Состояние игрока ──────────────────────────────────────────────────
+
+  async userStates(userIds: string[]): Promise<Record<string, UserStateRow>> {
+    const ids = uniq(userIds);
+    if (!ids.length) return {};
+    return this.safe('userStates', {} as Record<string, UserStateRow>, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT "userId"::text AS "userId", chests, decorations, "restoreUsedAt", look, "lastLevel"
+           FROM game_user_state WHERE "userId"::text = ANY($1::text[])`,
+        [ids],
+      );
+      return Object.fromEntries(rows.map(r => [r.userId, {
+        userId: r.userId,
+        chests: r.chests && typeof r.chests === 'object' ? r.chests : {},
+        decorations: Array.isArray(r.decorations) ? r.decorations.map(String) : [],
+        restoreUsedAt: iso(r.restoreUsedAt),
+        look: r.look && typeof r.look === 'object' ? r.look : null,
+        lastLevel: r.lastLevel === null || r.lastLevel === undefined ? null : num(r.lastLevel),
+      }]));
+    });
+  }
+
+  private ensureState(userId: string): Promise<unknown> {
+    return this.ds.query(
+      `INSERT INTO game_user_state ("userId") VALUES ($1) ON CONFLICT ("userId") DO NOTHING`, [userId]);
+  }
+
+  /**
+   * Запомнить уровень. 'init' — первый раз (без поздравления), 'up' — вырос
+   * (поздравить), 'same' — не изменился. Каждый UPDATE атомарен: две вкладки
+   * разом не поздравят дважды.
+   */
+  async markLevel(userId: string, level: number): Promise<'init' | 'up' | 'same'> {
+    return this.safe('markLevel', 'same' as 'init' | 'up' | 'same', async () => {
+      await this.ensureState(userId);
+      const init: any[] = await this.ds.query(
+        `UPDATE game_user_state SET "lastLevel" = $2, "updatedAt" = now()
+          WHERE "userId" = $1 AND "lastLevel" IS NULL RETURNING "userId"`, [userId, level]);
+      if (rowsOf(init).length) return 'init';
+      const up: any[] = await this.ds.query(
+        `UPDATE game_user_state SET "lastLevel" = $2, "updatedAt" = now()
+          WHERE "userId" = $1 AND "lastLevel" < $2 RETURNING "userId"`, [userId, level]);
+      return rowsOf(up).length ? 'up' : 'same';
+    });
+  }
+
+  /** Открыть сундук дня: атомарно, только если сегодня ещё не открыт. false — уже открыт. */
+  async openChest(userId: string, day: string, decoration: string): Promise<boolean> {
+    await this.ensureState(userId);
+    const r: any[] = await this.ds.query(
+      `UPDATE game_user_state
+          SET chests = COALESCE(chests, '{}'::jsonb) || jsonb_build_object($2::text, true),
+              decorations = COALESCE(decorations, '[]'::jsonb) || jsonb_build_array($3::text),
+              "updatedAt" = now()
+        WHERE "userId" = $1 AND NOT jsonb_exists(COALESCE(chests, '{}'::jsonb), $2::text)
+        RETURNING "userId"`,
+      [userId, day, decoration],
+    );
+    return rowsOf(r).length > 0;
+  }
+
+  // ── События ───────────────────────────────────────────────────────────
+
+  async addEvent(e: { userId: string | null; actorId: string | null; kind: GameEventKind; amount?: number | null; text?: string | null; meta?: Record<string, any> }): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO game_events ("userId", "actorId", kind, amount, text, meta) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [e.userId, e.actorId, e.kind, e.amount ?? null, e.text ? String(e.text).slice(0, 300) : null, JSON.stringify(e.meta || {})],
+    );
+  }
+
+  /** Опыт из событий (звезда, сундук) с дня fromIso — массово по людям. */
+  async xpEvents(userIds: string[], fromIso: string): Promise<XpEventRow[]> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(fromIso)) return [];
+    return this.safe('xpEvents', [] as XpEventRow[], async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT "userId"::text AS uid, kind, COALESCE(amount, 0)::float AS amount,
+                to_char(("createdAt" AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS day
+           FROM game_events
+          WHERE "userId"::text = ANY($1::text[]) AND kind IN ('praise', 'chest')
+            AND ("createdAt" AT TIME ZONE '${TZ}')::date >= $2::date
+          LIMIT ${MAX_ROWS}`,
+        [ids, fromIso],
+      );
+      return rows.map(r => ({ userId: r.uid, kind: r.kind, amount: num(r.amount), day: r.day }));
+    });
+  }
+
+  /** События с именами: лента города (kinds) или похвала одного человека (userId). */
+  async events(opts: { kinds: GameEventKind[]; userId?: string; limit?: number }): Promise<GameEventView[]> {
+    const limit = Math.max(1, Math.min(100, Math.floor(Number(opts.limit) || 20)));
+    return this.safe('events', [] as GameEventView[], async () => {
+      const params: any[] = [opts.kinds];
+      let byUser = '';
+      if (opts.userId) {
+        params.push(opts.userId);
+        byUser = `AND e."userId"::text = $2`;
+      }
+      const rows: any[] = await this.ds.query(
+        `SELECT e.id::text AS id, e."userId"::text AS "userId", u.name AS "userName",
+                e."actorId"::text AS "actorId", a.name AS "actorName", e.kind,
+                COALESCE(e.amount, 0)::float AS amount, e.text, e.meta, e."createdAt"
+           FROM game_events e
+           LEFT JOIN users u ON u.id = e."userId"
+           LEFT JOIN users a ON a.id = e."actorId"
+          WHERE e.kind = ANY($1::text[]) ${byUser}
+          ORDER BY e."createdAt" DESC
+          LIMIT ${limit}`,
+        params,
+      );
+      return rows.map(r => ({
+        id: r.id, userId: r.userId ?? null, userName: r.userName ?? null, actorId: r.actorId ?? null,
+        actorName: r.actorName ?? null, kind: r.kind, amount: num(r.amount), text: r.text ?? null,
+        meta: r.meta && typeof r.meta === 'object' ? r.meta : {}, createdAt: iso(r.createdAt) || new Date(0).toISOString(),
+      }));
+    });
+  }
+
+  // ── Задачи, закреплённые за зданиями ─────────────────────────────────
+
+  async jobs(): Promise<JobRow[]> {
+    return this.safe('jobs', [] as JobRow[], async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT l."taskId"::text AS "taskId", l."townId", l."buildingId", l.amount::float AS amount, l.unit,
+                l.units::float AS units, t.title, t."assigneeId"::text AS "assigneeId",
+                (t.deadline AT TIME ZONE 'UTC') AS "deadlineAt",
+                (t.deadline IS NOT NULL AND t.deadline < ${NOW_UTC}) AS late
+           FROM game_task_links l
+           JOIN tasks t ON t.id = l."taskId"
+          WHERE t.status::text IN ('new', 'in_progress')
+          ORDER BY t.deadline ASC NULLS LAST, l."createdAt" ASC
+          LIMIT 2000`,
+      );
+      return rows.map(r => ({
+        taskId: r.taskId, townId: r.townId, buildingId: r.buildingId, amount: num(r.amount),
+        unit: r.unit === 'd' ? 'd' : 'h', units: num(r.units), title: r.title ?? '',
+        assigneeId: r.assigneeId ?? null, deadlineAt: iso(r.deadlineAt), late: !!r.late,
+      }));
+    });
+  }
+
+  async addLink(l: { taskId: string; townId: string; buildingId: string; amount: number; unit: 'h' | 'd'; units: number }): Promise<void> {
+    await this.ds.query(
+      `INSERT INTO game_task_links ("taskId", "townId", "buildingId", amount, unit, units)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT ("taskId") DO UPDATE SET "townId" = EXCLUDED."townId", "buildingId" = EXCLUDED."buildingId",
+         amount = EXCLUDED.amount, unit = EXCLUDED.unit, units = EXCLUDED.units`,
+      [l.taskId, l.townId, l.buildingId, l.amount, l.unit, l.units],
+    );
+  }
+
+  // ── Проекты CRM ───────────────────────────────────────────────────────
+
+  async crmProjects(): Promise<CrmProjectRow[]> {
+    return this.safe('crmProjects', [] as CrmProjectRow[], async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT id::text AS id, name, "projectType" AS "projectType",
+                (COALESCE("isArchived", false) OR status::text = 'archived') AS archived
+           FROM projects ORDER BY name LIMIT 5000`,
+      );
+      return rows.map(r => ({ id: r.id, name: r.name ?? '', projectType: r.projectType ?? null, archived: !!r.archived }));
+    });
+  }
+
+  // ── Фокус основателя: массовые факты ──────────────────────────────────
+
+  /**
+   * Задачи недели [from, to] по людям: закрытые в эти дни и открытые со сроком в
+   * эти дни. Исполнитель — основной и каждый из очереди. Один SQL на всю команду.
+   */
+  async weekTasks(fromIso: string, toIso: string): Promise<WeekTaskRow[]> {
+    if (!isDay(fromIso) || !isDay(toIso) || fromIso > toIso) return [];
+    return this.safe('weekTasks', [] as WeekTaskRow[], async () => {
+      const rows: any[] = await this.ds.query(
+        `WITH wt AS (
+           SELECT t.id, t."assigneeId", t."projectId", t.status::text AS status
+             FROM tasks t
+            WHERE t.status::text <> 'cancelled'
+              AND COALESCE(t.kind, 'task') <> 'meeting'
+              AND COALESCE(t.scope::text, '') <> 'personal'
+              AND ((t.status::text = 'done'
+                    AND ${DAY('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")')} BETWEEN $1::date AND $2::date)
+                OR (t.status::text <> 'done' AND t.deadline IS NOT NULL
+                    AND ${DAY('t.deadline')} BETWEEN $1::date AND $2::date))
+         ), pairs AS (
+           SELECT wt.id AS tid, wt."assigneeId"::text AS uid FROM wt WHERE wt."assigneeId" IS NOT NULL
+           UNION
+           SELECT ta."taskId", ta."userId"::text FROM task_assignees ta JOIN wt ON wt.id = ta."taskId"
+         )
+         SELECT p.uid, wt.id::text AS "taskId", wt."projectId"::text AS "projectId",
+                pr."projectType" AS "projectType", l."townId" AS "linkTown", (wt.status = 'done') AS done
+           FROM pairs p
+           JOIN wt ON wt.id = p.tid
+           ${BIZ_JOINS('wt')}
+          LIMIT ${MAX_ROWS}`,
+        [fromIso, toIso],
+      );
+      return rows.map(r => ({
+        uid: String(r.uid), taskId: r.taskId, projectId: r.projectId ?? null, projectType: r.projectType ?? null,
+        linkTown: r.linkTown ?? null, done: !!r.done,
+      }));
+    });
+  }
+
+  /**
+   * Движение бизнесов: закрытые задачи (уровень задачи, не пары) по проектам и
+   * закреплениям — сколько за неделю [w1From, w1To], за прошлую [w0From, w0To] и
+   * последний день закрытия (не позже w1To).
+   */
+  async businessDone(w1From: string, w1To: string, w0From: string, w0To: string): Promise<BusinessDoneRow[]> {
+    if (![w1From, w1To, w0From, w0To].every(isDay)) return [];
+    return this.safe('businessDone', [] as BusinessDoneRow[], async () => {
+      const rows: any[] = await this.ds.query(
+        `WITH d AS (
+           SELECT t.id, t."projectId",
+                  ${DAY('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")')} AS day
+             FROM tasks t
+            WHERE t.status::text = 'done'
+              AND COALESCE(t.kind, 'task') <> 'meeting'
+              AND COALESCE(t.scope::text, '') <> 'personal'
+              AND (t."projectId" IS NOT NULL OR EXISTS (SELECT 1 FROM game_task_links gl WHERE gl."taskId" = t.id))
+         )
+         SELECT d."projectId"::text AS "projectId", pr."projectType" AS "projectType", l."townId" AS "linkTown",
+                COUNT(*) FILTER (WHERE d.day BETWEEN $1::date AND $2::date)::int AS "doneWeek",
+                COUNT(*) FILTER (WHERE d.day BETWEEN $3::date AND $4::date)::int AS "doneLastWeek",
+                to_char(MAX(d.day), 'YYYY-MM-DD') AS "lastDay"
+           FROM d
+           ${BIZ_JOINS('d')}
+          WHERE d.day <= $2::date
+          GROUP BY 1, 2, 3
+          LIMIT ${MAX_ROWS}`,
+        [w1From, w1To, w0From, w0To],
+      );
+      return rows.map(r => ({
+        projectId: r.projectId ?? null, projectType: r.projectType ?? null, linkTown: r.linkTown ?? null,
+        doneWeek: num(r.doneWeek), doneLastWeek: num(r.doneLastWeek), lastDay: r.lastDay ?? null,
+      }));
+    });
+  }
+
+  /**
+   * Действия основателя по бизнесам с дня fromIso (для очков недели и «N дней без
+   * внимания»): поставленные им задачи, его комментарии к задачам, встречи с его
+   * участием, приоритеты недели «Кабинета CEO» с задачей. Только задачи с проектом
+   * или закреплением в «Игре» — остальное ни к какому бизнесу не относится.
+   * Четыре запроса разом; сбой одного (нет таблицы) не роняет остальные.
+   */
+  async founderActions(founderId: string, fromIso: string): Promise<FounderActionRow[]> {
+    if (!founderId || !isDay(fromIso)) return [];
+    const biz = `(t."projectId" IS NOT NULL OR l."taskId" IS NOT NULL)`;
+    const sel = (kind: string, dayExpr: string) =>
+      `SELECT '${kind}' AS kind, t."projectId"::text AS "projectId", pr."projectType" AS "projectType",
+              l."townId" AS "linkTown", to_char(${dayExpr}, 'YYYY-MM-DD') AS day`;
+    const run = (what: string, sql: string) => this.safe(`founderActions ${what}`, [] as any[], () => this.ds.query(sql, [founderId, fromIso]));
+    const [tasks, comments, meetings, priorities] = await Promise.all([
+      run('tasks', `${sel('task', DAY('t."createdAt"'))}
+          FROM tasks t ${BIZ_JOINS('t')}
+         WHERE t."createdById"::text = $1
+           AND COALESCE(t.kind, 'task') <> 'meeting'
+           AND COALESCE(t.scope::text, '') <> 'personal'
+           AND t."createdAt" >= ($2::date - 1)::timestamp
+           AND ${biz}
+         LIMIT 5000`),
+      run('comments', `${sel('comment', DAY('c."createdAt"'))}
+          FROM comments c
+          JOIN tasks t ON t.id = c."taskId" ${BIZ_JOINS('t')}
+         WHERE c."authorId"::text = $1
+           AND c."createdAt" >= ($2::date - 1)::timestamp
+           AND COALESCE(t.scope::text, '') <> 'personal'
+           AND ${biz}
+         LIMIT 5000`),
+      run('meetings', `${sel('meeting', DAY('t.deadline'))}
+          FROM tasks t ${BIZ_JOINS('t')}
+         WHERE t.kind = 'meeting' AND t.status::text <> 'cancelled'
+           AND COALESCE(t.scope::text, '') <> 'personal'
+           AND t.deadline IS NOT NULL AND t.deadline >= ($2::date - 1)::timestamp
+           AND (t."createdById"::text = $1 OR t."assigneeId"::text = $1
+                OR EXISTS (SELECT 1 FROM task_assignees x WHERE x."taskId" = t.id AND x."userId"::text = $1))
+           AND ${biz}
+         LIMIT 5000`),
+      run('priorities', `${sel('priority', 'w."weekStart"')}
+          FROM ceo_week_priorities p
+          JOIN ceo_weeks w ON w.id = p."weekId"
+          JOIN tasks t ON t.id = p."taskId" ${BIZ_JOINS('t')}
+         WHERE w."userId"::text = $1 AND w."weekStart" >= ($2::date - 7)
+           AND ${biz}
+         LIMIT 5000`),
+    ]);
+    return [...tasks, ...comments, ...meetings, ...priorities].map((r: any) => ({
+      kind: r.kind, projectId: r.projectId ?? null, projectType: r.projectType ?? null,
+      linkTown: r.linkTown ?? null, day: r.day,
+    }));
+  }
+
+  /** Открытые задачи многих людей одним SQL (правила как GameDataService.openTasks). */
+  async openTasksMany(userIds: string[]): Promise<Record<string, OpenTaskRow[]> | null> {
+    const ids = uniq(userIds);
+    if (!ids.length) return {};
+    return this.safe('openTasksMany', null as Record<string, OpenTaskRow[]> | null, async () => {
+      const rows: any[] = await this.ds.query(
+        `WITH op AS (
+           SELECT t.id, t.title, t.status::text AS status, t.deadline, t."projectId", t."assigneeId"
+             FROM tasks t
+            WHERE t.status::text IN ('new', 'in_progress')
+              AND COALESCE(t.kind, 'task') <> 'meeting'
+              AND COALESCE(t.scope::text, '') <> 'personal'
+         ), pairs AS (
+           SELECT op.id AS tid, op."assigneeId"::text AS uid FROM op
+            WHERE op."assigneeId" IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM task_assignees x
+                               WHERE x."taskId" = op.id AND x."userId"::text = op."assigneeId"::text)
+           UNION
+           SELECT ta."taskId", ta."userId"::text FROM task_assignees ta JOIN op ON op.id = ta."taskId"
+            WHERE NOT ta."isDone"
+         )
+         SELECT p.uid, op.id::text AS "taskId", op.title, op.status,
+                to_char(${DAY('op.deadline')}, 'YYYY-MM-DD') AS "deadlineDay",
+                (op.deadline IS NOT NULL AND op.deadline < ${NOW_UTC}) AS overdue,
+                op."projectId"::text AS "projectId", pr."projectType" AS "projectType", l."townId" AS "linkTown"
+           FROM pairs p
+           JOIN op ON op.id = p.tid
+           ${BIZ_JOINS('op')}
+          WHERE p.uid = ANY($1::text[])
+          LIMIT ${MAX_ROWS}`,
+        [ids],
+      );
+      const out: Record<string, OpenTaskRow[]> = Object.fromEntries(ids.map(id => [id, [] as OpenTaskRow[]]));
+      for (const r of rows) {
+        out[String(r.uid)]?.push({
+          uid: String(r.uid), taskId: r.taskId, title: r.title ?? '',
+          status: r.status === 'in_progress' ? 'in_progress' : 'new',
+          deadlineDay: r.deadlineDay ?? null, overdue: !!r.overdue,
+          projectId: r.projectId ?? null, projectType: r.projectType ?? null, linkTown: r.linkTown ?? null,
+        });
+      }
+      return out;
+    });
+  }
+
+  /** Сколько «домов» у каждого (по виду) — одним SQL: СММ-проекты, dev-проекты,
+   *  лиды в работе, проекты с карточками съёмки/монтажа месяца, проекты открытых задач. */
+  async houseCounts(userIds: string[], monthFrom: string, monthTo: string): Promise<Record<string, HouseCountRow>> {
+    const ids = uniq(userIds);
+    if (!ids.length || !isDay(monthFrom) || !isDay(monthTo)) return {};
+    return this.safe('houseCounts', {} as Record<string, HouseCountRow>, async () => {
+      const rows: any[] = await this.ds.query(
+        `SELECT u.uid,
+                (SELECT COUNT(*) FROM projects p
+                  WHERE p."projectType" = 'SMM' AND p."isArchived" = false AND p.status::text <> 'archived'
+                    AND COALESCE(p."isOneOffSystem", false) = false
+                    AND jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), u.uid))::int AS smm,
+                (SELECT COUNT(*) FROM projects p
+                  WHERE p."projectType" = ANY($2::text[]) AND p."isArchived" = false
+                    AND p.status::text NOT IN ('archived', 'completed')
+                    AND (p."managerId"::text = u.uid
+                      OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId"::text = u.uid)))::int AS dev,
+                (SELECT COUNT(*) FROM client_leads c
+                  WHERE c."ownerId"::text = u.uid AND c.status::text NOT IN ('lost', 'won'))::int AS sales,
+                (SELECT COUNT(DISTINCT ci."projectId") FROM content_plan_items ci
+                  WHERE ci."shootForItemId" IS NOT NULL AND ci."assigneeId"::text = u.uid
+                    AND ci.status::text <> 'cancelled' AND ci."publishDate" IS NOT NULL
+                    AND ci."publishDate"::date BETWEEN $3::date AND $4::date)::int AS prep,
+                (SELECT COUNT(DISTINCT t."projectId") FROM tasks t
+                  WHERE t.status::text IN ('new', 'in_progress') AND t."projectId" IS NOT NULL
+                    AND COALESCE(t.kind, 'task') <> 'meeting'
+                    AND COALESCE(t.scope::text, '') <> 'personal'
+                    AND (t."assigneeId"::text = u.uid
+                      OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta."taskId" = t.id AND ta."userId"::text = u.uid)))::int AS tasks
+           FROM unnest($1::text[]) AS u(uid)`,
+        [ids, DEV_PROJECT_TYPES, monthFrom, monthTo],
+      );
+      return Object.fromEntries(rows.map(r => [String(r.uid), {
+        smm: num(r.smm), dev: num(r.dev), sales: num(r.sales), prep: num(r.prep), tasks: num(r.tasks),
+      }]));
+    });
+  }
+
+  // ── Деньги (только для ответов основателю) ────────────────────────────
+
+  /** Зарплаты месяца всех сотрудников одной ведомостью «Финансов»
+   *  (expenseDetail('salary') — тот же расчёт строки, что «Моя зарплата»), по userId.
+   *  Только чтение: без автопривязки строк, которую делает mySalary. */
+  async salaries(ym: string): Promise<Record<string, SalaryRow> | null> {
+    if (!this.finance) return null;
+    return this.safe('salaries', null as Record<string, SalaryRow> | null, async () => {
+      const res: any = await this.finance!.expenseDetail('salary', ym);
+      const out: Record<string, SalaryRow> = {};
+      for (const r of res?.rows || []) {
+        if (!r?.userId) continue;
+        out[String(r.userId)] = {
+          ym, salary: num(r.salary), bonus: num(r.bonus), fine: num(r.fine), advance: num(r.advance),
+          paid: num(r.paid), toPay: num(r.toPay),
+        };
+      }
+      return out;
+    });
+  }
+
+  /** Выручка, прибыль и планы дохода месяца — FinanceService.overview глазами основателя. */
+  async financeMonth(ym: string): Promise<FinanceMonth | null> {
+    if (!this.finance) return null;
+    return this.safe('financeMonth', null as FinanceMonth | null, async () => {
+      const o: any = await this.finance!.overview(ym, 'founder');
+      const plans: Record<string, number> = {};
+      for (const p of o?.incomePlan || []) if (p?.direction) plans[String(p.direction)] = num(p.plan);
+      return { ym, income: num(o?.income), profit: num(o?.profit), plans };
+    });
+  }
+
+  /** Есть ли счёт в «Финансах» (настройка фонда Цитадели). */
+  async accountExists(accountId: string): Promise<boolean> {
+    const r: any[] = await this.ds.query(`SELECT 1 FROM finance_accounts WHERE id::text = $1 LIMIT 1`, [accountId]);
+    return rowsOf(r).length > 0;
+  }
+
+  /** Человек для похвалы и «закрепить». */
+  async user(userId: string): Promise<TargetUser | null> {
+    const r: any[] = await this.ds.query(
+      `SELECT id::text AS id, name, role::text AS role, COALESCE("isActive", false) AS "isActive",
+              COALESCE("isBlocked", false) AS "isBlocked"
+         FROM users WHERE id::text = $1`, [userId]);
+    const u = rowsOf(r)[0];
+    return u ? { id: u.id, name: u.name ?? '', role: u.role ?? '', isActive: !!u.isActive, isBlocked: !!u.isBlocked } : null;
+  }
+
+  /** Активные люди для колокольчика всем (улучшение Цитадели). */
+  async activeUserIds(): Promise<string[]> {
+    return this.safe('activeUserIds', [] as string[], async () => {
+      const r: any[] = await this.ds.query(
+        `SELECT id::text AS id FROM users WHERE "isActive" = true AND COALESCE("isBlocked", false) = false`);
+      return r.map(x => x.id);
+    });
+  }
+}
+
+/** UPDATE … RETURNING у драйвера pg через TypeORM приходит [rows, count]; SELECT — rows. */
+function rowsOf(r: any): any[] {
+  if (Array.isArray(r) && r.length === 2 && Array.isArray(r[0]) && typeof r[1] === 'number') return r[0];
+  return Array.isArray(r) ? r : [];
+}

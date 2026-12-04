@@ -56,6 +56,12 @@ export enum NotificationType {
   CEO_SURVEY              = 'ceo_survey',
   /** «Кабинет CEO»: основателю — опрос закрыт, итоги (этап 3). */
   CEO_SURVEY_RESULTS      = 'ceo_survey_results',
+  /** «Игра»: сотруднику — звезда (похвала) от основателя (миграция 1844000000000, 04.12.2026). */
+  GAME_PRAISE             = 'game_praise',
+  /** «Игра»: новый уровень. */
+  GAME_LEVELUP            = 'game_levelup',
+  /** «Игра»: Цитадель «Своя студия» улучшена — всем. */
+  GAME_CITADEL            = 'game_citadel',
 }
 
 @Entity('notifications')

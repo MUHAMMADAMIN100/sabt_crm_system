@@ -36,8 +36,9 @@ const shiftDay = (iso: string, days: number) => {
 };
 const daysBetween = (a: string, b: string) =>
   Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 864e5);
-/** Цикл проекта, в который попадает день ref, по дню старта (как в умном календаре). */
-const cycleOf = (ref: string, day: number): { start: string; end: string } => {
+/** Цикл проекта, в который попадает день ref, по дню старта (как в умном календаре).
+ *  Экспорт (04.12.2026): дома СММ в «Игре» считают план по тем же циклам. */
+export const cycleOf = (ref: string, day: number): { start: string; end: string } => {
   const [y, m, d] = ref.split('-').map(Number);
   const dim = (yy: number, mm0: number) => new Date(Date.UTC(yy, mm0 + 1, 0)).getUTCDate();
   let sy = y, sm = m - 1;

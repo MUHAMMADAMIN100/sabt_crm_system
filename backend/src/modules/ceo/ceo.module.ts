@@ -24,5 +24,8 @@ import { CeoService } from './ceo.service';
   ],
   controllers: [CeoController],
   providers: [CeoService, CeoScheduler, CeoGuard],
+  // «Игра» (04.12.2026, docs/GAME_SPEC.md §2): городок основателя читает
+  // неделю CEO через CeoService.week — формулы индексов не дублируем.
+  exports: [CeoService],
 })
 export class CeoModule {}
