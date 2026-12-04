@@ -142,7 +142,7 @@ function PersonPop({ p, free, starred, onPraise }: {
           <CalendarDays size={15} aria-hidden="true" />1:1
         </Link>
         {/* Основателю форма «Выдать задачу» — в «Задачах недели» (?issue=1, как «+ Новая задача» внизу). */}
-        <Link to="/employees/week?issue=1" aria-label={`Дать задачу: ${p.name} — откроется «Выдать задачу»`}
+        <Link to={`/employees/week?issue=1&assignee=${encodeURIComponent(p.id)}`} aria-label={`Дать задачу: ${p.name} — откроется «Выдать задачу»`}
           className={free ? BTN_MAIN : BTN_SEC}>
           <UserPlus size={15} aria-hidden="true" />Дать задачу
         </Link>

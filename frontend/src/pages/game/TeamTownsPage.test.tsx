@@ -133,7 +133,7 @@ describe('TeamTownsPage', () => {
 
     const pop = await screen.findByRole('dialog', { name: 'Мадина' })
     expect(within(pop).getByRole('link', { name: /Встреча 1:1 с сотрудником Мадина/ })).toHaveAttribute('href', '/ceo?tab=week')
-    expect(within(pop).getByRole('link', { name: /Дать задачу: Мадина/ })).toHaveAttribute('href', '/employees/week?issue=1')
+    expect(within(pop).getByRole('link', { name: /Дать задачу: Мадина/ })).toHaveAttribute('href', expect.stringContaining('/employees/week?issue=1&assignee='))
 
     await act(async () => { await user.click(within(pop).getByRole('button', { name: 'Похвалить: Мадина' })) })
     const dialog = await screen.findByRole('dialog', { name: /Похвалить: Мадина/ })

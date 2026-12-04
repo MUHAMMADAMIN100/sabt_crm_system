@@ -170,11 +170,13 @@ export default function WeekTasks() {
 
   // «+» → «Новая задача» на нижней панели ведёт сюда с ?issue=1: сразу
   // открываем «Выдать задачу» на сегодня, человека выбирают в окне.
+  // &assignee=<id пользователя> (из «Игры» → «Команда»): человек уже выбран.
   const [params, setParams] = useSearchParams()
   useEffect(() => {
     if (params.get('issue') !== '1') return
-    setIssue({ userId: '', date: today })
-    const next = new URLSearchParams(params); next.delete('issue')
+    const who = params.get('assignee') || ''
+    setIssue({ userId: /^[0-9a-f-]{36}$/i.test(who) ? who : '', date: today })
+    const next = new URLSearchParams(params); next.delete('issue'); next.delete('assignee')
     setParams(next, { replace: true })
   }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
 
