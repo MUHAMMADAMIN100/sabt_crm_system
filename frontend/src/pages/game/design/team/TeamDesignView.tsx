@@ -20,6 +20,7 @@ import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
 import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
 import StageSide, { StageSideToggle } from '@/components/game/StageSide'
 import type { AllocationItem, BuildingKind, TeamView, UtilityKey } from '@/types/game'
+import { studioOf } from '../../founderKit'
 import './team.css'
 
 type Person = TeamView['people'][number]
@@ -731,6 +732,7 @@ function TeamMore({ data }: { data: TeamView }) {
     .sort((a, b) => (b.weekXp - b.lastWeekXp) - (a.weekXp - a.lastWeekXp))
     .slice(0, 3)
   const c = data.citadel
+  const studio = c ? studioOf(c) : { pct: 0, text: '', done: false }
   const stats: { v: ReactNode; label: string; d: string; color: string; bg: string; extra?: string }[] = [
     { v: people.length, label: plural(people.length, 'человек', 'человека', 'человек'), d: ICON.team, color: 'var(--gtm-accent-text)', bg: 'var(--gtm-card-2)' },
     { v: upN, label: 'растут', d: ICON.trend, color: 'var(--gtm-ok)', bg: 'var(--gtm-ok-soft)' },
@@ -776,13 +778,14 @@ function TeamMore({ data }: { data: TeamView }) {
 
         {c && (
           <section className="gtm-panel" aria-labelledby="gtm-cit-h" style={{ borderColor: 'var(--gtm-gold-line)', background: 'linear-gradient(90deg, var(--gtm-gold-soft), transparent 75%), var(--gtm-panel)' }}>
-            <div className="gtm-ph"><h2 id="gtm-cit-h">Цитадель</h2></div>
+            <div className="gtm-ph"><h2 id="gtm-cit-h" data-tip-t="Своя студия" data-tip="Растёт от монет всей команды.">Цитадель</h2></div>
             <div className="gtm-pad">
               <span className="gtm-label"><Ico d={ICON.castle} size={13} />{c.title} · ур. {c.level} «{c.name}»</span>
-              {c.nextLevel != null && (
-                <span>Дальше — ур. {c.nextLevel} «{c.nextName}»{c.bottleneck ? `, узкое место: ${c.bottleneck.toLowerCase()}` : ''}.</span>
-              )}
-              {c.etaText && <span style={{ fontSize: 12, color: 'var(--gtm-muted)' }}>{c.etaText}</span>}
+              {c.nextLevel != null && <span>Дальше — ур. {c.nextLevel} «{c.nextName}»</span>}
+              <span className="gtm-bar" role="img" aria-label={`До следующего уровня: ${studio.text}`} style={{ flex: 'none', width: '100%', height: 6 }}>
+                <i style={{ background: 'var(--gtm-gold)', transform: `scaleX(${studio.pct / 100})` }} />
+              </span>
+              <span style={{ fontSize: 12, color: 'var(--gtm-muted)' }}>{studio.text}</span>
               <Link to="/game/city" className="gtm-act" style={{ marginTop: 2 }}>Главный город<Ico d={ICON.chev} size={12} w={2.6} /></Link>
             </div>
           </section>

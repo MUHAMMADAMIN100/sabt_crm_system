@@ -6,8 +6,10 @@
 // и «Цитадель» — из /game/team и /game/ceo. Главная цель владельца (04.12.2026) —
 // внимание всем проектам: блоки «Куда ушло ваше внимание» (доля против цели) и
 // «Куда двигаются проекты» — из /game/world (portfolio). Только основателю.
-// v3 (05.12.2026): в игре нет денег (п.15) — фонд Цитадели и суммы убраны, Цитадель — только
-// уровнем и процентами; пояснения — в подсказках (GameTip, п.1).
+// v3 (05.12.2026): в игре нет денег (п.15) — фонд Цитадели и суммы убраны; пояснения — в подсказках.
+// v3.1: Цитадель («Своя студия») — одной полосой от монет команды, без «узких мест»; в «Команде за
+// неделю» нет коммуналки и опозданий (это в CRM). Страница без карты — прокручивается внутри
+// оболочки игры (SHELL.md).
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,7 +32,7 @@ import type { CeoCheckinBody, CeoIndexPart, CeoIndexResult, CeoWeekView } from '
 import type { BuildingKind, CeoTownView, PortfolioTown, TeamView } from '@/types/game'
 import {
   Bar, CountNumber, FOCUS, FounderGate, GAME_QUERY, GOLD_TEXT, GameError, GameSkeleton, IndexRing, MUTED, PraiseDialog, ZoneWord,
-  byGender, sharesPct, zoneOf, type PraiseTarget,
+  sharesPct, studioOf, zoneOf, type PraiseTarget,
 } from './founderKit'
 import { Hint, tip } from './gameUi'
 
@@ -74,7 +76,7 @@ function WeekRecap() {
 
   if (!wq.data) {
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-7xl flex-none flex-col gap-4 p-3 sm:p-4">
         <h1 className="page-title">Итоги недели</h1>
         {wq.isPending
           ? <GameSkeleton blocks={[180, 360, 220]} />
@@ -367,7 +369,7 @@ function Recap({ week, queryKey }: { week: CeoWeekView; queryKey: readonly unkno
   const todayLabel = `${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]}, ${shortDay(today)}`
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-7xl flex-none flex-col gap-4 p-3 sm:p-4">
       <Banner week={week} game={game} todayLabel={todayLabel}
         steps={[
           ['Ваши цифры', numbersDone, id.hours],
@@ -885,7 +887,7 @@ function XpBlock({ week, hours, game, gameLoading, submitted }: {
       ) : gameLoading ? (
         <div className="h-12 animate-pulse rounded-xl bg-surface-100 motion-reduce:animate-none dark:bg-surface-800" />
       ) : null}
-      <Hint t="Опыт" text="Звания и украшения города. Зарплату и KPI игра не меняет." className={MUTED} />
+      <Hint t="Опыт" text="Опыт даёт уровень и звание." className={MUTED} />
     </>
   )
 }
@@ -1045,14 +1047,6 @@ function TeamWeek({ team, loading, error, onRetry, onPraise }: {
       .sort((a, b) => (b.weekXp - b.lastWeekXp) - (a.weekXp - a.lastWeekXp)).slice(0, 3)
     const help = people.filter(p => p.late > 0 || (p.streak === 0 && p.bestStreak > 0))
       .sort((a, b) => b.late - a.late).slice(0, 4)
-    const lates = people.filter(p => (p.crm?.lateMonth ?? 0) > 0).sort((a, b) => (b.crm!.lateMonth - a.crm!.lateMonth))
-    const vac = people.filter(p => p.crm?.status === 'vacation')
-    const U = team.utilities
-    const utilText = [
-      U.noLight.length ? `без света (нет ИИ): ${U.noLight.join(', ')}` : null,
-      U.noWater.length ? `без воды (нет Telegram): ${U.noWater.join(', ')}` : null,
-      U.noGarden.length ? `переработки: ${U.noGarden.join(', ')}` : null,
-    ].filter(Boolean).join(' · ') || 'Всё в порядке'
     const upN = people.filter(p => p.trend === 'up').length
     return (
       <>
@@ -1106,22 +1100,7 @@ function TeamWeek({ team, loading, error, onRetry, onPraise }: {
             )}
           </div>
         </div>
-        <div role="group" aria-label="Из CRM за неделю" className="flex flex-col gap-2 rounded-xl bg-surface-50 p-3 text-xs dark:bg-surface-900/40">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-semibold text-surface-700 dark:text-surface-200"><Clock size={13} aria-hidden="true" />Опоздания в месяце</span>
-            {lates.length === 0 ? <span className={MUTED}>никто не опаздывал</span> : lates.map(p => (
-              <span key={p.id} className="rounded-md bg-white px-1.5 leading-6 text-surface-800 dark:bg-surface-800 dark:text-surface-100">
-                {p.name} {p.crm!.lateMonth}{p.crm!.lateNotice ? ` · ${byGender(p.gender, 'предупредил', 'предупредила')}` : ''}
-              </span>
-            ))}
-            {vac.length > 0 && (
-              <>
-                <span className="ml-2 font-semibold text-surface-700 dark:text-surface-200">В отпуске</span>
-                {vac.map(p => <span key={p.id} className="rounded-md bg-white px-1.5 leading-6 text-surface-800 dark:bg-surface-800 dark:text-surface-100">{p.name}</span>)}
-              </>
-            )}
-            <Hint k="week.late" className={clsx('ml-auto', MUTED)} />
-          </div>
+        <div role="group" aria-label="Силы команды" className="flex flex-col gap-2 rounded-xl bg-surface-50 p-3 text-xs dark:bg-surface-900/40">
           {team.energy && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 font-semibold text-surface-700 dark:text-surface-200"><Zap size={13} aria-hidden="true" />Энергия команды</span>
@@ -1132,10 +1111,6 @@ function TeamWeek({ team, loading, error, onRetry, onPraise }: {
               <Link to="/game/team?show=lowEnergy" className={clsx('ml-auto inline-flex min-h-[44px] items-center font-semibold text-surface-700 underline-offset-2 hover:underline lg:min-h-[28px] dark:text-surface-200', FOCUS)}>Подробно</Link>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-semibold text-surface-700 dark:text-surface-200"><Sparkles size={13} aria-hidden="true" />Коммуналка команды</span>
-            <span className="text-surface-800 dark:text-surface-100">{utilText}</span>
-          </div>
         </div>
       </>
     )
@@ -1218,6 +1193,7 @@ function NextMoves({ week, plan }: { week: CeoWeekView; plan: ReturnType<typeof 
 
 function CitadelWeek({ game, loading, error, onRetry }: { game: CeoTownView | undefined; loading: boolean; error: unknown; onRetry: () => void }) {
   const c = game?.clan.citadel
+  const studio = c ? studioOf(c) : null
   return (
     <section aria-labelledby="wr-cit-h" className="card flex flex-col gap-3">
       <h2 id="wr-cit-h" className="flex items-center gap-1.5 text-base font-semibold text-surface-900 dark:text-surface-50">
@@ -1232,22 +1208,13 @@ function CitadelWeek({ game, loading, error, onRetry }: { game: CeoTownView | un
           <p className="text-sm text-surface-800 dark:text-surface-100">
             Ур. {c.level} «{c.name}»{c.nextLevel != null ? ` → ур. ${c.nextLevel} «${c.nextName}»` : ' — максимум'}
           </p>
-          {c.req.length > 0 && (
-            <ul className="flex flex-col gap-1.5">
-              {c.req.map(r => (
-                <li key={r.key} className="flex flex-col gap-1">
-                  <span className="flex items-baseline justify-between gap-2 text-xs">
-                    <span className="text-surface-800 dark:text-surface-100">{r.name}</span>
-                    <span className={clsx('tabular-nums', MUTED)}>{r.pct}% · {r.etaText}</span>
-                  </span>
-                  <Bar pct={r.pct} color={r.key === 'gold' ? '#FBBF24' : r.key === 'bricks' ? '#F08A6C' : '#A78BFA'} />
-                </li>
-              ))}
-            </ul>
+          {c.nextLevel != null && (
+            <div className="flex flex-col gap-1" {...tip(['Своя студия', 'Растёт от монет всей команды.'])}>
+              <span className={clsx('text-xs tabular-nums', MUTED)}>{studio!.text}</span>
+              <Bar pct={studio!.pct} color="#FBBF24" />
+            </div>
           )}
-          <p className={clsx('text-xs', MUTED)} {...tip(c.ready ? ['Можно улучшать', 'Улучшить — в главном городе.'] : 'level.citadel')}>
-            {c.ready ? 'Можно улучшать' : c.bottleneck ? `Узкое место: ${c.bottleneck.toLowerCase()}` : c.etaText}
-          </p>
+          {c.ready && <p className={clsx('text-xs', MUTED)} {...tip(['Можно улучшать', 'Улучшить — в главном городе.'])}>Можно улучшать</p>}
           <Link to="/game/city" className={clsx('inline-flex min-h-[44px] items-center gap-1 self-start text-[13px] font-semibold text-surface-700 hover:text-surface-900 lg:min-h-[32px] dark:text-surface-200 dark:hover:text-white', FOCUS)}>
             Открыть главный город<ArrowRight size={13} aria-hidden="true" />
           </Link>

@@ -8,15 +8,17 @@
 // объектом (GamePopover): стройка — кабинет CEO и задача приоритета, пожар — «Делегировать»
 // (задача CRM: там назначают исполнителя), 1:1 — «Провести 1:1», Ратуша — итоги и план недели,
 // Академия — обучение в итогах, Цитадель — главный город. Все цифры и индексы считает сервер.
-// Главная цель владельца (04.12.2026) — видеть сверху все проекты: над видом — одна строка
-// «Команда · Сверху на все проекты · Куда смотреть» (05.12.2026, п.13: ходы портфеля из /game/world —
-// в колокольчике, а не тремя карточками). Только имена, без должностей. Пояснения — в подсказках (GameTip).
-import { useCallback, type ReactNode } from 'react'
+// v3.1 (05.12.2026, «под картой ничего»): страница — только карта на весь экран оболочки игры.
+// В панели оболочки (actions GameStage) — «Мои цели» (личное развитие основателя: GoalsPanel, цели
+// начинаются сразу, отметка каждый день — дом растёт) и «По бизнесам N» (дела основателя по каждому
+// бизнесу: его задачи CRM в бизнесе, заявки команды на решение, ходы «куда смотреть»). Денег нет.
+// Только имена, без должностей. Пояснения — в подсказках (GameTip).
+import { useCallback, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import {
-  ArrowRight, BookOpen, CalendarDays, Castle, Flag, Flame, Globe2, Hammer, MessageCircle, Star, Users,
+  ArrowRight, BookOpen, Briefcase, CalendarDays, Castle, AlertCircle, Flag, Flame, Hammer, Inbox, MessageCircle, Sprout, Star, Users,
 } from 'lucide-react'
 import Npc from '@/components/game/art/NpcArt'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
@@ -25,11 +27,15 @@ import { gameApi, gameKeys } from '@/services/game.api'
 import { ceoApi, ceoKeys } from '@/services/ceo.api'
 import { whenLabel } from '@/lib/ceo'
 import type { CeoTownView, NpcLook, TeamView, WorldView } from '@/types/game'
-import { FOCUS, FounderGate, GAME_QUERY, GameError, GameSkeleton, usePrefetch } from './founderKit'
+import { useAuthStore } from '@/store/auth.store'
+import { useGoals } from '@/services/game-goals.api'
+import { FOCUS, FounderGate, GAME_QUERY, GameError, GameSkeleton, studioOf, usePrefetch } from './founderKit'
 import CeoDesignView, { type CeoPickKind } from './design/ceo/CeoDesignView'
 import { autoInstallGameTips } from '@/components/game/GameTip'
 import { tip } from '@/lib/game/tips'
-import { MovesBell, MovesStrip, useMoves, type Move, type MoveAction } from './MovesBell'
+import GameSheet from './rewards/GameSheet'
+import GoalsPanel from './goals/GoalsPanel'
+import './founder.css'
 
 // Подсказки игры (п.1): страница не берёт gameUi — ставим слой сами (повторно не ставится).
 autoInstallGameTips()
@@ -72,7 +78,7 @@ function CeoTown() {
   const data = q.data
   if (!data) {
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-7xl flex-none flex-col gap-4 p-3 sm:p-4">
         <h1 className="page-title">Мой день</h1>
         {q.isPending
           ? <GameSkeleton blocks={[52, 64, 420]} />
@@ -90,9 +96,9 @@ function CeoTown() {
   })()
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <PortfolioMoves prefetch={prefetch} />
-      <GameStage title="Мой день" formats={FORMATS} format="city" onFormat={noFormat}>
+    <div className="flex min-h-0 w-full flex-1 flex-col">
+      <GameStage title="Мой день" formats={FORMATS} format="city" onFormat={noFormat}
+        actions={<><MyGoalsButton /><BizTodoButton /></>}>
         <CeoDesignView data={data} onPick={onPick} lookOf={lookOf} selectedId={selectedId} />
       </GameStage>
       {pop.pop && shown && (
@@ -199,30 +205,21 @@ function ceoPop(d: CeoTownView, pick: CeoPick, prefetch: Prefetch): { label: str
   }
   if (kind === 'cit') {
     const c = d.clan.citadel
+    const st = studioOf(c)
     return {
       label: `${c.title}: уровень ${c.level}`,
       body: (
         <PopShell icon={<Castle size={16} aria-hidden="true" />} chip={`ур. ${c.level}`} tone="gold" title={`${c.title} «${c.name}»`}
           sub={c.nextLevel != null ? `Дальше — ур. ${c.nextLevel} «${c.nextName}»` : 'Цитадель построена'}>
-          {c.req.length > 0 && (
-            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-              {c.req.map(r => (
-                <li key={r.key} className="flex flex-col gap-1">
-                  <span className="flex items-baseline justify-between gap-2 text-xs">
-                    <span className="text-surface-100">{r.name}</span>
-                    <span className="tabular-nums text-surface-300">{r.pct}% · {r.etaText}</span>
-                  </span>
-                  <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-full bg-white/10">
-                    <i className="block h-full w-full origin-left rounded-full"
-                      style={{ background: r.key === 'gold' ? '#FBBF24' : r.key === 'bricks' ? '#E57A4E' : '#A78BFA', transform: `scaleX(${Math.max(0, Math.min(100, r.pct)) / 100})` }} />
-                  </span>
-                </li>
-              ))}
-            </ul>
+          {c.nextLevel != null && (
+            <span className="flex flex-col gap-1" {...tip(['Своя студия', 'Растёт от монет всей команды.'])}>
+              <span className="text-xs tabular-nums text-surface-300">{st.text}</span>
+              <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-full bg-white/10">
+                <i className="block h-full w-full origin-left rounded-full bg-amber-400" style={{ transform: `scaleX(${st.pct / 100})` }} />
+              </span>
+            </span>
           )}
-          <p className="m-0 text-[13px] text-surface-200" {...tip(c.ready ? ['Можно улучшать', 'Улучшить — в главном городе.'] : 'level.citadel')}>
-            {c.ready ? 'Можно улучшать' : c.bottleneck ? `Узкое место: ${c.bottleneck.toLowerCase()}` : c.etaText}
-          </p>
+          {c.ready && <p className="m-0 text-[13px] text-surface-200" {...tip(['Можно улучшать', 'Улучшить — в главном городе.'])}>Можно улучшать</p>}
           <Link to="/game/city" className={BTN_MAIN}><Castle size={16} aria-hidden="true" />Главный город</Link>
         </PopShell>
       ),
@@ -285,48 +282,133 @@ function Gain({ text }: { text: string }) {
   )
 }
 
-// ─── Главные ходы по всему портфелю (WeBrand и проекты) — колокольчик ─────────────────
+// ─── Кнопки над картой: «Мои цели» и «По бизнесам» ─────────────────────────
 
-/** Куда ведёт ход: город бизнеса, люди с энергией на нуле или свободные. */
-function moveHref(m: Move): string {
+/** «Мои цели»: личное развитие основателя. Число — цели, не отмеченные сегодня. */
+function MyGoalsButton() {
+  const [open, setOpen] = useState(false)
+  const q = useGoals()
+  const n = (q.data?.mine ?? []).filter(g => g.status === 'active' && !g.checkedToday).length
+  return (
+    <>
+      <button type="button" className="gfd-chip" data-compact="" data-alert={n ? '' : undefined} onClick={() => setOpen(true)}
+        aria-haspopup="dialog" aria-label={n ? `Мои цели: ${n} ждут отметки сегодня` : 'Мои цели'}
+        {...tip(['Мои цели', 'Ставите цель и отмечаетесь каждый день — дом цели растёт.'])}>
+        <Sprout size={16} aria-hidden="true" style={{ color: '#4ADE80' }} />
+        <span className="gfd-label">Мои цели</span>
+        {n > 0 && <span className="gfd-n" aria-hidden="true">{n}</span>}
+      </button>
+      <GameSheet open={open} onClose={() => setOpen(false)} title="Моё развитие" width={480}>
+        <div className="gfd"><GoalsPanel isFounder title="Мои цели" /></div>
+      </GameSheet>
+    </>
+  )
+}
+
+interface BizTodo { key: string; icon: ReactNode; text: string; href: string; late?: boolean }
+interface BizGroup { id: string; name: string; color: string; items: BizTodo[] }
+
+/** Куда ведёт ход «куда смотреть»: город бизнеса, люди с энергией на нуле или свободные. */
+function moveHref(m: WorldView['moves'][number]): string {
   if (m.kind === 'energy') return '/game/team?show=lowEnergy'
   if (m.kind === 'free') return '/game/team?show=free'
   if (m.kind === 'overdue' && m.userId) return '/game/team?show=help'
-  if (m.townId) return `/game/town/${m.townId}`
+  if (m.townId) return `/game/town/${encodeURIComponent(m.townId)}`
   return '/game/world'
 }
 
-/** Одна доля: 0–1 или 0–100 → проценты. */
-const sharesPctOne = (v: number) => Math.round(v <= 1 ? v * 100 : v)
+const MAX_JOBS = 3
 
-const NO_MOVES: Move[] = []
+/** Дела основателя по бизнесам — только из GET /game/world: его задачи в бизнесе, заявки, ходы. */
+export function bizTodos(w: WorldView, myId: string | null | undefined): { groups: BizGroup[]; total: number } {
+  const order = w.portfolio.length ? w.portfolio.map(p => p.townId) : w.towns.map(t => t.id)
+  const groups: BizGroup[] = []
+  let total = 0
+  const team: BizTodo[] = w.moves.filter(m => !m.townId).map((m, i) => ({
+    key: `m${i}`, icon: <Users size={15} aria-hidden="true" />, text: m.text, href: moveHref(m),
+  }))
+  if (team.length) { groups.push({ id: '', name: 'Команда', color: '#94A3B8', items: team }); total += team.length }
+  for (const id of order) {
+    const town = w.towns.find(t => t.id === id)
+    const port = w.portfolio.find(p => p.townId === id)
+    const name = town?.name ?? port?.name ?? id
+    const href = `/game/town/${encodeURIComponent(id)}`
+    const items: BizTodo[] = []
+    const reqs = w.requests.filter(r => r.townId === id && r.status === 'pending').length
+    if (reqs) items.push({ key: 'req', icon: <Inbox size={15} aria-hidden="true" />, text: `Решить заявки команды: ${reqs}`, href })
+    const jobs = myId ? (town?.jobs ?? []).filter(j => j.npc === myId) : []
+    jobs.sort((a, b) => Number(b.late) - Number(a.late))
+    jobs.slice(0, MAX_JOBS).forEach(j => items.push({
+      key: `j${j.id}`, icon: j.late ? <AlertCircle size={15} aria-hidden="true" /> : <Hammer size={15} aria-hidden="true" />,
+      text: j.title, href: `/tasks/${j.id}`, late: j.late,
+    }))
+    if (jobs.length > MAX_JOBS) items.push({ key: 'more', icon: <Briefcase size={15} aria-hidden="true" />, text: `Ещё задач: ${jobs.length - MAX_JOBS}`, href })
+    w.moves.filter(m => m.townId === id).forEach((m, i) => items.push({
+      key: `m${i}`, icon: <Flag size={15} aria-hidden="true" />, text: m.text, href: moveHref(m),
+    }))
+    total += items.filter(x => x.key !== 'more').length
+    groups.push({ id, name, color: town?.color ?? '#94A3B8', items })
+  }
+  return { groups, total }
+}
 
-function PortfolioMoves({ prefetch }: { prefetch: Prefetch }) {
+/** «По бизнесам N»: что сделать основателю в каждом бизнесе. */
+function BizTodoButton() {
+  const [open, setOpen] = useState(false)
+  const myId = useAuthStore(s => s.user?.id)
   const q = useQuery({ queryKey: gameKeys.world, queryFn: gameApi.world, ...GAME_QUERY })
-  const w = q.data
-  const s = useMoves(w?.moves ?? NO_MOVES)
-  const action = (m: Move): MoveAction => ({
-    href: moveHref(m),
-    color: m.townId ? w?.towns.find(t => t.id === m.townId)?.color : undefined,
-    canGive: false,
-  })
-  const invested = w && w.investedShare > 0 ? sharesPctOne(w.investedShare) : null
+  const todo = q.data ? bizTodos(q.data, myId) : null
+  const n = todo?.total ?? 0
   return (
-    <section aria-label="Все проекты" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Link to="/game/team" {...prefetch(gameKeys.team, gameApi.team)} className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-surface-300 px-3 text-[13px] font-semibold text-surface-800 hover:bg-surface-100 lg:min-h-[36px] dark:border-surface-600 dark:text-surface-100 dark:hover:bg-surface-700', FOCUS)}>
-          <Users size={16} aria-hidden="true" />Команда
-        </Link>
-        <Link to="/game/world"
-          {...tip(invested != null
-            ? ['Все проекты', `Карта бизнесов сверху. WeBrand отдаёт проектам ${invested}% задач команды за неделю.`]
-            : ['Все проекты', 'Карта бизнесов сверху: куда движется каждый.'])}
-          className={clsx('inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-surface-900 px-3 text-[13px] font-semibold text-white hover:bg-surface-800 lg:min-h-[36px] dark:bg-surface-50 dark:text-surface-900 dark:hover:bg-white', FOCUS)}>
-          <Globe2 size={16} aria-hidden="true" />Сверху на все проекты
-        </Link>
-        {w && <MovesBell s={s} action={action} />}
-      </div>
-      <MovesStrip s={s} action={action} />
-    </section>
+    <>
+      <button type="button" className="gfd-chip" data-compact="" data-alert={n ? '' : undefined} onClick={() => setOpen(true)}
+        aria-haspopup="dialog" aria-label={n ? `По бизнесам: ${n} дел` : 'По бизнесам'}
+        {...tip(['По бизнесам', 'Ваши задачи, заявки команды и куда смотреть — по каждому бизнесу.'])}>
+        <Briefcase size={16} aria-hidden="true" style={{ color: '#7DB3F0' }} />
+        <span className="gfd-label">По бизнесам</span>
+        {n > 0 && <span className="gfd-n" aria-hidden="true">{n > 99 ? '99+' : n}</span>}
+      </button>
+      <GameSheet open={open} onClose={() => setOpen(false)} title="Дела по бизнесам" width={460}>
+        <div className="gfd" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {!todo
+            ? (q.isError
+              ? <GameError error={q.error} fallback="Не удалось загрузить бизнесы." onRetry={() => q.refetch()} />
+              : <p className="gsh-muted" style={{ margin: 0 }} role="status">Загружаем…</p>)
+            : todo.groups.length === 0
+              ? <p className="gsh-muted" style={{ margin: 0 }}>Бизнесов пока нет</p>
+              : (
+                <ul className="gfd-list" aria-label="Бизнесы">
+                  {todo.groups.map(g => (
+                    <li key={g.id || 'team'} className="gfd-card" aria-label={g.name}>
+                      <span className="gfd-row">
+                        <i className="gfd-dot" aria-hidden="true" style={{ background: g.color, boxShadow: `0 0 0 3px ${g.color}40` }} />
+                        <b className="gfd-name" style={{ flex: 1 }}>{g.name}</b>
+                        {g.id && (
+                          <Link to={`/game/town/${encodeURIComponent(g.id)}`} className="gsh-btn gsh-btn-sm" onClick={() => setOpen(false)}
+                            aria-label={`Войти в «${g.name}»`}>Войти<ArrowRight size={14} aria-hidden="true" /></Link>
+                        )}
+                      </span>
+                      {g.items.length === 0
+                        ? <span className="gfd-ok">Всё идёт</span>
+                        : (
+                          <ul className="gfd-list" style={{ gap: 0 }}>
+                            {g.items.map(t => (
+                              <li key={t.key}>
+                                <Link to={t.href} className="gfd-todo" data-late={t.late ? '' : undefined} onClick={() => setOpen(false)}>
+                                  <span className="gfd-ico">{t.icon}</span>
+                                  <span className="gfd-text" style={{ flex: 1 }}>{t.text}</span>
+                                  {t.late && <span className="sr-only"> — просрочено</span>}
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+        </div>
+      </GameSheet>
+    </>
   )
 }

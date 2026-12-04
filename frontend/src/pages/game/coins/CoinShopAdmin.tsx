@@ -1,28 +1,26 @@
 import { useId, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import clsx from 'clsx'
 import { Plus, Trash2 } from 'lucide-react'
 import {
   CATALOG_LIMITS, SHOP_STYLES, coinsApi, shopStyle, useCoinsInvalidate, useShop,
   type ShopItem, type ShopItemKind,
 } from '@/services/game-coins.api'
 import { errorText } from '../gameUi'
-import { FOCUS, MUTED } from '../founderKit'
 import { CoinIcon, ShopItemArt } from './CoinShop'
 import './coins.css'
+import '../founder.css'
 
 /**
- * Монеты (владелец 05.12.2026), экран основателя: каталог зданий за монеты (название, цена, стиль).
- * Обмена монет на деньги нет (п.15). Доступ — только основателю: страница, куда подключают,
- * сама проверяет роль.
+ * Монеты (владелец 05.12.2026; v3.1): экран основателя — каталог зданий за монеты (название, цена, рисунок).
+ * Живёт вкладкой «Здания» в листе «Магазин команды» (rewards/RewardsAdmin). Монеты — только игровая
+ * валюта: обмена на деньги нет и не будет. Доступ — только основателю (страница проверяет роль).
  */
 export interface CoinShopAdminProps {
   className?: string
+  /** false — не загружать (лист закрыт). */
+  enabled?: boolean
 }
-
-const SECTION = 'card flex flex-col gap-3 px-3 py-3'
-const H2 = 'text-base font-semibold'
 
 const toInt = (s: string) => {
   const t = String(s).replace(/\s/g, '').replace(',', '.')
@@ -31,8 +29,6 @@ const toInt = (s: string) => {
   return Number.isFinite(n) ? n : NaN
 }
 const newId = () => `it-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-
-// ─── каталог ────────────────────────────────────────────────────────────────
 
 function itemError(it: ShopItem): string | null {
   const name = it.name.trim()
@@ -65,32 +61,30 @@ function CatalogEditor({ items, className }: { items: ShopItem[]; className?: st
   }
 
   return (
-    <section className={clsx(SECTION, className)} aria-labelledby={headId}>
-      <h2 id={headId} className={H2} data-tip="Что можно купить за монеты: название, цена, рисунок">
-        Каталог зданий
-      </h2>
-      {list.length === 0 && <p className={clsx('text-sm', MUTED)}>Пусто</p>}
-      <ul className="flex flex-col gap-2">
+    <section className={['gfd gsh-sec', className].filter(Boolean).join(' ')} aria-labelledby={headId}>
+      <h2 id={headId} className="sr-only">Здания за монеты</h2>
+      {list.length === 0 && <p className="gsh-muted" style={{ margin: 0 }}>Пусто</p>}
+      <ul className="gfd-list">
         {list.map((it, i) => {
           const err = errors[i]
           const nameId = `${headId}-n${i}`, priceId = `${headId}-p${i}`, styleId = `${headId}-s${i}`
           return (
-            <li key={it.id} className="grid grid-cols-[48px_1fr_auto] items-center gap-2 rounded-xl border border-surface-200 p-2 dark:border-surface-700">
+            <li key={it.id} className="gfd-card" style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
               <ShopItemArt item={it} size={48} />
-              <div className="flex min-w-0 flex-col gap-2">
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <label htmlFor={nameId} className="sr-only">Название</label>
-                <input id={nameId} className="input min-h-[44px] text-base" placeholder="Название" maxLength={CATALOG_LIMITS.name}
+                <input id={nameId} className="gsh-input" placeholder="Название" maxLength={CATALOG_LIMITS.name}
                   value={it.name} onChange={e => patch(it.id, { name: e.target.value })} aria-invalid={dirty && !!err} />
-                <div className="flex gap-2">
+                <div style={{ display: 'flex', gap: 6 }}>
                   <label htmlFor={priceId} className="sr-only">Цена в монетах</label>
-                  <span className="relative">
-                    <input id={priceId} inputMode="numeric" className="input min-h-[44px] w-24 pr-8 text-base tabular-nums"
+                  <span style={{ position: 'relative', flex: 'none' }}>
+                    <input id={priceId} inputMode="numeric" className="gsh-input" style={{ width: 96, paddingRight: 30, fontVariantNumeric: 'tabular-nums' }}
                       value={Number.isFinite(it.price) ? String(it.price) : ''}
                       onChange={e => patch(it.id, { price: toInt(e.target.value) })} aria-invalid={dirty && !!err} />
                     <CoinIcon size={16} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
                   </span>
-                  <label htmlFor={styleId} className="sr-only">Стиль</label>
-                  <select id={styleId} className="input min-h-[44px] min-w-0 flex-1 text-base" value={shopStyle(it.styleKey, it.kind).key}
+                  <label htmlFor={styleId} className="sr-only">Рисунок</label>
+                  <select id={styleId} className="gsh-input" style={{ flex: 1, minWidth: 0 }} value={shopStyle(it.styleKey, it.kind).key}
                     onChange={e => { const st = shopStyle(e.target.value); patch(it.id, { styleKey: st.key, kind: st.kind }) }}>
                     <optgroup label="Здания">
                       {SHOP_STYLES.filter(x => x.kind === 'building').map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
@@ -100,51 +94,46 @@ function CatalogEditor({ items, className }: { items: ShopItem[]; className?: st
                     </optgroup>
                   </select>
                 </div>
-                {dirty && err && <span className="text-xs text-orange-600 dark:text-orange-400" role="alert">{err}</span>}
+                {dirty && err && <span className="gfd-small" style={{ color: '#FB923C' }} role="alert">{err}</span>}
               </div>
               <button type="button" onClick={() => setDraft(list.filter(x => x.id !== it.id))}
-                className={clsx('flex h-11 w-11 items-center justify-center self-start rounded-lg hover:bg-surface-100 dark:hover:bg-surface-700', MUTED, FOCUS)}
-                aria-label={`Убрать «${it.name || 'без названия'}»`} data-tip="Убрать из каталога">
+                className="gsh-x" aria-label={`Убрать «${it.name || 'без названия'}»`} data-tip="Убрать из каталога">
                 <Trash2 size={18} aria-hidden="true" />
               </button>
             </li>
           )
         })}
       </ul>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => add('building')} disabled={full}
-          className={clsx('btn-secondary min-h-[44px] gap-1', FOCUS)} data-tip={full ? `Не больше ${CATALOG_LIMITS.items} позиций` : undefined}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <button type="button" onClick={() => add('building')} disabled={full} className="gsh-btn"
+          data-tip={full ? `Не больше ${CATALOG_LIMITS.items} позиций` : 'Новое здание для городов команды'}>
           <Plus size={16} aria-hidden="true" />Здание
         </button>
-        <button type="button" onClick={() => add('decor')} disabled={full}
-          className={clsx('btn-secondary min-h-[44px] gap-1', FOCUS)}>
+        <button type="button" onClick={() => add('decor')} disabled={full} className="gsh-btn" data-tip="Дерево, фонтан, фонарь, клумба">
           <Plus size={16} aria-hidden="true" />Декор
         </button>
       </div>
       {dirty && (
-        <div className="flex gap-2">
+        <div style={{ display: 'flex', gap: 6, position: 'sticky', bottom: 0, paddingTop: 6, background: 'rgb(var(--surf-850, var(--surf-800)))' }}>
           <button type="button" onClick={() => save.mutate(list.map(it => ({ ...it, name: it.name.trim() })))}
-            disabled={!valid || save.isPending} className={clsx('cn-press btn-primary min-h-[48px] flex-1 text-base', FOCUS)}>
+            disabled={!valid || save.isPending} aria-busy={save.isPending} className="gsh-btn cn-press" data-main="" style={{ flex: 1 }}>
             Сохранить
           </button>
-          <button type="button" onClick={() => setDraft(null)} disabled={save.isPending}
-            className={clsx('btn-ghost min-h-[48px]', FOCUS)}>
-            Отменить
-          </button>
+          <button type="button" onClick={() => setDraft(null)} disabled={save.isPending} className="gsh-btn">Отменить</button>
         </div>
       )}
     </section>
   )
 }
 
-export default function CoinShopAdmin({ className }: CoinShopAdminProps) {
-  const shop = useShop()
-  if (shop.isLoading) return <div className={clsx('card px-4 py-8 text-center text-sm', MUTED, className)} role="status">Загружаю…</div>
+export default function CoinShopAdmin({ className, enabled = true }: CoinShopAdminProps) {
+  const shop = useShop(enabled)
+  if (shop.isLoading) return <p className={['gsh-muted', className].filter(Boolean).join(' ')} style={{ margin: 0 }} role="status">Загружаем…</p>
   if (shop.isError || !shop.data) {
     return (
-      <div className={clsx('card flex flex-col items-center gap-2 px-4 py-6 text-center text-sm', className)} role="alert">
-        <span>Не загрузилось</span>
-        <button type="button" className={clsx('btn-secondary min-h-[44px]', FOCUS)} onClick={() => void shop.refetch()}>Повторить</button>
+      <div className={className} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }} role="alert">
+        <span className="gsh-muted">Не загрузилось</span>
+        <button type="button" className="gsh-btn" onClick={() => void shop.refetch()}>Повторить</button>
       </div>
     )
   }

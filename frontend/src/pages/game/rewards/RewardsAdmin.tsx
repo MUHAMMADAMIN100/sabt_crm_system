@@ -1,20 +1,24 @@
-// «Игра» v3 (05.12.2026, п.11): награды у основателя — в «Команде».
-// RewardsAdminButton — значок «Награды N» (N — ждут решения) и лист с двумя вкладками:
-//  «Ждут» — вручить (когда: «пт, 15 дек») или отказать (причина; монеты вернутся автору);
-//  «Каталог» — что можно получить за монеты: название, значок, цена, лимит в месяц, с какого уровня,
-//  показывать ли вручение в главном городе. Только неденежные призы: суммы сервер не пропустит.
-// Игра не пишет в «Финансы» и «Смены»: выходной основатель оформляет в «Сменах» сам.
+// «Игра» v3.1 (05.12.2026): «Магазин команды» у основателя — в шапке «Команды».
+// RewardsAdminButton — значок «Магазин N» (N — заявки ждут решения) и лист с тремя вкладками:
+//  «Заявки» — вручить (когда: «пт, 15 дек») или отказать (причина; монеты вернутся автору);
+//  «Награды» — что можно получить за монеты: название, значок, цена, лимит в месяц, с какого уровня,
+//  показывать ли вручение в главном городе. Только неденежные призы: суммы сервер не пропустит;
+//  «Здания» — каталог зданий за монеты для городов команды (coins/CoinShopAdmin).
+// Монеты — только игровая валюта: обмена монет на деньги нет. Игра не пишет в «Финансы» и «Смены»:
+// выходной основатель оформляет в «Сменах» сам.
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Gift, Plus, Trash2 } from 'lucide-react'
+import { Plus, ShoppingBag, Trash2 } from 'lucide-react'
 import { gameApiV3, gameKeys, gameKeysV3 } from '@/services/game.api'
 import type { RewardClaim, RewardDef } from '@/types/game'
-import { FOCUS, errorText } from '../gameUi'
+import { errorText } from '../gameUi'
+import CoinShopAdmin from '../coins/CoinShopAdmin'
 import GameSheet from './GameSheet'
 import { useRewards } from './RewardsShop'
 import { Coin, REWARD_ICONS, RewardIco, coinsWord, dateShort, tp } from './rewardUi'
 import './rewards.css'
+import '../founder.css'
 
 /** Деньги в названии награды — нельзя (сервер тоже проверяет). */
 export const MONEY_RE = /\d\s*(с\.|сом|\$|usd|руб|₽)|сомон|\$|₽/i
@@ -28,26 +32,27 @@ function useRefresh() {
   }
 }
 
+/** «Магазин N» в шапке «Команды»: заявки на награды, каталог наград и каталог зданий за монеты. */
 export function RewardsAdminButton({ pending = [], className = '' }: { pending?: RewardClaim[]; className?: string }) {
   const [open, setOpen] = useState(false)
   const n = pending.length
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-        aria-label={n ? `Награды: ${n} ждут решения` : 'Награды: каталог'}
-        {...tp('Награды', 'Что ребята получают за монеты. Заявки подтверждаете вы.')}
-        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-surface-600 px-3 text-sm font-semibold text-surface-50 hover:bg-surface-700 lg:min-h-[36px] ${FOCUS} ${className}`}>
-        <Gift aria-hidden="true" className="h-4 w-4 text-amber-300" />Награды
-        {n > 0 && (
-          <span aria-hidden="true" className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-amber-400 px-1.5 text-xs font-bold text-surface-900">{n > 99 ? '99+' : n}</span>
-        )}
+        aria-label={n ? `Магазин команды: ${n} ждут решения` : 'Магазин команды'}
+        {...tp('Магазин команды', 'Здания и награды за монеты. Заявки на награды подтверждаете вы.')}
+        className={`gfd-chip ${className}`} data-alert={n ? '' : undefined} data-compact="">
+        <ShoppingBag aria-hidden="true" size={16} style={{ color: 'var(--g-gold, #FBBF24)' }} />
+        <span className="gfd-label">Магазин</span>
+        {n > 0 && <span className="gfd-n" aria-hidden="true">{n > 99 ? '99+' : n}</span>}
       </button>
       <RewardsAdminSheet open={open} onClose={() => setOpen(false)} fallback={pending} />
     </>
   )
 }
+export { RewardsAdminButton as TeamShopButton }
 
-type Tab = 'wait' | 'catalog'
+type Tab = 'wait' | 'catalog' | 'buildings'
 
 export function RewardsAdminSheet({ open, onClose, fallback = [] }: { open: boolean; onClose: () => void; fallback?: RewardClaim[] }) {
   const q = useRewards(open)
@@ -55,14 +60,21 @@ export function RewardsAdminSheet({ open, onClose, fallback = [] }: { open: bool
   const [tab, setTab] = useState<Tab>('wait')
   useEffect(() => { if (open) setTab(toReview.length ? 'wait' : 'catalog') }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <GameSheet open={open} onClose={onClose} title="Награды" width={480}>
-      <div className="gsh-seg" role="group" aria-label="Раздел">
-        <button type="button" aria-pressed={tab === 'wait'} onClick={() => setTab('wait')}>Ждут{toReview.length ? ` ${toReview.length}` : ''}</button>
-        <button type="button" aria-pressed={tab === 'catalog'} onClick={() => setTab('catalog')}>Каталог</button>
+    <GameSheet open={open} onClose={onClose} title="Магазин команды" width={480}>
+      <div className="gfd" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="gsh-seg" role="group" aria-label="Раздел">
+          <button type="button" aria-pressed={tab === 'wait'} onClick={() => setTab('wait')}>Заявки{toReview.length ? ` ${toReview.length}` : ''}</button>
+          <button type="button" aria-pressed={tab === 'catalog'} onClick={() => setTab('catalog')}
+            {...tp('Награды', 'Выходной, обед с командой, курс, выбор задачи, звание — без денег.')}>Награды</button>
+          <button type="button" aria-pressed={tab === 'buildings'} onClick={() => setTab('buildings')}
+            {...tp('Здания', 'Что каждый может купить за монеты для своего города.')}>Здания</button>
+        </div>
+        {tab === 'wait'
+          ? <ClaimsToReview claims={toReview} />
+          : tab === 'buildings'
+            ? <CoinShopAdmin enabled={open} />
+            : q.data ? <CatalogEditor items={q.data.catalog} /> : <p className="gsh-muted" style={{ margin: 0 }}>{q.isError ? errorText(q.error, 'Не удалось загрузить каталог') : 'Загружаем…'}</p>}
       </div>
-      {tab === 'wait'
-        ? <ClaimsToReview claims={toReview} />
-        : q.data ? <CatalogEditor items={q.data.catalog} /> : <p className="gsh-muted" style={{ margin: 0 }}>{q.isError ? errorText(q.error, 'Не удалось загрузить каталог') : 'Загружаем…'}</p>}
     </GameSheet>
   )
 }
@@ -181,10 +193,10 @@ function CatalogEditor({ items: initial }: { items: RewardDef[] }) {
                   <input className="gsh-input" value={x.note} maxLength={200} onChange={e => patch(x.id, { note: e.target.value })} placeholder="по согласованию, не в пятницу" />
                 </label>
                 <span style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 13 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 36 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44 }}>
                     <input type="checkbox" checked={x.active} onChange={e => patch(x.id, { active: e.target.checked })} />В магазине
                   </label>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 36 }} {...tp('В главном городе', 'Вручение увидят все в ленте главного города.')}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44 }} {...tp('В главном городе', 'Вручение увидят все в ленте главного города.')}>
                     <input type="checkbox" checked={x.public} onChange={e => patch(x.id, { public: e.target.checked })} />Показать всем
                   </label>
                   <button type="button" className="gsh-btn gsh-btn-sm" style={{ marginLeft: 'auto' }} aria-label={`Удалить: ${x.name || 'новая награда'}`}

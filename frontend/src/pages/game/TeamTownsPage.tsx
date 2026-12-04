@@ -4,8 +4,10 @@
 // Страница отвечает за данные (gameApi.team), доступ (только основатель — FounderGate),
 // фильтр в адресе (?show= — на него ссылаются «Бизнесы» и «Итоги недели») и лист человека
 // (PersonSheet, v3 п.10): оснащение-переключатели, «Похвалить» (PraiseDialog → POST /game/praise),
-// «Дать задачу», «1:1», бонус монетами. В шапке — «Награды N» (заявки на награды и каталог, п.11).
-// Зарплаты и сумм денег в игре нет (п.4, п.15). Только имена, без должностей.
+// «Дать задачу», «1:1», бонус монетами. v3.1: в шапке — «Цели N» (цели команды на одобрение, лист)
+// и «Магазин N» (заявки на награды, каталог наград и зданий за монеты — один лист «Магазин команды»).
+// Страница без карты: прокручивается внутри оболочки игры (SHELL.md). Денег в игре нет: ни зарплат,
+// ни сумм, ни обмена монет. Только имена, без должностей.
 import { useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { gameApi, gameKeys } from '@/services/game.api'
@@ -18,7 +20,7 @@ import { GameTabs } from './gameUi'
 import TeamDesignView, { TEAM_FILTER_KEYS, type TeamFilter } from './design/team/TeamDesignView'
 import PersonSheet from './design/team/PersonSheet'
 import { RewardsAdminButton } from './rewards/RewardsAdmin'
-import GoalsApproval from './goals/GoalsApproval'
+import { GoalsApprovalButton } from './goals/GoalsApproval'
 
 type Person = TeamView['people'][number]
 
@@ -53,7 +55,7 @@ function TeamTowns() {
 
   if (!data) {
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-7xl flex-none flex-col gap-4 p-3 sm:p-4">
         <GameTabs />
         <h1 className="page-title">Команда</h1>
         {q.isPending
@@ -66,15 +68,13 @@ function TeamTowns() {
   const picked = pickedId ? data.people.find(p => p.id === pickedId) ?? null : null
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-7xl flex-none flex-col gap-4 p-3 sm:p-4">
       <GameTabs />
       <TeamDesignView data={data} onPick={onPick} filter={filter} onFilter={setFilter}
-        actions={<RewardsAdminButton pending={data.rewardClaims ?? []} />} />
+        actions={<><GoalsApprovalButton /><RewardsAdminButton pending={data.rewardClaims ?? []} /></>} />
       <PersonSheet person={picked} catalog={data.propsCatalog ?? NO_PROPS} people={data.people}
         free={picked ? isFree(picked) : false} starred={picked ? !!starred[picked.id] : false}
         onClose={closeSheet} onPraise={openPraise} />
-      {/* Личное развитие: цели команды ждут одобрения основателя (пусто — блока нет). */}
-      <GoalsApproval />
       <PraiseDialog target={praise} onClose={closePraise} onSent={markSent} />
     </div>
   )

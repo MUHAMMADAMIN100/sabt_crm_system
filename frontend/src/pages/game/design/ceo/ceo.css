@@ -264,3 +264,40 @@
   .gceo--full .gceo-side.g-sheet { position: fixed; height: calc(100dvh - 72px - env(safe-area-inset-top)); }
   .gceo-side.g-sheet .gceo-panel { padding: 0; background: transparent; }
 }
+
+/* ─── v3.1 (05.12.2026, «под картой ничего»): в оболочке игры карта — на весь экран ───
+   Шапки нет (раздел виден во вкладке оболочки, кнопки GameStage — в её панели). Уровень, индексы
+   и «Главный ход» — одним слоем поверх карты слева сверху (.gceo-ovl). Вне полного экрана
+   слой не нужен: display: contents — части остаются в сетке как раньше. */
+.gceo-ovl { display: contents; }
+.gceo--full .gceo-top { display: none; }
+.gceo--full {
+  flex: 1 1 auto; height: 100%; min-height: 0; padding-bottom: 0;
+  grid-template-rows: minmax(0, 1fr); grid-template-areas: 'map';
+}
+.gceo--full .gceo-map { display: block; min-height: 0; overflow: hidden; }
+.gceo--full .gceo-vp { height: 100%; }
+.gceo--full .gceo-ovl {
+  grid-area: map; align-self: start; justify-self: start; position: relative; z-index: 12;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  margin: 8px; max-width: min(640px, calc(100% - 72px)); pointer-events: none;
+}
+.gceo--full .gceo-ovl > * { pointer-events: auto; }
+.gceo--full .gceo-hud {
+  min-height: 0; padding: 4px 8px; border: 1px solid var(--gceo-line); border-radius: 14px;
+  background: var(--gceo-hud); box-shadow: 0 10px 28px rgba(0, 0, 0, .32);
+}
+.gceo--full .gceo-move {
+  min-height: 0; max-width: 100%; padding: 6px 8px; border: 1px solid var(--gceo-gold-line); border-radius: 14px;
+  background: var(--gceo-hud); box-shadow: 0 10px 28px rgba(0, 0, 0, .32);
+}
+.gceo--full .gceo-me { cursor: help; }
+@media (max-width: 767px) {
+  /* телефон: уровень — в подсказке; панель «Дома недели» — нижний лист */
+  .gceo--full { grid-template-areas: 'map'; padding-bottom: 0; }
+  .gceo--full .gceo-vp { height: 100%; }
+  .gceo--full .gceo-ovl { margin: 8px; max-width: calc(100% - 16px); }
+  .gceo--full .gceo-me, .gceo--full .gceo-sep { display: none; }
+  .gceo--full .gceo-hud { width: 100%; }
+  .gceo--full .gceo-move { width: 100%; }
+}

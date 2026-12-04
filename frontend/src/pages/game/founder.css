@@ -1,0 +1,71 @@
+/* «Игра» v3.1 (05.12.2026): экраны основателя — кнопки-значки с числом над картой и в шапке
+   «Команды», листы «Цели», «Магазин команды», «Мои цели», «По бизнесам».
+   Цвета — surface-* CRM и --g-* из game.css (листы рисуются с классом game-root).
+   Движение — только transform и opacity; при prefers-reduced-motion — без анимации. */
+
+/* кнопка-значок: «Цели 2», «Магазин 1», «По бизнесам 5» — в шапке «Команды» и в панели оболочки
+   (actions GameStage уходят порталом в панель: там 44 px на телефоне, 36 px на компьютере, как соседи) */
+.gfd-chip {
+  min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 12px; flex: none; position: relative;
+  border: 1px solid rgb(var(--surf-700)); background: rgb(var(--surf-800)); color: rgb(var(--surf-50));
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; cursor: pointer;
+  text-decoration: none; white-space: nowrap;
+}
+@media (min-width: 1024px) { .gfd-chip { min-height: 36px; } }
+.gfd-chip:hover { background: rgb(var(--surf-700)); }
+.gfd-chip:focus-visible { outline: 2px solid rgb(var(--prim-400, 96 165 250)); outline-offset: 2px; }
+.gfd-chip[data-alert] { border-color: var(--g-gold-line, rgba(251, 191, 36, .55)); }
+.gfd-n {
+  min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 999px;
+  background: var(--g-gold, #FBBF24); color: var(--g-gold-ink, #1F1503);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+@media (max-width: 767px) {
+  /* телефон: только значок и число, подпись — в подсказке */
+  .gfd-chip[data-compact] .gfd-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .gfd-chip[data-compact] { padding: 0 10px; min-width: 44px; justify-content: center; }
+}
+
+/* листы основателя: на телефоне всё нажимаемое — не меньше 44 px */
+@media (max-width: 767px) {
+  .gfd .gsh-btn, .gfd .gsh-btn-sm, .gfd .gsh-seg button, .gfd .gsh-input { min-height: 44px; }
+}
+.gfd-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.gfd-card {
+  box-sizing: border-box; padding: 10px; border-radius: 14px; border: 1px solid rgb(var(--surf-700));
+  background: rgb(var(--surf-800)); display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.gfd-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.gfd-grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gfd-name { font-size: 14px; line-height: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gfd-text { font-size: 13px; line-height: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gfd-small { font-size: 12px; line-height: 16px; color: rgb(var(--surf-300)); }
+.gfd-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.gfd-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+
+/* «По бизнесам»: дела основателя по каждому бизнесу */
+.gfd-todo {
+  min-height: 44px; box-sizing: border-box; padding: 6px 8px; border-radius: 10px; color: inherit; text-decoration: none;
+  display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 17px;
+}
+.gfd-todo:hover { background: rgb(var(--surf-700)); }
+.gfd-todo:focus-visible { outline: 2px solid rgb(var(--prim-400, 96 165 250)); outline-offset: 2px; }
+.gfd-todo[data-late] .gfd-ico { color: #FB923C; }
+.gfd-ico { flex: none; width: 18px; display: inline-flex; justify-content: center; color: rgb(var(--surf-300)); }
+.gfd-ok { font-size: 13px; color: #4ADE80; padding: 4px 8px; }
+
+/* «Правила»: игровые карточки-фразы */
+.gfd-rules { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.gfd-rule {
+  min-height: 96px; box-sizing: border-box; padding: 12px; border-radius: 16px; display: flex; align-items: center; gap: 12px;
+  background: rgb(var(--surf-100)); color: rgb(var(--surf-900));
+}
+:is(.dark, .t-dark) .gfd-rule { background: rgba(51, 59, 72, .45); color: rgb(var(--surf-50)); }
+.gfd-rule:focus-visible { outline: 2px solid rgb(var(--prim-400, 96 165 250)); outline-offset: 2px; }
+.gfd-tile { flex: none; width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 28px; line-height: 1; }
+.gfd-rule b { display: block; font-size: 16px; line-height: 21px; font-weight: 700; }
+.gfd-rule small { display: block; margin-top: 2px; font-size: 13px; line-height: 17px; opacity: .8; }
+
+@keyframes gfd-pop { from { opacity: 0; transform: translateY(6px); } }
+.gfd-rule, .gfd-card { animation: gfd-pop .24s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .gfd-rule, .gfd-card { animation: none; } }

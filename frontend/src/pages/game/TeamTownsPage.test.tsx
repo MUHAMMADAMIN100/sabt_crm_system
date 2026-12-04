@@ -4,12 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// «Команда» (04.12.2026, вид по макету; v3 — 05.12.2026): фильтры (и ?show= в адресе), зарплаты
+// «Команда» (04.12.2026, вид по макету; v3 — 05.12.2026; v3.1): фильтры (и ?show= в адресе), зарплаты
 // и сумм денег нет, лист человека: оснащение-переключатели, «Похвалить» / «1:1» / «Дать задачу»,
-// награды основателя («Вручить»), доступ.
+// «Магазин команды» («Вручить», вкладки наград и зданий, обмена монет на деньги нет),
+// «Цели N» — лист одобрения целей, доступ.
 const mocks = vi.hoisted(() => ({
   user: { id: 'f1', name: 'Владелец', role: 'founder', isActive: true } as any,
   team: vi.fn(), praise: vi.fn(), setPersonProps: vi.fn(), rewards: vi.fn(), approveClaim: vi.fn(),
+  toApprove: [] as any[], approveGoal: vi.fn(),
 }))
 
 vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user }) }))
@@ -31,7 +33,8 @@ vi.mock('@/services/game-goals.api', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/services/game-goals.api')>()
   return {
     ...m,
-    useGoals: () => ({ data: { mine: [], toApprove: [] }, isLoading: false, isError: false, isSuccess: true, refetch: vi.fn() }),
+    useGoals: () => ({ data: { mine: [], toApprove: mocks.toApprove }, isLoading: false, isError: false, isSuccess: true, refetch: vi.fn() }),
+    goalsApi: { ...m.goalsApi, approve: mocks.approveGoal },
   }
 })
 
@@ -110,6 +113,8 @@ describe('TeamTownsPage', () => {
   beforeEach(() => {
     mocks.user = { id: 'f1', name: 'Владелец', role: 'founder', isActive: true }
     mocks.team.mockReset().mockResolvedValue(view)
+    mocks.toApprove = []
+    mocks.approveGoal.mockReset().mockResolvedValue({})
     mocks.praise.mockReset().mockResolvedValue({ ok: true })
     mocks.setPersonProps.mockReset().mockResolvedValue([])
     mocks.approveClaim.mockReset().mockResolvedValue({ ...view.rewardClaims[0], status: 'approved', when: 'пт, 15 дек' })
@@ -183,17 +188,36 @@ describe('TeamTownsPage', () => {
     expect(mocks.setPersonProps).toHaveBeenCalledWith('u1', { items: [{ id: 'internet', has: false }] })
   })
 
-  it('награды: «Награды 1» — заявка ждёт, «Вручить» с датой', async () => {
+  it('«Магазин команды»: заявка ждёт — «Вручить» с датой; вкладки «Награды» и «Здания», обмена на деньги нет', async () => {
     const user = userEvent.setup()
     renderPage()
-    const btn = await screen.findByRole('button', { name: 'Награды: 1 ждут решения' })
+    const btn = await screen.findByRole('button', { name: 'Магазин команды: 1 ждут решения' })
     await act(async () => { await user.click(btn) })
-    const sheet = await screen.findByRole('dialog', { name: 'Награды' })
+    const sheet = await screen.findByRole('dialog', { name: 'Магазин команды' })
+    const seg = within(sheet).getByRole('group', { name: 'Раздел' })
+    expect(within(seg).getByRole('button', { name: 'Награды' })).toBeInTheDocument()
+    expect(within(seg).getByRole('button', { name: 'Здания' })).toBeInTheDocument()
+    expect(sheet.textContent).not.toMatch(/курс|обмен|сомони|\d\s?с\./i)
     const give = await within(sheet).findByRole('button', { name: 'Вручить: Далер — Обед с командой' })
     await act(async () => { await user.click(give) })
     await act(async () => { await user.type(within(sheet).getByLabelText('Когда вручите: Далер'), 'пт, 15 дек') })
     await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Вручить' })) })
     expect(mocks.approveClaim).toHaveBeenCalledWith('c1', { when: 'пт, 15 дек' })
+  })
+
+  it('«Цели 1» в шапке: лист одобрения, «Одобрить» — goalsApi.approve; под видом списка целей нет', async () => {
+    mocks.toApprove = [{
+      id: 'g1', userId: 'u1', userName: 'Мадина Каримова', title: 'Читать 20 минут', kind: 'personal', targetDays: 21,
+      status: 'pending', checkins: 0, checkedToday: false, streak: 0, stage: 0, createdAt: '2026-12-04T09:00:00Z', approvedAt: null, reason: null,
+    }]
+    const user = userEvent.setup()
+    renderPage()
+    const btn = await screen.findByRole('button', { name: 'Цели: 1 ждут одобрения' })
+    expect(screen.queryByRole('button', { name: /^Одобрить цель/ })).not.toBeInTheDocument()
+    await act(async () => { await user.click(btn) })
+    const sheet = await screen.findByRole('dialog', { name: 'Цели команды' })
+    await act(async () => { await user.click(within(sheet).getByRole('button', { name: 'Одобрить цель: Мадина, Читать 20 минут' })) })
+    expect(mocks.approveGoal).toHaveBeenCalledWith('g1')
   })
 
   it('энергия: батарейка, причины, совет и «Работает в 3 бизнесах»; фильтр «Энергия на нуле»', async () => {

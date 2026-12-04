@@ -198,3 +198,27 @@ export function usePrefetch() {
     return { onMouseEnter: run, onFocus: run }
   }, [qc])
 }
+
+/**
+ * «Своя студия» (Цитадель) одной полосой (v3.1, владелец 05.12.2026): растёт от монет всей команды,
+ * без сумм денег и без «узких мест». Сервер с одной валютой шлёт требование 'coins' — берём его;
+ * старый сервер (три ресурса) — общий прогресс по самому отстающему требованию, без названий ресурсов.
+ */
+export function studioOf(c: { level: number; nextLevel: number | null; req: { key: string; have: number | null; need: number | null; pct: number }[] }): {
+  pct: number
+  /** «120 из 300 монет команды» или «40%». */
+  text: string
+  done: boolean
+} {
+  if (c.nextLevel == null) return { pct: 100, text: 'построена', done: true }
+  const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)))
+  const coins = c.req.find(r => r.key === 'coins')
+  if (coins) {
+    const pct = clamp(coins.pct)
+    const text = coins.have != null && coins.need != null ? `${coins.have} из ${coins.need} монет команды` : `${pct}%`
+    return { pct, text, done: pct >= 100 }
+  }
+  if (!c.req.length) return { pct: 0, text: '0%', done: false }
+  const pct = clamp(Math.min(...c.req.map(r => r.pct)))
+  return { pct, text: `${pct}%`, done: pct >= 100 }
+}
