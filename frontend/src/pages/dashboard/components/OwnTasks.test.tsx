@@ -27,13 +27,13 @@ vi.mock('react-hot-toast', () => {
 
 const TODAY = '2026-10-11'
 
-function Harness() {
+function Harness({ day = TODAY }: { day?: string }) {
   const own = useOwnTasks(TODAY)
-  return <OwnDayTasks dayKey={TODAY} todayKey={TODAY} own={own} />
+  return <OwnDayTasks dayKey={day} todayKey={TODAY} own={own} />
 }
-function renderHarness() {
+function renderHarness(day?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><Harness day={day} /></QueryClientProvider>)
 }
 /** Обещание, которое разрешаем вручную, — «сервер ещё думает». */
 function deferred<T>() {
@@ -90,6 +90,29 @@ describe('свои задачи — мгновенный отклик', () => {
 
     await userEvent.type(screen.getByLabelText('Новая своя задача'), 'Не сохранится{Enter}')
     await waitFor(() => expect(screen.queryByText('Не сохранится')).not.toBeInTheDocument())
+  })
+})
+
+describe('свои задачи — прошедший день', () => {
+  beforeEach(() => {
+    Object.values(mocks).forEach(m => m.mockReset())
+    mocks.own.mockResolvedValue([])
+  })
+
+  // Заявка видеографа 03.12.2026: вчерашнюю съёмку нельзя было записать —
+  // строка в прошедшем дне ставила задачу на сегодня.
+  it('запись в прошедший день встаёт в этот день и сразу сделанной', async () => {
+    mocks.create.mockImplementation(async (v: any) => ({ id: 'real-3', ...v }))
+    renderHarness('2026-10-09')
+    await waitFor(() => expect(mocks.own).toHaveBeenCalledTimes(1))
+
+    await userEvent.type(screen.getByLabelText('Новая своя задача'), 'Съёмка Хроно{Enter}')
+    const sent = mocks.create.mock.calls[0][0]
+    expect(sent).toMatchObject({ title: 'Съёмка Хроно', scope: 'personal', status: 'done' })
+    expect(sent.deadline).toBe(new Date('2026-10-09T12:00:00').toISOString())
+    // строка осталась в своём дне (не уехала на сегодня) и стоит готовой
+    expect(screen.getByText('Съёмка Хроно')).toBeInTheDocument()
+    expect(screen.getByTitle('Снять отметку')).toBeInTheDocument()
   })
 })
 

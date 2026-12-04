@@ -80,6 +80,14 @@ describe('CrmFeedbackPage', () => {
     expect(feedbackAge(items[1] as any, now)).toMatch(/^сделано 2 дек/)
   })
 
+  it('возраст — по календарным дням: вчерашняя вечерняя заявка — «вчера»', () => {
+    const now = new Date('2026-12-04T09:00:00').getTime()
+    const at = (iso: string) => ({ status: 'new', createdAt: new Date(iso).toISOString() }) as any
+    expect(feedbackAge(at('2026-12-03T18:00:00'), now)).toBe('вчера')
+    expect(feedbackAge(at('2026-12-04T08:00:00'), now)).toBe('сегодня')
+    expect(feedbackAge(at('2026-12-02T23:00:00'), now)).toBe('ждёт 2 дн.')
+  })
+
   it('не основателю — только сообщение', async () => {
     mocks.user = { id: 'u1', role: 'employee', isActive: true }
     renderPage()

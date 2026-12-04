@@ -52,8 +52,11 @@ export function feedbackAge(f: FeedbackItem, now = Date.now()): string {
     const d = f.resolvedAt ? new Date(f.resolvedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
     return `${f.status === 'done' ? 'сделано' : 'отклонено'}${d ? ` ${d}` : ''}`
   }
-  const days = Math.floor((now - new Date(f.createdAt).getTime()) / 86_400_000)
-  return days <= 0 ? 'сегодня' : `ждёт ${days} дн.`
+  // Календарные дни, а не полные сутки: вчерашняя заявка в 18:00 утром
+  // показывалась «сегодня».
+  const startOf = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime() }
+  const days = Math.round((startOf(now) - startOf(new Date(f.createdAt).getTime())) / 86_400_000)
+  return days <= 0 ? 'сегодня' : days === 1 ? 'вчера' : `ждёт ${days} дн.`
 }
 
 const when = (iso?: string | null) =>

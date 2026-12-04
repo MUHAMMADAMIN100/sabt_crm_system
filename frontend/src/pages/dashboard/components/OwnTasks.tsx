@@ -214,8 +214,12 @@ export function useOwnTasks(todayKey: string) {
   return {
     byDay,
     of: (day: string) => byDay[day] || [],
-    add: (title: string, day: string, time: string | null) =>
-      create({ title, day, time }, `Добавлено на ${dayWord(day, todayKey)}`),
+    /** В прошедший день записывают уже сделанное (съёмку, выезд) — такая
+     *  запись сразу стоит готовой и остаётся в своём дне, а не переезжает на
+     *  сегодня как незакрытая (заявка видеографа 03.12.2026). */
+    add: (title: string, day: string, time: string | null) => day < todayKey
+      ? create({ title, day, time, done: true }, `Записано на ${dayWord(day, todayKey)}`)
+      : create({ title, day, time }, `Добавлено на ${dayWord(day, todayKey)}`),
     toggle: (t: OwnTask) => { void setDone(t, !t.done) },
     move: (t: OwnTask, day: string) => { void moveTo(t, day, `Перенесено на ${dayWord(day, todayKey)}`) },
     remove: (t: OwnTask) => { void remove(t) },
@@ -451,6 +455,8 @@ function OwnInput({ target, todayKey, own, autoFocus, onEscape, compact }: {
   }
   const placeholder = target === todayKey
     ? 'Что нужно сделать сегодня?'
+    : target < todayKey
+    ? `Что сделано ${format(dayDate(target), 'd MMMM', { locale: ru })}?`
     : `Что нужно сделать ${format(dayDate(target), 'd MMMM', { locale: ru })}?`
 
   return (
@@ -504,8 +510,9 @@ function OwnInput({ target, todayKey, own, autoFocus, onEscape, compact }: {
 /** Свои задачи в окне дня. Отдельного заголовка нет: своя задача — такая же
  *  задача дня, поэтому блок стоит ВНУТРИ раздела «Задачи» (решение владельца
  *  11.10.2026): строка ввода и под ней свои задачи, дальше — задачи из
- *  контент-плана. Из прошедшего дня новая задача ставится на сегодня —
- *  незакрытая всё равно переехала бы туда. */
+ *  контент-плана. В прошедший день записывают сделанное: запись встаёт в
+ *  этот день сразу готовой (раньше уходила на сегодня — видеограф не мог
+ *  записать вчерашнюю съёмку, заявка 03.12.2026). */
 export function OwnDayTasks({ dayKey, todayKey, own, autoFocus, className }: {
   dayKey: string; todayKey: string; own: OwnTasksApi
   /** День открыт кнопкой «+ Своя задача» — курсор сразу в строке. */
@@ -516,8 +523,8 @@ export function OwnDayTasks({ dayKey, todayKey, own, autoFocus, className }: {
   const past = dayKey < todayKey
   return (
     <div className={clsx('space-y-2', className ?? 'mb-2')}>
-      <OwnInput target={past ? todayKey : dayKey} todayKey={todayKey} own={own} autoFocus={autoFocus} />
-      {past && <p className="text-[11px] text-surface-400 dark:text-surface-500">Этот день прошёл — новая задача встанет на сегодня.</p>}
+      <OwnInput target={dayKey} todayKey={todayKey} own={own} autoFocus={autoFocus} />
+      {past && <p className="text-[11px] text-surface-400 dark:text-surface-500">День прошёл — запись встанет сюда уже сделанной.</p>}
       {tasks.map(t => <OwnRow key={t.id} t={t} own={own} todayKey={todayKey} />)}
     </div>
   )
