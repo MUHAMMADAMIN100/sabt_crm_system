@@ -3,12 +3,12 @@
 // Вид — design/me/MyTownGame: в шапке только монеты и сундук дня; человечек за своей работой
 // (RoleScene, клик — меню «Отметить цель», «Магазин», «Сообщить о результате», «Задачи дня»);
 // свой дом — HouseVariant по houseStyleFor(userId), вокруг — дома целей и купленные здания.
-// Страница отвечает за данные (gameApi.me — свежие 60 с, цели, магазин), сундук (gameApi.openChest),
+// Страница отвечает за данные (gameApi.me — свежие 60 с, цели), сундук (gameApi.openChest),
 // листы (design/me/MyTownSheets) и маленькое окно над объектом карты (дом-проект, свой дом).
 // «Открыть» у задачи ведёт на задачу в CRM: игра ничего не закрывает за человека.
 // Реальных денег в игре нет: ни сумм, ни зарплаты, ни обмена монет на деньги (решение 05.12).
 // Энергии, коммуналки, веса, битвы месяца у сотрудника нет.
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
@@ -20,7 +20,6 @@ import GameHud, { useInGameShell } from '@/components/game/GameHud'
 import { HOUSE_STYLES, houseStyleFor } from '@/components/game/houses/HouseVariants'
 import { gameApi, gameKeys } from '@/services/game.api'
 import { useGoals } from '@/services/game-goals.api'
-import { useShop } from '@/services/game-coins.api'
 import type { House, MyGameView } from '@/types/game'
 import MyTownGame, { type MyMenu } from './design/me/MyTownGame'
 import { GoalsSheet, ResultSheet, ShopSheet, TodaySheet } from './design/me/MyTownSheets'
@@ -55,15 +54,10 @@ function MyBody({ data }: { data: MyGameView }) {
   const [sheet, setSheet] = useState<MyMenu | null>(null)
   const founder = data.me.role === 'founder'
 
-  // Дома целей и купленные здания — вокруг своего дома.
+  // Дома целей и купленные здания — вокруг своего дома. Купленное — из /game/me (покупки на сервере):
+  // не пропадает, если основатель снял позицию с продажи; каталог магазина нужен только в листе «Магазин».
   const goalsQ = useGoals()
-  const shopQ = useShop()
-  const owned = useMemo(() => {
-    const s = shopQ.data
-    if (!s) return []
-    const have = new Set(s.owned)
-    return s.buildings.filter(b => have.has(b.id))
-  }, [shopQ.data])
+  const owned = data.owned
   const goals = goalsQ.data?.mine
 
   // Дом цели на карте — сразу лист целей; дом-проект и свой дом — окошко над ним.
@@ -165,7 +159,7 @@ function HousePop({ house: h, color }: { house: House; color: string }) {
 
 function HomePop({ data, onShop }: { data: MyGameView; onShop: () => void }) {
   const me = data.me
-  const style = HOUSE_STYLES.find(s => s.id === houseStyleFor(me.id, me.role))
+  const style = HOUSE_STYLES.find(s => s.id === houseStyleFor(me.id, me.roleLabel))
   return (
     <div className="flex flex-col gap-2">
       <b className="text-[15px] font-semibold">Мой дом</b>

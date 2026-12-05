@@ -2,6 +2,9 @@
 
 .gl-house { position: relative; display: inline-flex; align-items: flex-end; justify-content: center; }
 
+/* Сетка целей — по ширине места (лист игры 420–480 px — одна колонка, страница — несколько). */
+.gl-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); margin: 0; padding: 0; list-style: none; }
+
 /* Дом подрастает после отметки «Сделал сегодня». */
 .gl-grow { transform-origin: 50% 90%; animation: gl-grow 620ms cubic-bezier(.34, 1.56, .64, 1) both; }
 @keyframes gl-grow {

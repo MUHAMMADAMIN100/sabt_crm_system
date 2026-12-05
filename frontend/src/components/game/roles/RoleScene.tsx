@@ -65,8 +65,9 @@ export function roleSceneKind(role: string | null | undefined): RoleSceneKind {
   if (/директор|руковод|продюсер|проджект|проект-менедж|менеджер проект|^pm\b|director|producer/.test(r)) return 'pm'
   if (/монтаж|дизайн|editor|designer/.test(r)) return 'edit'
   if (/видеограф|оператор|videograph/.test(r)) return 'shoot'
-  if (/смм|smm|таргет|сторис|stories|target/.test(r)) return 'smm'
+  // продажи раньше СММ: «Менеджер продаж (СММ)» — это продажи, а не сцена СММ
   if (/продаж|sales/.test(r)) return 'sales'
+  if (/смм|smm|таргет|сторис|stories|target/.test(r)) return 'smm'
   if (/разработ|программист|developer/.test(r)) return 'dev'
   return 'desk'
 }
@@ -102,6 +103,11 @@ const SKIN = '#E0AC83'
 
 const hash = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h }
 const pct = (v: number, of: number) => (v / of * 100) + '%'
+/** Кнопка-человечек: по месту в сцене, но не меньше 44×44 px (телефон) — растёт от своей середины. */
+const hitBox = (x: number, y: number, w: number, h: number): CSSProperties => {
+  const W = `max(44px, ${pct(w, 200)})`, H = `max(44px, ${pct(h, 140)})`
+  return { left: `calc(${pct(x + w / 2, 200)} - ${W} / 2)`, top: `calc(${pct(y + h / 2, 140)} - ${H} / 2)`, width: W, height: H }
+}
 const vars = (o: Record<string, string>) => o as unknown as CSSProperties
 const delay = (s: number): CSSProperties => ({ animationDelay: s + 's' })
 
@@ -500,7 +506,7 @@ function RoleScene({ role, userId, name, look, gender, state, task, onAction, me
 
         <button ref={hitRef} type="button" className="rs-hit" aria-label={`${name}: действия`} title={`${name} — ${stateWord}`}
           aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen((v) => !v)}
-          style={{ left: pct(hx, 200), top: pct(hy, 140), width: pct(hw, 200), height: pct(hh, 140) }} />
+          style={hitBox(hx, hy, hw, hh)} />
 
         {open && menu && menu.length > 0 && (
           <div id={menuId} className="rs-menu rs-menu--list" role="group" aria-label="Действия">

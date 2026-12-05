@@ -93,10 +93,12 @@ textarea.gsh-input { padding: 8px 10px; min-height: 64px; resize: vertical; }
 /* сегменты (выбор) */
 .gsh-seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .gsh-seg button {
-  min-height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid rgb(var(--surf-600)); background: transparent;
+  min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid rgb(var(--surf-600)); background: transparent;
   color: rgb(var(--surf-100)); font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
 }
 .gsh-seg button[aria-pressed="true"] { background: rgb(var(--surf-50)); color: rgb(var(--surf-900)); border-color: transparent; }
+/* телефон — кнопки ≥ 44 px (правило игры); компактные 36 px — только на компьютере */
+@media (min-width: 768px) { .gsh-seg button { min-height: 36px; padding: 0 10px; } }
 
 /* магазин наград */
 .grw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }

@@ -46,7 +46,7 @@ vi.mock('@/services/game-goals.api', async (importOriginal) => {
   }
 })
 
-// Магазин зданий: без сети — куплена «Башня».
+// Магазин зданий (лист «Магазин»): без сети — куплена «Башня».
 vi.mock('@/services/game-coins.api', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/services/game-coins.api')>()
   const data = {
@@ -105,12 +105,14 @@ function view(over: Partial<MyGameView> = {}, meOver: Partial<MyGameView['me']> 
     norms: null,
     projects: [],
     requests: { mine: [], toReview: [] },
+    // купленное — из /game/me (покупки на сервере), не из каталога магазина
+    owned: [{ itemId: 'b1', name: 'Башня', kind: 'building', styleKey: 'tower' }],
     coins: {
       balance: 42, held: 0, earnedWeek: 5, recent: [],
       goal: { rewardId: 'lunch', name: 'Обед с командой', icon: 'lunch', price: 60, left: 18, pct: 70, chosen: false },
     },
     craft: {
-      kind: 'smm', name: 'Лента', line: 'Каждый клиент — дом. Публикации по плану достраивают его к концу цикла.',
+      kind: 'smm', name: 'Лента', line: 'Публикации клиента вышли в срок — монеты.',
       units: [{
         id: 'p1', title: 'Кофейня «Сахар»: декабрь', townId: 'smm', townName: 'WeBrand СММ', color: '#2DD4BF', weight: 2,
         stages: ['План', 'Съёмка', 'Публикации'], stage: 1, clean: null, deadline: null, late: false, movedToday: true, xpIfOnTime: 20, link: '/smm/projects/p1',
@@ -255,7 +257,7 @@ describe('MyTownPage', () => {
     expect(within(sheet).getByRole('button', { name: 'Сделал сегодня: Английский' })).toBeInTheDocument()
   })
 
-  it('магазин: здания за монеты и награды в одном листе, «Хочу» — заявка основателю', async () => {
+  it('магазин: сверху «Награды / Здания», сразу награды; «Хочу» — заявка основателю; здания — второй вкладкой', async () => {
     const user = userEvent.setup()
     mocks.me.mockResolvedValue(view())
     mocks.claim.mockResolvedValue({ id: 'c1', rewardName: 'Уйти на 2 часа раньше' })
@@ -263,12 +265,14 @@ describe('MyTownPage', () => {
     await ready()
     await act(async () => { await user.click(screen.getByRole('button', { name: 'Магазин' })) })
     const shop = await screen.findByRole('dialog', { name: 'Магазин' })
-    expect(within(shop).getByRole('heading', { name: 'Для города' })).toBeInTheDocument()
-    expect(within(shop).getByLabelText('«Башня» уже есть')).toBeInTheDocument()
+    expect(within(shop).getByRole('button', { name: 'Награды' })).toHaveAttribute('aria-pressed', 'true')
     expect(await within(shop).findByRole('button', { name: /Хочу: Обед с командой — ещё 18 монет/ })).toBeDisabled()
     await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Хочу: Уйти на 2 часа раньше' })) })
     await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Отправить' })) })
     expect(mocks.claim).toHaveBeenCalledWith({ rewardId: 'early', note: undefined })
+    await act(async () => { await user.click(within(shop).getByRole('button', { name: 'Здания' })) })
+    expect(within(shop).getByRole('heading', { name: 'Для города' })).toBeInTheDocument()
+    expect(within(shop).getByLabelText('«Башня» уже есть')).toBeInTheDocument()
     expect(shop.textContent).not.toMatch(/сомони|с\.|курс|обмен/i)
   })
 

@@ -123,8 +123,47 @@ export const taskLink = (taskId: string) => `/tasks/${taskId}`
 const WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота']
 export const weekday = (now = new Date()) => WEEKDAYS[now.getDay()]
 
-/** Названия украшений из сундука. */
+/** Названия украшений из сундука (старые ключи; сейчас сервер шлёт сразу русские названия — CHEST_DECORATIONS). */
 export const DECO_NAMES: Record<string, string> = { fountain: 'Фонтан', garden: 'Сад', lamps: 'Фонари', monument: 'Памятник' }
+
+/** Украшение из сундука → рисунок декора магазина (fountain, lamp, flowers, tree); у остальных своего рисунка нет. */
+const CHEST_ART: Record<string, string> = {
+  'фонтан': 'fountain', fountain: 'fountain',
+  'фонарь': 'lamp', 'фонари': 'lamp', lamps: 'lamp',
+  'клумба': 'flowers', 'сад': 'flowers', garden: 'flowers',
+  'дерево': 'tree',
+}
+
+/**
+ * Что поставить на место украшения из сундука: последнее полученное, рисунок — по названию.
+ * Без своего рисунка — клумба с подписью «Украшение» (подпись не обещает того, чего нет на карте).
+ * То, что уже куплено в магазине (тот же рисунок), второй раз не ставим. Нечего ставить — null.
+ */
+export function chestDecoration(decorations: string[] | null | undefined, ownedStyles: Iterable<string> = []): { art: string; label: string } | null {
+  const have = new Set(ownedStyles)
+  const list = decorations ?? []
+  for (let i = list.length - 1; i >= 0; i--) {
+    const raw = String(list[i] || '').trim()
+    const name = DECO_NAMES[raw] ?? raw
+    const art = CHEST_ART[name.toLowerCase()] ?? CHEST_ART[raw.toLowerCase()]
+    const pic = art ?? 'flowers'
+    if (have.has(pic)) continue
+    return { art: pic, label: art ? name : 'Украшение' }
+  }
+  return null
+}
+
+/** Состояние дома-проекта на табличке — одно-два слова; цифры и подробности — в подсказке (stateText). */
+export function houseStateWord(h: Pick<House, 'state' | 'plan'>): string {
+  switch (h.state) {
+    case 'late': return 'просрочка'
+    case 'risk': return 'риск'
+    case 'behind': return 'отстаёт'
+    case 'slow': return 'чуть отстаёт'
+    case 'done': return 'план выполнен'
+    default: return h.plan > 0 ? 'по графику' : 'план не задан'
+  }
+}
 
 /** Тёмная ли тема CRM (для рисунков Building: night). */
 export function isDarkTheme(): boolean {
@@ -136,13 +175,18 @@ export function isDarkTheme(): boolean {
  * За что монеты — одной фразой по роли (AUDIT.md, раздел C: реальная цель роли, в срок).
  * Показывается только в подсказке у монет.
  */
-export function roleCoinsRule(role: string | null | undefined): string {
+export function roleCoinsRule(role: string | null | undefined, serverLine?: string | null): string {
+  // Сначала фраза сервера (MyGameView.craft.line = CRAFT_RULES.line, та же, что на экране «Правила»;
+  // учитывает и вторую роль) — экран и начисление не расходятся. Без неё — запас по роли,
+  // те же правила COIN_POINTS (backend game-defaults.ts): обещаем только то, что начисляется.
+  const line = String(serverLine || '').trim()
+  if (line) return /[.!?…]$/.test(line) ? line : line + '.'
   const r = String(role || '')
-  if (/^(video_editor|designer|editor_designer)$/.test(r)) return 'Ролик или макет сдан к сроку без правок — монеты; без правок — больше.'
-  if (/^(smm_specialist|smm_director|stories_checker|targetologist)$/.test(r)) return 'Публикации клиента вышли в срок — монеты; весь цикл по плану — бонус.'
-  if (/^(videographer|producer)$/.test(r)) return 'Снят весь план съёмочного дня — монеты.'
-  if (r.startsWith('sales_manager')) return 'Клиент подписал и оплатил — много монет; шаг лида — немного.'
-  if (/^(developer|dev_director)$/.test(r)) return 'Задача и этап сданы в срок — монеты; этап принял клиент — бонус.'
-  if (r === 'pm_dev') return 'Этап проекта принят в срок — монеты вам и команде.'
-  return 'Задачи в срок — монеты; все задачи дня — сундук.'
+  if (/^(video_editor|designer|editor_designer)$/.test(r)) return 'Ролик или макет сдан в срок — монеты; без правок — ещё столько же.'
+  if (/^(smm_specialist|smm_director|stories_checker)$/.test(r)) return 'Публикации клиента вышли в срок — монеты.'
+  if (/^(videographer|producer)$/.test(r)) return 'Съёмка в срок — монеты; снят весь план дня — ещё 3.'
+  if (r.startsWith('sales_manager')) return 'Сделка выиграна и оплачена — 5 монет; задача в срок — монеты.'
+  if (/^(developer|dev_director)$/.test(r)) return 'Задача в срок — монеты; проект перешёл на новый этап — 3, сдан — 10.'
+  if (r === 'pm_dev') return 'Этап бизнеса принят в срок — 3 монеты; задача в срок — монеты.'
+  return 'Каждая задача в срок — монеты; все задачи дня — сундук.'
 }

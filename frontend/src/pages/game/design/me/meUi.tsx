@@ -43,18 +43,28 @@ export function Ico({ d, size = 16, sw = 2, fill = 'none', stroke = 'currentColo
   )
 }
 
-const MQ = '(max-width: 767px)'
-function subscribe(cb: () => void) {
-  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
-  const m = window.matchMedia(MQ)
-  m.addEventListener?.('change', cb)
-  return () => m.removeEventListener?.('change', cb)
+/** Подписка на media query (без window — всегда false). */
+function mq(q: string) {
+  const subscribe = (cb: () => void) => {
+    if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+    const m = window.matchMedia(q)
+    m.addEventListener?.('change', cb)
+    return () => m.removeEventListener?.('change', cb)
+  }
+  const snap = () => (typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(q).matches)
+  return { subscribe, snap }
 }
-const snap = () => (typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(MQ).matches)
+const PHONE = mq('(max-width: 767px)')
+const SHORT = mq('(max-height: 699px)')
 
 /** Телефон — ширина окна меньше 768 px (макет MobileEmployee). */
 export function useIsPhone(): boolean {
-  return useSyncExternalStore(subscribe, snap, () => false)
+  return useSyncExternalStore(PHONE.subscribe, PHONE.snap, () => false)
+}
+
+/** Низкий экран (меньше 700 px по высоте) — человечек в углу меньше, чтобы не закрывать карту. */
+export function useIsShort(): boolean {
+  return useSyncExternalStore(SHORT.subscribe, SHORT.snap, () => false)
 }
 
 /** Сундук дня (телефон): закрытый с замком или открытый с лучами и монетами. */

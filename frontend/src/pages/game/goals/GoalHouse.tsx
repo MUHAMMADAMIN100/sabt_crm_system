@@ -11,8 +11,9 @@ import './goals.css'
  */
 export const GOAL_STAGE_RU = ['Участок', 'Фундамент', 'Стены', 'Крыша', 'Почти готово', 'Флаг поднят'] as const
 
+// Свои цвета, не как у зданий магазина (SHOP_STYLES): дом цели не путается с купленной «Студией».
 const KIND_ART = {
-  personal: { kind: 'studio', color: '#2DD4BF' },
+  personal: { kind: 'studio', color: '#A3E635' },
   business: { kind: 'office', color: '#FBBF24' },
 } as const
 

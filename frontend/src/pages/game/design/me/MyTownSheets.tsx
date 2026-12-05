@@ -1,8 +1,9 @@
 /**
  * «Мой город» v3.1 (05.12.2026): листы поверх карты (GameSheet: справа на компьютере, снизу на телефоне).
  * - TodaySheet — «Сегодня»: задачи дня (единственное место) и сундук;
- * - ShopSheet — «Магазин»: здания для своего города за монеты (CoinShop) и неденежные награды
- *   (RewardsCatalog, подтверждает основатель). Обмена монет на деньги нет;
+ * - ShopSheet — «Магазин»: переключатель «Награды / Здания» сверху (награды — главное, открываются сразу):
+ *   неденежные награды (RewardsCatalog, подтверждает основатель) и здания для своего города за монеты
+ *   (CoinShop). Обмена монет на деньги нет;
  * - GoalsSheet — личное развитие: новая цель → одобрение основателя, ежедневная отметка;
  * - ResultSheet — «Сообщить о результате» по зданию бизнес-стройки (ProjectBuildPop).
  * Листы рисуются вне .gm-root (портал), поэтому содержимое обёрнуто в .gm-root.gmg-sheet.
@@ -15,6 +16,7 @@ import { RewardsCatalog } from '../../rewards/RewardsShop'
 import { Coin, TIP_COINS, coinsWord } from '../../rewards/rewardUi'
 import CoinShop from '../../coins/CoinShop'
 import GoalsPanel from '../../goals/GoalsPanel'
+import '../../rewards/rewards.css'
 import ProjectBuildPop from '../../ProjectBuildPop'
 import { TodayQuests } from './meV3'
 import './me.css'
@@ -31,9 +33,16 @@ export function TodaySheet({ open, onClose, data, onOpenChest, chestPending }: {
   )
 }
 
+type ShopTab = 'rewards' | 'city'
+
 export function ShopSheet({ open, onClose, balance, canClaim = true }: {
   open: boolean; onClose: () => void; balance: number; canClaim?: boolean
 }) {
+  const [tab, setTab] = useState<ShopTab>('rewards')
+  const TABS: [ShopTab, string, string][] = [
+    ['rewards', 'Награды', 'Выходной, обед с командой, курс… Подтверждает основатель.'],
+    ['city', 'Здания', 'Здания и украшения для своего города.'],
+  ]
   return (
     <GameSheet open={open} onClose={onClose} title="Магазин" width={460}
       head={(
@@ -43,12 +52,19 @@ export function ShopSheet({ open, onClose, balance, canClaim = true }: {
       )}>
       {open && (
         <div className="gm-root gmg-sheet">
-          <CoinShop title="Для города" compact showBalance={false} />
-          <section className="gmg-sec" aria-labelledby="gmg-rewards-h">
-            <h2 id="gmg-rewards-h" className="text-base font-semibold" data-tip-t="Награды"
-              data-tip="Выходной, обед с командой, курс… Подтверждает основатель.">Награды</h2>
-            <RewardsCatalog canClaim={canClaim} enabled={open} />
-          </section>
+          <div className="gsh-seg" role="group" aria-label="Раздел магазина">
+            {TABS.map(([id, label, tip]) => (
+              <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}
+                data-tip-t={label} data-tip={tip} style={{ flex: 1, justifyContent: 'center' }}>{label}</button>
+            ))}
+          </div>
+          {tab === 'city'
+            ? <CoinShop title="Для города" compact showBalance={false} />
+            : (
+              <section className="gmg-sec" aria-label="Награды">
+                <RewardsCatalog canClaim={canClaim} enabled={open} />
+              </section>
+            )}
         </div>
       )}
     </GameSheet>

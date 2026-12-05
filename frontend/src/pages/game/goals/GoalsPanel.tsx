@@ -15,6 +15,8 @@ import './goals.css'
  * «Личное развитие» (владелец 05.12.2026): мои цели — сетка домов. Под домом название,
  * «N из M дней», огонёк серии и крупная кнопка «Сделал сегодня ✓». Пояснения — в data-tip.
  * v3.1: новая цель и «убрать?» — прямо в панели (панель живёт в листе игры, окно поверх листа не нужно).
+ * Карточка — строкой (дом слева, название в 2 строки, кнопка во всю ширину справа); сетка по ширине
+ * места (.gl-grid), а не экрана: в листе 420–480 px — одна колонка, название не обрезается.
  */
 export interface GoalsPanelProps {
   /** Основатель: цели активны сразу. По умолчанию — по роли текущего пользователя. */
@@ -27,69 +29,75 @@ export interface GoalsPanelProps {
 const SHOWN: Goal['status'][] = ['active', 'pending', 'done', 'rejected']
 const ORDER: Record<string, number> = { active: 0, pending: 1, rejected: 2, done: 3 }
 
-function GoalCard({ goal, joy, onCheck, onArchive, busy }: {
+function GoalCard({ goal, joy, onCheck, onArchive, busy, coins }: {
   goal: Goal; joy: number; onCheck: () => void; onArchive: () => void; busy: boolean
+  /** Монета за отметку дня — у всех, кроме основателя (он монет не зарабатывает). */
+  coins: boolean
 }) {
   const [asking, setAsking] = useState(false)
   const active = goal.status === 'active'
   const open = active || goal.status === 'pending'
   const days = `${goal.checkins} из ${goal.targetDays} ${plural(goal.targetDays, 'дня', 'дней', 'дней')}`
+  // Карточка строкой: дом слева, справа название (2 строки), дни и нижний ряд — кнопка и «убрать».
   return (
-    <li className="card relative flex flex-col items-center gap-2 px-3 pb-3 pt-2 text-center">
-      <button type="button" onClick={() => (open ? setAsking(true) : onArchive())}
-        className={clsx('absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-lg opacity-50 hover:opacity-100', MUTED, FOCUS)}
-        aria-label={`Убрать цель «${goal.title}»`} data-tip="Убрать цель">
-        <Archive size={16} aria-hidden="true" />
-      </button>
+    <li className="card relative flex items-center gap-3 p-3 text-left">
       {asking && (
         <div role="group" aria-label={`Убрать цель «${goal.title}»?`}
-          className="absolute inset-0 z-[1] flex flex-col items-center justify-center gap-2 rounded-[inherit] bg-surface-900/95 p-3 text-center">
-          <b className="text-sm">Убрать цель?</b>
-          <span className={clsx('text-xs', MUTED)}>Стройка остановится</span>
-          <span className="flex w-full gap-2">
-            <button type="button" className={clsx('btn-danger min-h-[44px] flex-1', FOCUS)} onClick={() => { setAsking(false); onArchive() }}>Убрать</button>
-            <button type="button" className={clsx('btn-secondary min-h-[44px] flex-1', FOCUS)} onClick={() => setAsking(false)} autoFocus>Нет</button>
+          className="absolute inset-0 z-[1] flex items-center gap-2 rounded-[inherit] bg-surface-900/95 p-3">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <b className="text-sm">Убрать цель?</b>
+            <span className={clsx('text-xs', MUTED)}>Стройка остановится</span>
           </span>
+          <button type="button" className={clsx('btn-danger min-h-[44px] flex-none px-3', FOCUS)} onClick={() => { setAsking(false); onArchive() }}>Убрать</button>
+          <button type="button" className={clsx('btn-secondary min-h-[44px] flex-none px-3', FOCUS)} onClick={() => setAsking(false)} autoFocus>Нет</button>
         </div>
       )}
 
-      <GoalHouse goal={goal} joy={joy} size={112} />
+      <span className="flex-none"><GoalHouse goal={goal} joy={joy} size={88} /></span>
 
-      <h3 className="line-clamp-2 min-h-[2.5em] text-sm font-semibold leading-tight" title={goal.title}>{goal.title}</h3>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <h3 className="line-clamp-2 text-sm font-semibold leading-tight" title={goal.title}>{goal.title}</h3>
 
-      {(active || goal.status === 'done') && (
-        <div className="flex items-center gap-3 text-xs tabular-nums">
-          <span className={MUTED} data-tip="Сколько дней отмечено из срока цели">{days}</span>
-          {goal.streak > 0 && (
-            <span key={joy} className={clsx('inline-flex items-center gap-0.5 font-semibold text-orange-500 dark:text-orange-400', joy ? 'gl-pop' : '')}
-              data-tip="Серия: дней подряд без пропуска" aria-label={`Серия ${goal.streak} ${plural(goal.streak, 'день', 'дня', 'дней')} подряд`}>
-              <Flame size={14} aria-hidden="true" />{goal.streak}
-            </span>
+        {(active || goal.status === 'done') && (
+          <div className="flex items-center gap-3 text-xs tabular-nums">
+            <span className={MUTED} data-tip="Сколько дней отмечено из срока цели">{days}</span>
+            {goal.streak > 0 && (
+              <span key={joy} className={clsx('inline-flex items-center gap-0.5 font-semibold text-orange-500 dark:text-orange-400', joy ? 'gl-pop' : '')}
+                data-tip="Серия: дней подряд без пропуска" aria-label={`Серия ${goal.streak} ${plural(goal.streak, 'день', 'дня', 'дней')} подряд`}>
+                <Flame size={14} aria-hidden="true" />{goal.streak}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          {active && (goal.checkedToday
+            ? (
+              <button type="button" disabled
+                className="inline-flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-sm font-semibold text-emerald-700 dark:text-emerald-300"
+                data-tip="Сегодня уже отмечено. Завтра — снова">
+                Отмечено <Check size={16} aria-hidden="true" />
+              </button>
+            )
+            : (
+              <button type="button" onClick={onCheck} disabled={busy}
+                className={clsx('gl-check btn-primary min-h-[48px] min-w-0 flex-1 gap-1.5 whitespace-nowrap px-3 text-[15px]', FOCUS)}
+                aria-label={`Сделал сегодня: ${goal.title}`} data-tip={coins ? 'Отметьте — дом подрастёт, +1 монета за день' : 'Отметьте — дом подрастёт'}>
+                Сделал сегодня <Check size={18} aria-hidden="true" />
+              </button>
+            ))}
+          {goal.status === 'pending' && <span className={clsx('flex-1 text-xs', MUTED)} data-tip="Основатель посмотрит и одобрит">ждёт одобрения</span>}
+          {goal.status === 'rejected' && (
+            <span className="flex-1 text-xs text-orange-600 dark:text-orange-400" data-tip={goal.reason || 'Без причины'}>не одобрена</span>
           )}
+          {goal.status === 'done' && <span className="flex-1 text-xs font-semibold text-amber-600 dark:text-amber-300">Построено!</span>}
+          <button type="button" onClick={() => (open ? setAsking(true) : onArchive())}
+            className={clsx('flex h-11 w-11 flex-none items-center justify-center rounded-lg opacity-60 hover:opacity-100', MUTED, FOCUS)}
+            aria-label={`Убрать цель «${goal.title}»`} data-tip="Убрать цель">
+            <Archive size={16} aria-hidden="true" />
+          </button>
         </div>
-      )}
-
-      {active && (goal.checkedToday
-        ? (
-          <button type="button" disabled
-            className="mt-auto inline-flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-sm font-semibold text-emerald-700 dark:text-emerald-300"
-            data-tip="Сегодня уже отмечено. Завтра — снова">
-            Отмечено <Check size={16} aria-hidden="true" />
-          </button>
-        )
-        : (
-          <button type="button" onClick={onCheck} disabled={busy}
-            className={clsx('gl-check btn-primary mt-auto min-h-[48px] w-full gap-1.5 text-base', FOCUS)}
-            aria-label={`Сделал сегодня: ${goal.title}`} data-tip="Отметьте — дом подрастёт">
-            Сделал сегодня <Check size={18} aria-hidden="true" />
-          </button>
-        ))}
-
-      {goal.status === 'pending' && <span className={clsx('mt-auto text-xs', MUTED)} data-tip="Основатель посмотрит и одобрит">ждёт одобрения</span>}
-      {goal.status === 'rejected' && (
-        <span className="mt-auto text-xs text-orange-600 dark:text-orange-400" data-tip={goal.reason || 'Без причины'}>не одобрена</span>
-      )}
-      {goal.status === 'done' && <span className="mt-auto text-xs font-semibold text-amber-600 dark:text-amber-300">Построено!</span>}
+      </div>
     </li>
   )
 }
@@ -104,7 +112,7 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
   const headId = useId()
   const [live, setLive] = useState('')
 
-  const checkin = useGoalCheckin(e => toast.error(errorText(e, 'Не получилось отметить. Попробуйте ещё раз.')))
+  const checkin = useGoalCheckin(e => toast.error(errorText(e, 'Не получилось отметить. Попробуйте ещё раз.')), { coins: !founder })
   const archive = useMutation({
     mutationFn: (id: string) => goalsApi.archive(id),
     onSuccess: () => { void invalidate() },
@@ -162,9 +170,9 @@ export default function GoalsPanel({ isFounder, title = 'Мои цели', class
       )}
 
       {goals.length > 0 && (
-        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className="gl-grid">
           {goals.map(g => (
-            <GoalCard key={g.id} goal={g} joy={joy[g.id] ?? 0} busy={checkin.isPending}
+            <GoalCard key={g.id} goal={g} joy={joy[g.id] ?? 0} busy={checkin.isPending} coins={!founder}
               onCheck={() => check(g)} onArchive={() => archive.mutate(g.id)} />
           ))}
         </ul>

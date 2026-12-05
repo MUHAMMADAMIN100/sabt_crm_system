@@ -15,15 +15,14 @@
 import { memo, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import Building from '@/components/game/art/BuildingArt'
 import { HouseVariant, houseStyleFor, type HouseStage } from '@/components/game/houses/HouseVariants'
-import type { BuildingKind, MyGameView } from '@/types/game'
+import type { BuildingKind, MyGameView, OwnedHouseView } from '@/types/game'
 import type { Goal } from '@/services/game-goals.api'
-import type { ShopItem } from '@/services/game-coins.api'
 import ProjectHouse, { projectHouseArt } from '../../ProjectHouse'
 import GoalHouse from '../../goals/GoalHouse'
 import { ShopItemArt } from '../../coins/CoinShop'
 import { OY, SCENE_H, SCENE_W, citadelArt, groundGeo, layoutTown } from './meArt'
 import {
-  DECO_NAMES, STAGE_RU, firstName, houseAria, houseColorAt, housePill, isDarkTheme, isSales,
+  STAGE_RU, chestDecoration, firstName, houseAria, houseColorAt, housePill, houseStateWord, isDarkTheme, isSales,
   gameNorms, plural, salesFloors, stateColor, type PickFn, type PickKind,
 } from './meLogic'
 import { ICON } from './meUi'
@@ -36,7 +35,8 @@ export { SCENE_W, SCENE_H }
 /** Что ещё стоит вокруг своего дома: дома целей и купленные здания. */
 export interface SceneExtras {
   goals?: Goal[]
-  owned?: ShopItem[]
+  /** Купленное в магазине — MyGameView.owned (сервер, из покупок): не пропадает, если позицию сняли с продажи. */
+  owned?: OwnedHouseView[]
 }
 
 export interface MyTownSceneProps extends SceneExtras {
@@ -79,10 +79,11 @@ export function sceneLayout(data: Pick<MyGameView, 'houses' | 'norms' | 'praise'
   return { lay, goals }
 }
 
-/** Середина своего дома в координатах сцены (SCENE_W × SCENE_H): дом стоит в слое со сдвигом −OY. */
-export function homeCenter(data: Pick<MyGameView, 'houses' | 'norms' | 'praise'>, extras = 0): { x: number; y: number } {
+/** Свой дом в координатах сцены (SCENE_W × SCENE_H): середина, верх крыши и низ подписи с именем
+ *  (дом стоит в слое со сдвигом −OY). MyTownMap держит его целиком выше HUD. */
+export function homeCenter(data: Pick<MyGameView, 'houses' | 'norms' | 'praise'>, extras = 0): { x: number; y: number; top: number; bottom: number } {
   const h = sceneLayout(data, extras).lay.home
-  return { x: h.X + 10, y: h.Y - 40 - OY }
+  return { x: h.X + 10, y: h.Y - 40 - OY, top: h.Y - 112 - OY, bottom: h.Y + 42 - OY }
 }
 
 /** Стадия своего дома 1…5 от уровня игрока: 1 — фундамент, 2 — стены, 3 — крыша, 4 — готов (ур. 5+), 5 — улучшен (ур. 10+). */
@@ -151,7 +152,7 @@ function MyTownScene({ data, onPick, selected, goals: goalsIn, owned: ownedIn }:
               <span style={{ display: 'block', height: '100%', width: `${Math.max(0, Math.min(100, h.pct))}%`, borderRadius: 3, background: color }} />
             </span>
             <span className="gm-clamp1" style={{ fontSize: 12, lineHeight: '16px', fontWeight: 600, color: stateColor(h) }}>
-              {sales ? (h.funnel?.find((f) => f.now)?.name ?? h.stateText) : h.stateText}
+              {sales ? (h.funnel?.find((f) => f.now)?.name ?? h.stateText) : houseStateWord(h)}
             </span>
           </div>
         </div>
@@ -197,7 +198,7 @@ function MyTownScene({ data, onPick, selected, goals: goalsIn, owned: ownedIn }:
           <span aria-hidden="true" className="gm-sel-pulse" style={abs(16, 92, 108, 50, { boxSizing: 'border-box', borderRadius: '50%', border: '3px solid var(--gm-ring)', background: 'var(--gm-sel-fill)' })} />
         )}
         <span aria-hidden="true" style={{ position: 'absolute', left: 4, top: 112 - 132 * 76 / 96 }}>
-          <HouseVariant style={houseStyleFor(me.id, me.role)} stage={hStage} color={me.look?.shirt || '#60A5FA'}
+          <HouseVariant style={houseStyleFor(me.id, me.roleLabel)} stage={hStage} color={me.look?.shirt || '#60A5FA'}
             lit={!sleeping} smoke={!sleeping && hStage >= 3} sleeping={sleeping} night={night} size={132} />
         </span>
         <button type="button" className="gm-hit" onClick={(e) => onPick('home', 'home', objEl(e))} aria-pressed={homeOn}
@@ -228,14 +229,16 @@ function MyTownScene({ data, onPick, selected, goals: goalsIn, owned: ownedIn }:
       ),
     })
   })
+  // купленное — с подписью, как дома целей (иначе построенная цель и купленная «Студия» не различить)
   owned.forEach((it, j) => {
     const pos = lay.extras[gHouses.length + j]
     if (!pos) return
     ents.push({
-      key: pos.x + pos.y, id: 'own' + it.id, node: (
+      key: pos.x + pos.y, id: 'own' + it.itemId, node: (
         <div role="img" tabIndex={0} aria-label={`${it.name} — куплено за монеты`} {...tip([it.name, 'Куплено за монеты.'])}
           style={abs(pos.X - 42, pos.Y - 70, 84, 84, { pointerEvents: 'auto' })}>
           <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0 }}><ShopItemArt item={it} size={84} /></span>
+          <span aria-hidden="true" className="gm-clamp1" style={{ ...chip('var(--gm-plaque)', 'var(--gm-muted)', { position: 'absolute', left: '50%', top: 82, transform: 'translateX(-50%)', maxWidth: 110, border: '1px solid var(--gm-line)', fontWeight: 600 }), display: 'block', lineHeight: '18px' }}>{it.name}</span>
         </div>
       ),
     })
@@ -269,12 +272,12 @@ function MyTownScene({ data, onPick, selected, goals: goalsIn, owned: ownedIn }:
     })
   }
 
-  // место для украшения из сундука
-  const fx = lay.fx
-  const built = data.decorations.length > 0 || data.chestOpened
-  const decoName = data.decorations.length ? (DECO_NAMES[data.decorations[0]] ?? data.decorations[0]) : 'Фонтан'
+  // место для украшения из сундука: последнее полученное, рисунок — по названию (фонарь, клумба, дерево, фонтан);
+  // то, что уже куплено в магазине тем же рисунком, второй раз не ставим.
   // До первой награды места под украшение нет: пустая площадь без заглушек (сезон с нуля, 05.12.2026).
-  if (built) ents.push({ key: fx.x + fx.y, id: 'fx', node: <FxEnt x={fx.X - 60} y={fx.Y - 58} label={decoName} /> })
+  const fx = lay.fx
+  const deco = chestDecoration(data.decorations, owned.filter((o) => o.kind === 'decor').map((o) => o.styleKey))
+  if (deco) ents.push({ key: fx.x + fx.y, id: 'fx', node: <FxEnt x={fx.X - 60} y={fx.Y - 58} art={deco.art} label={deco.label} all={data.decorations} /> })
 
   lay.trees.forEach((t, i) => {
     ents.push({
@@ -372,11 +375,17 @@ function MyTownScene({ data, onPick, selected, goals: goalsIn, owned: ownedIn }:
 /** Обёртка без своей разметки — только чтобы у объекта был ключ. */
 const Ent = ({ children }: { children: ReactNode }) => <>{children}</>
 
-/** Украшение из сундука (фонтан). До первой награды его нет совсем. */
-function FxEnt({ x, y, label }: { x: number; y: number; label: string }) {
+/** Украшение из сундука: большой фонтан или декор магазина по названию. До первой награды его нет совсем. */
+function FxEnt({ x, y, art, label, all }: { x: number; y: number; art: string; label: string; all: string[] }) {
+  const names = all.length > 1 ? `Из сундука дня: ${all.join(', ')}.` : 'Украшение из сундука дня.'
   return (
-    <div {...tip([label, 'Украшение из сундука дня.'])} style={abs(x, y, 120, 80)}>
-      <svg role="img" aria-label={label} width="120" height="80" viewBox="0 0 120 80" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
+    <div {...tip([label, names])} role="img" aria-label={label} style={abs(x, y, 120, 80)}>
+      {art !== 'fountain' && (
+        <span aria-hidden="true" style={{ position: 'absolute', left: 0, top: -40 }}>
+          <ShopItemArt item={{ name: label, styleKey: art, kind: 'decor' }} size={120} />
+        </span>
+      )}
+      {art === 'fountain' && <svg aria-hidden="true" width="120" height="80" viewBox="0 0 120 80" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
           <ellipse cx="60" cy="64" rx="54" ry="18" style={{ fill: 'var(--gm-tree-shadow)' }} />
           <path d="M12 56 A48 21 0 0 0 108 56 V63 A48 21 0 0 1 12 63 Z" style={{ fill: 'var(--gm-stone-d)' }} />
           <ellipse cx="60" cy="56" rx="48" ry="21" style={{ fill: 'var(--gm-stone)' }} />
@@ -389,7 +398,7 @@ function FxEnt({ x, y, label }: { x: number; y: number; label: string }) {
           <ellipse cx="60" cy="25.5" rx="12" ry="4" style={{ fill: 'var(--gm-fx-water)' }} />
           <path className="water" d="M60 24 V6 M60 8 Q50 8 46 22 M60 8 Q70 8 74 22 M58 14 Q46 20 44 28 M62 14 Q74 20 76 28" style={{ fill: 'none', stroke: '#BFDBFE', strokeWidth: 2, strokeLinecap: 'round' }} />
           <path d="M22 50 a2 2 0 1 1 0.1 0 Z M98 50 a2 2 0 1 1 0.1 0 Z M34 66 a2 2 0 1 1 0.1 0 Z M86 66 a2 2 0 1 1 0.1 0 Z" style={{ fill: '#F9A8D4' }} />
-        </svg>
+        </svg>}
       <span aria-hidden="true" style={{
         position: 'absolute', left: '50%', top: 80, transform: 'translateX(-50%)', height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--gm-plaque)',
         border: '1px solid var(--gm-line)', color: 'var(--gm-text)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',

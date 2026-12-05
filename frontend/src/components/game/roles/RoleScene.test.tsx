@@ -9,7 +9,7 @@ const ROLES: [string, RoleSceneKind][] = [
   ['video_editor', 'edit'], ['designer', 'edit'], ['Монтажёр', 'edit'],
   ['videographer', 'shoot'], ['Видеограф', 'shoot'],
   ['smm_specialist', 'smm'], ['targetologist', 'smm'], ['stories_checker', 'smm'], ['СММ-специалист', 'smm'],
-  ['sales_manager_smm', 'sales'], ['sales_manager_dev', 'sales'], ['Менеджер по продажам', 'sales'],
+  ['sales_manager_smm', 'sales'], ['sales_manager_dev', 'sales'], ['Менеджер по продажам', 'sales'], ['Менеджер продаж (СММ)', 'sales'],
   ['developer', 'dev'], ['Разработчик', 'dev'],
   ['pm_dev', 'pm'], ['producer', 'pm'], ['smm_director', 'pm'], ['dev_director', 'pm'], ['Руководитель СММ', 'pm'],
   ['accountant', 'desk'], ['', 'desk'],

@@ -78,8 +78,7 @@ html:not(.dark) .gm-root {
   .gm-twinkle { animation: gm-twinkle 1.4s ease-in-out 4; }
 }
 
-/* «Мои цели» в листе — две карточки в ряд */
-.gm-goals > ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* «Мои цели» в листе — сетка .gl-grid сама по ширине листа (одна колонка, карточка строкой) */
 /* карта на весь экран (MyTownMap, режимы *-full) */
 .gm-map.gm-map--full { position: absolute; inset: 0; }
 

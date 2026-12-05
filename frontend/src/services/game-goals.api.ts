@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
 import api from '@/lib/api'
 import { gameKeys } from '@/services/game.api'
+import type { MyGameView } from '@/types/game'
 import {
-  GOAL_LIMITS as LIMITS, GOAL_XP as XP,
+  GOAL_COINS, GOAL_LIMITS as LIMITS, GOAL_XP as XP,
   type Goal, type GoalCreateInput, type GoalsView,
 } from '@/types/game-goals'
 
@@ -47,8 +49,13 @@ export function useGoalsInvalidate() {
   ])
 }
 
-/** Отметка «Сделал сегодня» — оптимистично: дом и серия меняются сразу, при ошибке откат. */
-export function useGoalCheckin(onError?: (e: unknown) => void) {
+/**
+ * Отметка «Сделал сегодня» — оптимистично: дом и серия меняются сразу, при ошибке откат.
+ * Первая отметка за день (монета за развитие — раз в день, сервер: dev_checkin) — момент награды:
+ * тост «+1 монета» и счётчик монет в «Моём городе» сразу (кэш gameKeys.me), потом сверка с сервером.
+ */
+export function useGoalCheckin(onError?: (e: unknown) => void, opts: { coins?: boolean } = {}) {
+  const coins = opts.coins !== false
   const qc = useQueryClient()
   const invalidate = useGoalsInvalidate()
   return useMutation({
@@ -65,6 +72,16 @@ export function useGoalCheckin(onError?: (e: unknown) => void) {
         })
       }
       return { prev }
+    },
+    onSuccess: (_g, _id, ctx) => {
+      // основатель монет не зарабатывает (coins: false) — без тоста и без счётчика
+      const first = coins && !!ctx?.prev && !ctx.prev.mine.some(g => g.checkedToday)
+      if (!first) return
+      const n = GOAL_COINS.checkin
+      qc.setQueryData<MyGameView>(gameKeys.me, (v) => !v ? v
+        : v.coins ? { ...v, coins: { ...v.coins, balance: v.coins.balance + n } }
+          : typeof v.me.coins === 'number' ? { ...v, me: { ...v.me, coins: v.me.coins + n } } : v)
+      toast.success(`+${n} ${n === 1 ? 'монета' : 'монеты'} за день`, { icon: '🪙', id: 'goal-coin' })
     },
     onError: (e, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(goalKeys.all, ctx.prev)

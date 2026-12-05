@@ -95,21 +95,22 @@ export default function RequestsInbox({ requests }: { requests: FactRequest[] })
                 </span>
               </form>
             ) : (
-              <span className="flex gap-1.5">
+              // три кнопки у идеи: перенос строки вместо обрезки и полосы прокрутки; подписи — в одну строку
+              <span className="flex flex-wrap gap-1.5">
                 <button type="button" onClick={() => approve.mutate({ id: r.id })} disabled={busy(r.id)} aria-busy={busy(r.id)}
                   aria-label={`Подтвердить: ${r.userName}, ${what} ${amount}`}
-                  className={`btn-primary min-h-[44px] lg:min-h-[36px] flex-1 px-3 text-[13px] ${FOCUS}`}>
+                  className={`btn-primary min-h-[44px] lg:min-h-[36px] flex-1 whitespace-nowrap px-3 text-[13px] ${FOCUS}`}>
                   <Check aria-hidden="true" className="h-4 w-4" />Подтвердить
                 </button>
                 {kind === 'idea' && (
                   <button type="button" onClick={() => approve.mutate({ id: r.id, task: r })} disabled={busy(r.id)}
                     aria-label={`Подтвердить и дать задачу: ${r.userName}, ${what}`}
                     data-tip-t="Подтвердить и в задачу" data-tip={`Идея станет задачей в CRM для ${r.userName}.`}
-                    className={`btn-secondary min-h-[44px] lg:min-h-[36px] px-3 text-[13px] ${FOCUS}`}>+ задача</button>
+                    className={`btn-secondary min-h-[44px] lg:min-h-[36px] whitespace-nowrap px-3 text-[13px] ${FOCUS}`}>В задачу</button>
                 )}
                 <button type="button" onClick={() => { setRejecting(r.id); setReason('') }} disabled={busy(r.id)}
                   aria-label={`Отклонить: ${r.userName}, ${what} ${amount}`}
-                  className={`btn-secondary min-h-[44px] lg:min-h-[36px] px-3 text-[13px] ${FOCUS}`}>
+                  className={`btn-secondary min-h-[44px] lg:min-h-[36px] whitespace-nowrap px-3 text-[13px] ${FOCUS}`}>
                   <X aria-hidden="true" className="h-4 w-4" />Отклонить
                 </button>
               </span>
@@ -143,7 +144,7 @@ export function RequestsButton({ requests, showEmpty = false, className = '' }: 
           {n > 99 ? '99+' : n}
         </span>
       </button>
-      <GamePopover anchor={pop?.el ?? null} onClose={close} className="game-root" label="Заявки" width={320}>
+      <GamePopover anchor={pop?.el ?? null} onClose={close} className="game-root" label="Заявки" width={360}>
         <RequestsInbox requests={requests} />
       </GamePopover>
     </>
