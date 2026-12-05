@@ -73,3 +73,40 @@ export function byNextAction(a: SalesLead, b: SalesLead): number {
   if (ta !== tb) return ta - tb
   return a.name.localeCompare(b.name, 'ru')
 }
+
+// ── Порядок списка (05.12.2026) ────────────────────────────────────
+// Владелец: «добавил лид — он первый в таблице». По умолчанию список идёт
+// «Сначала новые»; с фильтром по сроку («Просрочено», «Сегодня», «Без шага»)
+// — по ближайшему делу, там важнее, что горит. Выбор в адресе (?sort=).
+export type ListSort = 'created' | 'next' | 'updated' | 'potential'
+export const LIST_SORTS: readonly { value: ListSort; label: string }[] = [
+  { value: 'created', label: 'Сначала новые' },
+  { value: 'next', label: 'По ближайшему делу' },
+  { value: 'updated', label: 'Недавно изменённые' },
+  { value: 'potential', label: 'По сумме сделки' },
+]
+
+/** Порядок по умолчанию: без фильтра по сроку — новые сверху. */
+export function defaultListSort(due: DueFilter): ListSort {
+  return due ? 'next' : 'created'
+}
+
+/** Значение из адреса или порядок по умолчанию; чужое значение — по умолчанию. */
+export function listSortOf(raw: string | null | undefined, due: DueFilter): ListSort {
+  return LIST_SORTS.some(s => s.value === raw) ? (raw as ListSort) : defaultListSort(due)
+}
+
+/** Новые сверху: по дате создания, без даты — в конце. */
+export function byCreatedDesc(a: SalesLead, b: SalesLead): number {
+  const ta = Date.parse(a.createdAt || '') || 0
+  const tb = Date.parse(b.createdAt || '') || 0
+  return tb - ta
+}
+
+/** Только что созданный лид — первым в своей колонке доски. */
+export function pinFirst<T extends { id: string }>(list: T[], id: string | null | undefined): T[] {
+  if (!id) return list
+  const i = list.findIndex(x => x.id === id)
+  if (i <= 0) return list
+  return [list[i], ...list.slice(0, i), ...list.slice(i + 1)]
+}

@@ -22,7 +22,10 @@ import { SOURCE_OPTIONS, canWorkLead, formatMoney, isTopRole, salesDirectionOf }
 import ClientsFilters from './ClientsFilters'
 import ClientsBoard, { BoardSkeleton } from './ClientsBoard'
 import ClientsList, { ListSkeleton } from './ClientsList'
-import { chipCounts, hasFilters, matchBoard, sourceKey, summaryOf, type DueFilter, type Summary } from './boardFilters'
+import {
+  LIST_SORTS, byCreatedDesc, chipCounts, defaultListSort, hasFilters, listSortOf, matchBoard, sourceKey, summaryOf,
+  type DueFilter, type ListSort, type Summary,
+} from './boardFilters'
 import { useClientsActions } from './useClientsActions'
 
 // Полная форма лида живёт в components/sales; экспорт отсюда оставлен для
@@ -72,6 +75,17 @@ export default function ClientsPage() {
   const [stage] = useUrlState<string>('stage', '', STAGE_FILTERS)
   const [pageRaw, setPage] = useUrlNumber('page', 1)
   const page = Math.max(1, pageRaw)
+  // Порядок списка (05.12.2026): по умолчанию «Сначала новые» — добавленный
+  // лид сразу первый; с фильтром по сроку — по ближайшему делу.
+  const [sortRaw] = useUrlState<string>('sort', '')
+  const sort: ListSort = listSortOf(sortRaw, due)
+  // Только что созданный лид: подсвечен в списке и первый в колонке доски.
+  const [freshId, setFreshId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!freshId) return
+    const t = window.setTimeout(() => setFreshId(null), 15_000)
+    return () => window.clearTimeout(t)
+  }, [freshId])
 
   // Поиск печатает своим состоянием, в адрес (?q=) уходит после паузы —
   // иначе каждая буква перерисовывала бы список и дёргала сервер.
@@ -129,7 +143,7 @@ export default function ClientsPage() {
     status: stage === '' || stage === 'all' ? undefined : stage === 'active' ? ACTIVE_STATUSES.join(',') : stage,
     page,
     pageSize: PAGE_SIZE,
-    sort: 'next',
+    sort,
   }
   // «К звонку» сервер списком не фильтрует — берём отмеченных из доски.
   const listOn = view === 'list' && !callFlag
@@ -198,6 +212,18 @@ export default function ClientsPage() {
     patchUrl({ q: null, due: null, source: null, hold: null, callRequested: null, stage: null, page: null })
   }
   const open = (l: SalesLead) => setOpenId(l.id)
+  // Лид создан — показать его первым: страница 1, «Сначала новые», без
+  // фильтров, которые могли бы его спрятать. Вид (список/доска) не трогаем.
+  const onCreated = (lead: SalesLead) => {
+    setFreshId(lead.id)
+    setSearch('')
+    lastQ.current = ''
+    patchUrl({
+      q: null, due: null, source: null, hold: null, callRequested: null, stage: null, sort: null, page: null,
+      // В «Моих» чужой лид (руководство создало на менеджера) не виден.
+      ...(owner === 'me' && lead.ownerId && lead.ownerId !== user?.id ? { owner: null } : {}),
+    })
+  }
 
   const listHandlers = {
     onOpen: open,
@@ -230,13 +256,15 @@ export default function ClientsPage() {
     else if (boardItems.length === 0 && !filtersActive) content = noLeads
     else if (visible.length === 0 && filtersActive) content = nothingFound
     else if (view === 'board') {
-      content = <ClientsBoard items={visible} onOpen={open} onAdvance={advance} onDrop={dropTo} canMove={canMove} desktop={desktop} />
+      content = <ClientsBoard items={visible} onOpen={open} onAdvance={advance} onDrop={dropTo} canMove={canMove} desktop={desktop} pinId={freshId} />
     } else {
       const total = visible.length
       const p = Math.min(page, Math.max(1, Math.ceil(total / PAGE_SIZE)))
+      // «К звонку» берётся из доски: «Сначала новые» — сортируем здесь же.
+      const ordered = sort === 'created' ? [...visible].sort(byCreatedDesc) : visible
       content = (
-        <ClientsList items={visible.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE)} total={total} page={p} pageSize={PAGE_SIZE}
-          onPage={setPage} fetching={boardQ.isFetching} showOwner={owner === 'all'} isBoss={top}
+        <ClientsList items={ordered.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE)} total={total} page={p} pageSize={PAGE_SIZE}
+          onPage={setPage} fetching={boardQ.isFetching} showOwner={owner === 'all'} isBoss={top} freshId={freshId}
           callPending={callRequest.isPending} h={listHandlers} />
       )
     }
@@ -248,7 +276,7 @@ export default function ClientsPage() {
     else {
       content = (
         <ClientsList items={data.items} total={data.total} page={data.page || page} pageSize={data.pageSize || PAGE_SIZE}
-          onPage={setPage} fetching={listQ.isFetching} showOwner={owner === 'all'} isBoss={top}
+          onPage={setPage} fetching={listQ.isFetching} showOwner={owner === 'all'} isBoss={top} freshId={freshId}
           callPending={callRequest.isPending} h={listHandlers} />
       )
     }
@@ -324,6 +352,12 @@ export default function ClientsPage() {
                 <option value="active">Только в работе</option>
                 {ALL_STAGES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
               </select>
+              <label htmlFor="clients-sort" className="sr-only">Порядок</label>
+              <select id="clients-sort" value={sort}
+                onChange={e => patchUrl({ sort: e.target.value === defaultListSort(due) ? null : e.target.value, page: null })}
+                className="input sm:w-52">
+                {LIST_SORTS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
             </>
           )}
         </div>
@@ -348,7 +382,7 @@ export default function ClientsPage() {
       </div>
 
       <LeadDrawer leadId={openId} onClose={() => setOpenId(null)} />
-      <LeadCreateModal open={showCreate} onClose={() => setShowCreate(false)} />
+      <LeadCreateModal open={showCreate} onClose={() => setShowCreate(false)} onCreated={onCreated} />
       <CallSheet lead={callLead} onClose={() => setCallLead(null)} />
       <HandoffModal lead={handoffLead} onClose={() => setHandoffLead(null)} />
       <LostReasonModal lead={lostLead} onClose={() => setLostLead(null)} />

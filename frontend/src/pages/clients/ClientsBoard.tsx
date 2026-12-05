@@ -5,7 +5,7 @@ import { FUNNEL_STAGES, LOST_STAGE, lostReasonLabel, normalizeStatus, type Stage
 import type { LeadStatus, SalesLead } from '@/types/sales'
 import { formatMoney, moneyValue } from '@/components/sales/leadUtils'
 import BoardCard from './BoardCard'
-import { byNextAction } from './boardFilters'
+import { byNextAction, pinFirst } from './boardFilters'
 
 const COLUMNS: StageMeta[] = [...FUNNEL_STAGES, LOST_STAGE]
 
@@ -15,7 +15,7 @@ const COLUMNS: StageMeta[] = [...FUNNEL_STAGES, LOST_STAGE]
  * В шапке колонки — число, сумма и вероятность этапа. На телефоне колонки
  * листаются вбок с примагничиванием.
  */
-export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove, desktop }: {
+export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove, desktop, pinId }: {
   items: SalesLead[]
   onOpen: (lead: SalesLead) => void
   onAdvance: (lead: SalesLead) => void
@@ -23,6 +23,8 @@ export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove
   onDrop: (lead: SalesLead, to: LeadStatus) => void
   canMove: (lead: SalesLead) => boolean
   desktop: boolean
+  /** Только что созданный лид — первым в своей колонке (05.12.2026). */
+  pinId?: string | null
 }) {
   const [dragged, setDragged] = useState<SalesLead | null>(null)
   const [over, setOver] = useState<LeadStatus | null>(null)
@@ -32,9 +34,9 @@ export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove
     const map = new Map<LeadStatus, SalesLead[]>()
     for (const c of COLUMNS) map.set(c.value, [])
     for (const l of items) map.get(normalizeStatus(l.status))?.push(l)
-    for (const list of map.values()) list.sort(byNextAction)
+    for (const [k, list] of map) map.set(k, pinFirst(list.sort(byNextAction), pinId))
     return map
-  }, [items])
+  }, [items, pinId])
 
   const drop = (to: LeadStatus) => {
     setOver(null)

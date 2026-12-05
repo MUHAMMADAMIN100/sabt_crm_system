@@ -40,7 +40,7 @@ function CallMark({ on, label, onToggle, disabled }: { on: boolean; label: strin
  * карточки (название, этап, сумма, ближайшее действие цветом, звонок 44 px,
  * меню «⋯»). Строка открывается кнопкой с названием — с клавиатуры тоже.
  */
-export default function ClientsList({ items, total, page, pageSize, onPage, fetching, showOwner, isBoss, callPending, h }: {
+export default function ClientsList({ items, total, page, pageSize, onPage, fetching, showOwner, isBoss, callPending, h, freshId }: {
   items: SalesLead[]
   total: number
   page: number
@@ -51,6 +51,8 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
   isBoss: boolean
   callPending: boolean
   h: ListHandlers
+  /** Только что созданный лид — подсвечен (05.12.2026). */
+  freshId?: string | null
 }) {
   const allMarked = items.length > 0 && items.every(l => l.callRequested)
   const menuOf = (l: SalesLead): RowMenuItem[] => {
@@ -96,6 +98,7 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
                   className={clsx(
                     'cursor-pointer border-b border-surface-100 transition-colors last:border-0 hover:bg-surface-100/70 dark:border-surface-700/60 dark:hover:bg-surface-700/40',
                     l.callRequested && 'bg-amber-50 dark:bg-amber-900/15',
+                    l.id === freshId && 'bg-primary-50 dark:bg-primary-900/25',
                     l.onHold && 'opacity-75',
                   )}
                 >
@@ -109,6 +112,7 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
                     <button type="button" onClick={() => h.onOpen(l)} className="text-left font-medium text-surface-900 hover:underline dark:text-surface-50">
                       {l.name}
                     </button>
+                    {l.id === freshId && <FreshBadge />}
                     {meta && <p className="mt-0.5 truncate text-xs text-surface-500 dark:text-surface-400">{meta}</p>}
                     <RowBadges lead={l} />
                   </td>
@@ -155,7 +159,7 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
           const pot = moneyValue(l.dealPotential)
           return (
             <li key={l.id} className={clsx('card flex items-stretch !p-0',
-              l.callRequested && 'border-l-4 border-l-amber-500', l.onHold && 'opacity-80')}>
+              l.callRequested && 'border-l-4 border-l-amber-500', l.id === freshId && 'ring-2 ring-primary-500', l.onHold && 'opacity-80')}>
               {isBoss && (
                 <span className="flex items-center pl-3">
                   <CallMark on={!!l.callRequested} disabled={callPending} label={`Назначить звонок: ${l.name}`}
@@ -164,7 +168,9 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
               )}
               <button type="button" onClick={() => h.onOpen(l)} className="min-w-0 flex-1 p-3 text-left">
                 <span className="flex items-start gap-2">
-                  <span className="min-w-0 flex-1 break-words font-medium leading-snug text-surface-900 dark:text-surface-50">{l.name}</span>
+                  <span className="min-w-0 flex-1 break-words font-medium leading-snug text-surface-900 dark:text-surface-50">
+                    {l.name}{l.id === freshId && <FreshBadge />}
+                  </span>
                   <StageBadge status={l.status} className="shrink-0" />
                 </span>
                 {(pot > 0 || l.sphere || (showOwner && l.owner?.name)) && (
@@ -233,5 +239,14 @@ export function ListSkeleton() {
         {[0, 1, 2, 3].map(i => <div key={i} className="skeleton h-24 w-full" />)}
       </div>
     </div>
+  )
+}
+
+/** Метка «только что добавлен» у нового лида. */
+function FreshBadge() {
+  return (
+    <span className="ml-2 inline-block rounded-md bg-primary-600 px-1.5 py-0.5 align-middle text-[11px] font-medium leading-none text-white">
+      только что
+    </span>
   )
 }
