@@ -2,6 +2,7 @@
 // чистые функции для страниц «Карта бизнесов» и «Город бизнеса». Без React —
 // чтобы правки мира (построить, переместить, снести, улучшить) проверялись тестами.
 import type { BuildingKind, BuildingSource, GameWorldConfig, Town, TownBuilding, WorldView } from '@/types/game'
+import { buildingLook } from '@/lib/game/compute'
 
 /** Размер участка города (координаты зданий) и картинки здания — как в макете Town.dc.html. */
 export const WORLD_W = 1264
@@ -17,6 +18,45 @@ export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b
 export function num(v: unknown): number {
   const n = parseFloat(String(v ?? '').replace(/\s/g, '').replace(',', '.'))
   return Number.isFinite(n) ? n : 0
+}
+
+/** Уровень здания для подписи «ур. N» — один и тот же в «Городе» и в «Изменить карту» (v3.1, тест):
+ *  дом-продукт (mode 'level') — сколько улучшений подтверждено; обычный — уровень из карты (b.level).
+ *  Вид дома у стройки «с нуля» (доля плана) уровнем не подписывается. */
+export function levelOf(b: Pick<TownBuilding, 'fact' | 'plan' | 'level' | 'mode'>, fromZero: boolean): number {
+  if (b.mode === 'level') return buildingLook({ fact: num(b.fact), plan: num(b.plan), level: num(b.level), mode: b.mode }, fromZero).level
+  return Math.max(1, Math.min(5, Math.round(num(b.level)) || 1))
+}
+
+/** Роли сторон WeBrand — по направлениям бизнеса-агентства (Town.crm.directions). */
+const DIRECTION_ROLES: Record<string, string[]> = {
+  smm: ['smm_director', 'smm_specialist', 'sales_manager_smm', 'videographer', 'video_editor', 'designer', 'producer', 'targetologist', 'stories_checker'],
+  development: ['dev_director', 'pm_dev', 'developer', 'sales_manager_dev'],
+}
+
+/**
+ * Команда бизнеса (id людей из WorldView.team): портфель сервера → town.team → люди с задачами
+ * здесь. Одна функция для обзора «Бизнесы» (Город и Схема). v3.1 (прод, 05.12.2026): у WeBrand
+ * (агентство — база, «наши же люди») сервер мог не найти ни одной задачи недели по направлению —
+ * карточка писала «Команды пока нет», хотя в городе люди есть. Тогда команда агентства — люди его
+ * направлений по роли (без основателя и админа), без направлений — все.
+ */
+export function townTeamIds(
+  T: Pick<Town, 'kind' | 'team' | 'crm'> & { jobs?: { npc: string }[] },
+  portfolioIds: string[] | null | undefined,
+  people: { id: string; role?: string | null }[],
+): string[] {
+  const known = new Set(people.map(p => p.id))
+  const only = (ids: string[]) => Array.from(new Set(ids)).filter(id => known.has(id))
+  for (const ids of [portfolioIds ?? [], T.team ?? [], (T.jobs ?? []).map(j => j.npc)]) {
+    const out = only(ids)
+    if (out.length) return out
+  }
+  if (T.kind !== 'agency') return []
+  const dirs = (T.crm?.directions ?? []).filter(d => DIRECTION_ROLES[d])
+  const staff = people.filter(p => p.role !== 'founder' && p.role !== 'admin')
+  const fit = dirs.length ? staff.filter(p => dirs.some(d => DIRECTION_ROLES[d].includes(String(p.role ?? '')))) : staff
+  return only(fit.map(p => p.id))
 }
 
 export interface KindInfo { kind: BuildingKind; name: string; what: string; color: string }

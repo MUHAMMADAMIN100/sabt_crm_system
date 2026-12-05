@@ -50,6 +50,7 @@ import PresenceDot from '@/components/game/PresenceDot'
 import { GameError, GameSkeleton } from './founderKit'
 import { errorText, tip } from './gameUi'
 import TownDesignView, { type PickFn } from './design/town/TownDesignView'
+import { freeWorkers } from './design/town/townModel'
 import TownMap, { VIEW_H, VIEW_W, VIEW_X, VIEW_Y, type Tool, type TownMapProps } from './town/TownMap'
 import type { AssignDraft } from './town/AssignDialog'
 import TownSchema, { TownList } from './town/TownSchema'
@@ -406,7 +407,8 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
   const bx = new Map(CT.buildings.map(x => [x.b.id, x]))
   // взгляд сверху: движение, внимание основателя и люди этого бизнеса (поправка владельца 04.12.2026)
   const pt = (world.portfolio ?? []).find(p => p.townId === T.id) ?? null
-  const frees = calc.workers.filter(w => w.free)
+  // «свободны» — та же функция, что в виде «Город» (не в отпуске и не на выходном)
+  const frees = freeWorkers(calc.workers, world.team)
   const pickNpc = tool.startsWith('npc:') ? tool.slice(4) : null
   const buildKind = tool.startsWith('build:') ? (tool.slice(6) as BuildingKind) : null
   const selB = sel ? T.buildings.find(b => b.id === sel) ?? null : null
@@ -701,6 +703,36 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
     </div>
   )
 
+  // «Схема» на компьютере в оболочке игры: навигация и цифры — слоем поверх доски, не полосами над
+  // ней (v3.1, тест; владелец: «всё лишнее — поверх карты»). Названия цифр — в подсказках.
+  const schemaOverlay = format === 'schema' && shell && !narrow
+  const chipBox = 'rounded-xl border border-[var(--line)] bg-[var(--hud)] shadow-[0_6px_16px_rgba(0,0,0,.25)]'
+  const overlay = schemaOverlay ? (
+    <>
+      <h1 className="sr-only">{T.name}</h1>
+      <div className={`${chipBox} min-w-0 max-w-full p-[3px]`}>{navRow}</div>
+      <ul aria-label="Ресурсы города" className="m-0 flex list-none flex-wrap items-center gap-1.5 p-0">
+        {res.map(r => {
+          const val = r.n !== null ? `${r.n}${r.suffix}` : r.value
+          return (
+            <li key={r.key} tabIndex={0} aria-label={`${r.label}: ${val}`} {...tip(r.label)}
+              className={`${chipBox} inline-flex h-9 items-center gap-1.5 px-2.5 text-[13px] font-bold tabular-nums`} style={{ color: r.valColor }}>
+              <r.Icon size={15} aria-hidden style={{ color: r.color }} />{val}
+            </li>
+          )
+        })}
+      </ul>
+      {pt && <span className={`${chipBox} inline-flex h-9 items-center px-1.5`}><MomentumLine m={pt.momentum} /></span>}
+      {nxt && (
+        <button type="button" onClick={() => selectAndShow(nxt.id)} {...tip(['Ближайшее улучшение', `${nxt.name} — через ${nxt.text}, ${nxt.day}.`])}
+          className={`${chipBox} inline-flex h-9 max-w-full items-center gap-1.5 pl-1.5 pr-3 text-[13px]`}>
+          <span aria-hidden className="inline-flex h-6 w-6 flex-none items-center justify-center rounded-lg bg-[var(--ok-soft)] text-[var(--ok)]"><ArrowUp size={14} /></span>
+          <span className="min-w-0 truncate"><b className="font-semibold">{nxt.name}</b> <span className="font-semibold text-[var(--ok)]">· {nxt.text}</span></span>
+        </button>
+      )}
+    </>
+  ) : null
+
   const palette = paletteOn && (
     <div role="group" aria-label={tool === 'near' && selB ? `Построить рядом с «${selB.name}»` : 'Что построить'}
       className={narrow ? 'gm-panel-in absolute inset-x-2 bottom-16 z-10 flex max-h-[70%] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--hud)] p-3 shadow-[0_16px_40px_rgba(0,0,0,.38)]'
@@ -988,14 +1020,14 @@ function TownScreen({ world, townId }: { world: WorldView; townId: string }) {
         className={shell ? 'min-h-0 flex-1' : undefined} actions={draftActions}>
       <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${viewCity ? '' : 'gap-2'}`}>
       {/* Сверху — строка бизнесов (в виде «Города» она внутри вида) и цифры города (компьютер, не в правке). */}
-      {!viewCity && navRow}
-      {!viewCity && !editing && !narrow && resources}
-      {!viewCity && (editing || narrow) && <h1 className="sr-only">{T.name}</h1>}
+      {!viewCity && !(schemaOverlay && !schemaEditing) && navRow}
+      {!viewCity && !editing && !narrow && !schemaOverlay && resources}
+      {!viewCity && (editing || narrow || (schemaOverlay && schemaEditing)) && <h1 className="sr-only">{T.name}</h1>}
       {format === 'schema' ? (
         <TownSchema tc={CT} team={world.team} selected={sel}
           onCard={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }}
           edit={schemaEdit} editing={schemaEditing}
-          onEditing={on => { bp.close(); setSchemaEditing(on); if (!on) setEditOpen(false) }} />
+          onEditing={on => { bp.close(); setSchemaEditing(on); if (!on) setEditOpen(false) }} overlay={overlay} />
       ) : format === 'list' ? (
         <TownList tc={CT} team={world.team} onRow={(bid, el) => { setSel(bid); setFocusJob(null); bp.toggle(el, { kind: 'b', id: bid }) }} />
       ) : editing ? editMap : (

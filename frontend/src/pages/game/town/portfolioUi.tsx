@@ -4,6 +4,7 @@
 // стрелка движения, кольцо внимания, люди с батарейками энергии.
 import { ArrowRight, PauseCircle, TrendingDown, TrendingUp } from 'lucide-react'
 import EnergyBattery from '@/components/game/EnergyBattery'
+import { tip } from '@/lib/game/tips'
 import type { EnergyView, PortfolioTown } from '@/types/game'
 
 type Momentum = PortfolioTown['momentum']
@@ -16,16 +17,14 @@ export const MOMENTUM: Record<Momentum['dir'], { word: string; color: string; Ic
   stopped: { word: 'стоит', color: 'var(--late)', Icon: PauseCircle },
 }
 
-/** Стрелка движения: ↑ ускоряется / → ровно / ↓ замедляется / ⏸ стоит — и текст сервера. */
-export function MomentumLine({ m, compact = false }: { m: Momentum; compact?: boolean }) {
+/** Стрелка движения: ↑ ускоряется / → ровно / ↓ замедляется / ⏸ стоит. v3.1 (тест: «ускоряется» и
+ *  «ускоряется: 9 против 5…» рядом — повтор): на экране только чип, текст сервера — в подсказке. */
+export function MomentumLine({ m }: { m: Momentum; compact?: boolean }) {
   const k = MOMENTUM[m.dir] ?? MOMENTUM.flat
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs leading-4" title={m.text}>
-      <span className="inline-flex h-5 flex-none items-center gap-1 rounded-[5px] px-1.5 font-bold"
-        style={{ color: k.color, background: 'var(--card-2)' }}>
-        <k.Icon size={13} aria-hidden />{k.word}
-      </span>
-      {!compact && <span className="min-w-0 truncate text-[var(--muted)]">{m.text}</span>}
+    <span tabIndex={0} className="inline-flex h-5 flex-none items-center gap-1 rounded-[5px] px-1.5 text-xs font-bold leading-4"
+      style={{ color: k.color, background: 'var(--card-2)' }} {...tip(['Движение', m.text])}>
+      <k.Icon size={13} aria-hidden />{k.word}<span className="sr-only">: {m.text}</span>
     </span>
   )
 }

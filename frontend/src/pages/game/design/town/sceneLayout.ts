@@ -15,6 +15,7 @@ import { buildingLook, type BuildingCalc, type BuildingJob, type BuildingState, 
 import type { Presence } from '@/components/game/PresenceDot'
 import type { BuildingKind, Job, NpcLook } from '@/types/game'
 import { ICON, PRESENCE_WORD, fmtNum, kindName, num, townBuildings, type DesignTown, type TownPerson } from './townModel'
+import { levelOf } from '../../town/townLib'
 
 /** Окно обзора на доске — как в макете (OX, OY, VW, VH). */
 export const VIEW_X = 24
@@ -141,6 +142,8 @@ export interface SceneBuilding {
   kind: BuildingKind
   color: string
   level: number
+  /** Подпись «ур. N» — уровень из карты (levelOf), как в «Изменить карту»; level выше — только рисунок. */
+  lvl: number
   /** Бизнес строится с нуля (не агентство), результата ещё нет — только участок с табличкой. */
   empty: boolean
   /** Дом-продукт (mode 'level'): под табличкой «ур. N» вместо «N из M». */
@@ -277,7 +280,8 @@ export const tagWidth = (name: string) => Math.round(name.length * 7 + 28)
 function statusOf(x: BuildingCalc): SceneStatus | null {
   if (x.state === 'ready') return { text: 'Можно улучшить', sub: '', bg: 'var(--gt-gold-soft)', color: 'var(--gt-gold-text)', pad: '0 8px' }
   if (x.state === 'eta') return { text: '↑ через ' + x.etaShort + ' — ' + x.etaDay, sub: '', bg: 'transparent', color: 'var(--gt-ok)', pad: '0' }
-  if (x.state === 'short') return { text: x.etaText, sub: 'нужны люди', bg: 'transparent', color: 'var(--gt-text)', pad: '0' }
+  // коротко, чтобы влезло в табличку (тест: «после работ: 178 из 3…»)
+  if (x.state === 'short') return { text: 'будет ' + fmtNum(Math.min(num(x.after), num(x.b.plan))) + ' из ' + fmtNum(x.b.plan), sub: 'нужны люди', bg: 'transparent', color: 'var(--gt-text)', pad: '0' }
   return null
 }
 
@@ -617,9 +621,10 @@ export function layoutScene({ town: T, tc: CT, R, people, compact }: LayoutInput
     const b = x.b, c = centers.get(b.id)!, st = statusOf(x)
     const look = buildingLook({ fact: num(b.fact), plan: num(b.plan), level: num(b.level), mode: b.mode }, T.kind !== 'agency')
     const lvl = look.empty ? 0 : look.level, byLevel = b.mode === 'level'
+    const shownLvl = look.empty ? 0 : levelOf(b, T.kind !== 'agency')
     const lab = placedLabels.get(b.id)!
     const fact = fmtNum(b.fact), plan = fmtNum(b.plan)
-    const nums = byLevel ? 'ур. ' + lvl : fact + ' из ' + plan
+    const nums = byLevel ? 'ур. ' + shownLvl : fact + ' из ' + plan
     const badge = x.state === 'ready'
       ? { text: nums, extra: '', icon: ICON.up, bg: 'var(--gt-gold)', fg: 'var(--gt-gold-ink)', line: 'var(--gt-gold)' }
       : x.state === 'eta'
@@ -632,11 +637,11 @@ export function layoutScene({ town: T, tc: CT, R, people, compact }: LayoutInput
     const sb: SceneBuilding = {
       id: b.id, depth: b.x + b.y + 132,
       left: r1(c.x - 66 * s), top: r1(c.y - 106 * s), size: BS, cx: c.x, cy: c.y,
-      kind: b.type, color: b.color, level: lvl, empty: look.empty, byLevel, state: x.state,
+      kind: b.type, color: b.color, level: lvl, lvl: shownLvl, empty: look.empty, byLevel, state: x.state,
       lit: x.lit, late: x.lateN > 0, lateN: x.lateN, ready: x.state === 'ready', idle: x.state === 'idle',
       smoke: !look.empty && smokeOn.has(b.id), crane: !look.empty && craneOn.has(b.id), craneDelay: -Math.round(((bi * 1.7) % 6) * 10) / 10,
       name: b.name, unit: b.unit, fact, plan, pct: x.pct, status: st, badge,
-      aria: kindName(b.type) + ' «' + b.name + '», ' + (look.empty ? 'пустой участок' : 'ур. ' + lvl) + (byLevel ? '' : ', ' + fact + ' из ' + plan + ' ' + b.unit)
+      aria: kindName(b.type) + ' «' + b.name + '», ' + (look.empty ? 'пустой участок' : 'ур. ' + shownLvl) + (byLevel ? '' : ', ' + fact + ' из ' + plan + ' ' + b.unit)
         + (st ? ', ' + st.text + (st.sub ? ', ' + st.sub : '') : x.state === 'idle' ? ', никто не работает' : '')
         + (x.lateN ? ', просрочено ' + x.lateN : '') + (names.length ? '. Работают: ' + names.join(', ') : ''),
       label: lab,

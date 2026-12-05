@@ -9,7 +9,7 @@
 // Список — самый простой вид: этап, сделано/план, %, кто.
 // v3 (05.12.2026, п.12): «Схема» — ещё и редактор (кнопка «Править», SchemaEdit.tsx): этап = здание
 // города, связь = дорога; правки в общем черновике мира — в «Городе» видны сразу.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Pencil } from 'lucide-react'
 import Npc from '@/components/game/Npc'
 import PresenceDot from '@/components/game/PresenceDot'
@@ -189,44 +189,60 @@ export function colorOf(hex: string): ShapeColor {
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10
-/** Кривая-стрелка между фигурами — как edgeOf в макете (горизонтально или вертикально). */
-function edgePath(A: BoardNode, B: BoardNode, a = 2, b = 3): { d: string; mx: number; my: number } {
-  const acx = A.x + A.w / 2, acy = A.y + A.h / 2, bcx = B.x + B.w / 2, bcy = B.y + B.h / 2
-  const dx = bcx - acx, dy = bcy - acy
-  let x1: number, y1: number, x2: number, y2: number, c1x: number, c1y: number, c2x: number, c2y: number
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    const dir = dx >= 0 ? 1 : -1
-    x1 = dir > 0 ? A.x + A.w + a : A.x - a; y1 = acy
-    x2 = dir > 0 ? B.x - b : B.x + B.w + b; y2 = bcy
-    const k = Math.max(28, Math.abs(x2 - x1) / 2)
-    c1x = x1 + dir * k; c1y = y1; c2x = x2 - dir * k; c2y = y2
-  } else {
-    const dir = dy >= 0 ? 1 : -1
-    x1 = acx; y1 = dir > 0 ? A.y + A.h + a : A.y - a
-    x2 = bcx; y2 = dir > 0 ? B.y - b : B.y + B.h + b
-    const k = Math.max(28, Math.abs(y2 - y1) / 2)
-    c1x = x1; c1y = y1 + dir * k; c2x = x2; c2y = y2 - dir * k
-  }
+
+/** Бок фигуры, из которого выходит или в который входит стрелка. */
+type Side = 'l' | 'r' | 't' | 'b'
+const NORMAL: Record<Side, [number, number]> = { l: [-1, 0], r: [1, 0], t: [0, -1], b: [0, 1] }
+/** Точка порта на боку фигуры (с зазором g). */
+function portOf(N: BoardNode, side: Side, g: number): [number, number] {
+  const cx = N.x + N.w / 2, cy = N.y + N.h / 2
+  return side === 'l' ? [N.x - g, cy] : side === 'r' ? [N.x + N.w + g, cy] : side === 't' ? [cx, N.y - g] : [cx, N.y + N.h + g]
+}
+/** Бока по умолчанию — как edgeOf в макете: горизонтально или вертикально, по большему сдвигу. */
+function prefSides(A: BoardNode, B: BoardNode): { out: Side[]; in: Side[] } {
+  const dx = (B.x + B.w / 2) - (A.x + A.w / 2), dy = (B.y + B.h / 2) - (A.y + A.h / 2)
+  const h: [Side, Side] = dx >= 0 ? ['r', 'l'] : ['l', 'r']
+  const v: [Side, Side] = dy >= 0 ? ['b', 't'] : ['t', 'b']
+  // запасные бока: сначала другой оси к соседу, потом нижний / верхний, в конце — любой
+  return Math.abs(dx) >= Math.abs(dy)
+    ? { out: [h[0], v[0], v[1], h[1]], in: [h[1], v[1], v[0], h[0]] }
+    : { out: [v[0], h[0], h[1], v[1]], in: [v[1], h[1], h[0], v[0]] }
+}
+/** Кривая-стрелка между фигурами из бока sa фигуры A в бок sb фигуры B. */
+function edgePath(A: BoardNode, B: BoardNode, sa: Side, sb: Side, a = 2, b = 3): { d: string; mx: number; my: number } {
+  const [x1, y1] = portOf(A, sa, a), [x2, y2] = portOf(B, sb, b)
+  const na = NORMAL[sa], nb = NORMAL[sb]
+  const ka = Math.max(28, (na[0] ? Math.abs(x2 - x1) : Math.abs(y2 - y1)) / 2)
+  const kb = Math.max(28, (nb[0] ? Math.abs(x2 - x1) : Math.abs(y2 - y1)) / 2)
+  const c1x = x1 + na[0] * ka, c1y = y1 + na[1] * ka, c2x = x2 + nb[0] * kb, c2y = y2 + nb[1] * kb
   // середина кривой Безье (t = 0.5)
   const mx = (x1 + 3 * c1x + 3 * c2x + x2) / 8, my = (y1 + 3 * c1y + 3 * c2y + y2) / 8
   return { d: `M ${r1(x1)} ${r1(y1)} C ${r1(c1x)} ${r1(c1y)}, ${r1(c2x)} ${r1(c2y)}, ${r1(x2)} ${r1(y2)}`, mx: r1(mx), my: r1(my) }
 }
 
+/** Колонок на узкой доске (телефон): змейка по 2–3, чтобы цепочка шла вниз, а не за край. */
+export function boardCols(width: number): number {
+  if (!(width > 0) || width >= 760) return COLS
+  return width < 480 ? 2 : 3
+}
+
 /**
- * Раскладка доски: стикер «Цель месяца» и этапы цепочкой (chainOrder) змейкой по 6 в ряд —
- * чётные ряды слева направо, нечётные — справа налево (как ряды макета). Стрелки: стикер →
- * первый этап, соседние этапы, соединённые дорогой (без дорог — все соседние), и остальные
- * дороги (развилки).
+ * Раскладка доски: стикер «Цель месяца» и этапы цепочкой (chainOrder) змейкой по cols в ряд
+ * (на компьютере — 6, на телефоне — 2–3, boardCols) — чётные ряды слева направо, нечётные —
+ * справа налево (как ряды макета). Стрелки: стикер → первый этап, соседние этапы, соединённые
+ * дорогой (без дорог — все соседние), и остальные дороги (развилки). v3.1: стрелка не выходит из
+ * бока, куда уже входит другая (и не входит туда, откуда выходит) — берёт ближний свободный бок.
  */
-export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3], pos: BoardPos | null = null): BoardLayout {
+export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3], pos: BoardPos | null = null, cols = COLS): BoardLayout {
   const list = orderedBuildings(tc)
+  const C = Math.max(1, Math.min(COLS, Math.round(cols) || COLS))
   const items: Omit<BoardNode, 'x' | 'y' | 'w' | 'h'>[] = [
     { id: '__goal', kind: 'note', color: 'note', calc: null },
     ...list.map(x => ({ id: x.b.id, kind: kindOf(x.b.type), color: colorOf(x.b.color), calc: x })),
   ]
   const nodes: BoardNode[] = items.map((it, i) => {
-    const r = Math.floor(i / COLS), c = i % COLS
-    const col = r % 2 === 0 ? c : COLS - 1 - c
+    const r = Math.floor(i / C), c = i % C
+    const col = r % 2 === 0 ? c : C - 1 - c
     const [w, h] = SIZE[it.kind]
     const cx = 16 + col * PITCH_X + 84, cy = TOP + r * PITCH_Y + 74
     // передвинутый руками этап — на своём месте (не дальше 4000 px от угла доски)
@@ -248,14 +264,25 @@ export function boardLayout(tc: TownCalc, gap: [number, number] = [2, 3], pos: B
     pairs.push(ia < ib ? [ia, ib] : [ib, ia])
   })
   const roadOf = (a: string, b: string): [string, string] | null => roads.find(([p, q]) => (p === a && q === b) || (p === b && q === a)) ?? null
-  const edges = pairs.map(([a, b], k) => ({
-    key: `${nodes[a].id}>${nodes[b].id}:${k}`,
-    ...edgePath(nodes[a], nodes[b], gap[0], gap[1]),
-    road: roadOf(nodes[a].id, nodes[b].id),
-  }))
-  const rows = Math.max(1, Math.ceil(nodes.length / COLS))
+  // занятые бока: куда входят стрелки и откуда выходят — у каждой фигуры
+  const ins = new Map<string, Set<Side>>(), outs = new Map<string, Set<Side>>()
+  const used = (m: Map<string, Set<Side>>, id: string) => { let v = m.get(id); if (!v) { v = new Set(); m.set(id, v) } return v }
+  const edges = pairs.map(([a, b], k) => {
+    const A = nodes[a], B = nodes[b], pref = prefSides(A, B)
+    const sa = pref.out.find(sd => !used(ins, A.id).has(sd)) ?? pref.out[0]
+    const sb = pref.in.find(sd => !used(outs, B.id).has(sd)) ?? pref.in[0]
+    used(outs, A.id).add(sa)
+    used(ins, B.id).add(sb)
+    return {
+      key: `${A.id}>${B.id}:${k}`,
+      ...edgePath(A, B, sa, sb, gap[0], gap[1]),
+      road: roadOf(A.id, B.id),
+    }
+  })
+  const rows = Math.max(1, Math.ceil(nodes.length / C))
   const right = Math.max(...nodes.map(n => n.x + n.w)) + 16, bottom = Math.max(...nodes.map(n => n.y + n.h)) + 64
-  return { nodes, edges, W: Math.max(BOARD_W, right), H: Math.max(TOP + (rows - 1) * PITCH_Y + 148 + 64, bottom) }
+  const minW = C < COLS ? 16 + C * PITCH_X + 24 : BOARD_W
+  return { nodes, edges, W: Math.max(minW, right), H: Math.max(TOP + (rows - 1) * PITCH_Y + 148 + 64, bottom) }
 }
 
 /** Тело фигуры — как BODY в макете. */
@@ -424,8 +451,10 @@ export function BoardEdges({ L, idPrefix, stroke = 2, marker = 12 }: { L: BoardL
  * порты связей, у связей — точки (SchemaEdit.tsx). Правки — в общий черновик мира (страница).
  * v3.1: в правке этап тянут за тело — место на доске помнится у человека (useBoardPos), «Разложить» —
  * снова авто; в полном экране (в оболочке игры — всегда) доска на всю высоту.
+ * overlay — навигация и цифры страницы слоем поверх доски (компьютер в оболочке, не в правке):
+ * «как было» вписывает доску ниже слоя.
  */
-export default function TownSchema({ tc, team, onCard, selected = null, edit = null, editing = false, onEditing }: {
+export default function TownSchema({ tc, team, onCard, selected = null, edit = null, editing = false, onEditing, overlay = null }: {
   tc: TownCalc
   team: WorldView['team']
   onCard: (bid: string, el: HTMLElement) => void
@@ -434,29 +463,48 @@ export default function TownSchema({ tc, team, onCard, selected = null, edit = n
   edit?: SchemaEdit | null
   editing?: boolean
   onEditing?: (on: boolean) => void
+  /** Слой поверх доски сверху слева (навигация, цифры). */
+  overlay?: ReactNode
 }) {
   // v3.1: этапы можно перетаскивать (в правке) — место помнится у человека (useBoardPos)
   const [pos, setPos] = useBoardPos(tc.t.id)
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null)
   const livePos = useMemo(() => (moving ? { ...pos, [moving.id]: { x: moving.x, y: moving.y } } : pos), [pos, moving])
-  const L = useMemo(() => boardLayout(tc, [2, 3], livePos), [tc, livePos])
   const full = useStageFull()
   const wrap = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const board = useRef<HTMLDivElement>(null)
   const w = useWidth(wrap)
+  // v3.1 (тест): на узком экране — змейка по 2–3 этапа вниз (как мини-доска в обзоре), вписана по
+  // ширине; места, расставленные руками на широкой доске, здесь не действуют и не двигаются
+  const cols = boardCols(w)
+  const narrowBoard = cols < COLS
+  const L = useMemo(() => boardLayout(tc, [2, 3], narrowBoard ? null : livePos, cols), [tc, livePos, narrowBoard, cols])
   const on = !!edit && editing
-  const s = w > 0 ? Math.max(0.72, Math.min(1, (w - 8) / BOARD_W)) : 1
+  // слой сверху поверх доски: его низ — отступ «как было»
+  const ov = useRef<HTMLDivElement>(null)
+  const ovOn = !!overlay && !on
+  /** Низ слоя (px от верха окна доски) — меряется в момент вызова; 0 — слоя нет. */
+  const ovTop = () => { const el = ov.current; return el ? Math.round(el.offsetTop + el.offsetHeight) + 4 : 0 }
+  const s = w > 0 ? (narrowBoard ? Math.max(0.6, Math.min(1, (w - 8) / L.W)) : Math.max(0.72, Math.min(1, (w - 8) / BOARD_W))) : 1
   const height = Math.round(Math.max(on ? 420 : 0, Math.min(L.H * s, 640)))
   const pz = usePanZoom(wrap, layer, {
-    storageKey: `game:view:schema:${tc.t.id}`,
+    storageKey: `game:view:schema:${tc.t.id}${narrowBoard ? ':m' : ''}`,
+    // первый вид — когда ширина уже известна (иначе вписали бы доску в масштабе 1 и «за край»)
+    active: w > 0,
     bounds: () => ({ x: 0, y: 0, w: L.W * s, h: L.H * s }),
+    insets: () => ({ top: ovTop() }),
+    // «как было» и первый показ: доска по ширине, сверху — цель и первые этапы (не середина)
+    fitCenter: () => {
+      const vh = (wrap.current?.clientHeight ?? 0) - ovTop()
+      return { x: (L.W * s) / 2, y: vh > 0 ? Math.min(L.H * s, vh) / 2 : (L.H * s) / 2 }
+    },
   })
-  const mover = useMemo(() => ({
+  const mover = useMemo(() => (narrowBoard ? null : {
     onMove: (id: string, x: number, y: number) => setMoving({ id, x, y }),
     onPlace: (id: string, x: number, y: number) => { setMoving(null); setPos({ ...pos, [id]: { x: Math.round(x), y: Math.round(y) } }) },
     onCancel: () => setMoving(null),
-  }), [pos, setPos])
+  }), [pos, setPos, narrowBoard])
   const ed = useSchemaEditor(L, edit, on, board, mover)
   const goal = goalText(tc.t)
   const selNode = on && ed.sel?.kind === 'node' ? ed.sel.id : null
@@ -464,7 +512,7 @@ export default function TownSchema({ tc, team, onCard, selected = null, edit = n
   return (
     <div className={`flex min-w-0 flex-col gap-2 ${full ? 'min-h-0 flex-1' : ''}`} onKeyDown={on ? ed.onKeyDown : undefined}>
       {on && edit && <SchemaEditBar ed={ed} edit={edit} roads={tc.t.roads} onDone={() => onEditing?.(false)}
-        onResetLayout={hasPos ? () => setPos({}) : null} />}
+        onResetLayout={hasPos && !narrowBoard ? () => setPos({}) : null} />}
       <div ref={wrap} tabIndex={0} role="group" aria-roledescription="схема"
         aria-label={`Схема бизнеса ${tc.t.name}${on ? ', правка' : ''}. ${PZ_HINT}`}
         className={`gs-board gs-canvas g-pz relative overflow-hidden ${full ? 'min-h-0 flex-1 rounded-xl' : 'rounded-2xl'} border ${on ? 'gs-editing border-[var(--ring)]' : 'border-[var(--line)]'}`}
@@ -479,6 +527,12 @@ export default function TownSchema({ tc, team, onCard, selected = null, edit = n
             {on && <SchemaEditLayer L={L} ed={ed} s={s} idPrefix={`gs-${tc.t.id}`} />}
           </div>
         </div>
+        {ovOn && (
+          <div ref={ov} data-pz-skip="" className="pointer-events-none absolute left-2 top-2 z-[3] flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto"
+            style={{ right: edit ? 112 : 8 }}>
+            {overlay}
+          </div>
+        )}
         {L.nodes.length <= 1 && !on && (
           <p className="absolute inset-x-0 bottom-3 m-0 text-center text-sm text-[var(--muted)]"
             {...tip(['Этапы', edit ? 'Нажмите «Править» → «+ Этап». В городе появится дом.' : 'Этапы добавляет основатель или мэр бизнеса.'])}>

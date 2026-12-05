@@ -6,7 +6,7 @@
 // «ближайшее» и «свободны».
 // v3 (05.12.2026): названия цифр — в подсказках (data-tip); нули серые; chips — телефон в полном
 // экране: ресурсы рядом чипов 32 px (значок и число) поверх карты.
-import { Fragment, memo, type ReactNode } from 'react'
+import { Fragment, memo, type ReactNode, type Ref } from 'react'
 import { tipAttrs } from '@/components/game/StageSide'
 import { ICON, type HudModel, type ResItem } from './townModel'
 
@@ -30,13 +30,57 @@ export interface TownTopBarProps {
   onNext: (buildingId: string) => void
   /** Телефон: «Свободны: N» — по очереди показывает свободных людей. */
   onFree?: (el: HTMLElement) => void
-  /** Телефон в полном экране: ресурсы чипами (значок и число), названия — в подсказках. */
+  /** Телефон в полном экране: ресурсы чипами (значок и число), названия — в подсказках.
+   *  Компьютер в полном экране (оболочка игры): навигация и цифры — слоем поверх карты (v3.1). */
   chips?: boolean
+  /** Слой поверх карты (компьютер, chips): его высоту меряет вид — кнопки масштаба и «как было» ниже. */
+  overlayRef?: Ref<HTMLDivElement>
+}
+
+/** Телефон: где кончаются слои сверху (навигация, чипы, путь, «ближайшее» и «свободны») — карта
+ *  вписывается ниже, чтобы чип «Свободны» не закрывал таблички (v3.1, тест). */
+export function mobileBarBottom(hud: HudModel, nav: boolean, chips: boolean): number {
+  const base = nav ? 58 : 8, resH = chips ? 32 : 46
+  return base + resH + 6 + (hud.path ? 38 : 2) + 44 + 8
 }
 
 const Ico = ({ d, size, w = 2, color }: { d: string; size: number; w?: number; color?: string }) => (
   <svg aria-hidden="true" className="gt-ico" width={size} height={size} viewBox="0 0 24 24" style={{ strokeWidth: w, color }}><path d={d} /></svg>
 )
+
+/** Компьютер в полном экране: навигация, цифры чипами и «ближайшее» — слоем поверх карты, не полосой
+ *  над ней (v3.1, владелец: «всё лишнее — поверх карты»). Названия цифр — в подсказках. */
+function DesktopOverlay({ hud, nav, onNext, overlayRef }: TownTopBarProps) {
+  const nx = hud.next
+  const box = { pointerEvents: 'auto', borderRadius: 12, border: '1px solid var(--gt-line)', background: 'var(--gt-hud)', boxShadow: '0 6px 16px var(--gt-shadow)' } as const
+  return (
+    <div ref={overlayRef} style={{ position: 'absolute', left: 12, right: 12, top: 12, zIndex: 7, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, pointerEvents: 'none' }}>
+      <h1 className="gt-sr">{hud.name}</h1>
+      {nav && <div style={{ ...box, minWidth: 0, maxWidth: '100%', padding: 3, display: 'flex', alignItems: 'center' }}>{nav}</div>}
+      <ul aria-label="Ресурсы городка" className="gt-noscroll gt-chips" style={{ pointerEvents: 'auto', maxWidth: '100%' }}>
+        {hud.res.map(r => {
+          const late = r.key === 'late', zero = isZero(r)
+          const fg = zero ? 'var(--gt-muted)' : late ? 'var(--gt-late)' : 'var(--gt-text)'
+          return (
+            <li key={r.key} tabIndex={0} className="gt-chip" {...resTip(r.key)} aria-label={`${r.label}: ${r.value}`} style={{ color: fg, height: 36 }}>
+              <Ico d={r.d} size={15} w={2.2} color={zero ? 'var(--gt-muted)' : late ? fg : r.color} />{r.value}
+            </li>
+          )
+        })}
+      </ul>
+      {nx && (
+        <button type="button" onClick={() => onNext(nx.id)} {...tipAttrs('Ближайшее улучшение', 'Нажмите — карта покажет здание.')}
+          aria-label={`Ближайшее улучшение: «${nx.name}» через ${nx.text}, ${nx.day}. Показать`}
+          style={{ ...box, height: 36, maxWidth: '100%', padding: '0 12px 0 6px', color: 'var(--gt-text)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+          <span aria-hidden="true" style={{ flex: 'none', width: 24, height: 24, borderRadius: 7, background: 'var(--gt-ok-soft)', color: 'var(--gt-ok)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Ico d={ICON.up} size={14} w={2.4} />
+          </span>
+          <span className="gt-ell"><b style={{ fontWeight: 600 }}>{nx.name}</b> <span style={{ color: 'var(--gt-ok)', fontWeight: 600 }}>· {nx.text}</span></span>
+        </button>
+      )}
+    </div>
+  )
+}
 
 function DesktopBar({ hud, nav, onNext }: TownTopBarProps) {
   const nx = hud.next
@@ -91,7 +135,7 @@ function MobileBar({ hud, nav, onNext, onFree, chips }: TownTopBarProps) {
   const base = nav ? 58 : 8
   const path = hud.path
   const resH = chips ? 32 : 46
-  const rowTop = base + resH + 6 + (path ? 38 : 2)
+  const rowTop = mobileBarBottom(hud, !!nav, !!chips) - 44 - 8
   const frees = hud.frees
   const freeText = frees.length === 1 ? (frees[0].gender === 'f' ? 'Свободна: 1' : 'Свободен: 1') : frees.length ? 'Свободны: ' + frees.length : 'Все заняты'
   const nx = hud.next
@@ -170,7 +214,7 @@ function MobileBar({ hud, nav, onNext, onFree, chips }: TownTopBarProps) {
 }
 
 function TownTopBar(props: TownTopBarProps) {
-  return props.variant === 'mobile' ? <MobileBar {...props} /> : <DesktopBar {...props} />
+  return props.variant === 'mobile' ? <MobileBar {...props} /> : props.chips ? <DesktopOverlay {...props} /> : <DesktopBar {...props} />
 }
 
 export default memo(TownTopBar)

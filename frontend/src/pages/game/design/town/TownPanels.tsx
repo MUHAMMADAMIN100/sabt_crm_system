@@ -25,10 +25,10 @@ const PZ_TIP = 'Колесо или два пальца — тоже масшт�
 
 // ---------------------------------------------------------------------------------------------
 /** Масштаб (вместо «Выбрать / Построить / Дорога» макета — инструменты правки подключит страница). */
-export const ZoomBar = memo(function ZoomBar({ api, zoomRef }: { api: PanZoomApi; zoomRef: Ref<HTMLSpanElement> }) {
+export const ZoomBar = memo(function ZoomBar({ api, zoomRef, top = 12 }: { api: PanZoomApi; zoomRef: Ref<HTMLSpanElement>; top?: number }) {
   return (
     <div role="toolbar" aria-label="Масштаб карты" aria-orientation="vertical" className="gt-hud"
-      style={{ left: 12, top: 12, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 14 }}>
+      style={{ left: 12, top, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 14 }}>
       <button type="button" className="gt-tool" style={{ height: 34 }} onClick={api.zoomIn} aria-label="Крупнее" {...tipAttrs('Ближе', PZ_TIP)}><Ico d={ICON.plus} size={18} /></button>
       <span ref={zoomRef} className="gt-nums" style={{ textAlign: 'center', fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>100%</span>
       <button type="button" className="gt-tool" style={{ height: 34 }} onClick={api.zoomOut} aria-label="Мельче" {...tipAttrs('Дальше', PZ_TIP)}><Ico d={ICON.minus} size={18} /></button>
@@ -39,10 +39,10 @@ export const ZoomBar = memo(function ZoomBar({ api, zoomRef }: { api: PanZoomApi
 })
 
 /** Путь стартапа (Namo, Sabt, Samad): Идея → … → Рост, текущий шаг золотой. */
-export const PathPanel = memo(function PathPanel({ path }: { path: PathModel }) {
+export const PathPanel = memo(function PathPanel({ path, top = 12 }: { path: PathModel; top?: number }) {
   return (
     <div role="group" aria-label={path.aria} className="gt-hud"
-      style={{ right: 12, top: 12, padding: '8px 12px 10px', borderRadius: 14, display: 'flex', flexDirection: 'column', gap: 7, whiteSpace: 'nowrap', maxWidth: 'calc(100% - 120px)', overflow: 'hidden' }}>
+      style={{ right: 12, top, padding: '8px 12px 10px', borderRadius: 14, display: 'flex', flexDirection: 'column', gap: 7, whiteSpace: 'nowrap', maxWidth: 'calc(100% - 120px)', overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <b style={{ fontSize: 13, lineHeight: '18px', fontWeight: 700 }}>{path.title}</b>
         <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>{path.sub}</span>
@@ -88,8 +88,8 @@ export const MoveCard = memo(function MoveCard({ move, onRun }: { move: MoveMode
           {move.sub && <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>{move.sub}</span>}
         </span>
       </div>
-      <button type="button" onClick={() => onRun(move)} className="gt-ell"
-        style={{ height: 34, borderRadius: 9, border: 0, background: gold ? 'var(--gt-gold)' : 'var(--gt-accent)', color: gold ? 'var(--gt-gold-ink)' : '#FFFFFF', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+      <button type="button" onClick={() => onRun(move)}
+        style={{ minHeight: 34, padding: '7px 10px', lineHeight: '18px', overflowWrap: 'anywhere', borderRadius: 9, border: 0, background: gold ? 'var(--gt-gold)' : 'var(--gt-accent)', color: gold ? 'var(--gt-gold-ink)' : '#FFFFFF', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
         {move.btn}
       </button>
     </div>
@@ -119,9 +119,9 @@ export const IdleButton = memo(function IdleButton({ frees, onFree }: { frees: T
         <Ico d={ICON.idle} size={20} w={2.2} />
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-        <b style={{ fontSize: 14, lineHeight: '18px', fontWeight: 600, whiteSpace: 'nowrap' }}>Свободные рабочие: {frees.length}</b>
+        <b className="gt-ell" style={{ fontSize: 14, lineHeight: '18px', fontWeight: 600 }}>{none ? 'Все заняты' : 'Свободны: ' + frees.length}</b>
         <span className="gt-ell" style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gt-muted)' }}>
-          {none ? 'все заняты' : frees.map(f => f.name).join(', ')}
+          {none ? 'нет свободных' : frees.map(f => f.name).join(', ')}
         </span>
       </span>
     </button>
@@ -129,6 +129,12 @@ export const IdleButton = memo(function IdleButton({ frees, onFree }: { frees: T
 })
 
 // ---------------------------------------------------------------------------------------------
+/** Одна и та же фраза (цель и веха часто совпадают — не повторять, v3.1). */
+const sameText = (a: string, b: string) => {
+  const n = (v: string) => String(v || '').toLowerCase().replace(/[«»"'.…\s]+/g, ' ').trim()
+  return !!n(a) && (n(a) === n(b) || n(b).includes(n(a)) || n(a).includes(n(b)))
+}
+
 /** Второстепенное — внутри «Подробнее»: здания по состояниям, движение, внимание, веха (денег в игре нет). */
 function Details({ hud, portfolio, team }: { hud: HudModel; portfolio?: PortfolioTown | null; team?: TeamRow[] }) {
   const c = hud.counts
@@ -147,7 +153,7 @@ function Details({ hud, portfolio, team }: { hud: HudModel; portfolio?: Portfoli
         {p && <>
           <div style={row}><span style={key}>Движение</span><span>{p.momentum.text}</span></div>
           <div style={row} {...tipAttrs('Внимание', 'Доля ваших часов на бизнес против цели.')}><span style={key}>Внимание</span><span>{p.attention.text}</span></div>
-          {p.milestone && <div style={row}><span style={key}>Веха</span><span>{p.milestone}</span></div>}
+          {p.milestone && !sameText(p.milestone, hud.goal) && <div style={row}><span style={key}>Веха</span><span>{p.milestone}</span></div>}
           {p.energyAvg !== null && <div style={row} {...tipAttrs('Энергия', 'Силы на неделю. Падает от переработок и завалов, растёт от отдыха.')}><span style={key}>Энергия</span><span>в среднем {Math.round(p.energyAvg)}%</span></div>}
         </>}
         {team && team.length > 0 && (
@@ -169,7 +175,11 @@ function Details({ hud, portfolio, team }: { hud: HudModel; portfolio?: Portfoli
 /** Карточка городка внизу: ратуша, название, цель; люди и второстепенное — в «Подробнее».
  *  v3.1: по умолчанию свёрнута в кнопку с именем (не закрывает карту); открытая — помнится
  *  (StageSide, ключ game:panel:town-card2 — прежний выбор «открыта» не действует). */
-export const TownCard = memo(function TownCard({ hud, portfolio }: { hud: HudModel; portfolio?: PortfolioTown | null }) {
+export const TownCard = memo(function TownCard({ hud, portfolio, goalOnMap = false }: {
+  hud: HudModel; portfolio?: PortfolioTown | null
+  /** Цель уже на карте (табличка ратуши) — в карточке не повторять (v3.1, тест). */
+  goalOnMap?: boolean
+}) {
   return (
     <StageSide id="town-card2" title={'Городок ' + hud.name} side="bottom" force="overlay" head={false} defaultOpen={false}
       badge={hud.name} alert={hud.counts.late > 0} className="gt-hud gt-card" fabStyle={{ left: 220, transform: 'none' }}
@@ -184,7 +194,7 @@ export const TownCard = memo(function TownCard({ hud, portfolio }: { hud: HudMod
               {...tipAttrs('Городок', 'Нажмите на здание или человека — над ним откроется окошко.')}>{hud.name}</h2>
             <StageSideToggle />
           </div>
-          <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-text)' }}>{hud.goal || 'Цель не задана'}</span>
+          {!goalOnMap && <span style={{ fontSize: 13, lineHeight: '18px', color: 'var(--gt-text)' }}>{hud.goal || 'Цель не задана'}</span>}
           <Details hud={hud} portfolio={portfolio} team={hud.team.filter(r => r.here).length ? hud.team.filter(r => r.here) : hud.team} />
         </div>
       </div>

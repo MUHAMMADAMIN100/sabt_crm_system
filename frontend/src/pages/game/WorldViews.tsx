@@ -23,19 +23,17 @@ import {
   BOARD_W, BoardEdges, boardLayout, firstName, goalText, readBoardPos, shapeBody, useWidth, type BoardLayout, type BoardNode,
 } from './town/TownSchema'
 import type { TownCalc, WorldCalc } from './town/townCalc'
-import { num, plural } from './town/townLib'
+import { num, plural, townTeamIds } from './town/townLib'
 import './town/schema.css'
 
 type Member = WorldView['team'][number]
 
 const stageOf = (T: TownCalc) => (T.t.kind === 'agency' ? 'основной' : T.t.stage || 'проект')
 
-/** Команда бизнеса: из портфеля сервера, иначе town.team, иначе люди с задачами в этом бизнесе. */
+/** Команда бизнеса — townTeamIds (как в формате «Город»); у WeBrand без задач недели — по ролям. */
 function teamOf(world: WorldView, T: TownCalc): Member[] {
   const pf = (world.portfolio ?? []).find(p => p.townId === T.t.id)
-  let ids = pf?.team.map(p => p.userId) ?? []
-  if (!ids.length) ids = T.t.team ?? []
-  if (!ids.length) ids = Array.from(new Set(T.t.jobs.map(j => j.npc)))
+  const ids = townTeamIds(T.t, pf?.team.map(p => p.userId), world.team)
   return ids.map(id => world.team.find(m => m.id === id)).filter((m): m is Member => !!m)
 }
 
@@ -46,10 +44,11 @@ function MiniShape({ n, goal }: { n: BoardNode; goal: string }) {
   const x = n.calc
   if (!x) {
     return (
-      <div className="c-note" style={{ position: 'absolute', left: n.x, top: n.y, width: n.w, height: n.h }}>
+      <div className="c-note" data-tip={goal} style={{ position: 'absolute', left: n.x, top: n.y, width: n.w, height: n.h }}>
         <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', ...shapeBody('note', 0, true) }} />
-        <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'center', overflow: 'hidden' }}>
-          <span style={{ fontSize: 22, lineHeight: 1.2, fontWeight: 600, color: 'var(--t)', overflowWrap: 'anywhere' }}>{goal}</span>
+        {/* v3.1 (тест): длинная цель — с начала, обрезка многоточием по строкам; целиком — в подсказке */}
+        <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', overflow: 'hidden' }}>
+          <span style={{ fontSize: 22, lineHeight: 1.2, fontWeight: 600, color: 'var(--t)', overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 4, overflow: 'hidden' }}>{goal}</span>
         </div>
       </div>
     )
@@ -132,7 +131,7 @@ function BizCard({ world, calc, T, invested = null }: { world: WorldView; calc: 
             )}
             {pf && (
               <span tabIndex={0} className="inline-flex items-center gap-1.5 text-[var(--muted)]"
-                {...tip(['Ваше внимание', `${pf.attention.text}. Цель — ${Math.round(pf.attention.target)}%.`])}>
+                {...tip(['Ваше внимание', pf.attention.text])}>
                 <AttentionRing a={pf.attention} size={28} />
                 <span style={{ color: attentionWarn(pf.attention) ? 'var(--gold-text)' : undefined }}>внимание</span>
               </span>

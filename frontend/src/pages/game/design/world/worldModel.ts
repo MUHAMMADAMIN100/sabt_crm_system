@@ -16,7 +16,7 @@
 import type { CitadelView, CityView, WorldView } from '@/types/game'
 import { buildingLook, compute, type BuildingCalc, type ComputeResult, type TownCalc, type WorkerCalc } from '@/lib/game/compute'
 import { PRESENCE_META } from '@/components/game/PresenceDot'
-import { startupStep } from '../../town/townLib'
+import { startupStep, townTeamIds } from '../../town/townLib'
 
 export const SCENE_W = 900
 export const SCENE_H = 820
@@ -326,7 +326,7 @@ export interface WorldModel {
   byTown: Map<string, TownCalc>
   people: Person[]
   byPerson: Map<string, Person>
-  /** Команда бизнеса: портфель сервера → town.team → люди с задачами. */
+  /** Команда бизнеса: портфель сервера → town.team → люди с задачами (у WeBrand — по ролям), townTeamIds. */
   teamIds: Map<string, string[]>
   capital: Isle | null
   capitalBrand: string | null
@@ -466,10 +466,8 @@ export function buildWorld(data: WorldView, city: CityView | null, now?: Date): 
   const port = new Map((data.portfolio ?? []).map(p => [p.townId, p]))
   const teamIds = new Map<string, string[]>()
   towns.forEach(T => {
-    let ids = port.get(T.t.id)?.team?.map(x => x.userId) ?? []
-    if (!ids.length) ids = T.t.team ?? []
-    if (!ids.length) ids = Array.from(new Set((T.t.jobs ?? []).map(j => j.npc)))
-    teamIds.set(T.t.id, Array.from(new Set(ids)).filter(id => byPerson.has(id)))
+    const ids = townTeamIds(T.t, port.get(T.t.id)?.team?.map(x => x.userId), data.team ?? [])
+    teamIds.set(T.t.id, ids.filter(id => byPerson.has(id)))
   })
   const { isles, capital, capitalBrand } = layoutIsles(data.towns ?? [])
   const isleOf = new Map<string, Isle>()

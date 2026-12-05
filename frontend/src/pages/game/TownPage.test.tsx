@@ -246,7 +246,7 @@ describe('TownPage', () => {
 
     // назад в «Схему»: убрать связь — в черновике нет дороги
     await act(async () => { await user.click(screen.getAllByRole('radio', { name: 'Схема' })[0]) })
-    const dot = await screen.findByRole('button', { name: 'Связь «Оплатили» → «Публикации»' })
+    const dot = await screen.findByRole('button', { name: 'Связь «Оплатили» — «Публикации»' })
     await act(async () => { await user.click(dot) })
     await act(async () => { await user.click(screen.getByRole('button', { name: 'Убрать связь' })) })
     expect(useTownDraft.getState().draft!.find(x => x.id === 'smm')!.roads).toEqual([['a', 'b'], ['b', 'i']])

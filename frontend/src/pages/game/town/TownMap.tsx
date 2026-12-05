@@ -17,7 +17,7 @@ import PresenceDot from '@/components/game/PresenceDot'
 import { BOARD_H, BOARD_W, iso, unIso } from '@/lib/game/iso'
 import type { Job, Town, WorldView } from '@/types/game'
 import type { BuildingCalc, TownCalc, WorldCalc } from './townCalc'
-import { BSIZE, WORLD_H, WORLD_W, clamp, kindInfo, num, snap8 } from './townLib'
+import { BSIZE, WORLD_H, WORLD_W, clamp, kindInfo, levelOf, num, snap8 } from './townLib'
 import { ScaleBar } from './townUi'
 
 /** Окно обзора на доске — как в макете (OX, OY, VW, VH). */
@@ -156,7 +156,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
     const out: { key: number; el: JSX.Element }[] = []
     tc.buildings.forEach(x => {
       const b = x.b, P = iso(b.x + 66, b.y + 66), st = statusOf(x), kn = kindInfo(b.type)
-      const lvl = num(b.level) || 1
+      const lvl = levelOf(b, town.kind !== 'agency')
       const selected = sel === b.id
       const suggest = !!pickNpc && (x.state === 'idle' || x.state === 'short') && !selected
       const dashed = roadFrom === b.id || dropOn === b.id
@@ -175,7 +175,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
             {dashed && ring({ left: -12 * s, top: 67 * s, width: 156 * s, height: 78 * s, border: '2px dashed var(--ring)', background: 'var(--sel-fill)' })}
             {suggest && ring({ left: -12 * s, top: 67 * s, width: 156 * s, height: 78 * s, border: '2px dashed var(--ok)', background: 'var(--ok-soft)' }, 'gm-sel-pulse')}
             <span aria-hidden key={jump ? 'j' + pop?.text : 'n'} className={jump ? 'gm-jump' : undefined} style={{ position: 'absolute', left: 0, top: 0, display: 'block' }}>
-              <Building kind={b.type} color={b.color} level={lvl} lit={x.lit} late={x.lateN > 0} ready={x.state === 'ready'} smoke={working} size={bs} label={aria} />
+              <Building kind={b.type} color={b.color} level={Math.max(1, lvl)} lit={x.lit} late={x.lateN > 0} ready={x.state === 'ready'} smoke={working} size={bs} label={aria} />
             </span>
             <button type="button" aria-label={aria} aria-pressed={selected} data-pz-skip={tool === 'select' ? '' : undefined}
               onPointerDown={e => onDown(e, b.id)} onPointerMove={onDragMove} onPointerUp={onUp} onPointerCancel={onCancel}
@@ -185,7 +185,7 @@ const TownMap = memo(forwardRef<HTMLDivElement, TownMapProps>(function TownMap(p
               <div onClick={e => onClickB(b.id, e.currentTarget)} aria-hidden
                 style={{ position: 'absolute', left: 66 * s - 78, top: 134 * s, width: 156, boxSizing: 'border-box', padding: '6px 9px 7px', borderRadius: 10, background: 'var(--plaque)', border: `1.5px solid ${selected ? 'var(--ring)' : suggest ? 'var(--ok)' : x.state === 'ready' ? 'var(--gold-line)' : 'transparent'}`, boxShadow: '0 6px 16px rgba(0,0,0,.25)', display: 'flex', flexDirection: 'column', gap: 3, pointerEvents: 'auto', cursor }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span data-tip-t="Уровень дома" data-tip="Сколько месяцев подряд план выполнен." style={{ flex: 'none', height: 18, padding: '0 6px', borderRadius: 6, background: 'var(--card-2)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700 }}>ур. {lvl}</span>
+                  <span data-tip-t="Уровень дома" data-tip="Растёт, когда этап выполнил план и его улучшили." style={{ flex: 'none', height: 18, padding: '0 6px', borderRadius: 6, background: 'var(--card-2)', display: 'inline-flex', alignItems: 'center', fontSize: 12, fontWeight: 700 }}>ур. {lvl}</span>
                   <b style={{ fontSize: 13, lineHeight: '17px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.name}</b>
                 </span>
                 <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>

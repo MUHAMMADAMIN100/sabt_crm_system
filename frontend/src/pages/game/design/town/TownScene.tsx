@@ -194,9 +194,9 @@ function Plaque({ b, onOpen }: { b: SceneBuilding; onOpen: (id: string, el: HTML
   return (
     <div aria-hidden="true" className="gt-plq" onClick={(e: MouseEvent<HTMLDivElement>) => onOpen(b.id, e.currentTarget)}
       style={{ left: L.x, top: L.y, height: L.h, borderColor: b.ready ? 'var(--gt-gold-line)' : 'transparent' }}>
-      <span className="gt-plq-r1">{!b.empty && !b.byLevel && <span className="gt-lvl" data-tip-t="Уровень дома" data-tip="Сколько месяцев подряд план выполнен.">ур. {b.level}</span>}<b className="gt-plq-name gt-ell">{b.name}</b></span>
+      <span className="gt-plq-r1">{!b.empty && !b.byLevel && <span className="gt-lvl" data-tip-t="Уровень дома" data-tip="Растёт, когда этап выполнил план и его улучшили.">ур. {b.lvl}</span>}<b className="gt-plq-name gt-ell">{b.name}</b></span>
       {b.byLevel
-        ? <span className="gt-plq-num gt-ell" data-tip-t="Уровень" data-tip="Сколько улучшений подтверждено.">ур. <b className="gt-nums">{b.level}</b></span>
+        ? <span className="gt-plq-num gt-ell" data-tip-t="Уровень" data-tip="Сколько улучшений подтверждено.">ур. <b className="gt-nums">{b.lvl}</b></span>
         : <span className="gt-plq-num gt-ell" data-tip-t="Сделано / план" data-tip="Цифры за месяц.">{b.fact ? <b className="gt-nums">{b.fact}</b> : <span className="gt-nums">0</span>} из {b.plan} {b.unit}</span>}
       {L.level < 2 && <span className="gt-bar"><i style={{ width: b.pct + '%', background: b.color }} /></span>}
       {L.level === 0 && b.status && (

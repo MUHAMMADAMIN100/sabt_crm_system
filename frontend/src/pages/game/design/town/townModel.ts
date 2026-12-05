@@ -208,13 +208,19 @@ export interface HudInput {
   startupPath?: string[] | null
 }
 
+/** Свободные люди: в команде игры, без задач в работе, не в отпуске и не на выходном. Одна функция
+ *  для «заняты / свободны» во всех форматах города бизнеса (v3.1, тест: «Город» 2 / 3, «Схема» 2 / 5). */
+export function freeWorkers<W extends { id: string; free: boolean }>(workers: W[], people: { id: string; presence?: string | null }[]): W[] {
+  const pres = new Map(people.map(p => [p.id, p.presence ?? null]))
+  return workers.filter(w => w.free && pres.has(w.id) && pres.get(w.id) !== 'vacation' && pres.get(w.id) !== 'off')
+}
+
 export function buildHud({ town: T, tc: CT, R, people, startupPath }: HudInput): HudModel {
   const person = new Map(people.map(p => [p.id, p]))
   const workers: WorkerCalc[] = R.workers.filter(w => person.has(w.id))
   const bs = townBuildings(T, CT)
   const jobsHere = new Set((T.jobs ?? []).map(j => j.npc))
   const inTeam = new Set(T.team ?? [])
-  const available = (id: string) => { const p = person.get(id)?.presence; return p !== 'vacation' && p !== 'off' }
   const isF = (id: string) => person.get(id)?.gender === 'f'
 
   // ---- команда ----
@@ -239,7 +245,8 @@ export function buildHud({ town: T, tc: CT, R, people, startupPath }: HudInput):
   const all = workers.map(rowOf)
   const rank = (r: TeamRow) => (r.here ? 0 : r.free ? 1 : 2)
   const team = all.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map(x => x.r)
-  const frees = team.filter(r => r.free && available(r.id))
+  const freeIds = new Set(freeWorkers(workers, people).map(w => w.id))
+  const frees = team.filter(r => freeIds.has(r.id))
 
   // ---- ресурсы (полоса под шапкой) ----
   const planLabel = T.kind !== 'agency' ? 'план этапа' : 'план месяца'

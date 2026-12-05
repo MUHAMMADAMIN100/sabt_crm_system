@@ -118,6 +118,8 @@
   position: absolute; display: block; margin: 0; padding: 0; border: 0; background: transparent;
   cursor: pointer; pointer-events: auto; touch-action: manipulation;
 }
+/* v3.1 (тест: имена уходили под таблички зданий): люди и их имена — над табличками */
+.gt-pin { z-index: 2; }
 .gt-pin:hover, .gt-pin:focus-visible { z-index: 6; }
 .gt-bubble {
   position: absolute; left: 50%; top: 0; transform: translateX(-50%); height: 21px; padding: 0 7px; border-radius: 999px;

@@ -186,38 +186,41 @@ export function useSchemaEditor(L: BoardLayout, edit: SchemaEdit | null, on: boo
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', cancel)
   }
-  /** Тело этапа: тянуть — передвинуть по доске; без движения — обычное нажатие (выбор). */
+  /** Тело этапа: тянуть — передвинуть по доске; без движения — обычное нажатие (выбор).
+   *  v3.1 (тест): слушаем окно, а не этап — быстрый рывок за край этапа тоже двигает; отпустили
+   *  вне окна (pointerup не пришёл) — первое же движение без кнопки снимает слушатели. */
   const nodeDown = (e: RPointerEvent<HTMLElement>, n: BoardNode) => {
     if (!moverRef.current || (e.pointerType === 'mouse' && e.button !== 0)) return
-    const el = e.currentTarget
+    const id = e.pointerId
     const sx = e.clientX, sy = e.clientY, x0 = n.x, y0 = n.y
     const r = board.current?.getBoundingClientRect()
     const k = r && r.width ? r.width / L.W : 1
     let moved = false, last = { x: x0, y: y0 }
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return
+      if (ev.pointerType === 'mouse' && ev.buttons === 0) { end(false); return }
       if (!moved) {
         if (Math.hypot(ev.clientX - sx, ev.clientY - sy) <= 6) return
         moved = true
-        try { el.setPointerCapture?.(ev.pointerId) } catch { /* старый браузер — тянем без захвата */ }
       }
       last = { x: Math.max(4, x0 + (ev.clientX - sx) / k), y: Math.max(4, y0 + (ev.clientY - sy) / k) }
       moverRef.current?.onMove(n.id, last.x, last.y)
     }
     const end = (ok: boolean) => {
-      el.removeEventListener('pointermove', move)
-      el.removeEventListener('pointerup', up)
-      el.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
       if (!moved) return
       suppressClick.current = true
       window.setTimeout(() => { suppressClick.current = false }, 0)
       if (ok) moverRef.current?.onPlace(n.id, last.x, last.y)
       else moverRef.current?.onCancel()
     }
-    const up = () => end(true)
-    const cancel = () => end(false)
-    el.addEventListener('pointermove', move)
-    el.addEventListener('pointerup', up)
-    el.addEventListener('pointercancel', cancel)
+    const up = (ev: PointerEvent) => { if (ev.pointerId === id) end(true) }
+    const cancel = (ev: PointerEvent) => { if (ev.pointerId === id) end(false) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
   }
   /** Нажатие на этап (не после перетаскивания) — выбрать. */
   const nodeClick = (id: string) => {
@@ -350,7 +353,7 @@ export function SchemaEditLayer({ L, ed, s, idPrefix }: { L: BoardLayout; ed: Sc
           <button key={`d-${e.key}`} type="button" data-pz-skip="" aria-pressed={on}
             className={`gs-edge-dot${on ? ' is-on' : ''}`}
             style={{ left: e.mx - hit / 2, top: e.my - hit / 2, width: hit, height: hit }}
-            aria-label={`Связь «${ed.nameOf(a)}» → «${ed.nameOf(b)}»`}
+            aria-label={`Связь «${ed.nameOf(a)}» — «${ed.nameOf(b)}»`}
             {...tip(['Связь', 'Нажмите — убрать связь или вставить в неё этап. В городе это дорога.'])}
             onClick={() => ed.setSel(on ? null : { kind: 'edge', a, b })}>
             <span aria-hidden className="gs-edge-dot-i" style={{ width: dot, height: dot }} />
@@ -475,7 +478,7 @@ function SelectionBar({ ed, edit, roads }: { ed: SchemaEditor; edit: SchemaEdit;
   if (sel.kind === 'edge') {
     return (
       <div role="group" aria-label="Связь" className="gs-selbar flex flex-wrap items-center gap-1.5">
-        <span className="min-w-0 max-w-full truncate px-1 text-[13px] font-semibold">«{ed.nameOf(sel.a)}» → «{ed.nameOf(sel.b)}»</span>
+        <span className="min-w-0 max-w-full truncate px-1 text-[13px] font-semibold">«{ed.nameOf(sel.a)}» — «{ed.nameOf(sel.b)}»</span>
         <button type="button" className={BTN} disabled={edit.busy} onClick={() => ed.add(sel.a, sel.b)}
           {...tip(['Вставить этап', 'Новый этап встанет между этими двумя.'])}>
           <Plus size={15} aria-hidden />Вставить этап

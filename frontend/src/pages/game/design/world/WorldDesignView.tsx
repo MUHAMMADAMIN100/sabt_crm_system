@@ -10,8 +10,10 @@
  *
  * v3 (05.12.2026): панель «Выбранный бизнес» — StageSide: кнопка скрыть/показать, плавно, помнится.
  * Полный экран на компьютере — карта на всё окно, панель слоем поверх. Телефон в полном экране —
- * карта на весь экран, ресурсы чипами поверх, панель и карточки бизнесов — в нижнем листе,
- * «как было» — «заполнить» с центром на выбранном (вид помнится отдельно: …:m-full).
+ * карта на весь экран, ресурсы чипами поверх, панель и карточки бизнесов — в нижнем листе
+ * (вид помнится отдельно: …:m-full2).
+ * v3.1 (тест): «как было» везде — вся карта в видимой части (под чипами, левее панели, над листом);
+ * кнопки масштаба отходят левее открытой панели.
  *
  * Как подключить в pages/game/WorldPage.tsx — WIRING.md рядом.
  */
@@ -54,11 +56,6 @@ function baseScale(w: number, h: number): number {
   if (!(w > 0)) return 1
   const k = h > 0 ? Math.min(w / SCENE_W, h / SCENE_H) : w / SCENE_W
   return Math.max(0.25, Math.min(1.25, k))
-}
-/** Телефон в полном экране: «заполнить», а не «вместить» (0.62 — порог FAR, подписи видны). */
-function fillScale(w: number, h: number): number {
-  if (!(w > 0) || !(h > 0)) return 1
-  return Math.max(0.62, Math.min(1.3, Math.max(w / SCENE_W, h / SCENE_H) * 0.9))
 }
 /** Мельче этого (от макета) имена под людьми не читаются. */
 const FAR = 0.62
@@ -111,36 +108,43 @@ export default function WorldDesignView({ data, city = null, selectedTownId, onS
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  const [insets, setInsets] = useInsetsRef()
-  // выбранный остров — центр «как было» на телефоне в полном экране
-  const selRef = useRef(sel)
-  selRef.current = sel
-  const sheetRef = useRef(sheet)
-  sheetRef.current = sheet
+  const [insets, setInsetsRef] = useInsetsRef()
+  // v3.1 (тест): панель «Выбранный бизнес» поверх карты закрывала «+ − как было» — кнопки отходят
+  // левее панели (её ширина — из отступов, что сообщает StageSide)
+  const [sideRight, setSideRight] = useState(0)
+  const setInsets = useMemo(() => (i: { top: number; right: number; bottom: number; left: number }) => {
+    setInsetsRef(i)
+    setSideRight(prev => (prev === i.right ? prev : i.right))
+  }, [setInsetsRef])
+  // чипы сверху (полный экран) закрывают верх карты — «как было» вписывает карту ниже них
+  const root = useRef<HTMLDivElement>(null)
+  const chipsRef = useRef(chips)
+  chipsRef.current = chips
+  const hudTop = () => {
+    const hud = chipsRef.current ? root.current?.querySelector<HTMLElement>('.gw-hud') : null
+    const el = vp.current
+    if (!hud || !el) return 0
+    return Math.max(0, Math.round(hud.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 8))
+  }
   const labScale = useRef(0)
   const pz = usePanZoom(vp, layer, {
-    storageKey: sheet ? 'game:view:world-map:m-full' : 'game:view:world-map',
+    storageKey: sheet ? 'game:view:world-map:m-full2' : 'game:view:world-map',
     // на телефоне карта мелкая — даём приблизить до натурального размера макета и чуть больше
     max: Math.max(2.5, 1.3 / k),
     bounds: () => {
       const v = measure()
       return { x: 0, y: 0, w: SCENE_W * v, h: SCENE_H * v }
     },
-    insets: () => insets.current,
+    insets: () => ({ ...insets.current, top: Math.max(insets.current.top, hudTop()) }),
     fitZoom: () => {
       const el = vp.current, base = measure()
       if (!el) return 1
-      if (sheetRef.current) return fillScale(el.clientWidth, el.clientHeight) / base
-      // панель поверх карты: «как было» — вся карта в видимой части, не под панелью
-      const i = insets.current, vw = el.clientWidth - i.left - i.right
-      return vw > 120 ? Math.min(1, vw / (SCENE_W * base)) : 1
-    },
-    fitCenter: () => {
-      if (!sheetRef.current) return null
-      const isle = model.scene.isles.find(I => I.key === selRef.current.brand)
-      if (!isle) return null
-      const base = measure()
-      return { x: (isle.hit.x + isle.hit.w / 2) * base, y: (isle.hit.y + isle.hit.h / 2) * base }
+      // панель поверх карты, чипы сверху, лист снизу: «как было» — вся карта в видимой части
+      // (v3.1, тест: на телефоне острова Namo, Sabt, Samad были за краем — теперь вся карта и там)
+      const i = insets.current, top = Math.max(i.top, hudTop())
+      const vw = el.clientWidth - i.left - i.right, vh = el.clientHeight - top - i.bottom
+      const kw = vw > 120 ? vw / (SCENE_W * base) : 1, kh = vh > 120 ? vh / (SCENE_H * base) : 1
+      return Math.min(1, kw, kh)
     },
     onFrame: v => {
       const el = vp.current
@@ -179,7 +183,7 @@ export default function WorldDesignView({ data, city = null, selectedTownId, onS
   ) : undefined
 
   return (
-    <div className={['gw', full ? 'gw--full' : '', chips ? 'gw--chips' : '', sheet ? 'gw--sheet' : '', className].filter(Boolean).join(' ')}>
+    <div ref={root} className={['gw', full ? 'gw--full' : '', chips ? 'gw--chips' : '', sheet ? 'gw--sheet' : '', className].filter(Boolean).join(' ')}>
       <WorldTopBar model={model} compact={chips} />
       <div className="gw-body">
         <section className="gw-mapcol gw-map" aria-label="Карта бизнесов, вид сверху">
@@ -189,7 +193,7 @@ export default function WorldDesignView({ data, city = null, selectedTownId, onS
                 <WorldScene model={model} sel={sel} onSelectTown={handlers.select} onPick={handlers.pick} onOpenTown={handlers.open} />
               </div>
             </div>
-            <PanZoomControls api={pz} className="gw-zoom" />
+            <PanZoomControls api={pz} className="gw-zoom" style={sideRight > 0 ? { right: sideRight + 8 } : undefined} />
             <span className="gw-maphint"><Hint size={16} text={MAP_HINT} /></span>
           </div>
         </section>
