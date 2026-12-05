@@ -55,8 +55,6 @@
 .gtm-chip[data-zero='true']:not([aria-pressed='true']) { color: var(--gtm-muted); }
 .gtm-chip[data-zero='true']:not([aria-pressed='true']) .gtm-cnt { opacity: .7; }
 .gtm-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.gtm-gear { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
-.gtm-gear li { display: inline-flex; align-items: center; gap: 4px; }
 .gtm-empty { margin: 24px 0; font-size: 14px; color: var(--gtm-muted); text-align: center; }
 
 .gtm-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr)); gap: 12px; }
@@ -116,7 +114,7 @@
 .gtm-stats > div:nth-child(-n+2) { border-top: 0; }
 .gtm-stats > div:nth-child(2n) { border-left: 1px solid var(--gtm-line); }
 .gtm-stats dt { color: var(--gtm-muted); }
-.gtm-stats dd { margin: 0; display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.gtm-stats dd { margin: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-width: 0; overflow: hidden; }
 .gtm-stats b { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .gtm-sal { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; font-size: 13px; line-height: 18px; }
 .gtm-sal dt { color: var(--gtm-muted); }
@@ -201,3 +199,8 @@
 .gtm-body:has(> .gtm-side.is-gone) { grid-template-columns: minmax(0, 1fr); }
 .gtm-body:has(> .gtm-side.is-gone) .gtm-filters { padding-right: 52px; }
 .gtm-side .gtm-ph .g-side-btn { margin: -6px 0 -6px -8px; }
+
+/* ─── v3.1: узкий экран — «Ходы руководителя» в листе (кнопка «Ходы N» в шапке) ─── */
+.gtm-sheet .gtm-panel { border: 0; border-radius: 0; background: transparent; }
+.gtm-sheet .gtm-main { margin-left: 0; margin-right: 0; }
+.gtm-sheet .gtm-gh, .gtm-sheet .gtm-row { padding-left: 0; padding-right: 0; }

@@ -86,6 +86,9 @@
 .gceo-move-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .gceo-move-txt > span { font-size: 12px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gceo-move-txt > b { font-size: 14px; line-height: 19px; font-weight: 600; }
+/* значок хода — только телефон в полном экране (там текст и кнопка открываются по нажатию) */
+.gceo-move-tog { display: none; }
+.gceo-ring-lbl { display: flex; flex-direction: column; gap: 1px; }
 .gceo-gold-btn { flex: none; min-height: 40px; padding: 0 16px; border-radius: 10px; border: 0; background: var(--gceo-gold); color: var(--gceo-gold-ink) !important; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .gceo-friday { flex: none; min-height: 46px; padding: 4px 6px 4px 10px; border-radius: 12px; border: 1px solid var(--gceo-gold-line); background: var(--gceo-hud); display: flex; align-items: center; gap: 10px; }
 .gceo-friday a { min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--gceo-gold-line); color: var(--gceo-gold-text); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -261,7 +264,7 @@
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
   }
   .gceo--full .gceo-vp { height: max(240px, calc(100dvh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
-  .gceo--full .gceo-side.g-sheet { position: fixed; height: calc(100dvh - 72px - env(safe-area-inset-top)); }
+  /* v3.1: лист — absolute внутри .gceo (stageSide.css): высота от места сцены, над вкладками оболочки */
   .gceo-side.g-sheet .gceo-panel { padding: 0; background: transparent; }
 }
 
@@ -296,8 +299,27 @@
   /* телефон: уровень — в подсказке; панель «Дома недели» — нижний лист */
   .gceo--full { grid-template-areas: 'map'; padding-bottom: 0; }
   .gceo--full .gceo-vp { height: 100%; }
-  .gceo--full .gceo-ovl { margin: 8px; max-width: calc(100% - 16px); }
-  .gceo--full .gceo-me, .gceo--full .gceo-sep { display: none; }
-  .gceo--full .gceo-hud { width: 100%; }
-  .gceo--full .gceo-move { width: 100%; }
+  /* одна строка поверх карты: два кольца-индекса и значок хода; подписи — в подсказках */
+  .gceo--full .gceo-ovl { flex-direction: row; flex-wrap: wrap; align-items: flex-start; margin: 8px; max-width: calc(100% - 16px); }
+  .gceo--full .gceo-me, .gceo--full .gceo-sep, .gceo--full .gceo-ring-lbl { display: none; }
+  .gceo--full .gceo-hud { flex: none; width: auto; flex-wrap: nowrap; gap: 2px; padding: 2px; }
+  .gceo--full .gceo-ringwrap { position: static; flex: none; }
+  .gceo--full .gceo-ring { width: auto; min-height: 48px; padding: 0 3px; }
+  .gceo--full .gceo-pop { position: absolute; left: 0; top: calc(100% + 6px); width: min(340px, calc(100vw - 16px)); margin: 0; box-shadow: 0 18px 44px rgba(0, 0, 0, .45); }
+  .gceo--full .gceo-move-tog {
+    display: inline-flex; flex: none; width: 52px; height: 52px; align-items: center; justify-content: center;
+    border: 1px solid var(--gceo-gold-line); border-radius: 14px; background: var(--gceo-hud); color: var(--gceo-gold-text);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .32);
+  }
+  .gceo--full .gceo-move-tog[aria-expanded='true'] { background: var(--gceo-gold); color: var(--gceo-gold-ink); }
+  .gceo--full .gceo-move { display: none; }
+  .gceo--full .gceo-move.is-open { display: flex; flex: 1 1 100%; width: 100%; animation: gceo-in .2s ease-out both; }
+  .gceo--full .gceo-move-ico { display: none; }
+  /* лист «половина»: тело прокручивается в видимой части (45dvh минус шапка листа 72 px) */
+  .gceo--full .gceo-side.g-sheet[data-pos='half'] > .g-sheet-body { flex: none; height: calc(45dvh - 72px); overflow-y: auto; overscroll-behavior: contain; }
+  /* «+ / − / как было» — над полосой свёрнутого листа (72 px) */
+  .gceo--full .gceo-pzc { bottom: 80px; }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .gceo--full .gceo-move.is-open { animation: none; }
 }

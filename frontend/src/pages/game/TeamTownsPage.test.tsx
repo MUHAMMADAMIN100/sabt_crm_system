@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // «Команда» (04.12.2026, вид по макету; v3 — 05.12.2026; v3.1): фильтры (и ?show= в адресе), зарплаты
-// и сумм денег нет, лист человека: оснащение-переключатели, «Похвалить» / «1:1» / «Дать задачу»,
+// и сумм денег нет, лист человека: «Похвалить» / «1:1» / «Дать задачу» (оснащения и коммуналки нет),
 // «Магазин команды» («Вручить», вкладки наград и зданий, обмена монет на деньги нет),
 // «Цели N» — лист одобрения целей, доступ.
 const mocks = vi.hoisted(() => ({
@@ -154,7 +154,7 @@ describe('TeamTownsPage', () => {
     const card = await screen.findByRole('listitem', { name: 'Мадина' })
     expect(within(card).queryByText('Оклад')).not.toBeInTheDocument()
     await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
-    await screen.findByRole('dialog', { name: /Мадина: оснащение/ })
+    await screen.findByRole('dialog', { name: /Мадина: действия/ })
     expect(document.body.textContent).not.toMatch(/зарплат|\d\s?с\.|сомони/i)
   })
 
@@ -164,7 +164,7 @@ describe('TeamTownsPage', () => {
     const card = await screen.findByRole('listitem', { name: 'Мадина' })
     await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
 
-    const sheet = await screen.findByRole('dialog', { name: /Мадина: оснащение/ })
+    const sheet = await screen.findByRole('dialog', { name: /Мадина: действия/ })
     expect(within(sheet).getByRole('link', { name: /Встреча 1:1 с сотрудником Мадина/ })).toHaveAttribute('href', '/ceo?tab=week')
     expect(within(sheet).getByRole('link', { name: /Дать задачу: Мадина/ })).toHaveAttribute('href', expect.stringContaining('/employees/week?issue=1&assignee='))
 
@@ -175,17 +175,17 @@ describe('TeamTownsPage', () => {
     expect(mocks.praise).toHaveBeenCalledWith('u1', 'Все рилсы раньше срока')
   })
 
-  it('оснащение: переключатель «Интернет» снимает отметку — PUT /game/people/:id/props', async () => {
+  it('v3.1: коммуналки и оснащения нет — ни в карточке, ни в листе человека, ни в «Ходах»', async () => {
     const user = userEvent.setup()
     renderPage()
     const card = await screen.findByRole('listitem', { name: 'Мадина' })
+    expect(within(card).queryByRole('list', { name: 'Оснащение дома' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Коммуналка домов')).not.toBeInTheDocument()
     await act(async () => { await user.click(within(card).getByRole('button', { name: /^Открыть: Мадина/ })) })
-    const sheet = await screen.findByRole('dialog', { name: /Мадина: оснащение/ })
-    const net = within(sheet).getByRole('switch', { name: 'Интернет: есть' })
-    expect(net).toHaveAttribute('aria-checked', 'true')
-    expect(within(sheet).getByRole('switch', { name: 'Ноутбук: не отмечено' })).toHaveAttribute('aria-checked', 'false')
-    await act(async () => { await user.click(net) })
-    expect(mocks.setPersonProps).toHaveBeenCalledWith('u1', { items: [{ id: 'internet', has: false }] })
+    const sheet = await screen.findByRole('dialog', { name: /Мадина: действия/ })
+    expect(within(sheet).queryByRole('switch')).not.toBeInTheDocument()
+    expect(within(sheet).queryByText('Оснащение')).not.toBeInTheDocument()
+    expect(mocks.setPersonProps).not.toHaveBeenCalled()
   })
 
   it('«Магазин команды»: заявка ждёт — «Вручить» с датой; вкладки «Награды» и «Здания», обмена на деньги нет', async () => {

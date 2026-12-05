@@ -3,8 +3,8 @@
 // кто свободен, городок человека, «Ходы руководителя».
 // Страница отвечает за данные (gameApi.team), доступ (только основатель — FounderGate),
 // фильтр в адресе (?show= — на него ссылаются «Бизнесы» и «Итоги недели») и лист человека
-// (PersonSheet, v3 п.10): оснащение-переключатели, «Похвалить» (PraiseDialog → POST /game/praise),
-// «Дать задачу», «1:1», бонус монетами. v3.1: в шапке — «Цели N» (цели команды на одобрение, лист)
+// (PersonSheet, v3 п.10): «Похвалить» (PraiseDialog → POST /game/praise), «Дать задачу», «1:1»,
+// бонус монетами; v3.1 — без оснащения и приборов дома (их нет во всей игре). v3.1: в шапке — «Цели N» (цели команды на одобрение, лист)
 // и «Магазин N» (заявки на награды, каталог наград и зданий за монеты — один лист «Магазин команды»).
 // Страница без карты: прокручивается внутри оболочки игры (SHELL.md). Денег в игре нет: ни зарплат,
 // ни сумм, ни обмена монет. Только имена, без должностей.
@@ -27,8 +27,6 @@ type Person = TeamView['people'][number]
 export default function TeamTownsPage() {
   return <FounderGate><TeamTowns /></FounderGate>
 }
-
-const NO_PROPS: NonNullable<TeamView['propsCatalog']> = []
 
 function TeamTowns() {
   const q = useQuery({ queryKey: gameKeys.team, queryFn: gameApi.team, ...GAME_QUERY })
@@ -72,7 +70,7 @@ function TeamTowns() {
       <GameTabs />
       <TeamDesignView data={data} onPick={onPick} filter={filter} onFilter={setFilter}
         actions={<><GoalsApprovalButton /><RewardsAdminButton pending={data.rewardClaims ?? []} /></>} />
-      <PersonSheet person={picked} catalog={data.propsCatalog ?? NO_PROPS} people={data.people}
+      <PersonSheet person={picked}
         free={picked ? isFree(picked) : false} starred={picked ? !!starred[picked.id] : false}
         onClose={closeSheet} onPraise={openPraise} />
       <PraiseDialog target={praise} onClose={closePraise} onSent={markSent} />

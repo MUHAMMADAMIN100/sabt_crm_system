@@ -4,8 +4,9 @@
  * методы renderVals → чистые функции ниже. Цвета, шрифт и размеры — из макета (team.css).
  *
  * Главное владельца на экране (04.12.2026): энергия каждого, кто перегружен, кто свободен, где
- * человек сейчас по «Сменам» (на работе / перерыв / дома) и коммуналка дома. Только имена — без
- * фамилий и должностей. Длинное и второстепенное — в свёрнутых <details> «Подробнее».
+ * человек сейчас по «Сменам» (на работе / перерыв / дома). Только имена — без фамилий и должностей.
+ * Длинное и второстепенное — в свёрнутых <details> «Подробнее». v3.1: коммуналки и оснащения домов
+ * нет (как во всей игре); на узком экране «Ходы руководителя» — кнопка «Ходы N» в шапке и лист.
  *
  * Компонент только рисует: нажатие на человека (его городок, кнопку «Открыть», строку в «Ходах»)
  * зовёт onPick('person', id, элемент) — окно с действиями (похвалить, 1:1, задачи) открывает страница.
@@ -18,8 +19,10 @@ import Npc from '@/components/game/art/NpcArt'
 import Building, { BUILDING_NAMES } from '@/components/game/art/BuildingArt'
 import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
 import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
-import StageSide, { StageSideToggle } from '@/components/game/StageSide'
-import type { AllocationItem, BuildingKind, TeamView, UtilityKey } from '@/types/game'
+import StageSide, { StageSideToggle, useMedia } from '@/components/game/StageSide'
+import type { AllocationItem, BuildingKind, TeamView } from '@/types/game'
+import GameSheet from '../../rewards/GameSheet'
+import '../../founder.css'
 import { studioOf } from '../../founderKit'
 import './team.css'
 
@@ -56,16 +59,9 @@ const ICON = {
   wallet: 'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2 M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4',
   clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 2',
   bag: 'M3 7h18v13H3z M8 7V4h8v3 M3 12h18',
-  house: 'M3 10.5 12 3l9 7.5 M5 9v11h14V9 M10 20v-5h4v5',
-  bulb: 'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
-  drop: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z',
-  leaf: 'M5 19c0-9 6-14 15-14 0 9-5 15-14 15 M5 19l7-7',
-  heat: 'M8 21h8 M9 17c-2-2-1-4 1-6s2-4 0-6 M14 17c-2-2-1-4 1-6s2-4 0-6',
   battery: 'M3 7h15a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M22 11v2 M6 10v4',
   layers: 'm12 2 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 17l9 5 9-5',
   scale: 'M12 3v18 M5 7h14 M5 7l-3 6a3 3 0 0 0 6 0z M19 7l-3 6a3 3 0 0 0 6 0z M8 21h8',
-  info: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 11v5 M12 7.5v.5',
-  check: 'M20 6 9 17l-5-5',
 }
 
 function Ico({ d, size = 14, w = 2.2, fill, className, style }: { d: string; size?: number; w?: number; fill?: boolean; className?: string; style?: CSSProperties }) {
@@ -188,10 +184,13 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter, actions }: Team
   const people = data.people
   const isFree = useMemo(() => makeIsFree(data), [data])
   const isLow = useMemo(() => makeIsLow(data), [data])
+  // Колонка «Ходов» уходит под карточки уже на 1100 px (team.css) — тогда ходы в шапке, кнопкой.
+  const narrow = useMedia('(max-width: 1100px)')
   const tests = useMemo<Record<FilterKey, (p: Person) => boolean>>(() => ({
     all: () => true,
     lowEnergy: isLow,
-    over: isOver,
+    // v3.1: как группа «Перегружены» в «Ходах» — без тех, у кого энергия уже на нуле (они в «Энергии на нуле»)
+    over: p => isOver(p) && !isLow(p),
     free: isFree,
     help: p => p.late > 0,
     lateToday: p => p.crm?.mood === 'late',
@@ -219,7 +218,12 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter, actions }: Team
         <div className="gtm-title">
           <h1>Команда</h1>
         </div>
-        {actions && <div className="gtm-actions">{actions}</div>}
+        {(actions || narrow) && (
+          <div className="gtm-actions">
+            {narrow && <MovesButton data={data} isFree={isFree} isLow={isLow} onPick={onPick} />}
+            {actions}
+          </div>
+        )}
       </header>
 
       <div className="gtm-body">
@@ -249,11 +253,14 @@ function TeamDesignView({ data, onPick, filter: outer, onFilter, actions }: Team
             )}
         </div>
 
-        {/* v3 (п.2): колонка скрывается кнопкой в шапке «Ходов» (StageSide, помнится game:panel:team). */}
-        <StageSide id="team" title="Ходы руководителя" side="right" width={348} head={false} className="gtm-side"
-          fabStyle={{ top: 0, right: 0 }}>
-          <Moves data={data} isFree={isFree} isLow={isLow} onPick={onPick} />
-        </StageSide>
+        {/* v3 (п.2): колонка скрывается кнопкой в шапке «Ходов» (StageSide, помнится game:panel:team).
+            v3.1: на узком экране колонки нет — «Ходы N» в шапке открывают лист. */}
+        {!narrow && (
+          <StageSide id="team" title="Ходы руководителя" side="right" width={348} head={false} className="gtm-side"
+            fabStyle={{ top: 0, right: 0 }}>
+            <Moves data={data} isFree={isFree} isLow={isLow} onPick={onPick} />
+          </StageSide>
+        )}
       </div>
 
       <TeamMore data={data} />
@@ -277,13 +284,12 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
   const mood = c?.mood ?? 'ok'
   const away = mood === 'vacation' || presence === 'vacation'
   const dimNpc = !away && (presence === 'away' || presence === 'off' || mood === 'absent')
-  // свет = ИИ подключён; кто в отпуске или не на смене — в домах темно
-  const houseLit = u.ai === true && !away && !dimNpc
+  // v3.1: приборов нет — окна горят, когда человек на месте; в отпуске или не на смене — темно
+  const houseLit = !away && !dimNpc
   const kinds = ROLE_KINDS[p.role] ?? ['office', 'library', 'studio']
   const n = L >= 5 ? 3 : 2
   const slots = n === 3 ? [S1, S2, S3] : [S1, S3]
   const topLv = Math.max(1, Math.min(5, Math.ceil(L / 2)))
-  const water = u.tg !== false
   const garden = u.rest !== false
   const heat = u.shift === true
   const e = p.energy
@@ -294,8 +300,6 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
   const tr = p.trend
   const kpi = c?.kpiPct ?? null
   const sceneSummary = [
-    u.ai === false ? 'без света' : u.ai ? 'свет горит' : null,
-    u.tg === false ? 'без воды' : u.tg ? 'вода есть' : null,
     heat ? 'дым из трубы — на смене' : u.shift === false ? 'не на смене' : null,
     !garden ? (u.weekHours != null ? `сад завял — ${u.weekHours} ч за неделю` : 'сад завял — переработки') : u.rest ? 'сад цветёт' : null,
     p.late ? `${p.late} ${plural(p.late, 'пожар', 'пожара', 'пожаров')} — просрочки` : null,
@@ -325,16 +329,15 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
             <ellipse cx="110" cy={ISLE.cy} rx="66" ry="28" fill="url(#gtm-warm)" style={{ opacity: houseLit ? 0.2 : 0 }} />
           </svg>
           <span className="gtm-tree" style={{ left: ISLE.tree.l, top: ISLE.tree.t }}><i /><i /><i /><i /></span>
-          {/* колодец: вода = Telegram привязан к боту CRM */}
+          {/* колодец — украшение острова */}
           <span className="gtm-abs" style={{ left: ISLE.well.l, top: ISLE.well.t, width: 18, height: 16 }}>
             <svg width="18" height="16" viewBox="0 0 18 16" style={{ display: 'block', overflow: 'visible' }}>
               <ellipse cx="9" cy="13.6" rx="8.4" ry="2.4" fill="#000000" opacity="0.25" />
               <path d="M2.6 12.6 V4.4 M15.4 12.6 V4.4" style={{ fill: 'none', stroke: 'var(--gtm-trunk)', strokeWidth: 1.4, strokeLinecap: 'round' }} />
-              <path d="M1 5 L9 1.2 L17 5 Z" fill={water ? '#3B6E8F' : '#6B5B45'} />
+              <path d="M1 5 L9 1.2 L17 5 Z" fill="#3B6E8F" />
               <ellipse cx="9" cy="11.4" rx="7" ry="3.2" style={{ fill: 'var(--gtm-well)' }} />
-              <ellipse cx="9" cy="10.8" rx="5.2" ry="2.1" style={{ fill: water ? 'var(--gtm-well-water)' : 'var(--gtm-well-dry)' }} />
-              <path d={water ? 'M6.4 10.4 Q7.6 9.6 8.8 10.4' : 'M6.2 10.2 L8 11.2 L9.6 10.1 L11.6 11'}
-                style={{ fill: 'none', stroke: water ? '#E0F2FE' : '#2A2017', strokeWidth: 1, strokeLinecap: 'round' }} />
+              <ellipse cx="9" cy="10.8" rx="5.2" ry="2.1" style={{ fill: 'var(--gtm-well-water)' }} />
+              <path d="M6.4 10.4 Q7.6 9.6 8.8 10.4" style={{ fill: 'none', stroke: '#E0F2FE', strokeWidth: 1, strokeLinecap: 'round' }} />
             </svg>
           </span>
           {slots.map((s, k) => {
@@ -343,7 +346,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
             return (
               <span key={k} className="gtm-abs" style={{ left: s.left, top: s.top, width: BS, height: BS }}>
                 <Building kind={kind} color={KIND_COLOR[kind]} level={lv} lit={houseLit} late={false} ready={false} night size={BS}
-                  label={`${BUILDING_NAMES[kind]}, уровень ${lv}${houseLit ? ', свет горит' : ', без света'}`} />
+                  label={`${BUILDING_NAMES[kind]}, уровень ${lv}`} />
               </span>
             )
           })}
@@ -464,13 +467,13 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
               <span aria-hidden="true" style={{ flex: 'none', color: 'var(--gtm-muted)', fontVariantNumeric: 'tabular-nums' }}>{p.level.into} / {p.level.need}</span>
             </div>
             <dl className="gtm-stats">
-              <div>
+              <div data-tip-t="Опыт за неделю" data-tip={`+${p.weekXp} за эту неделю, ${p.lastWeekXp} — за прошлую.`}>
                 <dt>Неделя</dt>
                 <dd>
                   <b>+{p.weekXp}</b>
                   <Ico d={tr === 'up' ? ICON.up : tr === 'down' ? ICON.down : ICON.flat} size={13} w={2.8} style={{ stroke: tr === 'up' ? 'var(--gtm-ok)' : 'var(--gtm-muted)' }} />
-                  <span style={{ color: 'var(--gtm-muted)' }}>было {p.lastWeekXp}</span>
-                  <span className="gtm-sr">{tr === 'up' ? 'больше прошлой недели' : tr === 'down' ? 'меньше прошлой недели' : 'как прошлая неделя'}</span>
+                  <span aria-hidden="true" style={{ color: 'var(--gtm-muted)' }}>({p.lastWeekXp})</span>
+                  <span className="gtm-sr">{tr === 'up' ? 'больше прошлой недели' : tr === 'down' ? 'меньше прошлой недели' : 'как прошлая неделя'}, было {p.lastWeekXp}</span>
                 </dd>
               </div>
               <div><dt>В срок</dt><dd><b>{p.onTimePct == null ? '—' : `${p.onTimePct}%`}</b></dd></div>
@@ -478,17 +481,6 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
               <div><dt>Просрочки</dt><dd><b style={{ color: p.late ? 'var(--gtm-late)' : 'var(--gtm-ok)' }}>{p.late || 'нет'}</b></dd></div>
             </dl>
             {lateBits && <span className="gtm-line" style={{ color: 'var(--gtm-muted)' }}><Ico d={ICON.cal} size={13} /><span className="gtm-txt" title={lateBits}>{lateBits}</span></span>}
-            <ul className="gtm-legend" aria-label="Оснащение дома">
-              <UtilItem on={chOn(u, 'light', u.ai)} d={ICON.bulb} label="Свет" what={chWhat(u, 'light', 'ИИ, интернет, подписки')} />
-              <UtilItem on={chOn(u, 'water', u.tg)} d={ICON.drop} label="Вода" what={chWhat(u, 'water', 'Telegram')} />
-              <UtilItem on={chOn(u, 'heat', u.shift)} d={ICON.heat} label="Тепло" what="смена открыта" />
-              <UtilItem on={chOn(u, 'garden', u.rest)} d={ICON.leaf} label="Сад" what="без переработок" />
-            </ul>
-            {(u.gear?.length ?? 0) > 0 && (
-              <ul className="gtm-gear" aria-label="Оснащение">
-                {u.gear!.map(g => <li key={g.id}><Ico d={ICON.check} size={12} w={2.6} style={{ stroke: 'var(--gtm-ok)' }} />{g.name}</li>)}
-              </ul>
-            )}
             {items.length > 0 && (
               <ul className="gtm-legend" aria-label="Бизнесы за неделю">
                 {items.map((a, i) => (
@@ -499,7 +491,7 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
           </div>
         </details>
 
-        <button type="button" className="gtm-btn" onClick={ev => pick(ev.currentTarget)} aria-label={`Открыть: ${p.name} — оснащение, похвалить, задача, 1:1`}>
+        <button type="button" className="gtm-btn" onClick={ev => pick(ev.currentTarget)} aria-label={`Открыть: ${p.name} — похвалить, задача, 1:1`}>
           Открыть<Ico d={ICON.chev} size={12} w={2.6} />
         </button>
       </div>
@@ -507,45 +499,26 @@ const PersonCard = memo(function PersonCard({ p, index, free, over, low, onPick 
   )
 })
 
-/** v3: прибор дома по каналам (свойства человека и отметки основателя); старое поле — запасной вариант. */
-const chOn = (u: Person['util'], k: UtilityKey, old: boolean | null) => {
-  const ch = u.channels?.find(c => c.key === k)
-  return ch ? ch.on : old
-}
-const chWhat = (u: Person['util'], k: UtilityKey, old: string) => {
-  const ch = u.channels?.find(c => c.key === k)
-  return ch && ch.missing.length ? `нет: ${ch.missing.join(', ')}` : old
-}
-
-function UtilItem({ on, d, label, what }: { on: boolean | null; d: string; label: string; what: string }) {
-  const color = on == null ? 'var(--gtm-muted)' : on ? 'var(--gtm-ok)' : 'var(--gtm-late)'
-  return (
-    <li title={`${label}: ${what}${on == null ? ' — не сегодня' : on ? ' — есть' : ' — нет'}`} style={{ color }}>
-      <Ico d={d} size={13} w={2.4} />{label}{on === false ? ': нет' : on == null ? ' —' : ''}
-    </li>
-  )
-}
-
 // ─── ходы руководителя (всё из данных; действия — в окне человека) ───────────
-type Group = 'energy' | 'help' | 'load' | 'praise' | 'late' | 'util'
+// v3.1: «Энергия на нуле» — только на нуле (как фильтр), перегруженные — своя группа «Перегружены»;
+// коммуналки домов нет (как во всей игре).
+type Group = 'energy' | 'over' | 'help' | 'load' | 'praise' | 'late'
 interface Move {
   key: string
   group: Group
   prio: number
-  person?: Person
-  icon?: { d: string; color: string; bg: string }
+  /** Ход человека — кнопка открывает его окно (onPick). */
+  person: Person
   text: string
-  /** Ход человека — кнопка открывает его окно (onPick); ход коммуналки — ссылка в CRM. */
-  link?: { to: string; label: string }
   main?: { title: string; text: string; gain: string; btn: string; d: string }
 }
 const GROUPS: { key: Group; title: string; d: string; color: string }[] = [
   { key: 'energy', title: 'Энергия на нуле', d: ICON.battery, color: 'var(--gtm-red)' },
+  { key: 'over', title: 'Перегружены', d: ICON.flame, color: 'var(--gtm-late)' },
   { key: 'help', title: 'Кому помочь', d: ICON.help, color: 'var(--gtm-late)' },
   { key: 'load', title: 'Кого загрузить', d: ICON.person, color: 'var(--gtm-ok)' },
   { key: 'praise', title: 'Кого похвалить', d: ICON.star, color: 'var(--gtm-gold-text)' },
   { key: 'late', title: 'Опоздали сегодня', d: ICON.clock, color: 'var(--gtm-late)' },
-  { key: 'util', title: 'Коммуналка домов', d: ICON.house, color: 'var(--gtm-work)' },
 ]
 
 function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: Person) => boolean): Move[] {
@@ -554,17 +527,23 @@ function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: P
   const days = (n: number) => `${n} ${plural(n, 'день', 'дня', 'дней')}`
 
   // Энергия — главное (владелец 04.12.2026): сначала «на нуле», по возрастанию заряда.
-  people.filter(p => p.energy && (isLow(p) || isOver(p)))
+  people.filter(p => p.energy && isLow(p))
     .sort((a, b) => a.energy!.value - b.energy!.value)
     .forEach((p, i) => {
       const e = p.energy!
-      const low = isLow(p)
       const why = e.reasons.length ? e.reasons.join(', ') : 'нагрузка выше нормы'
       moves.push({
-        key: `energy:${p.id}`, group: 'energy', prio: low ? (i === 0 ? 0 : 2 + i) : 30 + i, person: p,
+        key: `energy:${p.id}`, group: 'energy', prio: i === 0 ? 0 : 2 + i, person: p,
         text: `энергия ${e.value}% — ${e.advice ?? why}`,
-        main: low ? { title: `Энергия на нуле: ${p.name}, ${e.value}%`, text: cap(why), gain: (e.advice ? `Совет: ${e.advice}. ` : '') + 'Снимете лишнее — батарейка зарядится, просрочек станет меньше', btn: 'Разгрузить', d: ICON.layers } : undefined,
+        main: { title: `Энергия на нуле: ${p.name}, ${e.value}%`, text: cap(why), gain: (e.advice ? `Совет: ${e.advice}. ` : '') + 'Снимете лишнее — батарейка зарядится, просрочек станет меньше', btn: 'Разгрузить', d: ICON.layers },
       })
+    })
+
+  // Перегружены (энергия ещё не на нуле): больше 45 ч за неделю или задач больше нормы.
+  people.filter(p => !isLow(p) && isOver(p))
+    .sort((a, b) => (a.energy?.value ?? 100) - (b.energy?.value ?? 100))
+    .forEach((p, i) => {
+      moves.push({ key: `over:${p.id}`, group: 'over', prio: 30 + i, person: p, text: `${overText(p)}${p.energy?.advice ? ` — ${p.energy.advice}` : ''}` })
     })
 
   // Кому помочь: просрочки и прерванные серии.
@@ -616,46 +595,30 @@ function buildMoves(view: TeamView, isFree: (p: Person) => boolean, isLow: (p: P
       moves.push({ key: `late:${p.id}`, group: 'late', prio: 90, person: p, text })
     })
 
-  // Коммуналка домов: свет = ИИ, вода = Telegram, сад = без переработок.
-  const U = view.utilities
-  if (U?.noLight?.length) {
-    const n = U.noLight.length
-    moves.push({
-      key: 'util:light', group: 'util', prio: 2, icon: { d: ICON.bulb, color: 'var(--gtm-gold-text)', bg: 'var(--gtm-lvl-bg)' },
-      text: `Без ИИ: ${U.noLight.join(', ')}`,
-      link: { to: '/employee-access', label: 'Дать доступ к ИИ' },
-      main: { title: `Включите свет в ${n} ${plural(n, 'доме', 'домах', 'домах')}`, text: `Нет ИИ-помощника: ${U.noLight.join(', ')}`, gain: 'Начнут пользоваться ИИ — дом загорится', btn: 'Дать доступ к ИИ', d: ICON.bulb },
-    })
-  }
-  if (U?.noWater?.length) {
-    moves.push({
-      key: 'util:water', group: 'util', prio: 10, icon: { d: ICON.drop, color: 'var(--gtm-work)', bg: 'var(--gtm-work-soft)' },
-      text: `Без Telegram: ${U.noWater.join(', ')}`, link: { to: '/employees', label: 'Сотрудники' },
-    })
-  }
-  if (U?.noGarden?.length) {
-    moves.push({
-      key: 'util:garden', group: 'util', prio: 11, icon: { d: ICON.leaf, color: 'var(--gtm-ok)', bg: 'var(--gtm-ok-soft)' },
-      text: `Больше 45 ч за неделю: ${U.noGarden.join(', ')}`, link: { to: '/tasks', label: 'Задачи' },
-    })
-  }
   return moves
 }
 
-function Moves({ data, isFree, isLow, onPick }: {
+function useMoves(data: TeamView, isFree: (p: Person) => boolean, isLow: (p: Person) => boolean) {
+  const moves = useMemo(() => buildMoves(data, isFree, isLow), [data, isFree, isLow])
+  const main = useMemo(() => moves.filter(m => m.main).sort((a, b) => a.prio - b.prio)[0] ?? null, [moves])
+  return { moves, main }
+}
+
+function Moves({ data, isFree, isLow, onPick, head = true }: {
   data: TeamView
   isFree: (p: Person) => boolean
   isLow: (p: Person) => boolean
   onPick: TeamDesignViewProps['onPick']
+  /** false — в листе: заголовок рисует лист. */
+  head?: boolean
 }) {
-  const moves = useMemo(() => buildMoves(data, isFree, isLow), [data, isFree, isLow])
-  const main = useMemo(() => moves.filter(m => m.main).sort((a, b) => a.prio - b.prio)[0] ?? null, [moves])
-  const open = useCallback((m: Move, el: HTMLElement) => { if (m.person) onPick('person', m.person.id, el) }, [onPick])
+  const { moves, main } = useMoves(data, isFree, isLow)
+  const open = useCallback((m: Move, el: HTMLElement) => onPick('person', m.person.id, el), [onPick])
   const gTitle = (g: Group) => GROUPS.find(x => x.key === g)?.title.toLowerCase() ?? ''
 
   return (
-    <section className="gtm-panel" aria-labelledby="gtm-moves-h">
-      <div className="gtm-ph"><StageSideToggle /><h2 id="gtm-moves-h">Ходы руководителя</h2><span>{moves.length ? `${moves.length} ${plural(moves.length, 'ход', 'хода', 'ходов')}` : ''}</span></div>
+    <section className="gtm-panel" aria-labelledby={head ? 'gtm-moves-h' : undefined} aria-label={head ? undefined : 'Ходы руководителя'}>
+      {head && <div className="gtm-ph"><StageSideToggle /><h2 id="gtm-moves-h">Ходы руководителя</h2><span>{moves.length ? `${moves.length} ${plural(moves.length, 'ход', 'хода', 'ходов')}` : ''}</span></div>}
       <div style={{ paddingBottom: 10 }}>
         {main?.main ? (
           <div className="gtm-main">
@@ -667,9 +630,9 @@ function Moves({ data, isFree, isLow, onPick }: {
                 <span style={{ fontSize: 12, lineHeight: '16px', color: 'var(--gtm-muted)' }}>{main.main.text}</span>
               </span>
             </div>
-            {main.person
-              ? <button type="button" className="gtm-cta" title={main.main.gain} onClick={ev => open(main, ev.currentTarget)}><Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}</button>
-              : main.link && <Link to={main.link.to} className="gtm-cta" title={main.main.gain}><Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}</Link>}
+            <button type="button" className="gtm-cta" data-tip-t={main.main.btn} data-tip={main.main.gain} onClick={ev => open(main, ev.currentTarget)}>
+              <Ico d={main.main.d} size={16} w={2.4} />{main.main.btn}
+            </button>
           </div>
         ) : (
           <p className="gtm-alldone">Все главные ходы недели сделаны</p>
@@ -688,10 +651,8 @@ function Moves({ data, isFree, isLow, onPick }: {
                   <li key={m.key} className="gtm-row">
                     <Avatar move={m} size={38} />
                     <div className="gtm-rowbody">
-                      <span className="gtm-rowtext">{m.person && <b>{m.person.name}: </b>}{m.text}</span>
-                      {m.person
-                        ? <button type="button" className="gtm-act" onClick={ev => open(m, ev.currentTarget)} aria-label={`Открыть: ${m.person.name}`}>Открыть<Ico d={ICON.chev} size={12} w={2.6} /></button>
-                        : m.link && <Link to={m.link.to} className="gtm-act">{m.link.label}<Ico d={ICON.chev} size={12} w={2.6} /></Link>}
+                      <span className="gtm-rowtext"><b>{m.person.name}: </b>{m.text}</span>
+                      <button type="button" className="gtm-act" onClick={ev => open(m, ev.currentTarget)} aria-label={`Открыть: ${m.person.name}`}>Открыть<Ico d={ICON.chev} size={12} w={2.6} /></button>
                     </div>
                   </li>
                 ))}
@@ -704,18 +665,40 @@ function Moves({ data, isFree, isLow, onPick }: {
   )
 }
 
-function Avatar({ move, size }: { move: Move; size: number }) {
-  if (move.person) {
-    return (
-      <span className="gtm-ava" aria-hidden="true" style={{ width: Math.round(size * 0.84), height: size }}>
-        <Npc look={move.person.look} size={Math.round(size * 0.8)} label={move.person.name} />
-      </span>
-    )
-  }
-  const ic = move.icon ?? { d: ICON.info, color: 'var(--gtm-muted)', bg: 'var(--gtm-card-2)' }
+/** Узкий экран: «Ходы N» в шапке рядом с «Цели» и «Магазин» — лист с главным ходом и группами. */
+function MovesButton({ data, isFree, isLow, onPick }: {
+  data: TeamView
+  isFree: (p: Person) => boolean
+  isLow: (p: Person) => boolean
+  onPick: TeamDesignViewProps['onPick']
+}) {
+  const [open, setOpen] = useState(false)
+  const { moves, main } = useMoves(data, isFree, isLow)
+  const n = moves.length
+  // Открыли человека — лист ходов закрываем: окно человека встаёт на его место.
+  const pick = useCallback<TeamDesignViewProps['onPick']>((k, id, el) => { setOpen(false); onPick(k, id, el) }, [onPick])
   return (
-    <span className="gtm-ava" data-icon="true" aria-hidden="true" style={{ width: Math.round(size * 0.84), height: size, background: ic.bg, color: ic.color }}>
-      <Ico d={ic.d} size={17} />
+    <>
+      <button type="button" className="gfd-chip" onClick={() => setOpen(true)} aria-haspopup="dialog"
+        aria-label={n ? `Ходы руководителя: ${n}` : 'Ходы руководителя'} data-alert={main ? '' : undefined}
+        data-tip-t="Ходы руководителя" data-tip={main?.main ? `Главный ход: ${main.main.title}` : 'Все главные ходы недели сделаны'}>
+        <Ico d={ICON.star} size={16} fill style={{ color: 'var(--g-gold, #FBBF24)' }} />
+        <span className="gfd-label">Ходы</span>
+        {n > 0 && <span className="gfd-n" aria-hidden="true">{n > 99 ? '99+' : n}</span>}
+      </button>
+      <GameSheet open={open} onClose={() => setOpen(false)} title="Ходы руководителя" width={400}>
+        <div className="gtm gtm-sheet">
+          <Moves data={data} isFree={isFree} isLow={isLow} onPick={pick} head={false} />
+        </div>
+      </GameSheet>
+    </>
+  )
+}
+
+function Avatar({ move, size }: { move: Move; size: number }) {
+  return (
+    <span className="gtm-ava" aria-hidden="true" style={{ width: Math.round(size * 0.84), height: size }}>
+      <Npc look={move.person.look} size={Math.round(size * 0.8)} label={move.person.name} />
     </span>
   )
 }

@@ -1,57 +1,52 @@
 /**
  * «Команда» v3 (05.12.2026, п.10): лист человека — справа 420 px на компьютере, снизу на весь
  * экран на телефоне. Сверху вниз: шапка (человечек, имя, где сейчас, уровень, серия), «Сейчас»
- * (задача в работе), «Оснащение» — переключатели свойств (интернет, подписки, ноутбук…):
- * что есть — включено, чего нет — выключено; «+ Свойство» — новое в общий каталог и сразу
- * этому человеку или всем. Действия — «Похвалить», «Дать задачу», «1:1»; монеты и бонус
- * монетами; «Подробнее» — энергия с причинами, часы недели, лучшая серия.
+ * (задача в работе), действия — «Похвалить», «Дать задачу», «1:1»; монеты и бонус монетами;
+ * «Подробнее» — энергия с причинами, часы недели, лучшая серия.
+ * v3.1: оснащения и приборов дома (свет, вода, тепло, сад) нет — их убрали во всей игре.
  * Зарплаты и сумм денег здесь нет (п.4, п.15). Отметки — только основатель (сервер проверяет).
  */
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { CalendarDays, Flame, Layers, Plus, Scale, Star, UserPlus } from 'lucide-react'
+import { CalendarDays, Flame, Layers, Scale, Star, UserPlus } from 'lucide-react'
 import Npc from '@/components/game/art/NpcArt'
 import EnergyBattery, { ENERGY_COLOR } from '@/components/game/EnergyBattery'
 import PresenceDot, { presenceFromCrm } from '@/components/game/PresenceDot'
 import { gameApiV3, gameKeys } from '@/services/game.api'
-import type { GamePropertyDef, PersonPropertyView, PropertyIcon, TeamView, UtilityKey } from '@/types/game'
+import type { TeamView } from '@/types/game'
 import { errorText, plural } from '../../gameUi'
 import GameSheet from '../../rewards/GameSheet'
-import { Coin, PROP_PICK, PropIco, TIP_COINS, TIP_ENERGY, TIP_LEVEL, TIP_STREAK, coinsWord, tp } from '../../rewards/rewardUi'
+import { Coin, TIP_COINS, TIP_ENERGY, TIP_LEVEL, TIP_STREAK, coinsWord, tp } from '../../rewards/rewardUi'
 
 type Person = TeamView['people'][number]
 
 const byG = (g: 'm' | 'f' | null | undefined, m: string, f: string) => (g === 'f' ? f : m)
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
-const UTIL_NAME: Record<UtilityKey, string> = { light: 'Свет', water: 'Вода', heat: 'Тепло', garden: 'Сад' }
 
 export interface PersonSheetProps {
   person: Person | null
-  catalog: GamePropertyDef[]
-  /** Все люди — для «Дать всем». */
-  people: Person[]
   free: boolean
   starred: boolean
   onClose: () => void
   onPraise: (p: Person) => void
 }
 
-export default function PersonSheet({ person, catalog, people, free, starred, onClose, onPraise }: PersonSheetProps) {
+export default function PersonSheet({ person, free, starred, onClose, onPraise }: PersonSheetProps) {
   // Последний человек остаётся в листе, пока тот уезжает.
   const last = useRef<Person | null>(null)
   if (person) last.current = person
   const p = person ?? last.current
   return (
-    <GameSheet open={!!person} onClose={onClose} title={p?.name ?? ''} label={p ? `${p.name}: оснащение и действия` : 'Человек'}>
-      {p && <Body p={p} catalog={catalog} people={people} free={free} starred={starred} onPraise={onPraise} />}
+    <GameSheet open={!!person} onClose={onClose} title={p?.name ?? ''} label={p ? `${p.name}: действия` : 'Человек'}>
+      {p && <Body p={p} free={free} starred={starred} onPraise={onPraise} />}
     </GameSheet>
   )
 }
 
-function Body({ p, catalog, people, free, starred, onPraise }: {
-  p: Person; catalog: GamePropertyDef[]; people: Person[]; free: boolean; starred: boolean; onPraise: (p: Person) => void
+function Body({ p, free, starred, onPraise }: {
+  p: Person; free: boolean; starred: boolean; onPraise: (p: Person) => void
 }) {
   const c = p.crm
   const presence = presenceFromCrm(c?.status)
@@ -98,8 +93,6 @@ function Body({ p, catalog, people, free, starred, onPraise }: {
           <span className="gsh-muted" style={{ fontSize: 14 }}>{act && act.state !== 'work' ? act.text : 'Ничего в работе'}</span>
         )}
       </section>
-
-      <PropsSection p={p} catalog={catalog} people={people} />
 
       {/* действия */}
       <section className="gsh-sec" aria-label="Действия">
@@ -152,163 +145,6 @@ function Body({ p, catalog, people, free, starred, onPraise }: {
         </div>
       </details>
     </>
-  )
-}
-
-// ─── оснащение: переключатели ─────────────────────────────────────────────
-
-function patchPeople(qc: ReturnType<typeof useQueryClient>, userId: string, fn: (props: PersonPropertyView[]) => PersonPropertyView[]) {
-  qc.setQueryData<TeamView>(gameKeys.team, v => (v ? { ...v, people: v.people.map(x => (x.id === userId ? { ...x, props: fn(x.props ?? []) } : x)) } : v))
-}
-
-/** Что показывать: свойства человека; если сервер их ещё не прислал — каталог «не отмечено». */
-function propsOf(p: Person, catalog: GamePropertyDef[]): PersonPropertyView[] {
-  if (p.props && p.props.length) return p.props
-  return catalog.filter(d => !d.roles.length || d.roles.includes(p.role)).map(d => ({
-    id: d.id, name: d.name, icon: d.icon, utility: d.utility, has: null, source: 'none' as const, autoHas: null, note: null,
-  }))
-}
-
-function PropsSection({ p, catalog, people }: { p: Person; catalog: GamePropertyDef[]; people: Person[] }) {
-  const qc = useQueryClient()
-  const [adding, setAdding] = useState(false)
-  const defs = new Map(catalog.map(d => [d.id, d]))
-  const list = propsOf(p, catalog).filter(x => {
-    const d = defs.get(x.id)
-    return !d || !d.roles.length || d.roles.includes(p.role)
-  })
-  const save = useMutation({
-    mutationFn: (v: { id: string; has: boolean | null; prev: PersonPropertyView; undo?: boolean }) =>
-      gameApiV3.setPersonProps(p.id, { items: [{ id: v.id, has: v.has }] }),
-    onMutate: v => patchPeople(qc, p.id, props => props.map(x => (x.id === v.id
-      ? { ...x, has: v.has ?? x.autoHas, source: v.has == null ? (x.autoHas != null ? 'auto' : 'none') : 'founder' }
-      : x))),
-    onSuccess: (res, v) => {
-      if (Array.isArray(res) && res.length) patchPeople(qc, p.id, () => res)
-      qc.invalidateQueries({ queryKey: gameKeys.city })
-      if (v.undo) return
-      toast(t => (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-          Сохранено
-          <button type="button" style={{ fontWeight: 700, textDecoration: 'underline', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', minHeight: 32 }}
-            onClick={() => { toast.dismiss(t.id); save.mutate({ id: v.id, has: v.prev.source === 'founder' ? v.prev.has : null, prev: v.prev, undo: true }) }}>
-            Вернуть
-          </button>
-        </span>
-      ), { duration: 5000 })
-    },
-    onError: (e: unknown, v) => {
-      patchPeople(qc, p.id, props => props.map(x => (x.id === v.id ? v.prev : x)))
-      toast.error(errorText(e, 'Не удалось сохранить'))
-    },
-  })
-  return (
-    <section className="gsh-sec" aria-labelledby="gsh-props-h">
-      <h3 id="gsh-props-h" className="gsh-h">
-        <span {...tp('Оснащение', 'Что есть — включено и горит у дома, чего нет — выключено. Отмечаете вы.')} tabIndex={0} className="gsh-term">Оснащение</span>
-      </h3>
-      {list.length === 0 && <span className="gsh-muted" style={{ fontSize: 13 }}>Каталог свойств пуст</span>}
-      <ul className="gsh-props">
-        {list.map(x => {
-          const d = defs.get(x.id)
-          const auto = !!d?.auto
-          const on = x.has === true
-          const tipText = [
-            x.utility ? `${UTIL_NAME[x.utility]} в доме` : 'Оснащение — значок у дома',
-            auto ? (x.source === 'founder' ? 'Отмечено вами вместо CRM' : 'Считается из CRM') : null,
-            x.has == null ? 'Не отмечено' : null,
-            x.note,
-          ].filter(Boolean).join('. ')
-          return (
-            <li key={x.id} style={{ display: 'flex', gap: 4 }}>
-              <button type="button" role="switch" aria-checked={on} className="gsh-prop" data-none={x.has == null ? '' : undefined}
-                disabled={save.isPending && save.variables?.id === x.id}
-                aria-label={`${x.name}: ${on ? 'есть' : x.has === false ? 'нет' : 'не отмечено'}`}
-                {...tp(x.name, tipText)}
-                onClick={() => save.mutate({ id: x.id, has: !on, prev: x })}>
-                <span style={{ color: on ? '#FDE68A' : 'rgb(var(--surf-400))' }}><PropIco icon={x.icon} size={18} on={x.has} /></span>
-                <span className="gsh-prop-name">{x.name}</span>
-                {auto && (
-                  <span className="gsh-auto">{x.source === 'founder' ? 'вручную' : 'авто'}</span>
-                )}
-                <span className="gsh-sw" aria-hidden="true" />
-              </button>
-              {auto && x.source === 'founder' && (
-                <button type="button" className="gsh-btn gsh-btn-sm" aria-label={`${x.name}: снова считать из CRM`}
-                  {...tp('Авто', 'Снять отметку — снова считать из CRM.')}
-                  onClick={() => save.mutate({ id: x.id, has: null, prev: x })}>авто</button>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      {adding
-        ? <AddProp p={p} catalog={catalog} people={people} onDone={() => setAdding(false)} />
-        : (
-          <button type="button" className="gsh-btn gsh-btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setAdding(true)}>
-            <Plus aria-hidden="true" size={15} />Свойство
-          </button>
-        )}
-    </section>
-  )
-}
-
-const PICK_NAME: Record<string, string> = {
-  lamp: 'лампа', telegram: 'вода', wifi: 'антенна', laptop: 'ноутбук', camera: 'камера', key: 'ключ', star: 'звезда', instagram: 'Instagram',
-}
-
-function AddProp({ p, catalog, people, onDone }: { p: Person; catalog: GamePropertyDef[]; people: Person[]; onDone: () => void }) {
-  const qc = useQueryClient()
-  const [name, setName] = useState('')
-  const [icon, setIcon] = useState<PropertyIcon>('lamp')
-  const [util, setUtil] = useState<UtilityKey | null>('light')
-  const [all, setAll] = useState(false)
-  // Значок подсказывает прибор: Telegram — вода, лампа/антенна/Instagram — свет, остальное — оснащение.
-  useEffect(() => { setUtil(icon === 'telegram' ? 'water' : icon === 'lamp' || icon === 'wifi' || icon === 'instagram' ? 'light' : null) }, [icon])
-  const add = useMutation({
-    mutationFn: async () => {
-      const def: GamePropertyDef = {
-        id: `p-${Date.now().toString(36)}`, name: name.trim(), icon, utility: util, auto: null, roles: [], builtIn: false,
-      }
-      await gameApiV3.savePropsCatalog({ items: [...catalog, def] })
-      const who = all ? people : [p]
-      await Promise.all(who.map(x => gameApiV3.setPersonProps(x.id, { items: [{ id: def.id, has: true }] })))
-      return def
-    },
-    onSuccess: def => {
-      toast.success(`«${def.name}» — ${all ? 'дали всем' : `дали: ${p.name}`}`)
-      qc.invalidateQueries({ queryKey: gameKeys.team })
-      qc.invalidateQueries({ queryKey: gameKeys.city })
-      onDone()
-    },
-    onError: (e: unknown) => toast.error(errorText(e, 'Не удалось добавить свойство')),
-  })
-  const ok = name.trim().length > 0 && catalog.length < 30
-  return (
-    <form aria-label="Новое свойство" style={{ display: 'flex', flexDirection: 'column', gap: 8, border: '1px solid rgb(var(--surf-700))', borderRadius: 12, padding: 10 }}
-      onSubmit={e => { e.preventDefault(); if (ok) add.mutate() }}>
-      <input className="gsh-input" value={name} onChange={e => setName(e.target.value)} maxLength={24} autoFocus placeholder="Название" aria-label="Название свойства" />
-      <div className="gsh-seg" role="group" aria-label="Значок">
-        {PROP_PICK.map(ic => (
-          <button key={ic} type="button" aria-pressed={icon === ic} aria-label={`Значок: ${PICK_NAME[ic] ?? ic}`} onClick={() => setIcon(ic)} style={{ width: 40, justifyContent: 'center', padding: 0 }}>
-            <PropIco icon={ic} size={18} />
-          </button>
-        ))}
-      </div>
-      <div className="gsh-seg" role="group" aria-label="Что это">
-        {([['light', 'Свет'], ['water', 'Вода'], [null, 'Оснащение']] as [UtilityKey | null, string][]).map(([k, t]) => (
-          <button key={t} type="button" aria-pressed={util === k} onClick={() => setUtil(k)}>{t}</button>
-        ))}
-      </div>
-      <div className="gsh-seg" role="group" aria-label="Дать">
-        <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>{p.name}</button>
-        <button type="button" aria-pressed={all} onClick={() => setAll(true)}>Всем</button>
-      </div>
-      <span style={{ display: 'flex', gap: 6 }}>
-        <button type="submit" className="gsh-btn gsh-btn-sm" data-main="" disabled={!ok || add.isPending} aria-busy={add.isPending} style={{ flex: 1 }}>Добавить</button>
-        <button type="button" className="gsh-btn gsh-btn-sm" onClick={onDone}>Отмена</button>
-      </span>
-    </form>
   )
 }
 

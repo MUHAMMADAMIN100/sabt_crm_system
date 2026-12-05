@@ -22,7 +22,7 @@ import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import Building from '@/components/game/art/BuildingArt'
 import { useStageFull } from '@/components/game/GameStage'
-import StageSide from '@/components/game/StageSide'
+import StageSide, { useMedia } from '@/components/game/StageSide'
 import { PZ_HINT, PanZoomControls, usePanZoom } from '@/lib/game/usePanZoom'
 import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { groundGeometry, iso } from '@/lib/game/iso'
@@ -679,24 +679,25 @@ export const CeoScene = memo(function CeoScene({ data, onPick, lookOf, selectedI
 })
 
 // ═══ ЭКРАН ═════════════════════════════════════════════════════════════════
-interface MoveItem { key: string; d: string; short: string; btn: string; text: string; href?: string }
+/** xp — опыт за ход: только в подсказке (цифры на экране не пишем, у основателя монет нет). */
+interface MoveItem { key: string; d: string; short: string; btn: string; text: string; xp: number; href?: string }
 
 /** Главный ход и «потом»: пожары → встречи 1:1 → итоги недели (день итогов) → стройки. */
 function mainMoves(data: CeoTownView): MoveItem[] {
   const out: MoveItem[] = []
   data.fires.forEach(f => out.push({
     key: `f:${f.taskId}`, d: ICON.fire, short: `пожар «${f.title}»`, btn: 'Делегировать',
-    text: `Делегируйте «${f.title}» · +15`,
+    text: `Делегируйте «${f.title}»`, xp: 15,
   }))
   data.oneOnOnes.filter(o => !o.held).forEach(o => {
     const w = shortWhen(o.at)
-    out.push({ key: `h:${o.taskId}`, d: ICON.chat, short: `1:1 с ${ins(o.name)}`, btn: 'Провести 1:1', text: `1:1 с ${ins(o.name)}${w ? ` (${w})` : ''} · +20` })
+    out.push({ key: `h:${o.taskId}`, d: ICON.chat, short: `1:1 с ${ins(o.name)}`, btn: 'Провести 1:1', text: `1:1 с ${ins(o.name)}${w ? ` (${w})` : ''}`, xp: 20 })
   })
   if (data.week.isCheckinDay && !data.week.submitted) {
-    out.push({ key: 'recap', d: ICON.scroll, short: 'итоги недели', btn: 'Подвести итоги', href: '/game/week', text: 'Итоги недели · +25' })
+    out.push({ key: 'recap', d: ICON.scroll, short: 'итоги недели', btn: 'Подвести итоги', href: '/game/week', text: 'Итоги недели', xp: 25 })
   }
   data.priorities.filter(p => !p.done).forEach(p => out.push({
-    key: `p:${p.id}`, d: ICON.hammer, short: `стройка «${p.title}»`, btn: 'Открыть стройку', text: `Стройка «${p.title}» · +30`,
+    key: `p:${p.id}`, d: ICON.hammer, short: `стройка «${p.title}»`, btn: 'Открыть стройку', text: `Стройка «${p.title}»`, xp: 30,
   }))
   return out
 }
@@ -710,8 +711,29 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
   const fitRef = useRef(1)
   fitRef.current = fit ?? 1
   const [openIdx, setOpenIdx] = useState<'leader' | 'growth' | null>(null)
+  // v3.1 (телефон): «Главный ход» — значок в строке с индексами, текст и кнопка — по нажатию.
+  const [moveOpen, setMoveOpen] = useState(false)
   usePauseWhenHidden(mapRef, 'gceo-paused')
   const full = useStageFull()
+  const phone = useMedia('(max-width: 767px)')
+  const rootRef = useRef<HTMLDivElement>(null)
+  const ovlRef = useRef<HTMLDivElement>(null)
+  const fullRef = useRef(full)
+  fullRef.current = full
+  const phoneRef = useRef(phone)
+  phoneRef.current = phone
+
+  /** Полный экран: сколько окна карты закрыто слоем сверху (индексы, ход) и панелью снизу (лист, «Дома недели»). */
+  const coverOf = (): { top: number; bottom: number } => {
+    const vp = vpRef.current
+    if (!fullRef.current || !vp) return { top: 0, bottom: 0 }
+    const r = vp.getBoundingClientRect()
+    const o = ovlRef.current?.getBoundingClientRect()
+    const s = rootRef.current?.querySelector('.gceo-side')?.getBoundingClientRect()
+    const top = o && o.height > 0 ? Math.max(0, Math.round(o.bottom - r.top)) : 0
+    const bottom = s && s.height > 0 ? Math.max(0, Math.round(r.bottom - s.top)) : 0
+    return { top, bottom: Math.min(bottom, r.height) }
+  }
 
   // Доска сжимается под ширину окна карты (не мельче MIN_FIT), дальше — usePanZoom.
   useEffect(() => {
@@ -732,6 +754,16 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
     storageKey: 'game:view:ceo-day',
     active: fit != null,
     bounds: () => (fit == null ? null : { x: 0, y: 0, w: CEO_SCENE_W * fit, h: CEO_SCENE_H * fit }),
+    // «Как было» — сцена по центру свободного места: под слоем индексов и над листом/панелью.
+    insets: () => { const c = coverOf(); return { top: c.top, bottom: c.bottom } },
+    // Телефон: сцена по ширине мелкая — дотягиваем по высоте свободного места (не крупнее 1,3).
+    fitZoom: () => {
+      const vp = vpRef.current
+      if (!phoneRef.current || !fullRef.current || !vp || fit == null) return 1
+      const c = coverOf()
+      const free = vp.clientHeight - c.top - c.bottom
+      return free > 0 ? Math.max(1, Math.min(1.3, free / (CEO_SCENE_H * fit))) : 1
+    },
     // Мелко (телефон или отдалили) — вывески на карте прячем: всё есть в панели «Дома недели».
     onFrame: v => { layerRef.current?.classList.toggle('gceo-far', fitRef.current * v.z < FAR) },
   })
@@ -763,7 +795,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
   const vpStyle = { '--gceo-bh': `${Math.round(CEO_SCENE_H * (fit ?? 0.6))}px` } as CSSProperties
 
   return (
-    <div className={full ? 'gceo gceo--full' : 'gceo'}>
+    <div ref={rootRef} className={full ? 'gceo gceo--full' : 'gceo'}>
       {/* ─── шапка ─── */}
       <header className="gceo-top">
         <div className="gceo-title">
@@ -774,7 +806,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
       </header>
 
       {/* ─── v3.1: слой поверх карты (в оболочке игры): уровень, индексы и «Главный ход» ─── */}
-      <div className="gceo-ovl">
+      <div ref={ovlRef} className="gceo-ovl">
       <div className="gceo-hud" role="group" aria-label="Основатель">
         <div className="gceo-me" tabIndex={0} {...tip([`${lv.title}, ур. ${lv.level}`, `Опыт: ${lv.into} из ${lv.need} до ур. ${lv.level + 1}. Неделя ${data.week.label}.`])}>
           <span className="gceo-ava"><Npc look={me.look} size={40} label={`Вы, ${lv.title.toLowerCase()}`} /></span>
@@ -796,6 +828,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
             <div key={r.key} className="gceo-ringwrap">
               <button type="button" className="gceo-ring" aria-expanded={open} aria-controls={popId}
                 aria-label={`${r.label}: ${r.ix.value ?? 'нет данных'} из 100, ${Z.word}. Нажмите — из чего сложен`}
+                {...(phone && full ? tip([r.label, `${r.ix.value ?? 'Нет данных'} — ${Z.word}. Нажмите — из чего сложен.`]) : {})}
                 onClick={() => setOpenIdx(v => (v === r.key ? null : r.key))}
                 onKeyDown={ev => { if (ev.key === 'Escape') setOpenIdx(null) }}>
                 <span aria-hidden="true" className="gceo-ring-num">
@@ -808,7 +841,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
                   </svg>
                   <b>{r.ix.value ?? '—'}</b>
                 </span>
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <span className="gceo-ring-lbl">
                   <span style={{ fontSize: 13, lineHeight: '17px', fontWeight: 600, whiteSpace: 'nowrap' }}>{r.label}</span>
                   <span style={{ fontSize: 12, lineHeight: '15px', fontWeight: 600, color: Z.color, whiteSpace: 'nowrap' }}>{Z.word}</span>
                 </span>
@@ -832,19 +865,26 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
         })}
       </div>
 
-      {/* ─── главный ход ─── */}
-      <div className="gceo-move">
+      {/* ─── главный ход (телефон в полном экране: значок в строке с индексами, остальное — по нажатию) ─── */}
+      <button type="button" className="gceo-move-tog" aria-expanded={moveOpen} aria-controls="gceo-move"
+        aria-label={m0 ? `Главный ход: ${m0.text}` : 'Главные ходы недели сделаны'}
+        {...tip(['Главный ход', m0 ? `${m0.text}. +${m0.xp} опыта.` : 'Главные ходы недели сделаны.'])}
+        onClick={() => setMoveOpen(v => !v)}>
+        <Ico d={m0?.d ?? ICON.book} size={22} />
+      </button>
+      <div id="gceo-move" className={moveOpen ? 'gceo-move is-open' : 'gceo-move'}>
         <section aria-label="Главный ход" className="gceo-move-main">
           <span aria-hidden="true" className="gceo-move-ico"><Ico d={m0?.d ?? ICON.book} size={22} /></span>
           <span className="gceo-move-txt">
             <span {...(moves.length > 1 ? tip(['Потом', moves.slice(1, 4).map(m => m.short).join(' → ')]) : {})}>
               <b style={{ fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gceo-gold-text)' }}>Главный ход</b>
             </span>
-            <b title={m0 ? undefined : 'Час обучения поднимет индекс развития — отметьте его в итогах недели'}>{m0?.text ?? 'Главные ходы недели сделаны'}</b>
+            <b {...(m0 ? tip(['Главный ход', `+${m0.xp} опыта`]) : { title: 'Час обучения поднимет индекс развития — отметьте его в итогах недели' })}>{m0?.text ?? 'Главные ходы недели сделаны'}</b>
           </span>
           {m0 && (m0.href
-            ? <Link to={m0.href} className="gceo-gold-btn">{m0.btn}</Link>
-            : <button type="button" className="gceo-gold-btn" onClick={ev => goTo(m0.key, ev.currentTarget)}>{m0.btn}</button>)}
+            ? <Link to={m0.href} className="gceo-gold-btn" {...tip([m0.btn, `+${m0.xp} опыта`])}>{m0.btn}</Link>
+            : <button type="button" className="gceo-gold-btn" {...tip([m0.btn, `+${m0.xp} опыта`])}
+              onClick={ev => { setMoveOpen(false); goTo(m0.key, ev.currentTarget) }}>{m0.btn}</button>)}
         </section>
       </div>
       </div>
@@ -861,14 +901,16 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
                 <CeoScene data={data} onPick={onPick} lookOf={lookOf} selectedId={selectedId} layout={layout} />
               </div>
             </div>
-            <PanZoomControls api={pz} />
+            <PanZoomControls api={pz} className="gceo-pzc" />
           </div>
         )}
 
       </div>
 
       {/* ─── панель «Дома недели»: скрывается кнопкой (StageSide), в полном экране — поверх низа карты ─── */}
-      <StageSide id="ceo" side="bottom" title="Дома недели" badge="Дома недели" alert={data.fires.length > 0} className="gceo-side"
+      {/* v3.1: по умолчанию свёрнута (на карте уже подписано то же), выбор помнится: game:panel:ceo */}
+      <StageSide id="ceo" side="bottom" title="Дома недели" defaultOpen={false} alert={data.fires.length > 0} className="gceo-side"
+        badge={data.fires.length ? `Дома недели · пожаров ${data.fires.length}` : 'Дома недели'}
         peek={<span className="g-sheet-peek-row"><b>Дома недели</b>{data.fires.length > 0 && <span className="g-sheet-peek-sub">{`пожаров: ${data.fires.length}`}</span>}</span>}>
         <div className="gceo-panel">
           <section className="gceo-box" aria-labelledby="gceo-h-p">
@@ -883,7 +925,7 @@ function CeoDesignView({ data, onPick, lookOf, selectedId }: CeoDesignViewProps)
                   </span>
                   <span className="gceo-row-txt">
                     <b className="gceo-clamp">{p.title}</b>
-                    <small className="gceo-ell">{p.done ? 'построено · +30 опыта' : p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'строится'}</small>
+                    <small className="gceo-ell" {...(p.done ? tip(['Построено', '+30 опыта']) : {})}>{p.done ? 'построено' : p.keyResultTitle ? `Компас: ${p.keyResultTitle}` : 'строится'}</small>
                   </span>
                 </button>
               )
