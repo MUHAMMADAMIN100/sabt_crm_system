@@ -14,7 +14,7 @@
  */
 import { memo, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import Building from '@/components/game/art/BuildingArt'
-import { HouseVariant, houseStyleFor, type HouseStage } from '@/components/game/houses/HouseVariants'
+import { HouseVariant, houseStageForLevel, houseStyleFor, type HouseStage } from '@/components/game/houses/HouseVariants'
 import type { BuildingKind, MyGameView, OwnedHouseView } from '@/types/game'
 import type { Goal } from '@/services/game-goals.api'
 import ProjectHouse, { projectHouseArt } from '../../ProjectHouse'
@@ -86,9 +86,9 @@ export function homeCenter(data: Pick<MyGameView, 'houses' | 'norms' | 'praise'>
   return { x: h.X + 10, y: h.Y - 40 - OY, top: h.Y - 112 - OY, bottom: h.Y + 42 - OY }
 }
 
-/** Стадия своего дома 1…5 от уровня игрока: 1 — фундамент, 2 — стены, 3 — крыша, 4 — готов (ур. 5+), 5 — улучшен (ур. 10+). */
+/** Стадия своего дома от уровня — та же, что в главном городе (houseStageForLevel). */
 export function myHomeStage(level: number): HouseStage {
-  return level >= 10 ? 5 : level >= 5 ? 4 : level >= 3 ? 3 : level >= 2 ? 2 : 1
+  return houseStageForLevel(level)
 }
 
 function MyTownScene({ data, onPick, selected, goals: goalsIn, owned: ownedIn }: MyTownSceneProps) {

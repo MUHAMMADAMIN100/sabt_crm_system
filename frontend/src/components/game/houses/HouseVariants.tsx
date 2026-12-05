@@ -66,7 +66,9 @@ export function houseStyleFor(userId: string, role?: string): HouseStyle {
  */
 export function houseStageForLevel(level: number): HouseStage {
   const l = Number.isFinite(level) ? level : 1
-  return l >= 10 ? 5 : l >= 5 ? 4 : l >= 3 ? 3 : l >= 2 ? 2 : 1
+  // 05.12: сезон начался с нуля — у всех ур. 1; дом сразу стоит в своём стиле (с крышей, светом и «z z z»),
+  // а не серым фундаментом, иначе город — поле одинаковых плит. Растёт: ур. 3 — готов, ур. 7 — улучшен.
+  return l >= 7 ? 5 : l >= 3 ? 4 : 3
 }
 
 /** Стадия стройки проекта (ProjectHouse) → стадия HouseVariant. */
