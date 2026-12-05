@@ -129,6 +129,9 @@ export const RING_RX = 214
 export const RING_RY = 107
 export const GATE: Pt = [420, 484]
 export const GATE_RING: Pt = [357, 516]
+/** Вывеска «Своей студии» над Цитаделью (рамка на доске; высота — с запасом на две строки). Пузыри
+ *  «чем занят» в офисе её не закрывают (CityOffice), сама она — выше слоя офиса. */
+export const CSIGN = { x: 398, y: 54, w: 220, h: 104 } as const
 export const STUDIO: Pt = [692, 212]
 export const STUDIO_RING: Pt = [581, 339]
 export const LAMPS: Pt[] = [[307, 500], [709, 500], [430, 556], [586, 556]]

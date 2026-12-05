@@ -4,18 +4,20 @@
  * другую Цитадель (citadelArt MainCity) — она уже есть один в один: components/game/Citadel.tsx,
  * её и берёт CityScene. Здесь — только мобильный рисунок, его в Citadel.tsx нет.
  *
- * Что на рисунке: плита с лестницей, задние стены (видны внутренние грани), во дворе — кирпичи,
- * кристаллы и золото, кран (стрела качается), передние стены с кладкой и воротами, строительные
+ * Что на рисунке: плита с лестницей, задние стены (видны внутренние грани), во дворе — стройка:
+ * штабель досок и стопки монет (v3.1: одна валюта — монеты; кирпичей, кристаллов и золота нет),
+ * кран (стрела качается, на крюке — доски), передние стены с кладкой и воротами, строительные
  * леса, чертёж будущего пунктиром (верх стен, четыре башни, студия с объективом и флагом) и
- * флаг клана над воротами. Стены растут из кирпичей: высота = кирпичи «есть / нужно» (≥ 15%).
- * Цитадель построена полностью (nextLevel = null) — стены целиком, без лесов, крана и чертежа.
+ * флаг клана над воротами. Стены растут от монет команды: высота = прогресс «Своей студии» к
+ * следующему уровню (≥ 15%). Построена полностью (nextLevel = null) — стены целиком, без лесов,
+ * крана и чертежа.
  */
 import { memo, useMemo, type CSSProperties } from 'react'
 import { r1, type MobileLayout, type Pt } from './cityArt'
 
 type P3 = [number, number, number]
 
-const KEYS = ['shadow', 'pfL', 'pfR', 'pfT', 'pfJ', 'stL', 'stR', 'stT', 'bwR', 'bwL', 'bwT', 'bwC', 'pileL', 'pileR', 'pileT', 'pileJ', 'crA', 'crB', 'coinS', 'coinT', 'coinJ',
+const KEYS = ['shadow', 'pfL', 'pfR', 'pfT', 'pfJ', 'stL', 'stR', 'stT', 'bwR', 'bwL', 'bwT', 'bwC', 'pileL', 'pileR', 'pileT', 'pileJ', 'coinS', 'coinT', 'coinJ',
   'crane', 'craneF', 'craneJ', 'craneW', 'hook', 'pal', 'palJ', 'flagPole', 'flag', 'fwL', 'fwR', 'fwT', 'fwC', 'gate', 'scP', 'scX', 'scK', 'bp', 'bpLine'] as const
 export type MobileCitadelKey = typeof KEYS[number]
 
@@ -25,7 +27,7 @@ export interface MobileCitadel {
   craneO: { x: number; y: number }
   /** Центр Цитадели на сцене. */
   cc: { x: number; y: number }
-  /** Верх кучи кирпичей во дворе. */
+  /** Верх штабеля досок во дворе. */
   pileTop: Pt
 }
 
@@ -65,22 +67,22 @@ export function mobileCitadelArt(L: Pick<MobileLayout, 'P' | 'Z'>, prog: number,
   for (let cz0 = PH + 7; cz0 < zb - 1; cz0 += 7) {
     add('bwC', lineZ([[406, 406, cz0], [406, 610, cz0]])); add('bwC', lineZ([[406, 406, cz0], [610, 406, cz0]]))
   }
-  // двор: кирпичи, кристаллы, золото (то, из чего строим)
+  // двор — стройка: штабель досок (две доски в высоту, три в ширину) и стопки монет команды
   const pile = boxZ(446, 482, 452, 472, PH, PH + 10)
   add('pileL', pile.L); add('pileR', pile.R); add('pileT', pile.T)
   add('pileJ', lineZ([[446, 472, PH + 5], [482, 472, PH + 5], [482, 452, PH + 5]]))
-  ;[458, 470].forEach((x) => { add('pileJ', lineZ([[x, 472, PH], [x, 472, PH + 5]])) })
-  ;[464, 476].forEach((x) => { add('pileJ', lineZ([[x, 472, PH + 5], [x, 472, PH + 10]])) })
+  ;[459, 466].forEach((y) => { add('pileJ', lineZ([[446, y, PH + 10], [482, y, PH + 10]])); add('pileJ', lineZ([[482, y, PH], [482, y, PH + 10]])) })
+  /** Стопка монет: цилиндр высотой h с ребром каждые 2.5 px. */
+  const coins = (gx: number, gy: number, h: number, rx = 4.6, ry = 2.2) => {
+    add('coinS', 'M' + r1(gx - rx) + ' ' + r1(gy - h) + ' V' + r1(gy) + ' a' + rx + ' ' + ry + ' 0 0 0 ' + r1(2 * rx) + ' 0 V' + r1(gy - h) + ' Z')
+    add('coinT', ellS(gx, gy - h, rx, ry))
+    for (let z = 2.5; z < h - 0.5; z += 2.5) add('coinJ', 'M' + r1(gx - rx) + ' ' + r1(gy - z) + ' a' + rx + ' ' + ry + ' 0 0 0 ' + r1(2 * rx) + ' 0')
+  }
   const cb0 = Z(436, 428, PH)
-  ;[[-6, 0, 13, 4.2], [1, 2, 17, 5], [7.5, 1, 10, 3.6]].forEach((k) => {
-    const cx = cb0[0] + k[0], by = cb0[1] + k[1], h = k[2], w = k[3]
-    add('crA', polyS([[cx, by - h], [cx, by], [cx - w, by - h * 0.42]]))
-    add('crB', polyS([[cx, by - h], [cx + w, by - h * 0.42], [cx, by]]))
-  })
-  const gc = Z(478, 422, PH), gx = gc[0], gy = gc[1], grx = 5.4, gry = 2.6, gh = 7.5
-  add('coinS', 'M' + r1(gx - grx) + ' ' + r1(gy - gh) + ' V' + r1(gy) + ' a' + grx + ' ' + gry + ' 0 0 0 ' + r1(2 * grx) + ' 0 V' + r1(gy - gh) + ' Z')
-  add('coinT', ellS(gx, gy - gh, grx, gry))
-  add('coinJ', 'M' + r1(gx - grx) + ' ' + r1(gy - 2.5) + ' a' + grx + ' ' + gry + ' 0 0 0 ' + r1(2 * grx) + ' 0 M' + r1(gx - grx) + ' ' + r1(gy - 5) + ' a' + grx + ' ' + gry + ' 0 0 0 ' + r1(2 * grx) + ' 0')
+  coins(cb0[0] - 6, cb0[1], 7.5)
+  coins(cb0[0] + 4, cb0[1] + 2, 12.5)
+  const gc = Z(478, 422, PH)
+  coins(gc[0], gc[1], 10)
   // кран: мачта стоит, стрела с крюком качается вокруг верха мачты
   const mb = Z(430, 560, PH), mx = mb[0], my = mb[1], mt = r1(my - 106)
   if (!built) {
@@ -163,6 +165,9 @@ export function mobileCitadelArt(L: Pick<MobileLayout, 'P' | 'Z'>, prog: number,
   return { d, craneO: { x: mx, y: mt }, cc, pileTop: Z(464, 462, PH + 10) }
 }
 
+/** Доски (штабель во дворе и груз на крюке крана) — цвета досок из Citadel компьютера. */
+const PLANK = { t: '#C9995E', l: '#9C7449', r: '#86603A' } as const
+
 /** Слой с Цитаделью телефона (координаты сцены, без кликов — кнопка поверх в MobileCityScene). */
 function MobileCitadelSvg({ art, w, h, shOp }: { art: MobileCitadel; w: number; h: number; shOp: number }) {
   const d = art.d
@@ -182,12 +187,10 @@ function MobileCitadelSvg({ art, w, h, shOp }: { art: MobileCitadel; w: number; 
       {p('bwL', { fill: 'var(--gc-cw-l)' })}
       {p('bwT', { fill: 'var(--gc-cw-t)' })}
       {p('bwC', { fill: 'none', stroke: 'var(--gc-joint)', strokeWidth: 0.8 })}
-      {p('pileL', { fill: 'var(--gc-pile-l)' })}
-      {p('pileR', { fill: 'var(--gc-pile-r)' })}
-      {p('pileT', { fill: 'var(--gc-pile-t)' })}
+      {p('pileL', { fill: PLANK.l })}
+      {p('pileR', { fill: PLANK.r })}
+      {p('pileT', { fill: PLANK.t })}
       {p('pileJ', { fill: 'none', stroke: 'rgba(0,0,0,.28)', strokeWidth: 0.8 })}
-      {p('crA', { fill: 'var(--gc-cr-a)' })}
-      {p('crB', { fill: 'var(--gc-cr-b)' })}
       {p('coinS', { fill: 'var(--gc-coin-d)' })}
       {p('coinT', { fill: 'var(--gc-coin)' })}
       {p('coinJ', { fill: 'none', stroke: 'var(--gc-coin-d)', strokeWidth: 0.8 })}
@@ -198,7 +201,7 @@ function MobileCitadelSvg({ art, w, h, shOp }: { art: MobileCitadel; w: number; 
           {p('craneJ', { fill: 'none', stroke: 'var(--gc-crane)', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })}
           {p('craneW', { fill: 'var(--gc-pole)' })}
           {p('hook', { fill: 'none', stroke: 'var(--gc-pole)', strokeWidth: 1 })}
-          {p('pal', { fill: 'var(--gc-pile-l)' })}
+          {p('pal', { fill: PLANK.l })}
           {p('palJ', { fill: 'none', stroke: 'rgba(0,0,0,.3)', strokeWidth: 0.8 })}
         </g>
       )}

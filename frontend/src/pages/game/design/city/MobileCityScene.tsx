@@ -2,7 +2,7 @@
  * «Игра» · Главный город по макету (04.12.2026): сцена телефона — перенос карты
  * biz-design/MobileCity.dc.html (камера 390×446, масштаб 0.6): обрыв и земля с сеткой, участки
  * домов, кольцо дорожек вокруг Цитадели, ваш дом — золотой участок и золотая дорожка к Цитадели,
- * Цитадель телефона (стены растут из кирпичей, кран, леса, чертёж), домики с «коммуналкой»
+ * Цитадель телефона (стены растут от монет команды, кран, леса, чертёж), домики с «коммуналкой»
  * (рисунок телефона), человечки у домов, фонари, деревья на свободной земле, строители идут к
  * воротам, таблички с именами.
  *
@@ -11,8 +11,8 @@
  * usePanZoom. Размер — mobileSceneSize(число домов). Клики — как на компьютере: onPick.
  *
  * v3 (05.12.2026, п.7–8): офис — на следующей свободной клетке решётки после домов. Кто на
- * смене — там (до 6 мест, «печатает»), над ним значок «чем занят» (название — у себя и у основателя;
- * у основателя пузыри лесенкой — каждый на своей высоте, не наползают; издалека — только значки);
+ * смене — там (до 6 мест, «печатает»), над ним значок «чем занят» (название — у себя, у основателя
+ * ещё до трёх: раскладка без наложений layoutBubbles, как на компьютере; издалека — только значки);
  * перерыв — у кофе, на выезде / на встрече — тоже у офиса со своим значком. Дома — человечка
  * нет, над крышей «z z z»; отпуск — чемодан. Касание человечка — окно с деталями.
  *
@@ -32,7 +32,7 @@ import MobileCitadelSvg, { useMobileCitadel } from './CitadelArt'
 import { HouseExtrasMini, LineIcon, houseTipText, unlockLevel, type PickFn } from './CityScene'
 import { houseExtra, houseExtraText, studioOf } from './cityCoins'
 import { activityOf, doingText, spotOf, type Spot } from './cityActivity'
-import { Bubble, Zzz, useStableSlots, workerAria, type Worker } from './CityOffice'
+import { BUB_TEXTS, Bubble, Zzz, layoutBubbles, useStableSlots, workerAria, type Worker } from './CityOffice'
 import './city.css'
 
 export interface MobileCitySceneProps {
@@ -202,7 +202,7 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
             <Npc look={x.h.look} size={NPC} act work label={x.h.name} />
           </span>
           <span aria-hidden="true" style={{ position: 'absolute', left: NPCW / 2 - 5, top: -12, display: 'flex', alignItems: 'center', gap: 2, lineHeight: 0, pointerEvents: 'none' }}>
-            <PresenceDot presence={x.h.presence} size={9} />
+            <PresenceDot presence={x.h.presence} size={9} vague={!x.h.isMe && !isFounder} />
             {x.h.presence === 'break' && <span className="gc-coffee" style={{ background: 'var(--gc-plate)' }}>☕</span>}
           </span>
           <button type="button" className="gc-mnpc" tabIndex={-1} aria-hidden="true" style={{ left: 0, top: 0, width: NPCW, height: NPC }}
@@ -216,6 +216,23 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
     const C = oart.c, lit = onShift > 0
     const shown = atWork.filter((w) => seatOf.has(w.h.userId))
     const extra = atWork.length - shown.length
+    // Пузыри «чем занят» без наложений (как на компьютере): с названием — ваш и у основателя ещё до
+    // трёх; не закрывают табличку офиса и «+N». Остальным — значок.
+    const plateW = (onShift ? `Офис · ${onShift} на смене` : 'Офис · никого').length * 6.8 + 30
+    const bubbles = layoutBubbles(
+      shown.flatMap((w) => {
+        const t = w.spot !== 'coffee' ? doingText(w.a) : null
+        const i = seatOf.get(w.h.userId)!
+        return t ? [{ id: w.h.userId, me: w.h.isMe, pt: oart.seats[i] as Pt, level: i % 2, text: t }] : []
+      }),
+      [
+        { x: oart.sign[0] - plateW / 2 - 2, y: oart.sign[1] - 2, w: plateW + (extra > 0 ? 34 : 4), h: 26 },
+        // таблички с именами у домов
+        ...scene.placed.map((x) => { const tw = x.t1.length * 7 + 34; return { x: x.X - tw / 2, y: x.Y + 16, w: tw, h: 22 } }),
+      ],
+      isFounder ? BUB_TEXTS : 0,
+      { h: ONPC, step: 19, bh: 18 },
+    )
     sprites.push({ depth: og[0] + og[1], key: 'office', node: (
       <span key="office">
         <svg aria-hidden="true" className="gc-abs" width={L.w} height={L.h} viewBox={`0 0 ${L.w} ${L.h}`} style={{ overflow: 'visible', pointerEvents: 'none' }}>
@@ -234,12 +251,13 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
           const i = seatOf.get(w.h.userId)!
           const f = w.spot === 'coffee' ? oart.coffee : oart.seats[i]
           const dx = w.spot === 'coffee' ? (i % 3) * 10 - 10 : 0
+          const b = bubbles.get(w.h.userId)
           return (
-            <span key={'ow' + w.h.userId} className="gc-wk" style={{ transform: `translate(${r1(f[0] + dx - ONPCW / 2)}px, ${r1(f[1] - ONPC)}px)`, width: ONPCW, height: ONPC }}>
+            <span key={'ow' + w.h.userId} className="gc-wk" style={{ transform: `translate(${r1(f[0] + dx - ONPCW / 2)}px, ${r1(f[1] - ONPC)}px)`, width: ONPCW, height: ONPC, zIndex: b?.text ? 2 : 1 }}>
               <span className="gc-wk-s"><Npc look={w.h.look} size={ONPC} act={w.spot !== 'coffee'} work={w.spot === 'desk'} bob={w.spot !== 'desk'} delay={`${(i * 0.31).toFixed(2)}s`} label={w.h.name} /></span>
               {w.spot === 'coffee' && <span className="gc-wk-cup" aria-hidden="true">☕</span>}
               {w.spot !== 'coffee' && doingText(w.a) && (
-                <Bubble a={w.a} me={w.h.isMe} on={w.h.isMe || isFounder} level={isFounder ? i : i % 2} step={isFounder ? 19 : undefined} h={ONPC} onClick={(el) => onPick('npc', w.h.userId, el)} />
+                <Bubble a={w.a} me={w.h.isMe} on={!!b?.text} level={b?.level ?? i % 2} dx={b?.dx ?? 0} step={19} h={ONPC} onClick={(el) => onPick('npc', w.h.userId, el)} />
               )}
               <button type="button" className="gc-wkbtn" data-wk={w.h.userId} aria-label={workerAria(w.h, w.a)}
                 {...tip([w.h.isMe ? 'Вы' : w.h.name, doingText(w.a) ?? 'На смене'])}
@@ -248,11 +266,19 @@ function MobileCityScene({ data, night, isFounder = false, highlight, onPick }: 
             </span>
           )
         })}
-        <span className="gc-mplate" aria-hidden="true" style={{ left: oart.sign[0], top: oart.sign[1], padding: '2px 8px 3px', border: `1px solid ${lit ? 'var(--gc-ok)' : 'var(--gc-line)'}` }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, lineHeight: '16px', fontWeight: 700 }}>
-            <i style={{ width: 7, height: 7, borderRadius: '50%', background: lit ? 'var(--gc-ok)' : 'var(--gc-muted)' }} />
-            Офис · {onShift ? `${onShift} на смене` : 'никого'}{extra > 0 ? ` (+${extra})` : ''}
+        {/* табличка офиса; кто не поместился на рисунке — отдельный значок «+N» (касание — список офиса) */}
+        <span className="gc-moffice" style={{ left: oart.sign[0], top: oart.sign[1], zIndex: 3 }}>
+          <span className="gc-mplate" aria-hidden="true" style={{ position: 'static', transform: 'none', padding: '2px 8px 3px', border: `1px solid ${lit ? 'var(--gc-ok)' : 'var(--gc-line)'}` }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, lineHeight: '16px', fontWeight: 700 }}>
+              <i style={{ width: 7, height: 7, borderRadius: '50%', background: lit ? 'var(--gc-ok)' : 'var(--gc-muted)' }} />
+              Офис · {onShift ? `${onShift} на смене` : 'никого'}
+            </span>
           </span>
+          {extra > 0 && (
+            <button type="button" className="gc-mmore" aria-label={`Ещё ${extra} на смене. Кто чем занят`}
+              {...tip([`Ещё ${extra}`, 'Не поместились на рисунке — все в списке «На смене».'])}
+              onClick={(e) => onPick('office', 'office', e.currentTarget)}>+{extra}</button>
+          )}
         </span>
       </span>
     ) })

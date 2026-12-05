@@ -380,3 +380,20 @@ html:not(.dark) .gc-mob{
 
 /* рядом с домом: «+N» домов развития / купленного */
 .gc-xmore{position:absolute;height:16px;padding:0 5px;border-radius:8px;background:var(--gc-label-bg,rgba(30,34,41,.92));color:var(--gc-text);font-size:11px;line-height:16px;font-weight:700;white-space:nowrap}
+
+/* v3.1 (тесты 05.12): табличка офиса телефона и значок «+N» — кто не поместился на рисунке */
+.gc-moffice{position:absolute;transform:translateX(-50%);display:flex;align-items:center;gap:4px;pointer-events:none;white-space:nowrap}
+.gc-mmore{position:relative;pointer-events:auto;height:22px;min-width:22px;box-sizing:border-box;padding:0 6px;border-radius:999px;border:1px solid var(--gc-line);background:var(--gc-plate,var(--gc-sign));color:var(--gc-text);font:inherit;font-size:12px;line-height:20px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px var(--gc-shadow,rgba(0,0,0,.25))}
+.gc-mmore::before{content:'';position:absolute;inset:-11px}
+.gc-mmore:focus-visible{outline:2px solid var(--gc-ring);outline-offset:2px}
+
+/* v3.1: свои монеты и сундук дня сотрудника в панели оболочки (GameBar) — вне .gc-root, поэтому цвета
+   свои (как чипы «Моего города», .gmg-chip) */
+.gc-barchip{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:40px;box-sizing:border-box;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(25,28,34,.88);color:#F3F5F8;font:700 15px/1 system-ui,-apple-system,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;text-decoration:none;outline:none;touch-action:manipulation}
+.gc-barchip b{font-weight:800}
+a.gc-barchip{cursor:pointer}
+a.gc-barchip:hover{border-color:#FBBF24}
+.gc-barchip:focus-visible{outline:2px solid #8DB0D2;outline-offset:2px}
+.gc-barchip--ready{border-color:#FBBF24;color:#FCD34D}
+.gc-barchip .gc-respop{left:6px;right:auto;top:-10px;background:#FBBF24;color:#1F1503}
+@media (max-width:767px){.gc-barchip{min-height:44px;padding:0 10px}}

@@ -42,19 +42,27 @@ export function presenceSummary(list: { presence: Presence }[]): string {
   return parts.filter(Boolean).join(' · ')
 }
 
-export default function PresenceDot({ presence, word = false, text, size = 8, className }: {
+/** Чужим (не себе и не основателю) отпуск и больничный не различаем — «отдыхает» (как activityPublic). */
+const RESTING = { word: 'отдыхает', tip: ['Отдыхает', 'Сегодня не работает.'] as [string, string] }
+
+export default function PresenceDot({ presence, word = false, text, size = 8, className, vague = false }: {
   presence: Presence
   /** Показать слово рядом с точкой (списки). */
   word?: boolean
+  /** Чужой человек: отпуск / больничный — «отдыхает», без причины. */
+  vague?: boolean
   /** Подробнее для подсказки: «пришёл в 09:05 — вовремя». */
   text?: string | null
   size?: number
   className?: string
 }) {
-  const m = PRESENCE_META[presence] ?? PRESENCE_META.away
-  const tip = text ? `${m.word}: ${text}` : m.word
+  const base = PRESENCE_META[presence] ?? PRESENCE_META.away
+  const rest = vague && presence === 'vacation'
+  const m = rest ? { ...base, word: RESTING.word } : base
+  const tip = text && !rest ? `${m.word}: ${text}` : m.word
   // v3: подсказка слоем GameTip (наведение, фокус, долгий тап) — «что это» по «Сменам»
-  const ta = text ? tipAttrs([m.word.charAt(0).toUpperCase() + m.word.slice(1), text]) : tipAttrs(`st.${presence}`)
+  const ta = rest ? tipAttrs(RESTING.tip)
+    : text ? tipAttrs([m.word.charAt(0).toUpperCase() + m.word.slice(1), text]) : tipAttrs(`st.${presence}`)
   return (
     <span className={['inline-flex flex-none items-center gap-1.5 whitespace-nowrap', className].filter(Boolean).join(' ')}
       {...ta} role="img" aria-label={`Статус: ${tip}`}>

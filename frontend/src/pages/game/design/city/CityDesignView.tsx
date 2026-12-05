@@ -16,6 +16,8 @@
  * лист закрывается, окно человека встаёт над его человечком (или домом) на карте.
  * Формат «Список»: listView встаёт на место карты (без слоёв поверх).
  * Издалека (масштаб < 0.9) у карты класс gc-far — в пузырях «чем занят» только значки.
+ * «Как было» считает нижний HUD (кнопка «На смене»): видимая часть — над ней, а ваш дом с подписью
+ * «Вы» целиком выше кнопки (тесты v3.1: подпись пряталась под «На смене 8»).
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Users } from 'lucide-react'
@@ -27,7 +29,7 @@ import { usePauseWhenHidden } from '@/lib/game/gameMotion'
 import { tip } from '@/lib/game/tips'
 import type { CityView } from '@/types/game'
 import GameSheet from '../../rewards/GameSheet'
-import { CX, CY } from './cityArt'
+import { CX, CY, deskLayout, placeHouses } from './cityArt'
 import CityScene, { deskSceneSize, type PickFn } from './CityScene'
 import MobileCityScene, { mobileFocusPoint, mobileSceneSize } from './MobileCityScene'
 import { OfficeList, officeRows } from './CityOffice'
@@ -50,6 +52,14 @@ export interface CityDesignViewProps {
 
 /** Издалека: масштаб карты меньше этого — в пузырях только значки (UX f3.3). */
 const FAR = 0.9
+
+/** Сколько снизу окна карты закрывает HUD (кнопка «На смене»), с запасом 16 px; нет кнопки — 0. */
+function hudBottomOf(vp: HTMLElement | null): number {
+  const btn = vp?.closest('.gc-root')?.querySelector<HTMLElement>('.gc-hudbtn')
+  if (!vp || !btn) return 0
+  const b = vp.getBoundingClientRect().bottom - btn.getBoundingClientRect().top
+  return b > 0 && b < vp.clientHeight / 2 ? Math.round(b + 16) : 0
+}
 
 /** Тёмная тема CRM (класс dark на <html>) — ночные цвета рисунков. */
 function useNight(): boolean {
@@ -138,17 +148,34 @@ function DeskMap({ data, night, isFounder, onPick, onOpenCitadel, full }: {
   const layer = useRef<HTMLDivElement>(null)
   usePauseWhenHidden(vp)
   const size = useMemo(() => deskSceneSize(data.houses.length), [data.houses.length])
+  // Ваш дом на доске: «ноги» и низ подписи «Вы» (подпись — 24…44 px ниже «ног»).
+  const mine = useMemo(() => {
+    const L = deskLayout(data.houses.length)
+    const p = placeHouses(data.houses, L).find((x) => x.h.isMe)
+    return { ox: L.ox, me: p ? { x: p.X + L.ox, bottom: p.Y + 48 } : null }
+  }, [data.houses])
+  // не мельче 1: издалека (< 0.9) названия в пузырях прячутся
+  const fitZoom = () => {
+    const el = vp.current
+    if (!full || !el) return 1
+    const w = el.clientWidth, h = el.clientHeight
+    return w > 120 && h > 120 ? Math.max(1, Math.min(1.3, Math.min(w / size.w, h / size.h))) : 1
+  }
   const pz = usePanZoom(vp, layer, {
     storageKey: full ? 'game:view:city-design:full' : 'game:view:city-design',
     bounds: () => ({ x: 0, y: 0, w: size.w, h: size.h }),
-    // не мельче 1: издалека (< 0.9) названия в пузырях прячутся
-    fitZoom: () => {
+    fitZoom,
+    // «как было» — по видимой части над кнопкой «На смене»
+    insets: () => ({ bottom: hudBottomOf(vp.current) }),
+    fitCenter: () => {
+      const base = full ? { x: CX + mine.ox, y: CY - 40 } : { x: size.w / 2, y: size.h / 2 }
       const el = vp.current
-      if (!full || !el) return 1
-      const w = el.clientWidth, h = el.clientHeight
-      return w > 120 && h > 120 ? Math.max(1, Math.min(1.3, Math.min(w / size.w, h / size.h))) : 1
+      if (!el || !mine.me) return base
+      const visH = el.clientHeight - hudBottomOf(el)
+      if (visH < 160) return base
+      // подпись «Вы» — не ниже видимой части (над кнопкой «На смене»)
+      return { x: base.x, y: Math.max(base.y, mine.me.bottom + 8 - visH / 2 / fitZoom()) }
     },
-    fitCenter: () => (full ? { x: CX, y: CY - 40 } : null),
     onFrame: (v) => { vp.current?.classList.toggle('gc-far', v.z < FAR) },
   })
   return (
@@ -181,6 +208,8 @@ function MobileMap({ data, isFounder, night, onPick, full, focus }: {
     storageKey: full ? 'game:view:city-design-m:m-full' : 'game:view:city-design-m',
     onFrame: (v) => { vp.current?.classList.toggle('gc-far', v.z < FAR) },
     bounds: () => ({ x: 0, y: 0, w: size.w, h: size.h }),
+    // свой дом / офис — по центру видимой части над кнопкой «На смене»
+    insets: () => ({ bottom: hudBottomOf(vp.current) }),
     fitZoom: () => {
       const el = vp.current
       if (!el) return 1

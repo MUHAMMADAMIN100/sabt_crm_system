@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import HouseVariant, { HOUSE_STYLES, houseStageFrom, houseStyleFor, houseVariantArt } from './HouseVariants'
+import HouseVariant, { HOUSE_STYLES, houseStageForLevel, houseStageFrom, houseStyleFor, houseVariantArt } from './HouseVariants'
 
 // «Игра» (05.12.2026): разные дома — 9 стилей × 5 стадий, стиль по id детерминирован.
 const IDS = HOUSE_STYLES.map((s) => s.id)
@@ -111,5 +111,16 @@ describe('HouseVariant', () => {
     expect(houseStageFrom('roof')).toBe(3)
     expect(houseStageFrom('done')).toBe(4)
     expect(houseStageFrom('done', true)).toBe(5)
+  })
+
+  it('houseStageForLevel: стадия дома от уровня — одна для «Моего города» и главного', () => {
+    expect(houseStageForLevel(1)).toBe(1)
+    expect(houseStageForLevel(2)).toBe(2)
+    expect(houseStageForLevel(3)).toBe(3)
+    expect(houseStageForLevel(4)).toBe(3)
+    expect(houseStageForLevel(5)).toBe(4)
+    expect(houseStageForLevel(9)).toBe(4)
+    expect(houseStageForLevel(10)).toBe(5)
+    expect(houseStageForLevel(Number.NaN)).toBe(1)
   })
 })

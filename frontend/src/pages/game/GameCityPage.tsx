@@ -20,6 +20,8 @@
 // карта на всё место, под картой ничего. Одна валюта — монеты: «Своя студия» (Цитадель) растёт от
 // монет всей команды, без сумм. В окне человека — где он, что делает, сцена роли; без кирпичей и
 // «коммуналки». Лист Студии (CitadelDialog) — GameSheet.
+// Сотруднику в панели оболочки (GameBar) — свои монеты и сундук дня, как в «Моём городе» (данные
+// /game/me, тот же кэш); монеты команды — только в подсказке чипа Студии и в её листе.
 //
 // Страница отвечает за данные, права и окна: маленькое окно над объектом карты (GamePopover)
 // и большое окно Цитадели (CitadelDialog: что нужно, все уровни, «Улучшить» — только основатель,
@@ -34,7 +36,7 @@ import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Castle } from 'lucide-react'
 import Npc from '@/components/game/Npc'
-import { useInGameShell } from '@/components/game/GameHud'
+import { GameBar, useInGameShell } from '@/components/game/GameHud'
 import PresenceDot from '@/components/game/PresenceDot'
 import RoleScene, { presenceToSceneState } from '@/components/game/roles/RoleScene'
 import GamePopover, { useGamePopover } from '@/components/game/GamePopover'
@@ -47,7 +49,7 @@ import {
   activityOf, cityActivityKey, doingIcon, doingText, fetchCityActivity, mergeActivity, placeWord, sinceText, spotOf, stateWord,
 } from './design/city/cityActivity'
 import { houseExtra, houseExtraText, studioOf, teamCoins } from './design/city/cityCoins'
-import { CoinGlyph } from './design/city/CityTopBar'
+import { CoinGlyph, MyCityBar } from './design/city/CityTopBar'
 import CityList from './CityList'
 import { PraiseDialog, type PraiseTarget } from './founderKit'
 import { Bar, FOCUS, GameError, GameSkeleton, GameTabs, fmtN } from './gameUi'
@@ -125,6 +127,8 @@ function CityBody({ city }: { city: CityView }) {
   const [praise, setPraise] = useState<PraiseTarget | null>(null)
   const closePraise = useCallback(() => setPraise(null), [])
   const isCeo = city.viewer === 'ceo'
+  // свои монеты и сундук дня — сотруднику в панели оболочки (у основателя монет нет)
+  const myQ = useQuery({ queryKey: gameKeys.me, queryFn: gameApi.me, enabled: shell && !isCeo, staleTime: 60_000 })
   const c = city.citadel
   const byId = useMemo(() => new Map(city.houses.map(h => [h.userId, h])), [city.houses])
   const sel = pop?.data ?? null
@@ -151,6 +155,8 @@ function CityBody({ city }: { city: CityView }) {
           <CityDesignView data={city} isFounder={isCeo} onPick={onPick} onOpenCitadel={openDlg} listView={list} />
         </GameStage>
       </div>
+
+      {!isCeo && myQ.data && <GameBar><MyCityBar data={myQ.data} /></GameBar>}
 
       <GamePopover anchor={pop?.el ?? null} onClose={closePop} className="game-root" label={popLabel} width={sel?.kind === 'office' ? 300 : 280}>
         {sel?.kind === 'citadel'
@@ -234,11 +240,11 @@ function PersonPop({ house: h, isCeo, onPraise }: { house: CityHouse; isCeo: boo
         </span>
         <b className="min-w-0 flex-1 truncate text-[15px] font-semibold">{h.isMe ? 'Вы' : h.name}</b>
         <span className="inline-flex flex-none items-center gap-1.5 text-xs font-semibold">
-          <PresenceDot presence={h.presence} />{stateWord(a, own)}
+          <PresenceDot presence={h.presence} vague={!own} />{stateWord(a, own)}
         </span>
       </div>
       {/* человечек за делом по роли; название задачи — только себе и основателю */}
-      <RoleScene role={h.roleLabel} userId={h.userId} name={h.isMe ? 'Вы' : h.name} look={h.look} gender={h.gender}
+      <RoleScene role={h.role || h.roleLabel} userId={h.userId} name={h.isMe ? 'Вы' : h.name} look={h.look} gender={h.gender}
         state={presenceToSceneState(a.state)} task={own ? a.task?.title ?? null : null} size={200} className="self-center" />
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
         <dt className="text-surface-400">Где</dt>

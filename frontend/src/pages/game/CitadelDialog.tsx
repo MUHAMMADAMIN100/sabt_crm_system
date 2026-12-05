@@ -2,15 +2,20 @@
 // Одна валюта — монеты: Студия растёт от монет всей команды (без денег, сумм, фонда и счетов).
 // На экране: уровень, одна полоса до следующего, монеты команды, что откроется, все уровни;
 // основателю — его задача уровня и «Улучшить» (только когда всё собрано — сервер проверяет то же).
+// Сотруднику кнопки «Улучшить» нет (тесты v3.1: серая кнопка и «Улучшает основатель» на экране) —
+// это сказано в подсказке полосы.
+// Основателю — «Изменить» у «Все уровни»: сколько монет команды нужно каждому уровню и его задача
+// уровня (PUT /game/settings, levels). Пороги по умолчанию — оценка, основатель правит под темп команды.
 // Убраны три ресурса, «узкое место» и сроки по каждому ресурсу (аудит A1, A11).
 // Лист — GameSheet (справа на компьютере, снизу на телефоне); сам код грузится лениво (GameCityPage).
+import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { ArrowUp, ClipboardCheck } from 'lucide-react'
+import { ArrowUp, ClipboardCheck, Pencil } from 'lucide-react'
 import Citadel from '@/components/game/Citadel'
-import { gameApi, gameKeys } from '@/services/game.api'
+import { gameApi, gameKeys, type GameSettingsBody } from '@/services/game.api'
 import { CountUp } from '@/lib/game/gameMotion'
-import type { CitadelView } from '@/types/game'
+import type { CitadelLevel, CitadelView } from '@/types/game'
 import { coinsWord, levelCoins, studioOf } from './design/city/cityCoins'
 import { CoinGlyph } from './design/city/CityTopBar'
 import GameSheet from './rewards/GameSheet'
@@ -44,7 +49,10 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose, coins
 
   const canUp = isCeo && s.ready
   const left = s.have != null && s.need != null ? Math.max(0, s.need - s.have) : null
-  const upNote = !next || canUp ? '' : !isCeo ? 'Улучшает основатель' : left ? `Ещё ${fmtN(left)} ${coinsWord(left)}` : 'Ещё не всё собрано'
+  const upNote = !isCeo || !next || canUp ? '' : left ? `Ещё ${fmtN(left)} ${coinsWord(left)}` : 'Ещё не всё собрано'
+  const [editing, setEditing] = useState(false)
+  // лист закрыли — правка уровней сбрасывается (лист живёт и после закрытия)
+  useEffect(() => { if (!open) setEditing(false) }, [open])
 
   return (
     <GameSheet open={open} onClose={onClose} title={s.title} label={`${s.title}, уровень ${s.level}`}
@@ -61,7 +69,7 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose, coins
           </h2>
           {next != null && (
             <>
-              <div className="flex items-center gap-3" {...tip(['Монеты команды', 'Каждый зарабатывает монеты своими делами в срок. Все монеты команды вместе строят Студию.'])}>
+              <div className="flex items-center gap-3" {...tip(['Монеты команды', `Каждый зарабатывает монеты своими делами в срок. Все монеты команды вместе строят Студию.${isCeo ? '' : ' Когда всё собрано, Студию улучшает основатель.'}`])}>
                 <Bar pct={s.pct} height={10} label={`К ур. ${next}: ${s.pct}%`} className="flex-1" />
                 <b className="text-base tabular-nums"><CountUp value={s.pct} />%</b>
               </div>
@@ -102,7 +110,7 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose, coins
           </div>
         )}
 
-        {next != null && (
+        {isCeo && next != null && (
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={() => upgrade.mutate()} disabled={!canUp || upgrade.isPending}
               aria-describedby={upNote ? 'g-cit-upnote' : undefined}
@@ -119,7 +127,18 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose, coins
         )}
 
         <section aria-labelledby="g-cit-levels" className="flex min-w-0 flex-col gap-2.5">
-          <h3 id="g-cit-levels" className="text-sm font-semibold">Все уровни</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 id="g-cit-levels" className="text-sm font-semibold">Все уровни</h3>
+            {isCeo && !editing && c.levels.length >= 2 && (
+              <button type="button" onClick={() => setEditing(true)}
+                {...tip(['Уровни Студии', 'Сколько монет команды нужно каждому уровню и ваша задача уровня.'])}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold text-primary-600 hover:bg-surface-100 dark:text-primary-300 dark:hover:bg-surface-700/40 lg:min-h-[32px] ${FOCUS}`}>
+                <Pencil aria-hidden="true" className="h-4 w-4" />Изменить
+              </button>
+            )}
+          </div>
+          {isCeo && editing && <LevelsEditor levels={c.levels} onDone={() => setEditing(false)} />}
+          {!editing && (
           <ol className="flex flex-col">
             {c.levels.map((l, i) => {
               const isNext = l.level === next
@@ -155,8 +174,89 @@ export default function CitadelDialog({ citadel: c, viewer, open, onClose, coins
               )
             })}
           </ol>
+          )}
         </section>
       </div>
     </GameSheet>
+  )
+}
+
+/** Уровень для PUT /game/settings (levels) — то, что проверяет сервер (validateCitadelLevels). */
+interface LevelInput { level: number; name: string; need: { coins: number }; task: string | null; unlocks: string }
+
+const MAX_COINS = 10_000_000
+const INPUT = `min-h-[44px] w-full rounded-lg border border-surface-300 bg-white px-2.5 text-sm text-surface-900 dark:border-surface-600 dark:bg-surface-900 dark:text-surface-50 lg:min-h-[36px] ${FOCUS}`
+
+/**
+ * Основатель меняет уровни Студии: монеты команды для каждого уровня и свою задачу уровня.
+ * Название и «что открывает» — как были. Монет у уровня — не меньше, чем у предыдущего.
+ */
+function LevelsEditor({ levels, onDone }: { levels: CitadelLevel[]; onDone: () => void }) {
+  const qc = useQueryClient()
+  const [rows, setRows] = useState(() => levels.map(l => ({ l, coins: String(levelCoins(l) ?? 0), task: l.task ?? '' })))
+  const set = (i: number, patch: Partial<{ coins: string; task: string }>) =>
+    setRows(r => r.map((x, k) => (k === i ? { ...x, ...patch } : x)))
+
+  const save = useMutation({
+    mutationFn: (body: GameSettingsBody & { levels: LevelInput[] }) => gameApi.saveSettings(body),
+    onSuccess: data => {
+      qc.setQueryData(gameKeys.city, data)
+      qc.invalidateQueries({ queryKey: gameKeys.all, refetchType: 'none' })
+      toast.success('Уровни Студии сохранены')
+      onDone()
+    },
+    onError: (e: unknown) => toast.error(errorText(e, 'Не удалось сохранить уровни. Попробуйте ещё раз.')),
+  })
+
+  const submit = () => {
+    let prev = -1
+    const out: LevelInput[] = []
+    for (const { l, coins, task } of rows) {
+      const n = Number(coins.replace(/\s/g, ''))
+      if (!coins.trim() || !Number.isInteger(n) || n < 0 || n > MAX_COINS) {
+        toast.error(`Ур. ${l.level}: монеты — целое число от 0 до ${fmtN(MAX_COINS)}`)
+        return
+      }
+      if (n < prev) {
+        toast.error(`Ур. ${l.level}: монет не меньше, чем у ур. ${l.level - 1}`)
+        return
+      }
+      prev = n
+      out.push({ level: l.level, name: l.name, need: { coins: n }, task: task.trim().slice(0, 200) || null, unlocks: l.unlocks ?? '' })
+    }
+    const body: GameSettingsBody & { levels: LevelInput[] } = { levels: out }
+    save.mutate(body)
+  }
+
+  return (
+    <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); submit() }} aria-label="Уровни Студии">
+      <ol className="flex flex-col gap-3">
+        {rows.map(({ l, coins, task }, i) => (
+          <li key={l.level} className="flex flex-col gap-1.5 rounded-xl border border-surface-200 p-2.5 dark:border-surface-700">
+            <b className="text-sm font-semibold">Ур. {l.level} «{l.name}»</b>
+            <div className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] gap-2">
+              <label className="flex min-w-0 items-center gap-1.5">
+                <CoinGlyph size={16} />
+                <input type="text" inputMode="numeric" value={coins} onChange={e => set(i, { coins: e.target.value })}
+                  aria-label={`Ур. ${l.level}: монет команды`} className={`${INPUT} tabular-nums`} />
+              </label>
+              <input type="text" value={task} maxLength={200} onChange={e => set(i, { task: e.target.value })}
+                placeholder="Ваша задача уровня" aria-label={`Ур. ${l.level}: ваша задача уровня`} className={INPUT} />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={save.isPending}
+          className={`inline-flex min-h-[44px] items-center rounded-xl px-4 text-sm font-semibold disabled:opacity-60 ${FOCUS}`}
+          style={{ background: 'var(--g-gold)', color: 'var(--g-gold-ink)' }}>
+          {save.isPending ? 'Сохраняем…' : 'Сохранить'}
+        </button>
+        <button type="button" onClick={onDone} disabled={save.isPending}
+          className={`inline-flex min-h-[44px] items-center rounded-xl border border-surface-300 px-4 text-sm font-semibold text-surface-700 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-100 dark:hover:bg-surface-700/60 ${FOCUS}`}>
+          Отмена
+        </button>
+      </div>
+    </form>
   )
 }

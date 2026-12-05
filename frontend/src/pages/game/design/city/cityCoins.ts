@@ -7,13 +7,13 @@
  *   CityView.coins?: { team: number }                         — монеты всей команды за сезон;
  *   CitadelView.coins?: { have: number; need: number | null; pct: number } — до следующего уровня;
  *   CitadelLevel.need.coins?: number                          — сколько монет нужно уровню;
- *   CityHouse.level?: number                                  — уровень человека (стадия дома);
+ *   CityHouse.level?: number                                  — уровень человека (стадия дома, как в «Моём городе»);
  *   CityHouse.devHouses?: { building: number; built: number } — дома развития (без названий целей);
  *   CityHouse.owned?: { styleKey; kind; name }[]              — купленное в своём городе.
  * Также понимается ресурс / требование с key = 'coins'. Нет монет — только проценты.
  */
 import type { CitadelLevel, CitadelView, CityHouse, CityView } from '@/types/game'
-import type { HouseStage } from '@/components/game/houses/HouseVariants'
+import { houseStageForLevel, type HouseStage } from '@/components/game/houses/HouseVariants'
 
 type Rec = Record<string, unknown>
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -84,10 +84,9 @@ export interface HouseExtra {
   owned: OwnedThing[]
 }
 
-/** Стадия дома по уровню человека: 1–2 — крыша, 3–5 — готов, 6+ — улучшен; нет уровня — готов. */
+/** Стадия дома по уровню человека — та же, что в «Моём городе» (houseStageForLevel); нет уровня — готов. */
 export function stageForLevel(level: number | null): HouseStage {
-  if (level == null) return 4
-  return level <= 2 ? 3 : level <= 5 ? 4 : 5
+  return level == null ? 4 : houseStageForLevel(level)
 }
 
 const DECOR = new Set(['tree', 'trees', 'fountain', 'lamp', 'lamps', 'flowers', 'statue', 'garden'])

@@ -1,8 +1,12 @@
 /**
  * «Игра» · Главный город v3.1 (владелец 05.12.2026): одна валюта — монеты, под картой ничего.
  *
- * CityHudChip — один чип поверх карты (слой GameHud): «Своя студия ур. N», полоса до следующего
- * уровня и монеты всей команды. Нажатие — лист Студии. Объяснение — только в подсказке.
+ * CityHudChip — один чип поверх карты (слой GameHud): «Своя студия ур. N» и полоса до следующего
+ * уровня. Монеты команды — только в подсказке и в листе Студии (тесты v3.1: число со значком монеты
+ * читалось как свой баланс). Нажатие — лист Студии. Объяснение — только в подсказке.
+ *
+ * MyCityBar — свои монеты и сундук дня сотрудника в панели оболочки (GameBar), как в «Моём городе»;
+ * сундук — ссылка в «Мой город» (там задачи дня и сам сундук).
  * Полосы клана (строители, золото / кирпичи / кристаллы), «Подробнее» (битва месяца, вклад недели)
  * и полоса ресурсов телефона убраны (аудит A1, A10, A12).
  *
@@ -10,9 +14,10 @@
  * «Кто чем занят». Денег в игре нет вообще (решение 05.12).
  */
 import { memo, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import Npc from '@/components/game/art/NpcArt'
 import { useRise } from '@/lib/game/gameMotion'
-import type { CityHouse, CityView } from '@/types/game'
+import type { CityHouse, CityView, MyGameView } from '@/types/game'
 import { tip } from '@/lib/game/tips'
 import { fmtN, whenText } from '../../gameUi'
 import { CASTLE_PATH } from './cityArt'
@@ -42,14 +47,14 @@ export function studioTip(data: CityView): [string, string] {
 }
 
 /**
- * Чип поверх карты: Студия (уровень и полоса) + монеты команды. compact — телефон (без названия).
+ * Чип поверх карты: Студия (уровень и полоса). compact — телефон (без названия). Монеты команды —
+ * в подсказке и подписи для экранного диктора, на экране — только прогресс Студии.
  */
 export const CityHudChip = memo(function CityHudChip({ data, onOpen, compact = false }: {
   data: CityView; onOpen: () => void; compact?: boolean
 }) {
   const s = studioOf(data.citadel)
   const coins = teamCoins(data)
-  const rise = useRise(coins, 1600)
   const [tt, td] = studioTip(data)
   const aria = `${s.title}, уровень ${s.level}${s.next ? `, к уровню ${s.next} — ${s.pct}%` : ', построена'}${coins != null ? `. Монеты команды: ${coins}` : ''}. Подробнее`
   return (
@@ -63,11 +68,37 @@ export const CityHudChip = memo(function CityHudChip({ data, onOpen, compact = f
         </span>
         <span className="gc-bar gc-hchip-bar"><span style={{ transform: `translateX(${s.pct - 100}%)`, background: 'var(--gc-gold)' }} /></span>
       </span>
-      {coins != null && (
-        <span className="gc-hchip-coins" aria-hidden="true"><CoinGlyph size={18} />{fmtN(coins)}</span>
-      )}
-      {rise && rise.delta > 0 && <span key={rise.key} className="gc-respop" aria-hidden="true">+{fmtN(rise.delta)}</span>}
     </button>
+  )
+})
+
+/**
+ * Свои монеты и сундук дня сотрудника — в панель оболочки (GameBar), как в «Моём городе».
+ * Сундук — ссылка в «Мой город»: там задачи дня и сам сундук.
+ */
+export const MyCityBar = memo(function MyCityBar({ data }: { data: MyGameView }) {
+  const balance = data.coins?.balance ?? data.me.coins ?? 0
+  const rise = useRise(balance, 900)
+  const qs = data.quests
+  const done = qs.filter((q) => q.done).length
+  const ready = data.chestAvailable && !data.chestOpened
+  const chestText = data.chestOpened ? '✓' : qs.length ? `${done}/${qs.length}` : ''
+  const chestAria = data.chestOpened ? 'Сундук дня открыт'
+    : ready ? 'Сундук дня готов — открыть в «Моём городе»'
+      : qs.length ? `Сундук дня: сделано ${done} из ${qs.length}. Мой город` : 'Сундук дня. Мой город'
+  return (
+    <>
+      <span className="gc-barchip" data-testid="city-my-coins" tabIndex={0} role="img" aria-label={`Ваши монеты: ${balance}`}
+        {...tip(['Ваши монеты', 'Ваши личные монеты. Тратятся на здания в своём городе и награды.'])}>
+        <CoinGlyph size={18} /><b>{fmtN(balance)}</b>
+        {rise && rise.delta > 0 && <span key={rise.key} className="gc-respop" aria-hidden="true">+{fmtN(rise.delta)}</span>}
+      </span>
+      <Link to="/game/me" className={'gc-barchip' + (ready ? ' gc-barchip--ready' : '')} aria-label={chestAria}
+        {...tip(['Сундук дня', 'Закройте все задачи дня — сундук откроется в «Моём городе».'])}>
+        <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>🎁</span>
+        {chestText && <span aria-hidden="true">{chestText}</span>}
+      </Link>
+    </>
   )
 })
 

@@ -39,7 +39,7 @@ import { Salute, prefersReducedMotion, useRise } from '@/lib/game/gameMotion'
 import { tip } from '@/lib/game/tips'
 import type { BuildingKind, CityView, NpcLook } from '@/types/game'
 import {
-  CASTLE_PATH, CX, CY, DISTRICTS, LAMPS, STUDIO, STUDIO_RING, TREES,
+  CASTLE_PATH, CSIGN, CX, CY, DISTRICTS, LAMPS, STUDIO, STUDIO_RING, TREES,
   alpha, deskGround, deskLayout, deskRoads, dia, officeRoad, officeTrip, pathLen,
   placeHouses, r1, shiftDistrict, tripCss, type Placed, type Pt,
 } from './cityArt'
@@ -121,7 +121,7 @@ function CityScene({ data, night, isFounder, onPick, onOpenCitadel }: CitySceneP
   type Ent = { z: number; key: string; node: JSX.Element }
   const ents: Ent[] = []
   placed.forEach((p, i) => ents.push({ z: p.Y, key: 'h' + p.h.userId, node: (
-    <HouseEnt key={'h' + p.h.userId} p={p} i={i} night={night} onPick={onPick}
+    <HouseEnt key={'h' + p.h.userId} p={p} i={i} night={night} onPick={onPick} isFounder={isFounder}
       spot={spots.get(p.h.userId) ?? 'sleep'} moving={moving.has(p.h.userId)} />
   ) }))
   ents.push({ z: 268, key: 'office', node: (
@@ -246,9 +246,10 @@ function CityScene({ data, night, isFounder, onPick, onOpenCitadel }: CitySceneP
             : <div key={w.townId} className="gc-dsign" {...tip([w.name, 'Район бизнеса'])} style={pos}>{inner}</div>
         })}
 
+        {/* вывеска — выше слоя офиса (460): пузыри «чем занят» её не закрывают (тесты v3.1) */}
         <button type="button" className="gc-csign" onClick={onOpenCitadel}
           aria-label={`${csign.head}, ${csign.title}, ${csign.pct}%. ${csign.sub}. Открыть «${st.title}»`}
-          style={{ zIndex: 310, borderColor: csign.ready ? 'var(--gc-gold)' : 'var(--gc-gold-line)' }}>
+          style={{ left: CSIGN.x, top: CSIGN.y, width: CSIGN.w, zIndex: 520, borderColor: csign.ready ? 'var(--gc-gold)' : 'var(--gc-gold-line)' }}>
           <span className="gc-csign-h"><LineIcon d={CASTLE_PATH} size={14} w={2.2} />{csign.head}</span>
           <span className="gc-csign-t">{csign.title}</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -289,8 +290,10 @@ export function LineIcon({ d, size = 14, w = 2.2, color }: { d: string; size?: n
 }
 
 /** Дом сотрудника на доске (div 96×80, «ноги» в (X, Y)): свой стиль, стадия по уровню, рядом — развитие и купленное. */
-const HouseEnt = memo(function HouseEnt({ p, i, night, onPick, spot, moving }: {
+const HouseEnt = memo(function HouseEnt({ p, i, night, onPick, spot, moving, isFounder = false }: {
   p: Placed; i: number; night: boolean; onPick: PickFn
+  /** Основатель видит причину отдыха (отпуск / больничный); остальным чужой — «отдыхает». */
+  isFounder?: boolean
   /** v3: где человек сейчас — дома (sleep/home/vacation) или в офисе / на выезде. */
   spot: Spot
   /** Идёт из дома или домой — zzz подождут. */
@@ -334,7 +337,7 @@ const HouseEnt = memo(function HouseEnt({ p, i, night, onPick, spot, moving }: {
         </span>
       )}
       <span className="gc-dot" aria-hidden="true" style={{ top: vacation ? 48 : 34 }}>
-        <PresenceDot presence={h.presence} size={9} />
+        <PresenceDot presence={h.presence} size={9} vague={!h.isMe && !isFounder} />
       </span>
       <button type="button" className="gc-hbtn" onClick={(e) => onPick('house', h.userId, e.currentTarget)} aria-label={aria}
         {...tip([h.isMe ? 'Ваш дом' : h.name, houseTipText(spot) + (extra ? '. ' + extra : '')])} />

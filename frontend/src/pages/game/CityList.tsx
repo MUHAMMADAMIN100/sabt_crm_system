@@ -3,6 +3,7 @@
 // название — себе и основателю). Имя открывает окно над строкой (если страница передала onHouse).
 // v3.1 (05.12.2026): без кирпичей и «коммуналки» (одна валюта — монеты, коммуналка — не для игры);
 // справа — дом: уровень и дома развития, если сервер их отдаёт. На телефоне — без прокрутки вбок.
+// Чужим (не себе и не основателю) отпуск и больничный — «отдыхает», как в окне человека.
 import PresenceDot from '@/components/game/PresenceDot'
 import type { CityView } from '@/types/game'
 import { activityOf, doingText } from './design/city/cityActivity'
@@ -44,7 +45,7 @@ export default function CityList({ city, onHouse }: {
                 )}
               </span>
               <span className="flex min-w-0 flex-col items-end gap-0.5 justify-self-end md:items-start md:justify-self-stretch">
-                <PresenceDot presence={h.presence} word />
+                <PresenceDot presence={h.presence} word vague={!h.isMe && city.viewer !== 'ceo'} />
                 {t && <span className="max-w-full truncate text-xs text-surface-500 dark:text-surface-400">{t}</span>}
               </span>
               <span className="col-span-2 min-w-0 truncate text-xs text-surface-500 dark:text-surface-400 md:col-span-1 md:text-[13px]">

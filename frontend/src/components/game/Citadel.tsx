@@ -15,7 +15,7 @@ import '@/lib/game/motion.css'
 export interface CitadelProps {
   /** Уровень 1–5. */
   level: number
-  /** Насколько поднялись стены на стройке, 0–100 (в макете — % кирпичей к следующему уровню). По умолчанию 100. */
+  /** Насколько поднялись стены на стройке, 0–100 (v3.1: прогресс «Своей студии» из монет команды). По умолчанию 100. */
   wallsPct?: number
   /** Ширина в px (высота = size·344/360). По умолчанию 360. */
   size?: number
@@ -246,11 +246,12 @@ export function citadelArt(level: number, bp: number, night: boolean): CitadelLa
     const mx = I(-56, -10, Z0)[0], my1 = I(-56, -10, Z0)[1] - (level <= 2 ? 118 : 138)
     // стрела качается (класс crane, точка опоры — левый низ рамки)
     const px = mx, py = my1 - 2, jl = 104, ang = 32 * Math.PI / 180, tx = px + jl * Math.cos(ang), ty = py - jl * Math.sin(ang)
-    // крошечные точки по углам — одна и та же рамка у стрелы, троса и кирпича (fill-box), чтобы качались вместе
+    // крошечные точки по углам — одна и та же рамка у стрелы, троса и груза (fill-box), чтобы качались вместе
     const bb = ' M' + r1(px) + ' ' + r1(py + 1.2) + ' h0.1 M' + r1(tx + 7) + ' ' + r1(ty - 1.6) + ' h0.1'
     Lr('M' + r1(px) + ' ' + r1(py - 2.4) + ' L' + r1(tx) + ' ' + r1(ty - 1.2) + ' L' + r1(tx) + ' ' + r1(ty + 1.6) + ' L' + r1(px) + ' ' + r1(py + 1.2) + ' Z' + bb, { f: C.crane, cls: 'crane' })
     Lr('M' + r1(tx - 0.5) + ' ' + r1(ty + 1) + ' h1 v' + 34 + ' h-1 Z' + bb, { f: C.cable, cls: 'crane' })
-    Lr('M' + r1(tx - 7) + ' ' + r1(ty + 35) + ' h14 v7 h-14 Z' + bb, { f: C.brick, cls: 'crane' })
+    // на крюке — доски (v3.1: ресурсов-кирпичей нет)
+    Lr('M' + r1(tx - 7) + ' ' + r1(ty + 35) + ' h14 v7 h-14 Z' + bb, { f: C.plank, cls: 'crane' })
   }
 
   // знамёна у лестницы (развеваются)

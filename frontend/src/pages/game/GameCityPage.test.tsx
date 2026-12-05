@@ -8,12 +8,14 @@ import type { CityView } from '@/types/game'
 // «Игра» · главный город v3.1 (05.12.2026, вид design/city/CityDesignView): карта на всё место,
 // под картой ничего — чип «Своя студия» с монетами команды сверху, «Кто чем занят» — кнопкой снизу
 // (лист с офисом и лентой). Только имена; денег нет ни у кого (ни «с.», ни фонда); одна валюта —
-// монеты. Дома разные: стадия по уровню, рядом дома развития и купленное. «Улучшить» — только
-// основателю и только когда всё собрано. Офис — кто на смене, с пузырём «чем занят», клик — окно
+// монеты: у чипа Студии — только уровень и полоса (монеты команды — в подсказке), свои монеты и
+// сундук дня сотрудника — в панели оболочки (GameBar). Дома разные: стадия по уровню, рядом дома
+// развития и купленное. «Улучшить» — только основателю (сотруднику кнопки нет) и только когда всё
+// собрано; уровни Студии основатель меняет в её листе. Чужим отпуск — «отдыхает». Офис — кто на смене, с пузырём «чем занят», клик — окно
 // человека; опрос /game/city/activity дополняет город. Лист Студии грузится лениво — ждём findBy….
 // В jsdom нет matchMedia — вид рисуется как на компьютере.
 const mocks = vi.hoisted(() => ({
-  city: vi.fn(), upgrade: vi.fn(), settings: vi.fn(), activity: vi.fn(),
+  city: vi.fn(), upgrade: vi.fn(), settings: vi.fn(), activity: vi.fn(), me: vi.fn(),
   user: { id: 'u1', name: 'Мадина', role: 'smm_specialist', isActive: true } as any,
 }))
 
@@ -23,7 +25,7 @@ vi.mock('@/services/game.api', () => ({
     all: ['game'], me: ['game', 'me'], city: ['game', 'city'], ceo: ['game', 'ceo'],
     team: ['game', 'team'], world: ['game', 'world'], rules: ['game', 'rules'],
   },
-  gameApi: { city: mocks.city, upgradeCitadel: mocks.upgrade, saveSettings: mocks.settings },
+  gameApi: { city: mocks.city, upgradeCitadel: mocks.upgrade, saveSettings: mocks.settings, me: mocks.me },
 }))
 
 vi.mock('./design/city/cityActivity', async (importOriginal) => ({
@@ -31,6 +33,7 @@ vi.mock('./design/city/cityActivity', async (importOriginal) => ({
   fetchCityActivity: mocks.activity,
 }))
 
+import { GameShellContext } from '@/components/game/GameHud'
 import GameCityPage from './GameCityPage'
 
 const look = { skin: '#F1C9A5', hair: '#4A2F23', hairStyle: 'long' as const, shirt: '#FB7185', acc: 'phone' as const }
@@ -112,6 +115,7 @@ describe('GameCityPage', () => {
     mocks.upgrade.mockReset()
     mocks.settings.mockReset()
     mocks.activity.mockReset()
+    mocks.me.mockReset()
     mocks.activity.mockRejectedValue(new Error('нет опроса'))
     // формат «Город / Список» и вид карты запоминаются — каждый тест с чистого листа
     try { localStorage.clear() } catch { /* нет localStorage */ }
@@ -155,7 +159,10 @@ describe('GameCityPage', () => {
     mocks.city.mockResolvedValue(data)
     renderPage()
     await findMap()
-    expect(screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3 — 40%\. Монеты команды: 340\. Подробнее/ })).toBeInTheDocument()
+    const chip = screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3 — 40%\. Монеты команды: 340\. Подробнее/ })
+    // монеты команды на чипе не рисуются (читались как свои) — только в подсказке
+    expect(chip).not.toHaveTextContent('340')
+    expect(chip.getAttribute('data-tip')).toMatch(/У команды 340 монет/)
     expect(screen.getByRole('button', { name: /120 из 300 монет\. Открыть «Своя студия»$/ })).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/\d[\s ]?с\.|сомони|фонд/i)
     expect(screen.queryByRole('button', { name: 'Счёт фонда' })).not.toBeInTheDocument()
@@ -169,15 +176,41 @@ describe('GameCityPage', () => {
     expect(screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3 — 55%\. Подробнее$/ })).toBeInTheDocument()
   })
 
-  it('сотруднику «Улучшить» недоступно даже при готовности (лист — с чипа Студии)', async () => {
+  it('сотруднику кнопки «Улучшить» нет даже при готовности и уровни не меняются (лист — с чипа Студии)', async () => {
     const user = userEvent.setup()
     mocks.city.mockResolvedValue(city('employee', { ready: true }))
     renderPage()
     await findMap()
     await act(async () => { await user.click(screen.getByRole('button', { name: /^Своя студия, уровень 2, к уровню 3/ })) })
-    const up = await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })
-    expect(up).toBeDisabled()
-    expect(screen.getByText('Улучшает основатель')).toBeInTheDocument()
+    expect(await screen.findByText('Все уровни', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Улучшить/, hidden: true })).not.toBeInTheDocument()
+    expect(screen.queryByText('Улучшает основатель')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Изменить', hidden: true })).not.toBeInTheDocument()
+  })
+
+  it('основатель меняет уровни Студии: монеты уровня и задача → PUT /game/settings', async () => {
+    const user = userEvent.setup()
+    mocks.city.mockResolvedValue(city('ceo'))
+    mocks.settings.mockResolvedValue(city('ceo'))
+    renderPage()
+    await findMap()
+    await act(async () => { await user.click(screen.getByRole('button', { name: /Открыть «Своя студия»$/ })) })
+    const edit = await screen.findByRole('button', { name: 'Изменить', hidden: true }, { timeout: 3000 })
+    await act(async () => { await user.click(edit) })
+    const coins3 = screen.getByRole('textbox', { name: 'Ур. 3: монет команды', hidden: true })
+    expect(coins3).toHaveValue('1500')
+    await act(async () => {
+      await user.clear(coins3)
+      await user.type(coins3, '2000')
+      await user.type(screen.getByRole('textbox', { name: 'Ур. 3: ваша задача уровня', hidden: true }), 'Снять офис')
+      await user.click(screen.getByRole('button', { name: 'Сохранить', hidden: true }))
+    })
+    expect(mocks.settings).toHaveBeenCalledTimes(1)
+    const body = mocks.settings.mock.calls[0][0]
+    expect(body.levels).toHaveLength(3)
+    expect(body.levels[2]).toEqual({ level: 3, name: 'Стены', need: { coins: 2000 }, task: 'Снять офис', unlocks: 'Квартал «Студия»' })
+    expect(body.levels[1].need).toEqual({ coins: 600 })
+    expect(JSON.stringify(body)).not.toMatch(/gold|bricks|crystals/)
   })
 
   it('основатель улучшает, когда всё собрано (лист — с вывески на карте)', async () => {
@@ -207,7 +240,7 @@ describe('GameCityPage', () => {
       expect(pop).toHaveTextContent('Своя студия · ур. 2')
       expect(pop).toHaveTextContent('55%')
       await act(async () => { await user.click(screen.getByRole('button', { name: 'Подробнее' })) })
-      expect(await screen.findByRole('button', { name: /Улучшить до ур\. 3/, hidden: true }, { timeout: 3000 })).toBeInTheDocument()
+      expect(await screen.findByText('Все уровни', {}, { timeout: 3000 })).toBeInTheDocument()
     } finally {
       rect.mockRestore()
     }
@@ -222,6 +255,35 @@ describe('GameCityPage', () => {
     expect(screen.getByRole('list', { name: 'Люди' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: /^Карта главного города/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/кирпич/i)).not.toBeInTheDocument()
+    // чужой отпуск — «отдыхает», без причины (как в окне человека)
+    expect(screen.getByText('отдыхает')).toBeInTheDocument()
+    expect(screen.queryByText(/в отпуске/)).not.toBeInTheDocument()
+  })
+
+  it('в оболочке игры сотруднику — свои монеты и сундук дня в панели (GameBar)', async () => {
+    mocks.city.mockResolvedValue(city('employee'))
+    mocks.me.mockResolvedValue({
+      me: { coins: 57 }, coins: { balance: 57, held: 0, earnedWeek: 9, recent: [] },
+      quests: [{ done: true }, { done: false }], chestAvailable: false, chestOpened: false,
+    })
+    const bar = document.createElement('div')
+    document.body.appendChild(bar)
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={['/game/city']}>
+            <GameShellContext.Provider value={{ barEl: bar, stageEl: null }}>
+              <GameCityPage />
+            </GameShellContext.Provider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+      expect(await screen.findByRole('img', { name: 'Ваши монеты: 57' })).toBeInTheDocument()
+      expect(bar).toContainElement(screen.getByRole('img', { name: 'Ваши монеты: 57' }))
+      expect(screen.getByRole('link', { name: /^Сундук дня: сделано 1 из 2/ })).toHaveAttribute('href', '/game/me')
+    } finally {
+      bar.remove()
+    }
   })
 
   it('офис: кто на смене — там, с пузырём «чем занят»; клик — окно с задачей и сценой роли', async () => {

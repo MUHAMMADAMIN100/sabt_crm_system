@@ -60,6 +60,15 @@ export function houseStyleFor(userId: string, role?: string): HouseStyle {
   return pool[hash32(String(userId ?? '')) % pool.length]
 }
 
+/**
+ * Стадия дома человека от его уровня — одна для «Моего города» и главного города:
+ * ур. 1 — фундамент, 2 — стены, 3–4 — крыша, 5–9 — готов, 10+ — улучшен.
+ */
+export function houseStageForLevel(level: number): HouseStage {
+  const l = Number.isFinite(level) ? level : 1
+  return l >= 10 ? 5 : l >= 5 ? 4 : l >= 3 ? 3 : l >= 2 ? 2 : 1
+}
+
 /** Стадия стройки проекта (ProjectHouse) → стадия HouseVariant. */
 export function houseStageFrom(stage: 'pit' | 'foundation' | 'walls' | 'roof' | 'done', upgraded = false): HouseStage {
   if (stage === 'done') return upgraded ? 5 : 4
