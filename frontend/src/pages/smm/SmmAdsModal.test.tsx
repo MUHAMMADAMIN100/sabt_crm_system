@@ -13,6 +13,12 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/services/api.service', () => ({ smmControlApi: api }))
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
+// Календарь выбора даты здесь не проверяем — простое поле вместо него.
+vi.mock('@/components/ui/DatePicker', () => ({
+  DatePicker: ({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) => (
+    <input aria-label={placeholder} value={value} onChange={e => onChange(e.target.value)} />
+  ),
+}))
 
 function renderModal() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
