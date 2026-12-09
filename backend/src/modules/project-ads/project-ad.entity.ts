@@ -78,6 +78,21 @@ export class ProjectAd {
   @Column({ type: 'text', nullable: true })
   note: string;
 
+  /** Отчёт (09.12.2026, «Контроль»): сколько потрачено по факту, сомони. */
+  @Column({ type: 'decimal', precision: 15, scale: 2, nullable: true })
+  spent: number | null;
+
+  /** Итог рекламы своими словами: сообщения, заявки, подписчики. */
+  @Column({ type: 'text', nullable: true })
+  result: string | null;
+
+  /** Когда и кто внёс отчёт. */
+  @Column({ type: 'timestamptz', nullable: true })
+  reportedAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  reportedById: string | null;
+
   @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'createdById' })
   createdBy: User;

@@ -871,6 +871,9 @@ function adSummary(ad: any): Record<string, any> {
     ...(ad.dailyBudget != null && Number(ad.dailyBudget) > 0 ? { perDay: money(ad.dailyBudget) } : {}),
     period: `${s ? fmtDateRu(s) : '?'} — ${e ? fmtDateRu(e) : '?'}`,
     ...(ad.note ? { note: String(ad.note).slice(0, 300) } : {}),
+    // Отчёт из «Контроля» (09.12.2026): сколько потрачено и итог.
+    ...(ad.spent != null ? { spent: money(ad.spent) } : {}),
+    ...(ad.result ? { result: String(ad.result).slice(0, 300) } : {}),
   };
 }
 

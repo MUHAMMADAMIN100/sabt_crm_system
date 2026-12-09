@@ -42,6 +42,11 @@ export class ProjectAdsService implements OnModuleInit {
       `ADD COLUMN IF NOT EXISTS status varchar NOT NULL DEFAULT 'planned'`,
       `ADD COLUMN IF NOT EXISTS "targetologistId" uuid`,
       `ADD COLUMN IF NOT EXISTS "cardId" uuid`,
+      // Отчёт по рекламе в «Контроле» (09.12.2026, миграция 1846000000000).
+      `ADD COLUMN IF NOT EXISTS "spent" numeric(15,2)`,
+      `ADD COLUMN IF NOT EXISTS "result" text`,
+      `ADD COLUMN IF NOT EXISTS "reportedAt" timestamptz`,
+      `ADD COLUMN IF NOT EXISTS "reportedById" uuid`,
     ];
     for (const c of cols) {
       try { await this.repo.manager.query(`ALTER TABLE project_ads ${c}`); }

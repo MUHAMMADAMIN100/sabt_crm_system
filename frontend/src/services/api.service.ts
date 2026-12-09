@@ -557,6 +557,41 @@ export const smmControlApi = {
     /** Реклама идёт / нет — состояние проекта, не месяца. */
     ads?: boolean
   }) => api.patch(`/smm-control/${projectId}`, data).then(r => r.data),
+  /** Реклама проекта (09.12.2026): кампании с датами, суммой и отчётом. */
+  ads: (projectId: string): Promise<SmmProjectAds> => api.get(`/smm-control/${projectId}/ads`).then(r => r.data),
+  createAd: (projectId: string, data: { start: string; end: string; budget: number | string; spent?: number | string | null; result?: string | null }): Promise<SmmAdCampaign> =>
+    api.post(`/smm-control/${projectId}/ads`, data).then(r => r.data),
+  /** Правка: даты, сумма, отчёт или { stop: true } — остановить сегодня. */
+  updateAd: (projectId: string, adId: string, data: { start?: string; end?: string; budget?: number | string; spent?: number | string | null; result?: string | null; stop?: boolean }): Promise<SmmAdCampaign> =>
+    api.patch(`/smm-control/${projectId}/ads/${adId}`, data).then(r => r.data),
+  removeAd: (projectId: string, adId: string) => api.delete(`/smm-control/${projectId}/ads/${adId}`).then(r => r.data),
+  /** Отчёт по рекламе за месяц: кампании, которые шли в месяце. */
+  adsReport: (ym: string): Promise<SmmAdsReport> => api.get('/smm-control/ads-report', { params: { ym } }).then(r => r.data),
+}
+
+/** Рекламная кампания проекта в «Контроле». Суммы и отчёт — только тем, кто ведёт проект. */
+export type SmmAdCampaign = {
+  id: string; start: string; end: string
+  phase: 'planned' | 'running' | 'finished'
+  /** Платит компания: сумма запуска входит в бюджет проекта. */
+  companyPays: boolean
+  budget?: number | null; spent?: number | null; result?: string | null
+  reportedAt?: string | null; reportedBy?: string | null
+}
+export type SmmProjectAds = {
+  projectId: string; name: string; today: string
+  canEdit: boolean; seeMoney: boolean
+  /** Старая отметка «реклама идёт» без дат и суммы. */
+  legacy: { since: string | null } | null
+  campaigns: SmmAdCampaign[]
+  totals: { count: number; budget?: number | null; spent?: number | null }
+}
+export type SmmAdsReport = {
+  ym: string; today: string
+  /** all — руководство видит все проекты; mine — только те, что ведёт сам. */
+  scope: 'all' | 'mine'
+  items: Array<SmmAdCampaign & { projectId: string; project: string }>
+  totals: { count: number; projects: number; budget: number | null; spent: number | null; noReport: number }
 }
 
 /** Оплата клиента для менеджера: проект, день и состояние — без сумм. */

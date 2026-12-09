@@ -27,6 +27,8 @@ import { Modal } from '@/components/ui'
 import useNarrow from '@/hooks/useNarrow'
 import { useAuthStore } from '@/store/auth.store'
 import CyclePublicationsModal from './CyclePublicationsModal'
+import SmmAdsModal, { SmmAdsReportModal, dayShort } from './SmmAdsModal'
+import { money } from '@/pages/sales/salesFormat'
 import { useUrlState } from '@/lib/urlState'
 
 type Mood = 'good' | 'meh' | 'bad' | null
@@ -39,8 +41,13 @@ type Row = {
   canEdit: boolean
   /** Галочки в публикациях: SMM-специалист проекта и руководство. */
   canEditContent?: boolean
-  /** Реклама идёт / нет; since — с какого дня. */
-  ads?: { running: boolean; since: string | null }
+  /** Реклама на сегодня (09.12.2026): идёт с/до, ближайшая запланированная,
+   *  legacy — старая отметка «идёт» без дат и суммы. budget/spent — по идущим,
+   *  только тем, кто ведёт проект. */
+  ads?: {
+    running: boolean; since: string | null; until?: string | null; next?: string | null
+    legacy?: boolean; budget?: number | null; spent?: number | null
+  }
   mood: Mood; moodNote: string | null; moodAt: string | null; moodBy: string | null
   contact: boolean; contactAt: string | null
   report: boolean; reportAt: string | null
@@ -137,6 +144,9 @@ export default function SmmControlPage() {
   // Окно «Публикации цикла» — по id, чтобы после отметки шапка окна брала
   // свежие «вышло / должно быть» из обновлённого списка.
   const [pubsFor, setPubsFor] = useState<string | null>(null)
+  // Окно «Реклама» проекта и отчёт по рекламе за месяц (09.12.2026).
+  const [adsFor, setAdsFor] = useState<{ id: string; name: string } | null>(null)
+  const [adsReport, setAdsReport] = useState(false)
   // Галочки в публикациях: сервер отдаёт canEditContent; пока он старой
   // версии — то же правило на месте: руководство, руководитель СММ и
   // SMM-специалист своего проекта.
@@ -168,12 +178,7 @@ export default function SmmControlPage() {
       : old)
     patchRow(change)
     try {
-      const res: any = await smmControlApi.update(r.id, { ym, ...body })
-      // Сервер старой версии рекламу не сохраняет — не делаем вид, что сохранили.
-      if ('ads' in body && !(res && typeof res === 'object' && 'ads' in res)) {
-        patchRow(before)
-        toast('Реклама заработает после обновления сервера')
-      }
+      await smmControlApi.update(r.id, { ym, ...body })
     } catch (e) {
       patchRow(before)
       toast.error(errText(e, 'Не удалось сохранить отметку'))
@@ -181,12 +186,9 @@ export default function SmmControlPage() {
   }
   const toggle = (r: Row, field: 'contact' | 'report') =>
     save(r, { [field]: !r[field] } as Partial<Row>, { [field]: !r[field] })
-  const toggleAds = (r: Row) => {
-    const on = !r.ads?.running
-    const today = new Date()
-    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-    save(r, { ads: { running: on, since: on ? (r.ads?.since || iso) : null } }, { ads: on })
-  }
+  // Реклама: нажатие открывает окно с датами, суммой и отчётом (09.12.2026);
+  // раньше нажатие только переключало «идёт / нет».
+  const openAds = (r: Row) => setAdsFor({ id: r.id, name: r.name })
 
   const counts = {
     all: rows.length,
@@ -280,6 +282,13 @@ export default function SmmControlPage() {
             {planKnown.length > 0 && <Stat value={onPlanN} of={planKnown.length} label="идут по плану" good />}
             <Stat value={happy} of={rows.length} label="клиент доволен" good />
             {seeMoney && payKnown.length > 0 && <Stat value={paidN} of={payKnown.length} label="оплата получена" />}
+            {/* Отчёт по рекламе — тем, кто ведёт хоть один проект (у остальных сумм нет). */}
+            {rows.some(r => r.canEdit) && (
+              <button type="button" onClick={() => setAdsReport(true)}
+                className="sm:ml-auto self-center min-h-[36px] px-3 -mx-3 rounded-lg text-[13px] font-semibold text-primary-600 dark:text-primary-400 hover:bg-surface-100 dark:hover:bg-surface-800">
+                Отчёт по рекламе →
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -311,7 +320,7 @@ export default function SmmControlPage() {
                   {g.rows.map(r => (
                     <ProjectCard key={r.id} r={r} seeMoney={seeMoney}
                       onMood={() => setMoodFor(r)} onToggle={f => toggle(r, f)}
-                      onAds={() => toggleAds(r)} onPlan={() => setPubsFor(r.id)} />
+                      onAds={() => openAds(r)} onPlan={() => setPubsFor(r.id)} />
                   ))}
                 </div>
               ))}
@@ -355,7 +364,7 @@ export default function SmmControlPage() {
                               ? <span className={clsx('text-[13px]', r.payment === 'late' ? 'font-semibold text-red-600 dark:text-red-400' : 'text-surface-500')}>{PAY_TXT[r.payment]}</span>
                               : <span className="text-[13px] text-surface-400" title="Проект с таким названием в Финансах не найден или платежей в этом месяце нет">—</span>
                           )}
-                          <AdsCell r={r} onToggle={() => toggleAds(r)} />
+                          <AdsCell r={r} onOpen={() => openAds(r)} />
                           <span className="flex items-center gap-2">
                             <Tick on={r.contact} disabled={!r.canEdit} label="На связи с клиентом в этом месяце"
                               title={r.contact ? `На связи · отмечено ${dayMonth(r.contactAt)}` : 'На связи: был созвон или встреча в этом месяце'} onClick={() => toggle(r, 'contact')} />
@@ -380,6 +389,14 @@ export default function SmmControlPage() {
             canEdit={canContent(r)} onClose={() => setPubsFor(null)} />
         ) : null
       })()}
+
+      {adsFor && (
+        <SmmAdsModal projectId={adsFor.id} name={adsFor.name} ym={ym} onClose={() => setAdsFor(null)} />
+      )}
+      {adsReport && (
+        <SmmAdsReportModal ym={ym} monthLabel={monthLabel} onClose={() => setAdsReport(false)}
+          onOpenProject={(id, name) => { setAdsReport(false); setAdsFor({ id, name }) }} />
+      )}
 
       {moodFor && (
         <MoodModal row={moodFor} onClose={() => setMoodFor(null)}
@@ -449,19 +466,39 @@ function PlanCell({ r, onOpen }: { r: Row; onOpen?: () => void }) {
   )
 }
 
-/** Реклама: «идёт · с 12 окт» / «нет». Нажатие переключает (вариант А,
- *  21.10.2026): состояние держится, пока не выключат. */
-function AdsCell({ r, onToggle, big = false }: { r: Row; onToggle: () => void; big?: boolean }) {
-  const on = !!r.ads?.running
+/** Реклама (09.12.2026): «идёт · до 20 дек» и под ней «900 из 1 500 с.»
+ *  (суммы — тем, кто ведёт проект); запланированная — «с 15 дек»; старая
+ *  отметка без дат — «идёт · с 12 окт» и «без дат и суммы». Нажатие открывает
+ *  окно рекламы проекта — всем, кому открыт «Контроль» (без права — только даты). */
+function AdsCell({ r, onOpen, big = false }: { r: Row; onOpen: () => void; big?: boolean }) {
+  const a = r.ads
+  const on = !!a?.running
+  const planned = !on && !!a?.next
+  const label = on
+    ? a?.until ? `${big ? 'реклама идёт' : 'идёт'} · до ${dayShort(a.until)}`
+      : `${big ? 'реклама идёт' : 'идёт'}${a?.since ? ` · с ${dayShort(a.since)}` : ''}`
+    : planned ? `${big ? 'реклама ' : ''}с ${dayShort(a?.next)}`
+      : big ? 'рекламы нет' : 'нет'
+  const sub = on && a?.legacy ? 'без дат и суммы'
+    : on && a?.budget != null ? (a.spent != null ? `${Math.round(a.spent).toLocaleString('ru-RU')} из ${money(a.budget)}` : money(a.budget))
+      : planned ? 'запланирована' : ''
   return (
-    <button type="button" aria-pressed={on} disabled={!r.canEdit} onClick={onToggle}
-      title={r.canEdit ? (on ? 'Нажмите, если реклама остановлена' : 'Нажмите, когда реклама запущена') : undefined}
-      className={clsx('inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-semibold whitespace-nowrap disabled:cursor-default',
-        big ? 'min-h-[44px] flex-1 justify-center' : 'h-[30px] self-center justify-self-start',
+    <button type="button" onClick={onOpen}
+      title={r.canEdit ? 'Реклама проекта: даты, сумма и отчёт' : 'Реклама проекта'}
+      className={clsx('inline-flex flex-col items-start gap-1 text-left', big ? 'flex-1' : 'self-center justify-self-start')}>
+      <span className={clsx('inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-semibold whitespace-nowrap',
+        big ? 'min-h-[44px] w-full' : 'h-[30px]',
         on ? 'border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400'
-          : 'border-surface-200 dark:border-surface-700 text-surface-500 dark:text-surface-400 enabled:hover:border-surface-400')}>
-      <span className={clsx('w-[7px] h-[7px] rounded-full shrink-0', on ? 'bg-green-500' : 'bg-surface-300 dark:bg-surface-600')} />
-      {on ? <>{big ? 'реклама идёт' : 'идёт'}{r.ads?.since ? ` · с ${dayMonth(r.ads.since)}` : ''}</> : big ? 'рекламы нет' : 'нет'}
+          : planned ? 'border-primary-500/40 bg-primary-500/10 text-primary-700 dark:text-primary-300'
+            : 'border-surface-200 dark:border-surface-700 text-surface-500 dark:text-surface-400 hover:border-surface-400')}>
+        <span className={clsx('w-[7px] h-[7px] rounded-full shrink-0',
+          on ? 'bg-green-500' : planned ? 'bg-primary-500' : 'bg-surface-300 dark:bg-surface-600')} />
+        {label}
+      </span>
+      {sub && (
+        <span className={clsx('text-[11.5px] leading-none tabular-nums whitespace-nowrap',
+          a?.legacy ? 'text-amber-600 dark:text-amber-400' : 'text-surface-500')}>{sub}</span>
+      )}
     </button>
   )
 }
@@ -533,7 +570,7 @@ function ProjectCard({ r, seeMoney, onMood, onToggle, onAds, onPlan }: {
         {big(r.contact, 'На связи', 'contact')}
         {big(r.report, 'Отчёт', 'report')}
       </div>
-      <div className="flex"><AdsCell r={r} onToggle={onAds} big /></div>
+      <div className="flex"><AdsCell r={r} onOpen={onAds} big /></div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-surface-500">
         <span>{freshOf(r.daysSincePost)}</span>
         <span className="inline-flex items-center gap-1.5">Сторис <Week s={r.stories7} /></span>

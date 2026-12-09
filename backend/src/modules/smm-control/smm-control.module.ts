@@ -9,10 +9,12 @@ import { SmmPaymentsController } from './smm-payments.controller';
 import { SalesPlan } from './sales-plan.entity';
 import { SalesPlanService } from './sales-plan.service';
 import { SalesPlanController } from './sales-plan.controller';
+import { SmmAdsService } from './smm-ads.service';
+import { ProjectAd } from '../project-ads/project-ad.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([SmmProjectCheck, Project, SalesPlan])],
-  providers: [SmmControlService, SmmPaymentsService, SalesPlanService],
+  imports: [TypeOrmModule.forFeature([SmmProjectCheck, Project, SalesPlan, ProjectAd])],
+  providers: [SmmControlService, SmmPaymentsService, SalesPlanService, SmmAdsService],
   controllers: [SmmControlController, SmmPaymentsController, SalesPlanController],
   // Сроки оплат нужны календарю менеджеров. Этот модуль никого не
   // импортирует, поэтому кольца зависимостей здесь быть не может.

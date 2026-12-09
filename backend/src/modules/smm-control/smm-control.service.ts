@@ -6,6 +6,8 @@ import { Project } from '../projects/project.entity';
 import { SmmPaymentsService } from './smm-payments.service';
 import { TIKTOK_FROM, tiktokOffRanges } from '../../common/tiktok';
 import { isAssignedSalesManager, patchSmmData } from '../projects/project-access';
+import { canMarkControl, CONTROL_SALES_ROLE } from './control-access';
+import { SmmAdsService } from './smm-ads.service';
 
 const YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Руководство SMM: галочки публикаций в любом проекте (canEditContent). */
@@ -22,8 +24,7 @@ const SALES_ROLES = ['sales_manager_smm', 'sales_manager_dev'];
  *  (как и раньше); менеджер по продажам SMM (основной или второй ролью) —
  *  только по своим проектам (ответственный в карточке). Раньше любой
  *  менеджер продаж, в том числе разработки, отмечал любой SMM-проект. */
-const MARK_TOP_ROLES = MANAGE_ROLES;
-const MARK_SALES_ROLE = 'sales_manager_smm';
+const MARK_SALES_ROLE = CONTROL_SALES_ROLE;
 const MOODS = ['good', 'meh', 'bad'];
 
 type Actor = { id: string; role?: string | null; secondaryRole?: string | null };
@@ -57,25 +58,18 @@ export class SmmControlService {
     @InjectRepository(Project) private projectRepo: Repository<Project>,
     private ds: DataSource,
     private payments: SmmPaymentsService,
+    private ads: SmmAdsService,
   ) {}
 
   private rolesOf(a: Actor) { return [a.role, a.secondaryRole].filter(Boolean) as string[]; }
 
-  /** Может ли человек ставить отметки «Контроля» по проекту (15.11.2026). */
+  /** Может ли человек ставить отметки «Контроля» по проекту (15.11.2026).
+   *  Правило общее с рекламой — control-access.ts. */
   private canMark(
     actor: Actor,
     p: Pick<Project, 'salesManagerId' | 'smmData' | 'managerId'> & { members?: Array<{ id: string }> },
   ): boolean {
-    const roles = this.rolesOf(actor);
-    if (roles.some(r => MARK_TOP_ROLES.includes(r))) return true;
-    if (roles.includes(MARK_SALES_ROLE) && isAssignedSalesManager(actor, p)) return true;
-    if (roles.includes('smm_specialist')) {
-      const spec: string[] = ((p.smmData as any)?.smmSpecialistIds || []);
-      return p.managerId === actor.id
-        || (p.members || []).some(x => x?.id === actor.id)
-        || spec.includes(actor.id);
-    }
-    return false;
+    return canMarkControl(actor, p);
   }
 
   /**
@@ -221,6 +215,9 @@ export class SmmControlService {
     const payOf: Map<string, string> = seeMoney
       ? await this.payments.monthStates(live, month).catch(() => new Map<string, string>())
       : new Map<string, string>();
+    // Реклама на сегодня (09.12.2026): кампании с датами и суммой, без них —
+    // старая отметка «идёт». Суммы — только тем, кто ведёт проект.
+    const adsOf = await this.ads.cellsFor(live, actor, today);
 
     const rows = live.map(p => {
       const sd: any = p.smmData || {};
@@ -262,9 +259,9 @@ export class SmmControlService {
         // Отметки — руководство и МП по SMM по своему проекту (15.11.2026).
         canEdit: this.canMark(actor, p),
         canEditContent,
-        // Реклама (21.10.2026, вариант А): «идёт / нет», держится, пока не
-        // выключат; since — с какого дня идёт.
-        ads: { running: !!sd.adsRunning, since: typeof sd.adsSince === 'string' ? sd.adsSince : null },
+        // Реклама: с 09.12.2026 — по кампаниям с датами (до какого дня идёт,
+        // сумма, потрачено); старая отметка «идёт» без дат — legacy.
+        ads: adsOf.get(p.id) ?? { running: !!sd.adsRunning, since: typeof sd.adsSince === 'string' ? sd.adsSince : null, until: null, next: null, legacy: !!sd.adsRunning },
         mood: c?.mood ?? null, moodNote: c?.moodNote ?? null, moodAt: c?.moodAt ?? null,
         moodBy: c?.moodById ? userName.get(c.moodById) || null : null,
         contact: !!c?.contact, contactAt: c?.contactAt ?? null,
@@ -284,7 +281,7 @@ export class SmmControlService {
 
   /** Отметка по проекту за месяц: отзыв клиента, «на связи», «отчёт»,
    *  реклама. Руководство — по всем проектам, менеджер по продажам SMM —
-   *  только по своим (15.11.2026, см. MARK_TOP_ROLES). */
+   *  только по своим (15.11.2026, см. control-access.ts). */
   async update(projectId: string, dto: any, actor: Actor) {
     const ym = String(dto?.ym || '');
     if (!YM_RE.test(ym)) throw new BadRequestException('Некорректный месяц');
