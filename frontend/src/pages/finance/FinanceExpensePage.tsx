@@ -82,6 +82,46 @@ export default function FinanceExpensePage() {
 
 // ─── Один месяц ───────────────────────────────────────────
 
+type Part = { fact: number; left: number; total: number };
+type LineKey = 'salary' | 'rent' | 'debts' | 'installments' | 'other';
+const ZERO: Part = { fact: 0, left: 0, total: 0 };
+
+/** «10 дек.» — день выплаты ЗП на карточке. */
+const shortDay = (iso: string) => dayOf(iso, 'short');
+
+/** Оплачено / осталось под суммой карточки — одинаково у всех статей
+ *  (11.12.2026). Пока осталось ноль, строк нет: сумма и есть оплаченное. */
+function SplitRows({ line, paidWord, leftWord, approx }: { line: Part; paidWord: string; leftWord: string; approx?: boolean }) {
+  if (!(line.left > 0.005)) return null;
+  return (
+    <dl className="fin-exp-split">
+      <div><dt>{paidWord}</dt><dd>{money(line.fact)}</dd></div>
+      <div><dt>{leftWord}</dt><dd>{approx ? '≈ ' : ''}{money(line.left)}</dd></div>
+    </dl>
+  );
+}
+
+/** «Всего расходов за декабрь» (11.12.2026, владелец: «в самом верху —
+ *  общая сумма всех расходов за этот месяц»). Сумма тех же карточек ниже. */
+function MonthTotal({ ym, total, approx }: { ym: string; total: Part; approx: boolean }) {
+  return (
+    <section className="card fin-exp-total" aria-labelledby="fin-exp-total-h">
+      <div className="fin-exp-total-main">
+        <h2 id="fin-exp-total-h">Всего расходов за {monthName(ym)}</h2>
+        <div className="value">{approx ? '≈ ' : ''}{money(total.total)}</div>
+      </div>
+      {total.left > 0.005 ? (
+        <dl className="fin-exp-total-parts">
+          <div><dt>оплачено</dt><dd>{money(total.fact)}</dd></div>
+          <div><dt>осталось оплатить</dt><dd>{approx ? '≈ ' : ''}{money(total.left)}</dd></div>
+        </dl>
+      ) : total.total > 0 ? (
+        <div className="fin-exp-total-parts"><span className="badge ok"><FinIcon name="check" size={12} /> всё оплачено</span></div>
+      ) : null}
+    </section>
+  );
+}
+
 function MonthView({ ym }: { ym: string }) {
   const navigate = useNavigate();
   const { data, isLoading, isError, refetch, isPlaceholderData } = useQuery({
@@ -91,175 +131,175 @@ function MonthView({ ym }: { ym: string }) {
   });
   // График грузим сразу, вместе с карточками (08.11.2026). Раньше он начинал
   // грузиться, только когда карточки уже пришли: «Расход» открывался 3,4 с.
-  const chartQ = useQuery({
+  useQuery({
     queryKey: ['finance', 'expenseChart', ym],
     queryFn: () => financeApi.expenseChart(ym, 0),
     ...keepMonth,
   });
 
-  // Карточка «Зарплата» (17.11.2026, решение владельца): все деньги на
-  // зарплату в этом месяце — то же число, что у графика (уже ушло + ещё по
-  // плану), с разбивкой по месяцу начисления: доплата за прошлый месяц
-  // (выдаётся ~10-го), авансы за этот месяц, выплаты за другие месяцы.
-  // Раньше здесь была только доплата за прошлый месяц (без авансов) — число,
-  // которого не было ни на странице «Зарплата», ни на графике.
-  const salaryYm = shiftYm(ym, -1);
-  const chartRow: any = (chartQ.data?.rows || []).find((r: any) => r.ym === ym) || null;
-  const salSplit = chartRow?.salarySplit || { prev: 0, current: 0, other: 0 };
-  const salFact = Number(chartRow?.fact?.salary || 0);
-  const salLeft = Number(chartRow?.left?.salary || 0);
-  const salaryValue = Math.round((salFact + salLeft) * 100) / 100;
-  const salLinesAll: Array<[string, number]> = [
-    [`за ${monthName(salaryYm)}`, Number(salSplit.prev || 0)],
-    [`авансы за ${monthName(ym)}`, Number(salSplit.current || 0)],
-    ['за другие месяцы', Number(salSplit.other || 0)],
-    [chartRow?.kind === 'plan' ? 'по плану' : 'ещё по плану', salLeft],
-  ];
-  const salLines = salLinesAll.filter(([, v]) => v > 0.005);
-  const stale = isPlaceholderData || chartQ.isPlaceholderData;
-
   if (isLoading) return <FinLoading cards={5} />;
-  if (isError) return <FinLoadError onRetry={() => { refetch(); chartQ.refetch(); }} />;
+  if (isError) return <FinLoadError onRetry={() => refetch()} />;
+
+  // Месяц по статьям (11.12.2026): карточки, «Всего» и график — одним
+  // расчётом сервера. Сумма карточки = оплачено + осталось.
+  const lines: Partial<Record<LineKey, Part>> = data?.month?.lines ?? {};
+  const line = (k: LineKey): Part => lines[k] ?? ZERO;
+  const total: Part = data?.month?.total ?? ZERO;
+  const otherApprox = line('other').left > 0.005;
 
   const salary = EXPENSE_GROUPS.find((g) => g.key === 'salary')!;
   const rent = EXPENSE_GROUPS.find((g) => g.key === 'rent_subs')!;
   const debts = EXPENSE_GROUPS.find((g) => g.key === 'debts')!;
   const subs = data?.subscriptions ?? {};
+  const sal = data?.salary ?? {};
+  // Зарплата месяца — ведомость за прошлый месяц, её выдают 10-го.
+  const salaryYm: string = sal.payrollYm || shiftYm(ym, -1);
+  const payDate: string = sal.payDate || `${ym}-10`;
 
   const head = (g: { icon: string; color: string; label: string }) => (
     <div className="summary-head"><span className="t" style={{ color: g.color }}><CatIcon icon={g.icon} color={g.color} size={30} /> {g.label}</span></div>
   );
-  const progress = (paid: number, total: number, word: string, all: string) => (
-    total > 0 ? (
-      <div style={{ marginTop: 8 }}>
-        {paid >= total
-          ? <span className="badge ok"><FinIcon name="check" size={12} /> {all}</span>
-          : <span className="mini muted">{word} {paid} из {total}</span>}
+  const value = (p: Part, approx = false) => <div className="value">{approx ? '≈ ' : ''}{money(p.total)}</div>;
+  const progress = (paid: number, all: number, word: string, allWord: string) => (
+    all > 0 ? (
+      <div className="fin-exp-status">
+        {paid >= all
+          ? <span className="badge ok"><FinIcon name="check" size={12} /> {allWord}</span>
+          : <span className="mini muted">{word} {paid} из {all}</span>}
       </div>
     ) : null
   );
 
   return (
-    <div className={stale ? 'fin-stale-box' : undefined}>
-    <div className="cards grid-5">
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="salary" sumNote="Оплачено в этом месяце" title={salary.label} color={salary.color} icon={salary.icon}
-        onClick={() => navigate(withYm('/finance/expense/salary', salaryYm))}>
-        {head(salary)}
-        {chartQ.isLoading ? (
-          <div className="value muted" style={{ fontSize: 24, fontWeight: 700 }}>…</div>
-        ) : chartQ.isError ? (
-          <div className="mini muted" style={{ marginTop: 6 }}>Не удалось посчитать — обновите страницу</div>
-        ) : (
-          <>
-            <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(salaryValue)}</div>
-            <div className="mini muted" style={{ marginTop: 6 }}>все выплаты по зарплате · {monthLabel(ym)}</div>
-            {salLines.length > 0 && (
-              <div className="mini" style={{ marginTop: 8, display: 'grid', gap: 3 }}>
-                {salLines.map(([label, v]) => (
-                  <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <span className="muted">{label}</span><span>{money(v)}</span>
-                  </div>
-                ))}
-              </div>
+    <div className={isPlaceholderData ? 'fin-stale-box' : undefined}>
+      <MonthTotal ym={ym} total={total} approx={otherApprox} />
+      <div className="cards grid-5 fin-exp-cards">
+        {/* Зарплата (11.12.2026): число — ведомость за прошлый месяц
+            (выплачено + к выплате), ровно то, что видно внутри. Окна
+            «оплачено по дате» здесь нет — оно показывало другую сумму. */}
+        <button type="button" className="card clickable fin-inst-card-btn" aria-label={`Открыть «${salary.label}»`}
+          aria-describedby="fin-exp-salary-body"
+          onClick={() => navigate(withYm('/finance/expense/salary', salaryYm))}>
+          {head(salary)}
+          {value(line('salary'))}
+          <div className="fin-exp-body" id="fin-exp-salary-body">
+            <div className="mini muted">за {monthName(salaryYm)} · выплата {shortDay(payDate)}</div>
+            <SplitRows line={line('salary')} paidWord="выплачено" leftWord="осталось выплатить" />
+            {Number(sal.withoutEmployee) > 0.005 && (
+              <div className="mini muted">без сотрудника в ведомости — {money(sal.withoutEmployee)}</div>
             )}
-          </>
-        )}
-        <div className="mini muted" style={{ marginTop: 12 }}>Ведомость за {monthName(salaryYm)} →</div>
-      </BreakdownHover>
+            {progress(Number(sal.paidCount) || 0, Number(sal.count) || 0, 'выплачено', 'всё выплачено')}
+          </div>
+          <div className="fin-exp-open mini muted">Ведомость за {monthName(salaryYm)} →</div>
+        </button>
 
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="rent_subs" sumNote="Оплачено в этом месяце" title={rent.label} color={rent.color} icon={rent.icon}
-        onClick={() => navigate(withYm('/finance/expense/rent_subs', ym))}>
-        {head(rent)}
-        {/* Остаток к оплате за месяц — уменьшается с каждой оплатой, как у ЗП. */}
-        <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(subs.toPay ?? subs.monthly ?? 0)}</div>
-        <div className="mini muted" style={{ marginTop: 6 }}>{pluralRu(Number(subs.count) || 0, 'позиция', 'позиции', 'позиций')}</div>
-        {progress(subs.paidCount ?? 0, subs.count ?? 0, 'оплачено', 'всё оплачено')}
-        <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
-      </BreakdownHover>
+        <BreakdownHover className="card clickable" ym={ym} kind="group" id="rent_subs" sumNote="Оплачено в этом месяце" title={rent.label} color={rent.color} icon={rent.icon}
+          onClick={() => navigate(withYm('/finance/expense/rent_subs', ym))}>
+          {head(rent)}
+          {value(line('rent'))}
+          <div className="fin-exp-body">
+            <div className="mini muted">{pluralRu(Number(subs.count) || 0, 'позиция', 'позиции', 'позиций')}</div>
+            <SplitRows line={line('rent')} paidWord="оплачено" leftWord="осталось оплатить" />
+            {progress(subs.paidCount ?? 0, subs.count ?? 0, 'оплачено', 'всё оплачено')}
+          </div>
+          <div className="fin-exp-open mini muted">Открыть →</div>
+        </BreakdownHover>
 
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="debts" sumNote="Оплачено в этом месяце" title={debts.label} color={debts.color} icon={debts.icon}
-        onClick={() => navigate(withYm('/finance/expense/debts', ym))}>
-        {head(debts)}
-        <DebtsMonth ym={ym} d={data?.debts} />
-        <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
-      </BreakdownHover>
+        <BreakdownHover className="card clickable" ym={ym} kind="group" id="debts" sumNote="Оплачено в этом месяце" title={debts.label} color={debts.color} icon={debts.icon}
+          onClick={() => navigate(withYm('/finance/expense/debts', ym))}>
+          {head(debts)}
+          {value(line('debts'))}
+          <DebtsMonth ym={ym} d={data?.debts} line={line('debts')} past={data?.month?.kind === 'fact'} />
+          <div className="fin-exp-open mini muted">Открыть →</div>
+        </BreakdownHover>
 
-      <InstallmentsCard ym={ym} banks={data?.installments?.banks} onOpen={() => navigate('/finance/expense/installments')} />
+        <InstallmentsCard ym={ym} banks={data?.installments?.banks} line={line('installments')} past={data?.month?.kind === 'fact'}
+          onOpen={() => navigate('/finance/expense/installments')} />
 
-      <BreakdownHover className="card clickable" ym={ym} kind="group" id="other" title={OTHER_GROUP.label} color={OTHER_GROUP.color} icon={OTHER_GROUP.icon}
-        onClick={() => navigate(withYm('/finance/expense/other', ym))}>
-        {head(OTHER_GROUP)}
-        <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(data?.other?.spent ?? 0)}</div>
-        <div className="mini muted" style={{ marginTop: 6 }}>реклама, транспорт, налоги…</div>
-        <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
-      </BreakdownHover>
-    </div>
-    <ExpenseLineChart ym={ym} period={0} />
+        <BreakdownHover className="card clickable" ym={ym} kind="group" id="other" sumNote="Оплачено в этом месяце" title={OTHER_GROUP.label} color={OTHER_GROUP.color} icon={OTHER_GROUP.icon}
+          onClick={() => navigate(withYm('/finance/expense/other', ym))}>
+          {head(OTHER_GROUP)}
+          {value(line('other'), otherApprox)}
+          <div className="fin-exp-body">
+            <div className="mini muted">реклама, транспорт, налоги…</div>
+            <SplitRows line={line('other')} paidWord="потрачено"
+              leftWord={data?.month?.otherSource === 'plan' ? 'ещё по вашему плану' : 'ещё по среднему'} approx />
+          </div>
+          <div className="fin-exp-open mini muted">Открыть →</div>
+        </BreakdownHover>
+      </div>
+      <ExpenseLineChart ym={ym} period={0} />
     </div>
   );
 }
 
-/** «Долги» за месяц: сколько отдать в нём (транши и сроки «вернуть до»),
- *  сколько уже отдали; весь долг — мелкой строкой. */
-function DebtsMonth({ ym, d }: { ym: string; d?: any }) {
-  const toPay = Number(d?.toPay ?? d?.dueMonth) || 0;
-  const paid = Number(d?.spent) || 0;
+/** «Долги» за месяц: отдали и осталось отдать (транши и сроки «вернуть до»);
+ *  весь долг — мелкой строкой. В прошлом месяце неотданное переходит в
+ *  текущий — в сумму прошлого месяца не входит. */
+function DebtsMonth({ ym, d, line, past }: { ym: string; d?: any; line: Part; past: boolean }) {
+  const due = Number(d?.toPay ?? d?.dueMonth) || 0;
   const overdue = Number(d?.overdue) || 0;
   const items: any[] = d?.dueItems ?? [];
   const remaining = Number(d?.remaining) || 0;
+  const caption = past
+    ? (line.fact > 0 ? `в ${prepOf(ym)} отдали` : `в ${prepOf(ym)} не отдавали`)
+    : line.left > 0
+      ? `отдать в ${prepOf(ym)} · ${pluralRu(Number(d?.dueCount) || 1, 'долг', 'долга', 'долгов')}`
+      : line.fact > 0 ? `в ${prepOf(ym)} всё отдали` : `в ${prepOf(ym)} отдавать нечего`;
   return (
-    <>
-      <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(toPay)}</div>
-      <div className="mini muted" style={{ marginTop: 6 }}>
-        {toPay > 0
-          ? `отдать в ${prepOf(ym)} · ${pluralRu(Number(d?.dueCount) || 1, 'долг', 'долга', 'долгов')}`
-          : paid > 0 ? `в ${prepOf(ym)} всё отдали` : `в ${prepOf(ym)} отдавать нечего`}
-      </div>
-      {toPay > 0 && paid > 0 && <div className="mini muted" style={{ marginTop: 4 }}>отдали {money(paid)} из {money(paid + toPay)}</div>}
-      {toPay <= 0 && paid > 0 && <div style={{ marginTop: 8 }}><span className="badge ok"><FinIcon name="check" size={12} /> отдали {money(paid)}</span></div>}
-      {overdue > 0 && <div className="mini" style={{ marginTop: 4, color: 'var(--red)' }}>не отдано с прошлых месяцев {money(overdue)}</div>}
-      {items.length > 0 && (
-        <div className="mini muted" style={{ marginTop: 4 }}>
+    <div className="fin-exp-body">
+      <div className="mini muted">{caption}</div>
+      <SplitRows line={line} paidWord="отдали" leftWord="осталось отдать" />
+      {!past && line.left <= 0.005 && line.fact > 0 && (
+        <div className="fin-exp-status"><span className="badge ok"><FinIcon name="check" size={12} /> отдали {money(line.fact)}</span></div>
+      )}
+      {past && due > 0 && <div className="mini" style={{ color: 'var(--red)' }}>не отдали {money(due)} — перенесено в текущий месяц</div>}
+      {!past && overdue > 0 && <div className="mini" style={{ color: 'var(--red)' }}>не отдано с прошлых месяцев {money(overdue)}</div>}
+      {!past && items.length > 0 && (
+        <div className="mini muted">
           {items.slice(0, 2).map((x) => `${x.name} — ${moneyBare(x.amount)}, ${dayOf(x.date, 'short')}`).join(' · ')}
           {items.length > 2 ? ` · ещё ${items.length - 2}` : ''}
         </div>
       )}
       {remaining > 0 && <div className="fin-exp-all">всего должны <b>{money(remaining)}</b></div>}
-    </>
+    </div>
   );
 }
 
-/** «Рассрочки» за месяц: платежи банкам этого месяца, оплачено N из M,
+/** «Рассрочки» за месяц: платежи банкам этого месяца — оплачено и осталось,
  *  ближайший платёж; сколько всего осталось банкам — мелкой строкой. */
-function InstallmentsCard({ ym, banks, onOpen }: { ym: string; banks?: any; onOpen: () => void }) {
+function InstallmentsCard({ ym, banks, line, past, onOpen }: { ym: string; banks?: any; line: Part; past: boolean; onOpen: () => void }) {
   const mo = banks?.month ?? { toPay: 0, overdue: 0, count: 0, paid: 0, paidCount: 0 };
   const all = (Number(mo.count) || 0) + (Number(mo.paidCount) || 0);
   const paidCount = Number(mo.paidCount) || 0;
   const remaining = Number(banks?.remaining) || 0;
   const next = banks?.next;
   return (
-    <button type="button" className="card clickable fin-inst-card-btn" onClick={onOpen}>
+    <button type="button" className="card clickable fin-inst-card-btn" aria-label="Открыть «Рассрочки»" aria-describedby="fin-exp-inst-body" onClick={onOpen}>
       <div className="summary-head"><span className="t" style={{ color: INSTALLMENT_COLOR }}><CatIcon icon="installment" color={INSTALLMENT_COLOR} size={30} /> Рассрочки</span></div>
-      <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(mo.toPay)}</div>
-      <div className="mini muted" style={{ marginTop: 6 }}>
-        {all > 0 ? `банкам в ${prepOf(ym)} · ${pluralRu(all, 'платёж', 'платежа', 'платежей')}` : `в ${prepOf(ym)} платежей банкам нет`}
+      <div className="value">{money(line.total)}</div>
+      <div className="fin-exp-body" id="fin-exp-inst-body">
+        <div className="mini muted">
+          {all > 0 ? `банкам в ${prepOf(ym)} · ${pluralRu(all, 'платёж', 'платежа', 'платежей')}` : `в ${prepOf(ym)} платежей банкам нет`}
+        </div>
+        <SplitRows line={line} paidWord="оплачено" leftWord="осталось оплатить" />
+        {all > 0 && (
+          <div className="fin-exp-status">
+            {paidCount >= all
+              ? <span className="badge ok"><FinIcon name="check" size={12} /> всё оплачено</span>
+              : <span className="mini muted">оплачено {paidCount} из {all}</span>}
+          </div>
+        )}
+        {past && Number(mo.toPay) > 0 && <div className="mini" style={{ color: 'var(--red)' }}>не оплатили {money(mo.toPay)} — перенесено в текущий месяц</div>}
+        {!past && Number(mo.overdue) > 0 && <div className="mini" style={{ color: 'var(--red)' }}>не оплачено с прошлых месяцев {money(mo.overdue)}</div>}
+        {!past && next && (
+          <div className="mini" style={{ color: next.overdue ? 'var(--red)' : 'var(--muted)' }}>
+            {next.overdue ? 'не оплачено' : 'ближайший'} · {dayOf(next.date)}, {money(next.amount)}{next.bank ? ` · ${next.bank}` : ''}
+          </div>
+        )}
+        {remaining > 0 && <div className="fin-exp-all">всего банкам <b>{money(remaining)}</b></div>}
       </div>
-      {all > 0 && <div className="progress" style={{ marginTop: 8 }}><i style={{ width: `${Math.round((paidCount / all) * 100)}%`, background: 'var(--red)' }} /></div>}
-      {all > 0 && (
-        <div style={{ marginTop: 8 }}>
-          {paidCount >= all
-            ? <span className="badge ok"><FinIcon name="check" size={12} /> всё оплачено</span>
-            : <span className="mini muted">оплачено {paidCount} из {all}</span>}
-        </div>
-      )}
-      {Number(mo.overdue) > 0 && <div className="mini" style={{ marginTop: 6, color: 'var(--red)' }}>не оплачено с прошлых месяцев {money(mo.overdue)}</div>}
-      {next && (
-        <div className="mini" style={{ marginTop: 6, color: next.overdue ? 'var(--red)' : 'var(--muted)' }}>
-          {next.overdue ? 'не оплачено' : 'ближайший'} · {dayOf(next.date)}, {money(next.amount)}{next.bank ? ` · ${next.bank}` : ''}
-        </div>
-      )}
-      {remaining > 0 && <div className="fin-exp-all">всего банкам <b>{money(remaining)}</b></div>}
-      <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
+      <div className="fin-exp-open mini muted">Открыть →</div>
     </button>
   );
 }
@@ -293,7 +333,9 @@ function PeriodView({ months, onOpen }: { months: number; onOpen: (path: string,
     : null;
 
   const cards: Array<{ g: { key: string; label: string; icon: string; color: string }; value: number; lines: string[]; path: string; ym: string }> = [
-    { g: salary, value: t.salary, lines: [perMonth(t.salary), 'по текущим окладам'], path: '/finance/expense/salary', ym: shiftYm(start, -1) },
+    // Зарплата месяца — ведомость за прошлый месяц, как на карточке месяца
+    // (11.12.2026): в декабре — остаток за ноябрь, в январе — за декабрь…
+    { g: salary, value: t.salary, lines: [perMonth(t.salary), `за ${monthName(shiftYm(start, -1))} — ${monthName(shiftYm(start, n - 2))}, по текущим окладам`], path: '/finance/expense/salary', ym: shiftYm(start, -1) },
     { g: rent, value: t.rent, lines: [perMonth(t.rent), pluralRu(Number(data.subsCount) || 0, 'позиция', 'позиции', 'позиций')], path: '/finance/expense/rent_subs', ym: start },
     {
       g: debts, value: t.debts, path: '/finance/expense/debts', ym: start,
@@ -312,15 +354,31 @@ function PeriodView({ months, onOpen }: { months: number; onOpen: (path: string,
   const tableRows: Array<{ key: keyof PlanRow; label: string; color: string; total: number }> = CHART_SERIES
     .map((sr) => ({ key: sr.key as keyof PlanRow, label: sr.label, color: sr.color, total: Number(t[sr.key]) || 0 }));
 
+  const periodWord = months === 12 ? 'год' : pluralRu(months, 'месяц', 'месяца', 'месяцев');
+
   return (
     <>
-      <div className="cards grid-5">
+      {/* «Всего расходов за период» (11.12.2026) — сумма карточек ниже и
+          «Итого» таблицы. Текущий месяц — только неоплаченное. */}
+      <section className="card fin-exp-total" aria-labelledby="fin-exp-total-h">
+        <div className="fin-exp-total-main">
+          <h2 id="fin-exp-total-h">Всего расходов за {periodWord}</h2>
+          <div className="value">{money(t.total || 0)}</div>
+          <p className="mini muted">в {prepOf(start)} — только то, что ещё не оплачено</p>
+        </div>
+        <dl className="fin-exp-total-parts">
+          <div><dt>в среднем в месяц</dt><dd>≈ {money(Math.round((Number(t.total) || 0) / n))}</dd></div>
+        </dl>
+      </section>
+      <div className="cards grid-5 fin-exp-cards">
         {cards.map((c) => (
           <button key={c.g.key} type="button" className="card clickable fin-inst-card-btn" onClick={() => onOpen(c.path, c.ym)}>
             <div className="summary-head"><span className="t" style={{ color: c.g.color }}><CatIcon icon={c.g.icon} color={c.g.color} size={30} /> {c.g.label}</span></div>
-            <div className="value" style={{ fontSize: 24, fontWeight: 700 }}>{money(c.value)}</div>
-            {c.lines.map((l) => <div key={l} className="mini muted" style={{ marginTop: 6 }}>{l}</div>)}
-            <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
+            <div className="value">{money(c.value)}</div>
+            <div className="fin-exp-body">
+              {c.lines.map((l) => <div key={l} className="mini muted">{l}</div>)}
+            </div>
+            <div className="fin-exp-open mini muted">Открыть →</div>
           </button>
         ))}
       </div>
@@ -334,7 +392,7 @@ function PeriodView({ months, onOpen }: { months: number; onOpen: (path: string,
             <tr>
               <th>Статья</th>
               {rows.map((r) => <th key={r.ym} className="num">{monthLabel(r.ym)}</th>)}
-              <th className="num sum">За {months === 12 ? 'год' : pluralRu(months, 'месяц', 'месяца', 'месяцев')}</th>
+              <th className="num sum">За {periodWord}</th>
             </tr>
           </thead>
           <tbody>
@@ -363,7 +421,7 @@ function PeriodView({ months, onOpen }: { months: number; onOpen: (path: string,
         </table>
       </div>
       <p className="mini muted fin-table-note">
-        Текущий месяц — только то, что ещё не оплачено. Зарплата — выплата в месяце за предыдущий месяц, по текущим окладам.
+        Текущий месяц — только то, что ещё не оплачено. Зарплата месяца — ведомость за прошлый месяц (её выдают 10-го), будущие — по текущим окладам.
         {' '}«Прочее» — ваш план на месяц (страница «Прочее»), где его нет — среднее {money(other.avg ?? 0)}
         {avgRange ? ` за ${avgRange}` : ''} (≈ серым).
       </p>

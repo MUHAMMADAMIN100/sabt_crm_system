@@ -336,7 +336,14 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
         </div>
         <div className="card stat"><div className="label">Авансы (выдано)</div><div className="value">{money(cards.advances)}</div></div>
         <div className="card stat"><div className="label">Выплачено за месяц</div><div className="value pos">{money(cards.paid)}</div></div>
-        <div className="card stat"><div className="label">К выплате за месяц</div><div className="value neg">{money(cards.toPay)}</div></div>
+        <div className="card stat">
+          <div className="label">К выплате за месяц</div><div className="value neg">{money(cards.toPay)}</div>
+          {/* «Выплачено» + «К выплате» — та же сумма, что на карточке
+              «Зарплата» в «Расходе» следующего месяца (11.12.2026). */}
+          {(cards.toPay ?? 0) > 0 && (cards.paid ?? 0) > 0 && (
+            <div className="sub">всего за {monthLabel(ym, true)} — {money(Math.round(((Number(cards.paid) || 0) + (Number(cards.toPay) || 0)) * 100) / 100)}</div>
+          )}
+        </div>
       </div>
 
       <div className="toolbar">
