@@ -9,7 +9,7 @@ import { FinanceScheduler } from './finance.scheduler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/guards/roles.guard';
 import { PermissionsGuard, RequirePerm } from '../auth/guards/permissions.guard';
-import { FinanceAccessGuard } from './finance-access.guard';
+import { FinanceAccessGuard, FinanceOwnerGuard } from './finance-access.guard';
 import { UserRole } from '../users/user.entity';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
@@ -357,18 +357,28 @@ export class FinanceController {
   }
 
   // ─── Резервная копия / сброс ─────────────────────────────────────
+  // Только основатель (11.12.2026): выгрузка, импорт и сброс меняют или
+  // отдают финансы целиком — права finance.manage для этого мало.
+  @UseGuards(FinanceOwnerGuard)
   @Get('backup/export') exportAll() { return this.service.exportAll(); }
   @Throttle({ default: { ttl: 60_000, limit: 2 } })
+  @UseGuards(FinanceOwnerGuard)
   @Post('backup/import') importAll(@Body() data: any) { return this.service.importAll(data); }
   @Throttle({ default: { ttl: 60_000, limit: 1 } })
+  @UseGuards(FinanceOwnerGuard)
   @Post('reset') resetAll() { return this.service.resetAll(true); }
 
   // ─── Снимки данных (автобэкап) ───────────────────────────────────
+  // Список и «Создать снимок сейчас» безопасны — открыты всем с finance.manage.
+  // Скачать снимок (это та же полная выгрузка) и восстановить — только
+  // основатель (11.12.2026).
   @Get('backups') listBackups() { return this.service.listBackups(); }
   @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('backups') createBackup() { return this.service.createBackupSnapshot('manual'); }
+  @UseGuards(FinanceOwnerGuard)
   @Get('backups/:id') getBackup(@Param('id') id: string) { return this.service.getBackup(id); }
   @Throttle({ default: { ttl: 60_000, limit: 2 } })
+  @UseGuards(FinanceOwnerGuard)
   @Post('backups/:id/restore') restoreBackup(@Param('id') id: string) { return this.service.restoreBackup(id); }
 }
 

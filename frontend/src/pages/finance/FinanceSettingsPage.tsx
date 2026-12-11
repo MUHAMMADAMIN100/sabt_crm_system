@@ -10,6 +10,8 @@ import FinIcon, { CatIcon, PICKER_ICONS } from './FinIcon';
 import { FinModal, FinLoading, FinLoadError, finConfirm, invalidateFinanceAll } from './FinKit';
 import { ProjectFormModal, EmployeeFormModal, SubFormModal, DebtFormModal } from './FinForms';
 import { financeApi, usersApi } from '@/services/api.service';
+import { useAuthStore } from '@/store/auth.store';
+import { canSeeCeo } from '@/lib/permissions';
 import { AccountLabel } from './AccountIdentity';
 
 const SETTINGS_TABS = [
@@ -169,6 +171,10 @@ export default function FinanceSettingsPage() {
   const subs = subsQ.data ?? [];
   const debts = debtsQ.data ?? [];
   const referenceQueries = [accountsQ, balancesQ, categoriesQ, projectsQ, employeesQ, subsQ, debtsQ];
+
+  // Выгрузка, импорт, восстановление и сброс — только основатель, не через
+  // «Войти как» (11.12.2026, сервер проверяет то же самое).
+  const isOwner = canSeeCeo(useAuthStore((s) => s.user));
 
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
@@ -396,8 +402,11 @@ export default function FinanceSettingsPage() {
         onDel={async (d: any) => (await finConfirm(`Удалить долг «${d.name}»?`, { danger: true, confirmLabel: 'Удалить' })) && del(() => financeApi.removeDebt(d.id))} />}
 
       {activeTab === 'backups' && <>
-      <BackupsSection />
+      <BackupsSection isOwner={isOwner} />
 
+      {!isOwner && <p className="mini muted">Скачать, загрузить, восстановить или очистить финансы может только основатель.</p>}
+
+      {isOwner && <>
       <div className="section-title">Резервная копия (файл)</div>
       <div className="card flex" style={{ gap: 12, flexWrap: 'wrap' }}>
         <button className="btn" disabled={maintenanceBusy} onClick={exportData}><FinIcon name="download" size={16} /> Экспорт JSON</button>
@@ -412,6 +421,7 @@ export default function FinanceSettingsPage() {
         <div><b>Полная очистка финансов</b><p className="mini muted">Удалит текущие данные после создания страховочного снимка. Используйте только для полного перезапуска.</p></div>
         <button className="btn danger" disabled={maintenanceBusy} onClick={resetAll}>{maintenanceBusy ? 'Выполняется…' : 'Сбросить все данные'}</button>
       </div>
+      </>}
       </>}
 
       {modal}
@@ -480,7 +490,7 @@ function StartBalanceEditor({ account, onSaved }: { account: any; onSaved: () =>
 
 /** Снимки данных: ежедневный автобэкап 02:00 + ручные; восстановление обратимо
  *  (перед ним система сохраняет снимок pre_restore). */
-function BackupsSection() {
+function BackupsSection({ isOwner }: { isOwner: boolean }) {
   const qc = useQueryClient();
   const { data: backups = [], isLoading } = useQuery<any[]>({ queryKey: ['finance', 'backups'], queryFn: () => financeApi.backups() });
   const [busy, setBusy] = useState(false);
@@ -551,10 +561,10 @@ function BackupsSection() {
                     <td><b>{new Date(b.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></td>
                     <td>{KIND_LABEL[b.kind] ?? b.kind}</td>
                     <td className="num">{b.stats?.transactions ?? '—'}</td>
-                    <td className="num"><span className="row-actions">
+                    <td className="num">{isOwner && <span className="row-actions">
                       <button className="btn ghost sm" aria-label={`Скачать снимок от ${formatDate(String(b.createdAt).slice(0, 10))}`} title="Скачать JSON" onClick={() => download(b)}><FinIcon name="download" size={15} /></button>
                       <button className="btn ghost sm" aria-label={`Восстановить снимок от ${formatDate(String(b.createdAt).slice(0, 10))}`} title="Восстановить из снимка" disabled={busy} onClick={() => restore(b)}><FinIcon name="undo" size={15} /></button>
-                    </span></td>
+                    </span>}</td>
                   </tr>
                 ))}
               </tbody>
