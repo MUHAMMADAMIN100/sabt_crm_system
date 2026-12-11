@@ -4,6 +4,8 @@
 // одной фразой; наведение на статью выделяет её линию. Месяц — прошлые
 // месяцы факт, текущий — ушло + осталось, дальше — план (фон подкрашен).
 // «3 / 6 месяцев / 1 год» — месяцы периода, те же цифры, что в таблице.
+// С 11.12.2026 точки — тот же расчёт, что карточки: зарплата месяца —
+// ведомость за прошлый месяц (выплачено + к выплате), а не деньги по дате.
 import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { financeApi } from '@/services/api.service';
@@ -13,7 +15,8 @@ import { money, moneyBare, monthLabel } from './finlib';
 // Код один, у «Расхода» и «Дохода» свои ряды, запрос и подписи (ChartKind).
 type Key = string;
 type Vals = Record<Key, number>;
-type ChartRow = { ym: string; kind: 'fact' | 'current' | 'plan'; fact: Vals; left: Vals; otherSource?: 'plan' | 'avg' | null };
+// payrollYm — у «Расхода»: за какой месяц зарплата этого месяца (11.12.2026).
+type ChartRow = { ym: string; kind: 'fact' | 'current' | 'plan'; fact: Vals; left: Vals; otherSource?: 'plan' | 'avg' | null; payrollYm?: string | null };
 type Series = { key: Key; label: string; color: string };
 
 // Цвета проверены на различимость (в т. ч. при дальтонизме) на светлом и
@@ -43,6 +46,11 @@ const H = 380;
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const MONTHS_PREP = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
 const prepOf = (ym: string) => MONTHS_PREP[Number(ym.slice(5, 7)) - 1] ?? 'этом месяце';
+/** «ноябрь» — месяц словом. */
+const monthWord = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('ru-RU', { month: 'long' });
+};
 
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -299,14 +307,21 @@ function MonthLinesChart({ kind, ym, period }: { kind: ChartKind; ym: string; pe
               <div className="tip" style={{ left: tipLeft, top: PAD.t }} role="status">
                 <div className="tip-h">
                   <b>{cap(monthLabel(tipRow.ym, true))}</b>
-                  <span>{tipRow.kind === 'fact' ? tx.tip.fact : tipRow.kind === 'current' ? (period ? tx.tip.currentPeriod : tx.tip.current) : tx.tip.plan}</span>
+                  {/* Прошлый месяц с невыплаченной зарплатой (ведомость не
+                      закрыта) — «ушло и осталось», а не просто «ушло». */}
+                  <span>{tipRow.kind === 'fact'
+                    ? (!period && SERIES.some((x) => (tipRow.left[x.key] || 0) > 0) ? tx.tip.current : tx.tip.fact)
+                    : tipRow.kind === 'current' ? (period ? tx.tip.currentPeriod : tx.tip.current) : tx.tip.plan}</span>
                 </div>
                 {[...shown].sort((a, b) => valueOf(tipRow, b.key) - valueOf(tipRow, a.key)).map((s) => {
                   const v = valueOf(tipRow, s.key);
                   const pct = Math.round((100 * v) / Math.max(1, totalOf(tipRow)));
                   return (
                     <div key={s.key} className="r">
-                      <span><i style={{ background: s.color }} />{s.label}{s.key === 'other' && tipRow.kind !== 'fact' && tipRow.otherSource === 'avg' ? ' ≈' : ''}</span>
+                      <span><i style={{ background: s.color }} />{s.label}
+                        {/* Зарплата месяца — ведомость за прошлый месяц (11.12.2026). */}
+                        {kind === 'expense' && s.key === 'salary' && tipRow.payrollYm ? ` за ${monthWord(tipRow.payrollYm)}` : ''}
+                        {s.key === 'other' && tipRow.kind !== 'fact' && tipRow.otherSource === 'avg' ? ' ≈' : ''}</span>
                       <b>{moneyBare(v)}<em>{pct}%</em></b>
                     </div>
                   );

@@ -3322,6 +3322,49 @@
   .fin-root .fin-exp-month { width: 100%; }
 }
 
+/* ─── «Расход»: «Всего расходов» и карточки одной сетки (11.12.2026) ─────
+   Владелец: «колонки неравномерные — некоторые по центру, некоторые
+   сверху». Карточки — кнопки, а кнопка ставит содержимое по центру своей
+   высоты: рядом с самой высокой карточкой остальные «плавали». Теперь у
+   каждой карточки четыре области — заголовок, сумма, подписи, «Открыть» —
+   и они идут общими строками ряда (subgrid): заголовки, суммы и «Открыть»
+   на одних линиях, высота в ряду одна. Без subgrid — колонка сверху вниз,
+   «Открыть» прижато книзу. */
+.fin-root .fin-exp-total {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 32px;
+  margin-bottom: 14px; padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+}
+.fin-root .fin-exp-total-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fin-root .fin-exp-total h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--muted); }
+.fin-root .fin-exp-total .value {
+  margin: 0; color: var(--text); font-size: clamp(28px, 3vw, 36px); font-weight: 700; line-height: 1.1;
+  letter-spacing: -.025em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.fin-root .fin-exp-total-main p { margin: 2px 0 0; }
+.fin-root .fin-exp-total-parts { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 28px; margin: 0; }
+.fin-root .fin-exp-total-parts > div { display: flex; flex-direction: column; gap: 2px; }
+.fin-root .fin-exp-total-parts dt { font-size: 12.5px; color: var(--muted); }
+.fin-root .fin-exp-total-parts dd { margin: 0; color: var(--text); font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.fin-root .fin-exp-cards > .card { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; }
+.fin-root .fin-exp-cards > .card > .summary-head { margin-bottom: 10px; }
+.fin-root .fin-exp-cards > .card > .value { margin-top: 0; font-size: 24px; font-weight: 700; line-height: 1.18; font-variant-numeric: tabular-nums; }
+.fin-root .fin-exp-cards > .card > .fin-exp-open { margin-top: auto; padding-top: 12px; }
+@supports (grid-template-rows: subgrid) {
+  .fin-root .fin-exp-cards > .card { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0; align-content: start; }
+  .fin-root .fin-exp-cards > .card > .fin-exp-open { margin-top: 0; align-self: end; }
+}
+.fin-root .fin-exp-body { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; padding-top: 6px; }
+.fin-root .fin-exp-body > .fin-exp-all { margin-top: 4px; }
+.fin-root .fin-exp-split { display: grid; gap: 3px; margin: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.fin-root .fin-exp-split > div { display: flex; justify-content: space-between; gap: 8px; }
+.fin-root .fin-exp-split dt { color: var(--muted); }
+.fin-root .fin-exp-split dd { margin: 0; color: var(--text); white-space: nowrap; }
+@media (max-width: 720px) {
+  .fin-root .fin-exp-total { flex-direction: column; align-items: flex-start; padding: 14px; }
+}
+
 /* ─── «Прочее»: план на месяцы вперёд (01.11.2026) ───────────────────
    12 клеток: пустая — среднее (подсказкой), своя цифра — «ваш план». */
 .fin-root .fin-oth-plan { display: flex; flex-direction: column; gap: 16px; margin-bottom: 16px; }

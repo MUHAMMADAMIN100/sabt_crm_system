@@ -1,8 +1,8 @@
 import { ApiError } from '../internal-api';
 import { RefTable } from '../refs';
 import {
-  FINANCE2_TOOLS, cancelDebtPayment, cancelOperation, clientPlanUpdate, editOperation, markSubscriptionPaid,
-  payDebt, paySubscription, setOtherPlan, transportCreate, transportPay,
+  FINANCE2_TOOLS, cancelDebtPayment, cancelOperation, clientPlanUpdate, editOperation, financeExpenseGroups,
+  markSubscriptionPaid, payDebt, paySubscription, setOtherPlan, transportCreate, transportPay,
 } from './finance2.tools';
 import { ToolContext } from './types';
 
@@ -279,5 +279,76 @@ describe('transport_pay', () => {
     expect(out.summary).toMatch(/Рахимов/);
     const other = ctx.refs.add('R', 'tr-2', 'x');
     await expect(transportPay.preview!({ request: other, account: 'алиф' }, ctx)).rejects.toThrow(/не найдена/);
+  });
+});
+
+// 11.12.2026: после смены «Расхода» бот читал salary.spent, которого в сводке
+// больше нет, и на «сколько ушло на зарплаты в ноябре» отвечал «0 сом.».
+describe('finance_expense_groups', () => {
+  /** toLocaleString ставит неразрывные пробелы — для сравнения заменяем на обычные. */
+  const plain = (v: unknown) => JSON.stringify(v).replace(/ | /g, ' ');
+  const line = (fact: number, left: number) => ({ fact, left, total: fact + left });
+  const summary = (over: any = {}) => ({
+    ym: '2026-11',
+    month: {
+      kind: 'current', otherSource: 'avg',
+      lines: {
+        salary: line(58_000, 595), rent: line(4_000, 8_000), debts: line(0, 10_000),
+        installments: line(1_500, 0), other: line(3_000, 2_000),
+      },
+      total: { fact: 66_500, left: 20_595, total: 87_095 },
+    },
+    salary: {
+      payrollYm: '2026-10', payDate: '2026-11-10', paid: 57_900, toPay: 595,
+      count: 14, paidCount: 13, outsidePayroll: 100, total: 58_595,
+    },
+    subscriptions: { spent: 4_000, toPay: 8_000 },
+    debts: { spent: 0, toPay: 10_000, overdue: 2_000, remaining: 50_000 },
+    other: { spent: 3_000 },
+    installments: { banks: { month: { toPay: 0, overdue: 0 } } },
+    ...over,
+  });
+
+  it('зарплата месяца — ведомость за прошлый месяц: «за октябрь, выплата 10 ноября», выплачено X из Y', async () => {
+    const api = fakeApi({ 'GET /finance/expense/summary': () => summary() });
+    const out: any = await financeExpenseGroups.run({ month: '2026-11' }, ctxWith(api));
+    expect(api.calls[0]).toMatchObject({ path: '/finance/expense/summary', query: { ym: '2026-11' } });
+    const sal = JSON.parse(plain(out.salary));
+    expect(sal).toMatchObject({
+      payroll: 'за октябрь 2026', payDate: '10 ноября',
+      paid: '58 000 сом.', toPay: '595 сом.', total: '58 595 сом.',
+      people: 'выплачено 13 из 14', outsidePayroll: '100 сом.',
+    });
+    expect(sal.summary).toBe('Зарплата за октябрь 2026 (выплата 10 ноября): выплачено 58 000 сом. из 58 595 сом., осталось 595 сом.');
+    // Не «0 сом.», как было до правки.
+    expect(sal.paid).not.toBe('0 сом.');
+  });
+
+  it('«Всего» и статьи — те же числа, что карточки на сайте; сумма статей = всего', async () => {
+    const api = fakeApi({ 'GET /finance/expense/summary': () => summary() });
+    const out: any = JSON.parse(plain(await financeExpenseGroups.run({ month: '2026-11' }, ctxWith(api))));
+    expect(out.total).toEqual({ all: '87 095 сом.', paid: '66 500 сом.', left: '20 595 сом.' });
+    expect(out.subscriptions).toEqual({ spent: '4 000 сом.', toPay: '8 000 сом.', total: '12 000 сом.' });
+    expect(out.debts).toMatchObject({ spent: '0 сом.', toPay: '10 000 сом.', overdue: '2 000 сом.', remainingTotal: '50 000 сом.' });
+    expect(out.installments).toEqual({ spent: '1 500 сом.', toPay: '0 сом.', total: '1 500 сом.' });
+    expect(out.other).toMatchObject({ spent: '3 000 сом.', toPay: '2 000 сом.', total: '5 000 сом.' });
+    expect(out.other.note).toMatch(/оценка/);
+    const s = summary();
+    const sum = Object.values(s.month.lines).reduce((acc: number, l: any) => acc + l.total, 0);
+    expect(sum).toBe(s.month.total.total);
+  });
+
+  it('январь — ведомость за декабрь прошлого года; прошлый месяц — с пометкой о переносе', async () => {
+    const jan = summary({ ym: '2027-01', salary: { paid: 1_000, toPay: 0, count: 0 } });
+    jan.month.kind = 'fact';
+    jan.month.lines.salary = line(1_000, 0);
+    const api = fakeApi({ 'GET /finance/expense/summary': () => jan });
+    const out: any = JSON.parse(plain(await financeExpenseGroups.run({ month: '2027-01' }, ctxWith(api))));
+    expect(out.salary.payroll).toBe('за декабрь 2026');
+    expect(out.salary.payDate).toBe('10 января');
+    expect(out.salary.summary).toBe('Зарплата за декабрь 2026 (выплата 10 января): выплачено 1 000 сом. из 1 000 сом.');
+    expect(out.salary.people).toBeUndefined();
+    expect(out.debts.overdue).toBeUndefined();
+    expect(out.note).toMatch(/перенесено в текущий месяц/);
   });
 });

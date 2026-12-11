@@ -995,12 +995,79 @@ export const financeIncome: ToolDef<{ month?: string; direction?: string; only_o
   },
 };
 
+/** Прошлый месяц ГГГГ-ММ. */
+function prevYm(ym: string): string {
+  const y = Number(ym.slice(0, 4));
+  const m = Number(ym.slice(5, 7));
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+/** Ответ finance_expense_groups по сводке «Расхода» — те же числа, что
+ *  карточки и «Всего расходов» на сайте (11.12.2026). Раньше бот читал
+ *  salary.spent, которого в сводке больше нет, и отвечал «0 сом.».
+ *  Зарплата месяца M — ведомость за M−1: «за октябрь, выплата 10 ноября». */
+export function expenseGroupsAnswer(ym: string, s: any) {
+  const lines = s?.month?.lines || {};
+  const part = (key: string) => {
+    const l = lines[key] || {};
+    const fact = r2(l.fact);
+    const left = r2(l.left);
+    return { fact, left, total: r2(l.total ?? fact + left) };
+  };
+  const sal = s?.salary || {};
+  const payrollYm = /^\d{4}-\d{2}$/.test(String(sal.payrollYm || '')) ? String(sal.payrollYm) : prevYm(ym);
+  const payDate = sal.payDate ? String(sal.payDate) : `${ym}-10`;
+  const salary = part('salary');
+  const outside = r2(sal.outsidePayroll);
+  const total = s?.month?.total || {};
+  const past = s?.month?.kind === 'fact';
+  const rent = part('rent');
+  const debts = part('debts');
+  const banks = part('installments');
+  const other = part('other');
+  const otherEstimate = other.left > 0 && (s?.month?.otherSource === 'plan' || s?.month?.otherSource === 'avg');
+  return {
+    month: ymRu(ym),
+    // «Всего расходов за месяц» — как сверху на «Расходе».
+    total: { all: money(total.total), paid: money(total.fact), left: money(total.left) },
+    salary: {
+      payroll: `за ${ymRu(payrollYm)}`,
+      payDate: dateRu(payDate),
+      paid: money(salary.fact),
+      toPay: money(salary.left),
+      total: money(salary.total),
+      ...(Number(sal.count) > 0 ? { people: `выплачено ${Number(sal.paidCount) || 0} из ${Number(sal.count)}` } : {}),
+      ...(outside > 0.005 ? { outsidePayroll: money(outside) } : {}),
+      summary: `Зарплата за ${ymRu(payrollYm)} (выплата ${dateRu(payDate)}): выплачено ${money(salary.fact)} из ${money(salary.total)}`
+        + (salary.left > 0.005 ? `, осталось ${money(salary.left)}` : ''),
+    },
+    subscriptions: { spent: money(rent.fact), toPay: money(rent.left), total: money(rent.total) },
+    debts: {
+      spent: money(debts.fact), toPay: money(debts.left), total: money(debts.total),
+      ...(Number(s?.debts?.overdue) > 0.005 && !past ? { overdue: money(s?.debts?.overdue) } : {}),
+      remainingTotal: money(s?.debts?.remaining),
+    },
+    installments: {
+      spent: money(banks.fact), toPay: money(banks.left), total: money(banks.total),
+      ...(Number(s?.installments?.banks?.month?.overdue) > 0.005 && !past ? { overdue: money(s?.installments?.banks?.month?.overdue) } : {}),
+    },
+    other: {
+      spent: money(other.fact), toPay: money(other.left), total: money(other.total),
+      ...(otherEstimate ? { note: 'осталось — оценка: своя цифра на месяц или среднее прошлых месяцев' } : {}),
+    },
+    ...(past ? { note: 'Месяц прошёл: что не отдали по долгам и банкам, перенесено в текущий месяц.' } : {}),
+  };
+}
+
 export const financeExpenseGroups: ToolDef<{ month?: string; group?: string }> = {
   name: 'finance_expense_groups',
   kind: 'read',
   description:
-    'Расходы по группам за месяц: зарплаты, аренда и подписки, долги, рассрочки, прочее — сколько потрачено и сколько ещё к оплате: '
-    + '«сколько ушло на зарплаты в ноябре», «что ещё надо оплатить в этом месяце». С group=other — «Прочее» по статьям. '
+    'Расходы по группам за месяц, как на странице «Расход»: всего за месяц, зарплаты, аренда и подписки, долги, рассрочки, прочее — '
+    + 'сколько оплачено и сколько ещё к оплате: «сколько ушло на зарплаты в ноябре», «что ещё надо оплатить в этом месяце». '
+    + 'Зарплата в расходе месяца — ведомость за ПРОШЛЫЙ месяц (её выдают 10-го): в ноябре — зарплата за октябрь; '
+    + 'так и называй («зарплата за октябрь, выплата 10 ноября»). Ведомость самого месяца (фонд, авансы, бонусы) — group=salary. '
+    + 'С group=other — «Прочее» по статьям. '
     + 'Сводка общих итогов — finance_summary; подписки и долги подробно — finance_subscriptions и finance_debts.',
   parameters: {
     type: 'object',
@@ -1030,14 +1097,7 @@ export const financeExpenseGroups: ToolDef<{ month?: string; group?: string }> =
     if (args.group) throw new ToolError('Группа: other или salary; остальное — finance_subscriptions, finance_debts, finance_installments.');
     let s: any;
     try { s = await ctx.api.get('/finance/expense/summary', { ym }); } catch (e) { throw apiErr(e); }
-    return {
-      month: ymRu(ym),
-      salary: { spent: money(s?.salary?.spent), toPay: money(s?.salary?.toPay) },
-      subscriptions: { spent: money(s?.subscriptions?.spent), toPay: money(s?.subscriptions?.toPay) },
-      debts: { spent: money(s?.debts?.spent), toPay: money(s?.debts?.toPay), overdue: money(s?.debts?.overdue), remainingTotal: money(s?.debts?.remaining) },
-      installments: { toPay: money(s?.installments?.banks?.month?.toPay), overdue: money(s?.installments?.banks?.month?.overdue) },
-      other: { spent: money(s?.other?.spent) },
-    };
+    return expenseGroupsAnswer(ym, s);
   },
 };
 

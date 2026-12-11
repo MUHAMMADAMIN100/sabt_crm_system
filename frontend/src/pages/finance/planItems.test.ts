@@ -98,6 +98,33 @@ describe('Планирование: плановые оплаты', () => {
     }));
     expect(byId(items, 'due-d1')).toMatchObject({ date: '2026-11-30', amount: 3000 });
   });
+
+  // 11.12.2026: «Уйдёт» сходится с «Расходом» — платёж банку за декабрь,
+  // отданный 28 ноября, раньше не попадал в «Уйдёт» ни в ноябре, ни в декабре.
+  it('платёж банку или долгу, отданный в другом месяце, считается один раз — в месяце операции', () => {
+    const debts = [{ id: 'b1', name: 'Алиф кредит', kind: 'bank', dueDay: 10, remaining: 9000 }];
+    const plan = { id: 'bk-dec', debtId: 'b1', ym: '2026-12', dueDate: '2026-12-10', status: 'received', amount: 1500, receivedTxId: 't-bank' };
+    const tx = { id: 't-bank', type: 'expense', debtId: 'b1', date: '2026-11-28', amount: 1500, status: 'completed', comment: 'Алиф кредит' };
+    const nov = buildMonthItems(base({ debts, planned: [plan], txItems: [tx] }));
+    const dec = buildMonthItems(base({ calYm: '2026-12', debts, planned: [plan], txItems: [] }));
+    expect(byId(nov, 'tx-t-bank')).toMatchObject({ amount: 1500, type: 'expense' });
+    expect(total(nov, 'expense')).toBe(1500);
+    expect(total(dec, 'expense')).toBe(0);
+  });
+
+  it('платёж по долгу в месяце плана — одной строкой транша; приход с долгом — не расход', () => {
+    const debts = [{ id: 'd1', name: 'Мухаммад', kind: 'person', remaining: 5000 }];
+    const items = buildMonthItems(base({
+      debts,
+      planned: [{ id: 'paid', debtId: 'd1', ym: '2026-11', dueDate: '2026-11-05', status: 'received', amount: 1000, receivedTxId: 't-d' }],
+      txItems: [
+        { id: 't-d', type: 'expense', debtId: 'd1', date: '2026-11-05', amount: 1000, status: 'completed' },
+        { id: 't-in', type: 'income', debtId: 'd1', date: '2026-11-02', amount: 8000, status: 'completed' },
+      ],
+    }));
+    expect(ids(items)).toEqual(['pp-paid']);
+    expect(total(items, 'expense')).toBe(1000);
+  });
 });
 
 describe('Планирование: аренда и подписки', () => {

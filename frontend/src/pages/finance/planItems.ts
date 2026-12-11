@@ -209,7 +209,14 @@ export function buildMonthItems(src: PlanSources): any[] {
   for (const t of src.txItems) {
     if (t.status === 'cancelled') continue;
     if (t.type !== 'income' && t.type !== 'expense') continue;
-    if (t.employeeId || t.subscriptionId || t.debtId) continue;
+    if (t.employeeId || t.subscriptionId) continue;
+    // Платёж по долгу или банку (11.12.2026): обычно он виден плановой
+    // оплатой (источник 1) и ниже отсеивается как привязанный. Но если его
+    // отдали в ДРУГОМ месяце, чем план (банку за декабрь заплатили 28.11),
+    // источник 1 его пропускает — и раньше он не попадал в «Уйдёт» ни в
+    // одном месяце, хотя «Расход» его считает. Теперь — операцией здесь,
+    // как оплата проекта. Приход с долгом (взяли в долг) — как раньше, нет.
+    if (t.debtId && t.type !== 'expense') continue;
     if (linkedTxIds.has(t.id)) continue; // уже показан как полученный план-платёж
     // Плановый доход проекта на паузе не актуален; фактический (прошедший) оставляем.
     const past = String(t.date || '').slice(0, 10) <= today;
