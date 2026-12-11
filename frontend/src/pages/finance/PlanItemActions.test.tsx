@@ -238,6 +238,31 @@ describe('PlanItemActions', () => {
       expect(btn(/^Оплатить/)).toBeDisabled();
     });
 
+    it('статьи не загрузились — «Оплатить» недоступна, «Повторить» загружает снова', async () => {
+      api.categories.mockRejectedValueOnce(new Error('сбой'));
+      renderActions(rent);
+      await accountsLoaded('Со счёта');
+      expect(await screen.findByText('Не удалось загрузить статьи')).toBeInTheDocument();
+      expect(btn(/^Оплатить/)).toBeDisabled();
+      await click(btn(/^Оплатить/));
+      expect(api.createOperation).not.toHaveBeenCalled();
+
+      // Повтор удался — кнопка доступна, расход уходит со статьёй аренды.
+      await click(btn('Повторить'));
+      await waitFor(() => expect(btn(/^Оплатить/)).not.toBeDisabled());
+      expect(screen.queryByText('Не удалось загрузить статьи')).not.toBeInTheDocument();
+      await click(btn(/^Оплатить/));
+      expect(api.createOperation).toHaveBeenCalledWith(expect.objectContaining({ categoryId: 'c-rent', subscriptionId: 's1' }));
+    });
+
+    it('нет статьи «Аренда» — «Оплатить» недоступна, подсказка', async () => {
+      api.categories.mockResolvedValue([{ id: 'c-sub', key: 'subscription' }]);
+      renderActions(rent);
+      await accountsLoaded('Со счёта');
+      expect(await screen.findByText('Нет статьи «Аренда» — без неё оплату здесь не записать.')).toBeInTheDocument();
+      expect(btn(/^Оплатить/)).toBeDisabled();
+    });
+
     it('прошлый месяц — дата по умолчанию день оплаты в нём', () => {
       renderActions({ ...rent, date: '2026-10-25' }, { ym: '2026-10' });
       expect((screen.getByLabelText('Дата списания') as HTMLInputElement).value).toBe('2026-10-25');

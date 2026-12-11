@@ -459,15 +459,17 @@ function SubscriptionPayForm({ item, ym, name, edit, link, onClose }: {
   });
   const amt = parseAmount(amount);
   const over = amt > remaining + 0.005;
-  // Пока категории грузятся — ждём: иначе расход ушёл бы без категории
-  // «Аренда»/«Подписки» (11.12.2026, ревью). Не загрузились — как на родной
-  // странице, без категории.
-  const can = amt > 0 && !over && !!accountId && !!date && !futureDate(date) && !catQ.isLoading;
+  // Оплата — только со статьёй «Аренда»/«Подписки» (11.12.2026, тестировщик):
+  // раньше кнопку держали лишь на время загрузки, и при сбое загрузки статей
+  // расход уходил без статьи. Теперь — только когда статьи загрузились и
+  // нужная найдена; сбой — строка ошибки и «Повторить».
+  const catKey = sub.kind === 'rent' ? 'rent' : 'subscription';
+  const category = catQ.isSuccess ? categories.find((c) => c.key === catKey) : undefined;
+  const can = amt > 0 && !over && !!accountId && !!date && !futureDate(date) && !!category;
   const otherMonth = !!date && !futureDate(date) && date.slice(0, 7) !== ym;
 
   function pay() {
-    if (!can) return;
-    const category = categories.find((c) => c.key === (sub.kind === 'rent' ? 'rent' : 'subscription'));
+    if (!can || !category) return;
     run(() => financeApi.createOperation({
       type: 'expense', amount: amt, date, accountId,
       categoryId: category?.id, subscriptionId: item.subscriptionId, comment: name,
@@ -486,6 +488,15 @@ function SubscriptionPayForm({ item, ym, name, edit, link, onClose }: {
       </div>
       <AccountField label="Со счёта" accounts={accounts} value={accountId} onChange={setAccountId} />
       {otherMonth && <Hint tone="warn">Оплата засчитается за {monthLabel(date.slice(0, 7), true)}, а не за {monthLabel(ym, true)}.</Hint>}
+      {catQ.isError && (
+        <>
+          <Hint tone="neg">Не удалось загрузить статьи</Hint>
+          <button className="btn" disabled={catQ.isFetching} onClick={() => catQ.refetch()}>Повторить</button>
+        </>
+      )}
+      {catQ.isSuccess && !category && (
+        <Hint tone="warn">Нет статьи «{catKey === 'rent' ? 'Аренда' : 'Подписки'}» — без неё оплату здесь не записать.</Hint>
+      )}
       <button className="btn primary" disabled={busy || !can} onClick={pay}>
         {paid > 0.005 ? 'Доплатить' : 'Оплатить'}{amt > 0 ? ` ${money(amt)}` : ''}
       </button>
