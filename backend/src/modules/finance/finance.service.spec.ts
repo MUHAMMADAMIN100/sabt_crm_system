@@ -1714,6 +1714,8 @@ describe('FinanceService correctness', () => {
       plannedPaymentRepo.save.mockImplementation(async (v: any) => { created.push(v); return v; });
       projectRepo.findOne.mockResolvedValue({ id: 'p1', name: 'Chrono', direction: 'smm' });
       categoryRepo.findOne.mockResolvedValue({ id: 'c-smm', key: 'smm', name: 'SMM' });
+      // «Получено» проверяет счёт, как обычная операция (11.12.2026).
+      accountRepo.findOne.mockResolvedValue({ id: 'acc', archived: false });
       txRepo.save.mockImplementation(async (v: any) => ({ ...v, id: 'tx-1' }));
       jest.spyOn(service as any, 'ensureSmmFollowUps').mockResolvedValue(undefined);
       await service.receivePlannedPayment('pp', { accountId: 'acc', date: '2026-11-05', amount: 2000 });
