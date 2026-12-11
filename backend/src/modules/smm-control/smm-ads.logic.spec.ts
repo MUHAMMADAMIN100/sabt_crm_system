@@ -1,4 +1,4 @@
-import { adCellOf, adPhase, AdRow, checkDay, checkMoney, checkPeriod, overlaps, statusByDates, sumOrNull } from './smm-ads.logic';
+import { adCellOf, adPhase, AdRow, checkDay, checkMoney, checkPeriod, legacyInMonth, overlaps, statusByDates, sumOrNull } from './smm-ads.logic';
 
 const ad = (o: Partial<AdRow>): AdRow => ({
   id: 'a', projectId: 'p', start: '2026-12-01', end: '2026-12-20', status: 'running',
@@ -52,6 +52,26 @@ describe('Ячейка «Реклама»', () => {
     const cell = adCellOf([ad({ start: '2026-12-15', end: '2026-12-25' }), ad({ start: '2026-12-12', end: '2026-12-13' })],
       NO_LEGACY, '2026-12-09', true);
     expect(cell).toMatchObject({ running: false, next: '2026-12-12' });
+  });
+});
+
+describe('Старая отметка «идёт» в отчёте месяца', () => {
+  const DEC = ['2026-12-01', '2026-12-31'] as const;
+  it('идёт с 9 дек — в отчёте декабря; без даты — тоже', () => {
+    expect(legacyInMonth({ running: true, since: '2026-12-09' }, ...DEC, '2026-12-11')).toBe(true);
+    expect(legacyInMonth({ running: true, since: null }, ...DEC, '2026-12-11')).toBe(true);
+    expect(legacyInMonth({ running: true, since: '2026-10-12' }, ...DEC, '2026-12-11')).toBe(true);
+  });
+  it('не в будущем месяце, не до начала и не без отметки', () => {
+    expect(legacyInMonth({ running: true, since: '2026-12-09' }, '2027-01-01', '2027-01-31', '2026-12-11')).toBe(false);
+    expect(legacyInMonth({ running: true, since: '2026-12-09' }, '2026-11-01', '2026-11-30', '2026-12-11')).toBe(false);
+    expect(legacyInMonth({ running: false, since: '2026-12-09' }, ...DEC, '2026-12-11')).toBe(false);
+  });
+  it('без даты — только текущий месяц; с датой — и прошлые месяцы с того дня', () => {
+    expect(legacyInMonth({ running: true, since: null }, '2026-11-01', '2026-11-30', '2026-12-11')).toBe(false);
+    expect(legacyInMonth({ running: true, since: null }, '2020-01-01', '2020-01-31', '2026-12-11')).toBe(false);
+    expect(legacyInMonth({ running: true, since: '2026-10-12' }, '2026-11-01', '2026-11-30', '2026-12-11')).toBe(true);
+    expect(legacyInMonth({ running: true, since: '2026-10-12' }, '2026-09-01', '2026-09-30', '2026-12-11')).toBe(false);
   });
 });
 

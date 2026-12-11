@@ -323,7 +323,26 @@ export function SmmAdsReportModal({ ym, monthLabel, onClose, onOpenProject }: {
     queryFn: () => smmControlApi.adsReport(ym),
   })
   const items = data?.items ?? []
+  const undated = data?.undated ?? []
   const cols = 'minmax(140px,1.3fr) 130px 110px 110px minmax(160px,1.6fr)'
+  // 11.12.2026: старые отметки «идёт» без дат — отдельным списком, иначе отчёт врал «рекламы не было».
+  const undatedBlock = undated.length > 0 && (
+    <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+      <p className="text-[13px] text-surface-600 dark:text-surface-300">
+        Реклама идёт без дат и суммы — {undated.length} {plural(undated.length, 'проект', 'проекта', 'проектов')}.
+        Укажите даты и сумму — тогда она попадёт в отчёт.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {undated.map(u => (
+          <button key={u.projectId} type="button" onClick={() => onOpenProject(u.projectId, u.project)}
+            className="btn-secondary min-h-[40px] px-3 text-[13px]" title="Открыть рекламу проекта">
+            <b className="font-semibold">{u.project}</b>
+            <span className="ml-1.5 text-surface-500">{u.since ? `с ${dayShort(u.since)}` : 'дата не указана'}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
   return (
     <Modal open onClose={onClose} title={`Реклама — ${monthLabel.toLowerCase()}`} size="xl">
       {isLoading ? (
@@ -333,10 +352,15 @@ export function SmmAdsReportModal({ ym, monthLabel, onClose, onOpenProject }: {
           <p className="text-[13.5px] text-surface-500">Не удалось загрузить отчёт.</p>
           <button type="button" className="btn-secondary min-h-[44px] px-4" onClick={() => refetch()}>Повторить</button>
         </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && undated.length === 0 ? (
         <p className="py-6 text-center text-[13.5px] text-surface-500">
           {data.scope === 'mine' ? 'В этом месяце рекламы по вашим проектам не было.' : 'В этом месяце рекламы не было.'}
         </p>
+      ) : items.length === 0 ? (
+        <div className="space-y-3">
+          <p className="text-[13.5px] text-surface-500">Реклам с датами и суммой в этом месяце нет.</p>
+          {undatedBlock}
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-x-8 gap-y-2">
@@ -406,6 +430,7 @@ export function SmmAdsReportModal({ ym, monthLabel, onClose, onOpenProject }: {
               </div>
             </div>
           )}
+          {undatedBlock}
           <p className="text-[12px] text-surface-500">
             Рекламы, которые шли хотя бы день месяца. Суммы — целиком по рекламе, без деления по месяцам.
             {data.scope === 'mine' ? ' Показаны проекты, которые вы ведёте.' : ''}

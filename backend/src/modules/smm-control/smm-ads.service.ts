@@ -6,7 +6,7 @@ import { ProjectAd } from '../project-ads/project-ad.entity';
 import { patchSmmData } from '../projects/project-access';
 import { canMarkControl, ControlActor, CONTROL_TOP_ROLES, rolesOf } from './control-access';
 import {
-  AdRow, adCellOf, AdCell, adPhase, checkDay, checkMoney, checkPeriod, overlaps, statusByDates, sumOrNull,
+  AdRow, adCellOf, AdCell, adPhase, checkDay, checkMoney, checkPeriod, legacyInMonth, overlaps, statusByDates, sumOrNull,
 } from './smm-ads.logic';
 
 const YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -271,9 +271,21 @@ export class SmmAdsService {
     const items = rows
       .map(r => ({ projectId: r.projectId, project: nameOf.get(r.projectId) || 'Проект', ...this.view(r, true, today, names) }))
       .sort((a, b) => a.project.localeCompare(b.project, 'ru') || a.start.localeCompare(b.start));
+    // Старые отметки «реклама идёт» без дат и суммы — отдельным списком (11.12.2026).
+    const dated = new Set(items.map(i => i.projectId));
+    const undated = mine
+      .filter(p => !dated.has(p.id))
+      .map(p => {
+        const sd: any = p.smmData || {};
+        return { projectId: p.id, project: p.name, running: !!sd.adsRunning, since: typeof sd.adsSince === 'string' ? sd.adsSince : null };
+      })
+      .filter(l => legacyInMonth(l, from, to, today))
+      .map(({ projectId, project, since }) => ({ projectId, project, since }))
+      .sort((a, b) => a.project.localeCompare(b.project, 'ru'));
     return {
       ym: month, today, scope: all ? 'all' : 'mine',
       items,
+      undated,
       totals: {
         count: items.length,
         projects: new Set(items.map(i => i.projectId)).size,

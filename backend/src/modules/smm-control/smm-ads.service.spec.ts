@@ -105,3 +105,27 @@ describe('Реклама «Контроля»: запись', () => {
     expect(b.queries.find(q => q.sql.includes('UPDATE projects SET budget'))?.params).toEqual([-1500, 'p']);
   });
 });
+
+describe('Реклама «Контроля»: отчёт месяца', () => {
+  // 11.12.2026: в фильтре «Реклама идёт · 3», а отчёт писал «рекламы не было» — старые отметки не попадали.
+  function withProjects(projects: any[]) {
+    const m = make([]);
+    const qb: any = { leftJoinAndSelect: () => qb, where: () => qb, andWhere: () => qb, getMany: async () => projects };
+    m.raw.projectRepo.createQueryBuilder = () => qb;
+    return m;
+  }
+  const thisMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dushanbe' }).format(new Date()).slice(0, 7);
+  const OLD_MARK = { ...PROJECT, smmData: { ...PROJECT.smmData, adsSince: null } };
+  const NO_ADS = { ...PROJECT, id: 'q', name: 'Sabt', smmData: { smmSpecialistIds: ['spec'] } };
+
+  it('старая отметка «идёт» без дат — отдельным списком', async () => {
+    const r = await withProjects([OLD_MARK, NO_ADS]).svc.monthReport(thisMonth(), { id: 'f', role: 'founder' });
+    expect(r.items).toEqual([]);
+    expect(r.undated).toEqual([{ projectId: 'p', project: 'Chrono', since: null }]);
+  });
+
+  it('будущий месяц — без старых отметок', async () => {
+    const r = await withProjects([OLD_MARK]).svc.monthReport('2099-01', { id: 'f', role: 'founder' });
+    expect(r.undated).toEqual([]);
+  });
+});

@@ -591,6 +591,8 @@ export type SmmAdsReport = {
   /** all — руководство видит все проекты; mine — только те, что ведёт сам. */
   scope: 'all' | 'mine'
   items: Array<SmmAdCampaign & { projectId: string; project: string }>
+  /** Старые отметки «реклама идёт» без дат и суммы (11.12.2026). */
+  undated?: Array<{ projectId: string; project: string; since: string | null }>
   totals: { count: number; projects: number; budget: number | null; spent: number | null; noReport: number }
 }
 
