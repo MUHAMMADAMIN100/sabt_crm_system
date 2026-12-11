@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import SmmAdsModal, { dayShort } from './SmmAdsModal'
+import SmmAdsModal, { SmmAdsReportModal, dayShort } from './SmmAdsModal'
 
 const api = vi.hoisted(() => ({
   ads: vi.fn(),
@@ -85,5 +85,38 @@ describe('Реклама в «Контроле» (09.12.2026)', () => {
     expect(await screen.findByText(/Отмечено «реклама идёт» с 12 окт, но без дат и суммы/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Реклама не идёт — снять отметку' }))
     await waitFor(() => expect(api.update).toHaveBeenCalledWith('p', { ym: '2026-12', ads: false }))
+  })
+})
+
+describe('Отчёт по рекламе за месяц (11.12.2026)', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  function renderReport(onOpenProject = vi.fn()) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <SmmAdsReportModal ym="2026-12" monthLabel="Декабрь 2026" onClose={() => {}} onOpenProject={onOpenProject} />
+      </QueryClientProvider>,
+    )
+    return onOpenProject
+  }
+  const EMPTY_TOTALS = { count: 0, projects: 0, budget: null, spent: null, noReport: 0 }
+
+  it('старые отметки «идёт» без дат — не «рекламы не было», а список с переходом к проекту', async () => {
+    api.adsReport.mockResolvedValue({
+      ym: '2026-12', today: '2026-12-11', scope: 'all', items: [],
+      undated: [{ projectId: 'p', project: 'Chrono', since: '2026-12-09' }], totals: EMPTY_TOTALS,
+    })
+    const open = renderReport()
+    expect(await screen.findByText(/Реклама идёт без дат и суммы — 1 проект/)).toBeInTheDocument()
+    expect(screen.queryByText('В этом месяце рекламы не было.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Chrono/ }))
+    expect(open).toHaveBeenCalledWith('p', 'Chrono')
+  })
+
+  it('ничего нет — «рекламы не было»', async () => {
+    api.adsReport.mockResolvedValue({ ym: '2026-12', today: '2026-12-11', scope: 'all', items: [], undated: [], totals: EMPTY_TOTALS })
+    renderReport()
+    expect(await screen.findByText('В этом месяце рекламы не было.')).toBeInTheDocument()
   })
 })

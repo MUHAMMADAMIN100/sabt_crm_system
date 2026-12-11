@@ -83,6 +83,17 @@ export function adCellOf(
   return { running: false, since: null, until: null, next, legacy: false };
 }
 
+/**
+ * Старая отметка «реклама идёт» без дат попадает в отчёт месяца [from, to]
+ * (11.12.2026: иначе «Реклама идёт · 3» в фильтре, а в отчёте «рекламы не было»).
+ * Отметка значит «идёт сейчас», поэтому месяц должен уже начаться,
+ * а «с какого дня» (если указано) — быть не позже конца месяца.
+ */
+export function legacyInMonth(legacy: { running: boolean; since: string | null }, from: string, to: string, today: string): boolean {
+  if (!legacy.running || from > today) return false;
+  return !legacy.since || legacy.since <= to;
+}
+
 /** Кампания шла хотя бы день месяца [from, to]. */
 export const overlaps = (r: Pick<AdRow, 'start' | 'end'>, from: string, to: string) => r.start <= to && r.end >= from;
 
