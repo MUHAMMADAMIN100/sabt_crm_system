@@ -186,3 +186,40 @@ describe('п.3 — «Переоткрыть месяц» не теряет вы�
     expect(empRepo.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'e-new', salarySnapshots: null }));
   });
 });
+
+describe('п.4 — счёт с остатком не в архив', () => {
+  function withAccount(startBalance: number, txs: FinanceTransaction[]) {
+    const ctx = build();
+    const account = { id: 'acc-1', name: 'Алиф', startBalance, archived: false, position: 0 };
+    ctx.accRepo.findOne.mockResolvedValue(account);
+    ctx.accRepo.find.mockResolvedValue([account]);
+    ctx.txRepo.find.mockResolvedValue(txs);
+    return ctx;
+  }
+
+  it('на счёте 1 200 с. — 400, счёт не сохранён', async () => {
+    const { service, accRepo } = withAccount(1000, [
+      transaction({ id: 'in', type: FinanceTxType.INCOME, amount: 500, date: '2026-07-01' }),
+      transaction({ id: 'out', type: FinanceTxType.EXPENSE, amount: 300, date: '2026-07-02' }),
+    ]);
+    await expect(service.updateAccount('acc-1', { archived: true }))
+      .rejects.toThrow(/^На счёте 1\D?200 с\. — сначала переведите их на другой счёт$/);
+    expect(accRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('остаток 0 — архивируется', async () => {
+    const { service, accRepo } = withAccount(300, [
+      transaction({ id: 'out', type: FinanceTxType.EXPENSE, amount: 300, date: '2026-07-02' }),
+    ]);
+    await service.updateAccount('acc-1', { archived: true });
+    expect(accRepo.save).toHaveBeenCalledWith(expect.objectContaining({ archived: true }));
+  });
+
+  it('вернуть из архива и переименовать — без проверки остатка', async () => {
+    const { service, accRepo, txRepo } = withAccount(1000, []);
+    accRepo.findOne.mockResolvedValue({ id: 'acc-1', name: 'Алиф', startBalance: 1000, archived: true });
+    await service.updateAccount('acc-1', { archived: false, name: 'Алиф банк' });
+    expect(txRepo.find).not.toHaveBeenCalled();
+    expect(accRepo.save).toHaveBeenCalledWith(expect.objectContaining({ archived: false, name: 'Алиф банк' }));
+  });
+});

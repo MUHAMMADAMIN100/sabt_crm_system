@@ -4886,6 +4886,17 @@ export class FinanceService implements OnModuleInit {
   async updateAccount(id: string, dto: any) {
     const a = await this.accRepo.findOne({ where: { id } });
     if (!a) throw new NotFoundException('Счёт не найден');
+    // Счёт с деньгами — не в архив (11.12.2026): архивный счёт выпадает из
+    // остатков, и деньги на нём молча пропадали из итогов. Остаток — той же
+    // функцией, что показывает «Настройки → Счета» (с учётом нового
+    // стартового остатка, если его меняют тем же запросом).
+    if (dto.archived && !a.archived) {
+      const row = (await this.accountsBalances()).perAccount.find(x => x.id === id);
+      const startDelta = dto.startBalance !== undefined ? (Number(dto.startBalance) || 0) - Number(a.startBalance) : 0;
+      const balance = r2((row?.balance ?? 0) + startDelta);
+      if (balance > 0.005) throw new BadRequestException(`На счёте ${som(balance)} — сначала переведите их на другой счёт`);
+      if (balance < -0.005) throw new BadRequestException(`Остаток счёта ниже нуля на ${som(-balance)} — сначала выровняйте его переводом с другого счёта`);
+    }
     if (dto.name !== undefined) a.name = String(dto.name).trim();
     if (dto.startBalance !== undefined) a.startBalance = Number(dto.startBalance) || 0;
     if (dto.color !== undefined) a.color = dto.color ?? null;
