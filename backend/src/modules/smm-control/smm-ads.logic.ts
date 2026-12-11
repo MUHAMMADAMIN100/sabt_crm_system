@@ -87,11 +87,13 @@ export function adCellOf(
  * Старая отметка «реклама идёт» без дат попадает в отчёт месяца [from, to]
  * (11.12.2026: иначе «Реклама идёт · 3» в фильтре, а в отчёте «рекламы не было»).
  * Отметка значит «идёт сейчас», поэтому месяц должен уже начаться,
- * а «с какого дня» (если указано) — быть не позже конца месяца.
+ * а «с какого дня» — быть не позже конца месяца; без даты — только текущий месяц.
  */
 export function legacyInMonth(legacy: { running: boolean; since: string | null }, from: string, to: string, today: string): boolean {
   if (!legacy.running || from > today) return false;
-  return !legacy.since || legacy.since <= to;
+  // Без даты неизвестно, с какого месяца шла, — только текущий месяц (а не любой прошлый).
+  if (!legacy.since) return today <= to;
+  return legacy.since <= to;
 }
 
 /** Кампания шла хотя бы день месяца [from, to]. */

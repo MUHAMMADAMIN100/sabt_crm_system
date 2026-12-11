@@ -67,6 +67,12 @@ describe('Старая отметка «идёт» в отчёте месяца'
     expect(legacyInMonth({ running: true, since: '2026-12-09' }, '2026-11-01', '2026-11-30', '2026-12-11')).toBe(false);
     expect(legacyInMonth({ running: false, since: '2026-12-09' }, ...DEC, '2026-12-11')).toBe(false);
   });
+  it('без даты — только текущий месяц; с датой — и прошлые месяцы с того дня', () => {
+    expect(legacyInMonth({ running: true, since: null }, '2026-11-01', '2026-11-30', '2026-12-11')).toBe(false);
+    expect(legacyInMonth({ running: true, since: null }, '2020-01-01', '2020-01-31', '2026-12-11')).toBe(false);
+    expect(legacyInMonth({ running: true, since: '2026-10-12' }, '2026-11-01', '2026-11-30', '2026-12-11')).toBe(true);
+    expect(legacyInMonth({ running: true, since: '2026-10-12' }, '2026-09-01', '2026-09-30', '2026-12-11')).toBe(false);
+  });
 });
 
 describe('Проверки ввода', () => {
