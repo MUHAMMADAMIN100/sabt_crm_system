@@ -75,4 +75,23 @@ describe('«Доход → Обслуживание»: оплата из «Тр�
     expect(screen.getByText(/Внесена в «Транзакциях» без плана/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Отменить оплату' })).not.toBeInTheDocument()
   })
+
+  it('прошедший октябрь без оплаты: ячейка «просроч.», «Не пришло за месяц» — её сумма', async () => {
+    // Тестировщик 11.12.2026: ячейка красная, а над таблицей было «0 с.».
+    // Сумму считает сервер; страница показывает её рядом с красной ячейкой.
+    mocks.incomeDirectionDetail.mockResolvedValue({
+      ...DATA,
+      rows: [{
+        ...DATA.rows[0], paidLife: 0,
+        cells: MONTHS.map((ym) => cell(ym, ym === '2026-10'
+          ? { id: 'virtual:s1:2026-10', amount: 500, status: 'expected', txId: null, dueDate: '2026-10-20', virtual: true, journal: false, receivedAt: null }
+          : undefined)),
+      }],
+      stats: { expected: 500, received: 0, receivedOther: 0, total: 500 },
+    })
+    renderPage()
+    const over = await screen.findByTitle(/^Просрочено — было до/)
+    expect(over).toHaveTextContent('просроч.')
+    expect(screen.getByText('Не пришло за месяц').parentElement).toHaveTextContent(/500\sс\./)
+  })
 })

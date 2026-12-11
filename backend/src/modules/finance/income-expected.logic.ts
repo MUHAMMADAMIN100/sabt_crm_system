@@ -92,3 +92,45 @@ export function matrixWindowStart(earliest: string, ym: string): string {
   if (earliest > ym) return ym;
   return earliest > back ? earliest : back;
 }
+
+/** Сайт обслуживания в работе (не на паузе, не в архиве) — строка таблицы. */
+export interface MaintSite { id: string; tariff: number; contractDate: string | null }
+/** Сохранённая плановая оплата обслуживания. */
+export interface MaintPlan { projectId: string | null; ym: string; status: string; amount: number }
+
+/**
+ * «Не пришло» за ПРОШЕДШИЙ месяц обслуживания = сумма красных «просроч.»
+ * ячеек таблицы этого месяца (11.12.2026). Тестировщик: в октябре у сайта без
+ * оплаты ячейка красная, а над таблицей «Не пришло за месяц: 0 с.» —
+ * «Планирование» прогнозирует обслуживание только с текущего месяца. Решение
+ * (владелец поручил решать самим): для прошлого месяца цифра над таблицей и
+ * на карточке «Дохода» — по ячейкам таблицы; «Планирование» и график прошлые
+ * долги не добавляют, их не трогаем.
+ * Правило ячейки — как в incomeDirectionDetail: есть сохранённая оплата
+ * месяца — по первой из них, как ячейка (не получена — долг); месяц
+ * оплачен в «Транзакциях» — оплачено; иначе тариф, если он есть и месяц не
+ * раньше месяца договора.
+ */
+export function maintenanceNotCame(
+  sites: MaintSite[], plans: MaintPlan[], journal: Map<string, JournalMonth>, ym: string,
+): number {
+  let sum = 0;
+  for (const s of sites) {
+    // Ячейка показывает первую сохранённую часть месяца (порядок тот же, что
+    // в buildMatrix) — её и считаем, чтобы цифра равнялась красным ячейкам.
+    const first = plans.find(p => p.projectId === s.id && p.ym === ym);
+    if (first) {
+      if (first.status !== 'received') sum += Number(first.amount) || 0;
+      continue;
+    }
+    const paid = journal.get(`${s.id}|${ym}`);
+    if (paid) {
+      if (!paid.came) sum += paid.amount;
+      continue;
+    }
+    const tariff = r2(Number(s.tariff) || 0);
+    const firstYm = s.contractDate ? ymOf(s.contractDate) : '';
+    if (tariff > 0 && ym >= firstYm) sum += tariff;
+  }
+  return r2(sum);
+}

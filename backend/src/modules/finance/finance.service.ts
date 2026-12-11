@@ -42,7 +42,7 @@ import { impersonationStore } from '../auth/impersonation';
 import { FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
-import { DirSums, INCOME_DIRS, journalMonths, matrixWindowStart, unpaidByMonth } from './income-expected.logic';
+import { DirSums, INCOME_DIRS, journalMonths, maintenanceNotCame, matrixWindowStart, unpaidByMonth } from './income-expected.logic';
 import {
   isEarningFinanceProject as isEarning,
   isPostedFinanceTransaction,
@@ -2193,7 +2193,8 @@ export class FinanceService implements OnModuleInit {
     // выпадал. Теперь сумма «получено + ждём» на карточке равна точке месяца
     // на графике «Доход по месяцам». В прошлом месяце «ждём» — то, что так и
     // не пришло.
-    const unpaid = this.unpaidIncome(m, planned, postedIncome, from, to, todayISO(), role).get(ym);
+    const today = todayISO();
+    const unpaid = this.unpaidIncome(m, planned, postedIncome, from, to, today, role).get(ym);
     // Development-доход у со-основателя «как будто 0» с 1 августа.
     const hideDevPlan = this.hidesDevIncome(role) && ym >= FinanceService.COFOUNDER_DEV_INCOME_FROM.slice(0, 7);
     // План месяца — как в обзоре (15.11.2026): SMM и обслуживание платят
@@ -2206,7 +2207,12 @@ export class FinanceService implements OnModuleInit {
       const earningIds = new Set(projs.map(p => p.id));
       const forMonth = planned.filter(p => p.ym === ym && p.projectId && earningIds.has(p.projectId));
       const received = this.sum(actualIncome.filter(t => this.directionOf(t, m) === dir));
-      const expected = unpaid?.[dir] ?? 0;
+      // Прошедший месяц обслуживания — сумма красных ячеек таблицы (11.12.2026),
+      // как «Не пришло за месяц» внутри: «Планирование» прошлые месяцы
+      // обслуживания не прогнозирует, и здесь было 0 при красных ячейках.
+      const expected = dir === 'maintenance' && ym < ymOf(today)
+        ? this.maintenanceNotCameFor(projs, planned, postedIncome, ym, today)
+        : unpaid?.[dir] ?? 0;
       const paused = m.projects.filter(p => p.direction === dir && !p.archived && p.status === 'paused');
       const plan = (hideDevPlan && dir === 'development') ? 0
         : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + tariffFor(p, ym), 0))
@@ -2457,7 +2463,12 @@ export class FinanceService implements OnModuleInit {
       const stReceived = this.sum(monthIncome);
       // Пришло не от проектов таблицы: без проекта, от проекта на паузе или в архиве.
       const stReceivedOther = this.sum(monthIncome.filter(t => !t.projectId || !ids.has(t.projectId)));
-      const stExpected = this.unpaidIncome(m, planned, postedIncome, from, to, today, role, direction).get(ym)?.[direction as keyof DirSums] ?? 0;
+      // Прошедший месяц обслуживания (11.12.2026): «Не пришло за месяц» = сумма
+      // красных «просроч.» ячеек таблицы. Календарь «Планирования» прошлые
+      // месяцы обслуживания не прогнозирует — было «0 с.» над красными ячейками.
+      const stExpected = direction === 'maintenance' && ym < ymOf(today)
+        ? this.maintenanceNotCameFor(active, planned, postedIncome, ym, today)
+        : this.unpaidIncome(m, planned, postedIncome, from, to, today, role, direction).get(ym)?.[direction as keyof DirSums] ?? 0;
       return {
         kind: 'matrix', months, rows, totals,
         stats: { expected: stExpected, received: stReceived, receivedOther: stReceivedOther, total: totals.tariff },
@@ -3001,6 +3012,23 @@ export class FinanceService implements OnModuleInit {
    *  календаря «Планирования» (calendarPays), общим для графика «Дохода»,
    *  карточек направлений и страниц Development и «Обслуживание». postedTx —
    *  проведённые операции дохода, включая датированные будущим. */
+  /** «Не пришло» за прошедший месяц обслуживания — сумма красных ячеек
+   *  таблицы «Обслуживание» (11.12.2026). sites — сайты в работе, уже в
+   *  области видимости роли; postedIncome — проведённые поступления (с будущими). */
+  private maintenanceNotCameFor(
+    sites: FinanceProject[], planned: FinancePlannedPayment[], postedIncome: FinanceTransaction[], ym: string, today: string,
+  ): number {
+    const ids = new Set(sites.map(p => p.id));
+    const linked = new Set(planned.map(pp => pp.receivedTxId).filter(Boolean) as string[]);
+    const journal = journalMonths(postedIncome
+      .filter(t => t.projectId && ids.has(t.projectId))
+      .map(t => ({ id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0 })), linked, today);
+    return maintenanceNotCame(
+      sites.map(p => ({ id: p.id, tariff: Number(p.tariff) || 0, contractDate: p.contractDate ? String(p.contractDate).slice(0, 10) : null })),
+      planned.map(pp => ({ projectId: pp.projectId ?? null, ym: pp.ym, status: pp.status, amount: Number(pp.amount) || 0 })),
+      journal, ym);
+  }
+
   private unpaidIncome(
     m: FinMaps, planned: FinancePlannedPayment[], postedTx: FinanceTransaction[],
     from: string, to: string, today: string, role?: string, onlyDir?: string,

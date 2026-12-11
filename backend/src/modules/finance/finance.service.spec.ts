@@ -490,6 +490,31 @@ describe('FinanceService correctness', () => {
       // Январь: оба сайта по тарифу, сайт на паузе — нет.
       expect(chart.rows.find((r: any) => r.ym === '2027-01')!.left.maintenance).toBe(800);
     });
+
+    it('прошедший октябрь: «не пришло» = красные ячейки таблицы, на странице и на карточке; график прежний', async () => {
+      // Тестировщик 11.12.2026: в октябре у сайта без оплаты ячейка красная
+      // «просроч.», а над таблицей «Не пришло за месяц: 0 с.». Одна операция
+      // июля без сайта — чтобы октябрь попал в окно графика.
+      txRepo.find.mockResolvedValue([
+        transaction({ id: 'tx-jul', type: FinanceTxType.INCOME, amount: 100, date: '2026-07-03', categoryId: 'c-m' }),
+      ]);
+      const res: any = await service.incomeDirectionDetail('maintenance', '2026-10');
+      const cell = (id: string, ym: string) => res.rows.find((r: any) => r.project.id === id).cells.find((c: any) => c.ym === ym).plans[0];
+      // Октябрь прошёл, оплаты нет — на сайте эти ячейки красные «просроч.».
+      expect(cell('A', '2026-10')).toMatchObject({ status: 'expected', amount: 500, virtual: true });
+      expect(cell('B', '2026-10')).toMatchObject({ status: 'expected', amount: 300, virtual: true });
+      // Было: 0 с. Стало: сумма красных ячеек.
+      expect(res.stats.expected).toBe(800);
+      // Карточка «Обслуживание» на «Доходе» за октябрь — та же цифра.
+      const dirs = await service.incomeDirections('2026-10');
+      expect(dirs.find(d => d.direction === 'maintenance')!.expected).toBe(800);
+      // Ноябрь: B оплатил через «Получено», A — нет.
+      const nov: any = await service.incomeDirectionDetail('maintenance', '2026-11');
+      expect(nov.stats.expected).toBe(500);
+      // «Планирование» и график прошлые долги обслуживания не добавляют.
+      const chart = await service.incomeChart('2026-12');
+      expect(chart.rows.find((r: any) => r.ym === '2026-10')!.left.maintenance).toBe(0);
+    });
   });
 
   it('uses salaryHistory instead of a legacy snapshot amount in a closed payroll row', async () => {

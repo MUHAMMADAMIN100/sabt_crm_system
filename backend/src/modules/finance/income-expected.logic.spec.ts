@@ -1,4 +1,4 @@
-import { journalMonths, matrixWindowStart, unpaidByMonth } from './income-expected.logic';
+import { journalMonths, maintenanceNotCame, matrixWindowStart, unpaidByMonth } from './income-expected.logic';
 
 // «Доход» (11.12.2026): одно правило «ждём» для карточек, страниц и графика,
 // и оплаты обслуживания из «Транзакций», закрывающие свой месяц.
@@ -70,5 +70,46 @@ describe('matrixWindowStart — выбранный месяц всегда в о
     expect(matrixWindowStart('2026-06', '2027-02')).toBe('2026-10');
     // Выбран месяц раньше первого договора — окно с него.
     expect(matrixWindowStart('2026-10', '2026-08')).toBe('2026-08');
+  });
+});
+
+describe('maintenanceNotCame: «не пришло» за прошедший месяц = красные ячейки таблицы (11.12.2026)', () => {
+  const site = (id: string, tariff: number, contractDate: string | null) => ({ id, tariff, contractDate });
+
+  it('октябрь, сайт без оплаты — тариф (раньше над красной ячейкой было 0 с.)', () => {
+    expect(maintenanceNotCame([site('A', 500, '2026-06-20')], [], new Map(), '2026-10')).toBe(500);
+  });
+
+  it('оплачено в «Транзакциях» или через «Получено» — не долг', () => {
+    const journal = journalMonths([{ id: 't1', projectId: 'A', date: '2026-10-07', amount: 500 }], new Set(), '2026-12-11');
+    expect(maintenanceNotCame([site('A', 500, '2026-06-20')], [], journal, '2026-10')).toBe(0);
+    const plans = [{ projectId: 'A', ym: '2026-10', status: 'received', amount: 500 }];
+    expect(maintenanceNotCame([site('A', 500, '2026-06-20')], plans, new Map(), '2026-10')).toBe(0);
+  });
+
+  it('сохранённая неоплаченная часть — её сумма, а не тариф', () => {
+    const plans = [{ projectId: 'A', ym: '2026-10', status: 'expected', amount: 350 }];
+    expect(maintenanceNotCame([site('A', 500, '2026-06-20')], plans, new Map(), '2026-10')).toBe(350);
+  });
+
+  it('две части в месяце — как ячейка: по первой', () => {
+    const paidFirst = [
+      { projectId: 'A', ym: '2026-10', status: 'received', amount: 300 },
+      { projectId: 'A', ym: '2026-10', status: 'expected', amount: 200 },
+    ];
+    // Ячейка зелёная — долга в цифре нет.
+    expect(maintenanceNotCame([site('A', 500, '2026-06-20')], paidFirst, new Map(), '2026-10')).toBe(0);
+    const bothWait = [
+      { projectId: 'A', ym: '2026-10', status: 'expected', amount: 300 },
+      { projectId: 'A', ym: '2026-10', status: 'expected', amount: 200 },
+    ];
+    // Ячейка красная с суммой первой части.
+    expect(maintenanceNotCame([site('A', 500, '2026-06-20')], bothWait, new Map(), '2026-10')).toBe(300);
+  });
+
+  it('до месяца договора и без тарифа — ячейки нет, долга нет; сайты складываются', () => {
+    const sites = [site('A', 500, '2026-06-20'), site('B', 300, '2026-11-02'), site('Z', 0, null), site('N', 200, null)];
+    // B — договор с ноября, Z — без тарифа, N — без даты договора (как в таблице — каждый месяц).
+    expect(maintenanceNotCame(sites, [], new Map(), '2026-10')).toBe(700);
   });
 });
