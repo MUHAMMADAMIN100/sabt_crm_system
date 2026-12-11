@@ -19,7 +19,7 @@
 //   рассрочка сотрудника     — «Рассрочки», окно месяца
 //   зарплата                 — ссылка на ведомость нужного месяца
 //   обычная операция         — форма операции «Транзакций»
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -93,12 +93,21 @@ function useAccount(accounts: any[], withDefault: boolean) {
 function useRunner(onClose: () => void) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  async function run(fn: () => Promise<unknown>, done: string, opts?: { all?: boolean; confirm?: { text: string; label: string } }) {
-    if (busy) return;
+  // Действие уже идёт (или ждёт ответа на вопрос): второй клик не открывает
+  // второй вопрос и не шлёт запрос дважды (11.12.2026, ревью).
+  const pending = useRef(false);
+  async function run(fn: () => Promise<unknown>, done: string, opts?: {
+    all?: boolean; confirm?: { text: string; label: string };
+    /** Ошибка — всё равно закрыть карточку: первый шаг мог пройти, и та же
+     *  кнопка повторила бы его (план обслуживания создался бы дважды). */
+    closeOnError?: boolean;
+  }) {
+    if (busy || pending.current) return;
+    pending.current = true;
     // Отмена денег — только с вопросом, кнопка повторяет действие.
     if (opts?.confirm && !(await finConfirm(opts.confirm.text, {
       title: opts.confirm.label, danger: true, confirmLabel: opts.confirm.label, cancelLabel: 'Оставить как есть',
-    }))) return;
+    }))) { pending.current = false; return; }
     setBusy(true);
     const refresh = () => (opts?.all ? invalidateFinanceAll : invalidateFinance)(qc);
     try {
@@ -109,7 +118,9 @@ function useRunner(onClose: () => void) {
     } catch (e) {
       toast.error(apiErr(e));
       refresh();
+      pending.current = false;
       setBusy(false);
+      if (opts?.closeOnError) onClose();
     }
   }
   return { busy, run };
@@ -428,7 +439,8 @@ function SubscriptionPayForm({ item, ym, name, edit, link, onClose }: {
   item: any; ym: string; name: string; edit: ReactNode; link: ReactNode; onClose: () => void;
 }) {
   const accounts = useActiveAccounts();
-  const { data: categories = [] } = useQuery({ queryKey: ['finref', 'categories'], queryFn: () => financeApi.categories() });
+  const catQ = useQuery({ queryKey: ['finref', 'categories'], queryFn: () => financeApi.categories() });
+  const categories = (catQ.data as any[]) || [];
   const [accountId, setAccountId] = useAccount(accounts, true);
   const { busy, run } = useRunner(onClose);
   const sub = item.sub || {};
@@ -447,12 +459,15 @@ function SubscriptionPayForm({ item, ym, name, edit, link, onClose }: {
   });
   const amt = parseAmount(amount);
   const over = amt > remaining + 0.005;
-  const can = amt > 0 && !over && !!accountId && !!date && !futureDate(date);
+  // Пока категории грузятся — ждём: иначе расход ушёл бы без категории
+  // «Аренда»/«Подписки» (11.12.2026, ревью). Не загрузились — как на родной
+  // странице, без категории.
+  const can = amt > 0 && !over && !!accountId && !!date && !futureDate(date) && !catQ.isLoading;
   const otherMonth = !!date && !futureDate(date) && date.slice(0, 7) !== ym;
 
   function pay() {
     if (!can) return;
-    const category = (categories as any[]).find((c) => c.key === (sub.kind === 'rent' ? 'rent' : 'subscription'));
+    const category = categories.find((c) => c.key === (sub.kind === 'rent' ? 'rent' : 'subscription'));
     run(() => financeApi.createOperation({
       type: 'expense', amount: amt, date, accountId,
       categoryId: category?.id, subscriptionId: item.subscriptionId, comment: name,
@@ -519,6 +534,16 @@ function SmmForecastActions({ item, ym, onClose }: { item: any; ym: string; onCl
   const row = (((q.data as any)?.rows || []) as any[]).find((r) => r?.project?.id === item.projectId);
   const status = isLate(item) ? 'Срок прошёл' : 'Ждём оплату';
   if (q.isLoading) return <Box status={status}><Hint>Загружаю данные SMM…</Hint>{link}</Box>;
+  // Сбой загрузки — не «клиента нет в таблице» (11.12.2026, ревью).
+  if (q.isError) {
+    return (
+      <Box status={status}>
+        <Hint tone="neg">Не удалось загрузить данные SMM: {apiErr(q.error)}</Hint>
+        <button className="btn" disabled={q.isFetching} onClick={() => q.refetch()}>Повторить</button>
+        {link}
+      </Box>
+    );
+  }
   if (!row) return <Box status={status}><Hint>Клиента нет в таблице SMM за {monthLabel(ym, true)} — отметьте оплату там.</Hint>{link}</Box>;
   const plan = [row.part1, row.part2].find((p: any) => p && p.status === 'expected')
     ?? (row.nextDue && row.nextDue.ym <= ym ? { plannedId: row.nextDue.plannedId, amount: row.nextDue.amount, dueDate: row.nextDue.dueDate } : null);
@@ -604,7 +629,7 @@ function MaintenanceForecastActions({ item, ym, onClose }: { item: any; ym: stri
         const created = await financeApi.createPlanned({ projectId: item.projectId, ym, amount: tariff, dueDate: String(item.date).slice(0, 10) });
         await financeApi.receivePlanned(created.id, { accountId, date, amount: amt });
       }
-    }, `Получено ${money(amt)}`);
+    }, `Получено ${money(amt)}`, { closeOnError: partial });
   }
   return (
     <Box status={isLate(item) ? 'Срок прошёл' : 'Ждём оплату'}>

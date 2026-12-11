@@ -122,8 +122,8 @@ describe('FinancePlanningPage', () => {
     fireEvent.click(within(cellOf(25)).getByText('Аренда офиса'));
     const dialog = screen.getByRole('dialog', { name: 'Операция' });
     await waitFor(() => expect((within(dialog).getByLabelText('Со счёта') as HTMLSelectElement).value).toBe('acc-alif'));
-    await waitFor(() => expect(api.categories).toHaveBeenCalled());
-    await act(async () => {});
+    // Категории загрузились — кнопка доступна (без них расход ушёл бы без категории).
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /^Оплатить/ })).not.toBeDisabled());
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /^Оплатить/ })); });
     expect(api.createOperation).toHaveBeenCalledWith({
       type: 'expense', amount: 6000, date: '2026-11-14', accountId: 'acc-alif',

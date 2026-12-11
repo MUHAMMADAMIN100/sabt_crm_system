@@ -35,7 +35,7 @@ function renderActions(item: any, extra: { ym?: string; onOpenForm?: any } = {})
 }
 const btn = (name: string | RegExp) => screen.getByRole('button', { name });
 const accountsLoaded = (label: string) =>
-  waitFor(() => expect(within(screen.getByLabelText(label)).getAllByRole('option', { name: 'Алиф' }).length).toBe(1));
+  waitFor(() => expect(within(screen.getByLabelText(label)).getAllByRole('option', { name: /^Алиф/ }).length).toBe(1));
 async function click(el: HTMLElement) { await act(async () => { fireEvent.click(el); }); }
 /** Отмена денег — только после подтверждения: жмём кнопку в окне вопроса. */
 async function confirm(label: string) {
@@ -75,8 +75,8 @@ describe('PlanItemActions', () => {
       expect(screen.getByText(/Частичная оплата/)).toBeInTheDocument();
       await click(btn('Отметить полученной'));
       expect(api.receivePlanned).toHaveBeenCalledWith('p1', { accountId: 'acc-alif', date: '2026-11-14', amount: 4000 });
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(toast.success).toHaveBeenCalled();
-      expect(onClose).toHaveBeenCalled();
     });
 
     it('больше плана и дата в будущем — кнопка недоступна', async () => {
@@ -107,8 +107,18 @@ describe('PlanItemActions', () => {
       const { onClose } = renderActions({ ...plan, done: true, date: '2026-11-06' });
       fireEvent.click(btn('Отменить оплату'));
       await confirm('Отменить оплату');
-      expect(api.unreceivePlanned).toHaveBeenCalledWith('p1');
-      expect(onClose).toHaveBeenCalled();
+      await waitFor(() => expect(api.unreceivePlanned).toHaveBeenCalledWith('p1'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('двойной клик по «Отменить оплату» — один вопрос и один запрос', async () => {
+      renderActions({ ...plan, done: true });
+      fireEvent.click(btn('Отменить оплату'));
+      fireEvent.click(btn('Отменить оплату'));
+      await screen.findByRole('alertdialog');
+      expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+      await confirm('Отменить оплату');
+      await waitFor(() => expect(api.unreceivePlanned).toHaveBeenCalledTimes(1));
     });
 
     it('«Оставить как есть» — ничего не отменяет', async () => {
@@ -124,9 +134,9 @@ describe('PlanItemActions', () => {
       const { onClose } = renderActions(plan);
       await accountsLoaded('На счёт');
       await click(btn('Отметить полученной'));
-      expect(toast.error).toHaveBeenCalled();
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
       expect(onClose).not.toHaveBeenCalled();
-      expect(btn('Отметить полученной')).not.toBeDisabled();
+      await waitFor(() => expect(btn('Отметить полученной')).not.toBeDisabled());
     });
   });
 
@@ -151,7 +161,7 @@ describe('PlanItemActions', () => {
       renderActions({ ...bank, done: true, date: '2026-11-10' });
       fireEvent.click(btn('Отменить оплату'));
       await confirm('Отменить оплату');
-      expect(api.unreceivePlanned).toHaveBeenCalledWith('b1');
+      await waitFor(() => expect(api.unreceivePlanned).toHaveBeenCalledWith('b1'));
     });
   });
 
@@ -197,7 +207,7 @@ describe('PlanItemActions', () => {
       renderActions({ ...tranche, done: true, receivedTxId: 'tx9', date: '2026-11-05' });
       fireEvent.click(btn('Отменить оплату'));
       await confirm('Отменить оплату');
-      expect(api.cancelDebtPayment).toHaveBeenCalledWith('d1', 'tx9');
+      await waitFor(() => expect(api.cancelDebtPayment).toHaveBeenCalledWith('d1', 'tx9'));
     });
   });
 
@@ -211,15 +221,21 @@ describe('PlanItemActions', () => {
     it('«Оплатить» — расход со счёта (createOperation) с категорией аренды', async () => {
       const { onClose } = renderActions(rent);
       await accountsLoaded('Со счёта');
-      await waitFor(() => expect(api.categories).toHaveBeenCalled());
-      await act(async () => {});
+      await waitFor(() => expect(btn(/^Оплатить/)).not.toBeDisabled());
       expect((screen.getByLabelText('Дата списания') as HTMLInputElement).value).toBe('2026-11-14');
       await click(btn(/^Оплатить/));
       expect(api.createOperation).toHaveBeenCalledWith({
         type: 'expense', amount: 6000, date: '2026-11-14', accountId: 'acc-alif',
         categoryId: 'c-rent', subscriptionId: 's1', comment: 'Аренда офиса',
       });
-      expect(onClose).toHaveBeenCalled();
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('пока категории грузятся — «Оплатить» недоступна', async () => {
+      api.categories.mockReturnValue(new Promise(() => {}));
+      renderActions(rent);
+      await accountsLoaded('Со счёта');
+      expect(btn(/^Оплатить/)).toBeDisabled();
     });
 
     it('прошлый месяц — дата по умолчанию день оплаты в нём', () => {
@@ -244,8 +260,8 @@ describe('PlanItemActions', () => {
       expect(screen.getByText('Оплачено')).toBeInTheDocument();
       fireEvent.click(btn('Отменить оплату'));
       await confirm('Отменить оплату');
+      await waitFor(() => expect(api.unmarkSubPaid).toHaveBeenCalledWith('s1', { ym: '2026-11' }));
       expect(api.removeMonthExpenses).toHaveBeenCalledWith({ ym: '2026-11', subscriptionId: 's1' });
-      expect(api.unmarkSubPaid).toHaveBeenCalledWith('s1', { ym: '2026-11' });
     });
 
     it('«Изменить позицию» открывает форму позиции', () => {
@@ -288,6 +304,16 @@ describe('PlanItemActions', () => {
       expect(api.receivePlanned).toHaveBeenCalledWith('pl-1', { accountId: 'acc-alif', date: '2026-11-14' });
     });
 
+    it('сбой загрузки данных SMM — ошибка и «Повторить», а не «клиента нет»', async () => {
+      api.incomeDirectionDetail.mockRejectedValue({ response: { data: { message: 'Сервер недоступен' } } });
+      renderActions(fc);
+      expect(await screen.findByText(/Не удалось загрузить данные SMM: Сервер недоступен/)).toBeInTheDocument();
+      expect(screen.queryByText(/Клиента нет в таблице SMM/)).not.toBeInTheDocument();
+      api.incomeDirectionDetail.mockResolvedValue({ rows: [] });
+      await click(btn('Повторить'));
+      expect(await screen.findByText(/Клиента нет в таблице SMM/)).toBeInTheDocument();
+    });
+
     it('клиента нет в таблице — подсказка и ссылка', async () => {
       renderActions(fc);
       expect(await screen.findByText(/Клиента нет в таблице SMM/)).toBeInTheDocument();
@@ -312,7 +338,18 @@ describe('PlanItemActions', () => {
       fireEvent.change(screen.getByLabelText('Получено, сомони'), { target: { value: '1000' } });
       await click(btn('Отметить полученной'));
       expect(api.createPlanned).toHaveBeenCalledWith({ projectId: 'p-m', ym: '2026-11', amount: 3000, dueDate: '2026-11-20' });
-      expect(api.receivePlanned).toHaveBeenCalledWith('new-plan', { accountId: 'acc-alif', date: '2026-11-14', amount: 1000 });
+      await waitFor(() => expect(api.receivePlanned).toHaveBeenCalledWith('new-plan', { accountId: 'acc-alif', date: '2026-11-14', amount: 1000 }));
+    });
+
+    it('часть: план создан, а «получено» упало — карточка закрывается (повтор не создаст второй план)', async () => {
+      api.createPlanned.mockResolvedValue({ id: 'new-plan' });
+      api.receivePlanned.mockRejectedValue({ response: { data: { message: 'Сбой' } } });
+      const { onClose } = renderActions(fc);
+      await accountsLoaded('На счёт');
+      fireEvent.change(screen.getByLabelText('Получено, сомони'), { target: { value: '1000' } });
+      await click(btn('Отметить полученной'));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalled();
     });
   });
 
@@ -343,6 +380,15 @@ describe('PlanItemActions', () => {
       expect(btn('✓ Получил')).toBeInTheDocument();
     });
 
+    it('из зарплаты — сумма месяца меняется, пока месяц открыт', async () => {
+      api.installments.mockResolvedValue({ rows: [instRow('salary', entry())], latestOpenYm: '2026-11' });
+      renderActions(item('salary'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Изменить сумму месяца' }));
+      fireEvent.change(screen.getByLabelText('Удержать из зарплаты за ноябрь'), { target: { value: '800' } });
+      await click(btn('Сохранить сумму'));
+      expect(api.setInstallmentMonth).toHaveBeenCalledWith('i1', { ym: '2026-11', amount: 800 });
+    });
+
     it('платит отдельно — платёж на выбранный счёт', async () => {
       api.installments.mockResolvedValue({ rows: [instRow('separate', entry())], latestOpenYm: '2026-11' });
       renderActions({ ...item('separate'), type: 'income' });
@@ -371,7 +417,7 @@ describe('PlanItemActions', () => {
       renderActions({ ...item('separate'), type: 'income' });
       fireEvent.click(await screen.findByRole('button', { name: /^Отменить получение/ }));
       await confirm('Отменить получение');
-      expect(api.removeInstallmentPayment).toHaveBeenCalledWith('i1', 'pay1');
+      await waitFor(() => expect(api.removeInstallmentPayment).toHaveBeenCalledWith('i1', 'pay1'));
     });
   });
 
