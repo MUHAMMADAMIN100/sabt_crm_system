@@ -2,163 +2,30 @@
 // (выбор владельца 03.11.2026): итоги месяца, фильтры, значки статуса,
 // просроченное красным. Режим «К прогнозу» и корректировки убраны — месяцы
 // вперёд теперь в «Расходе» → «3 месяца / 6 месяцев / 1 год».
-import { useEffect, useId, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+// 11.12.2026: карточка «Просрочено» убрана; в карточке операции — те же
+// действия, что на её родной странице (PlanItemActions.tsx).
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { financeApi } from '@/services/api.service';
-import { apiErr, currentYm, shiftYm, todayISO, useYmParam, withYm } from './finlib';
+import { apiErr, currentYm, shiftYm, todayISO, useYmParam } from './finlib';
 import { FinLoadError, FinLoading, invalidateFinanceAll, keepMonth } from './FinKit';
 import FinIcon from './FinIcon';
 import MonthNav from './MonthNav';
 import PlanCalendar from './PlanCalendar';
+import PlanItemActions, { type PlanForm } from './PlanItemActions';
 import TransactionModal from './TransactionModal';
+import { DebtFormModal, SubFormModal } from './FinForms';
 import { buildLateOther, buildMonthItems } from './planItems';
+import { resolvePlanItem } from './planItemData';
 import './finance.css';
-
-/** Управление статусом операции в модалке «Планирования»: отметить
- *  полученной/оплаченной или вернуть в план. Работает для план-платежей
- *  (id `pp-…`) и подписок (`sub-…`); для остальных просто показывает статус. */
-function PlanningStatusControl({ item, ym, onClose }: { item: any; ym: string; onClose: () => void }) {
-  const qc = useQueryClient();
-  const { data: accounts = [] } = useQuery({ queryKey: ['finref', 'accounts'], queryFn: () => financeApi.accounts() });
-  const activeAccounts = ((accounts as any[]) || []).filter((a) => !a.archived);
-  const [accountId, setAccountId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const fieldId = useId();
-  // Дата оплаты (08.11.2026): у просроченного по умолчанию — сегодня. Раньше
-  // бралась дата срока, и оплата, пришедшая сегодня, задним числом уходила в
-  // прошлый месяц.
-  // Плановую оплату (pp-) будущей датой сервер не принимает (15.11.2026):
-  // деньги пришли сегодня или раньше — по умолчанию сегодня, а не срок.
-  const [payDate, setPayDate] = useState(() => {
-    const d = String(item.date || '').slice(0, 10);
-    const today = todayISO();
-    if (String(item.id || '').startsWith('pp-')) return today;
-    return d && d < today ? today : (d || today);
-  });
-  useEffect(() => { if (!accountId && activeAccounts.length) setAccountId(activeAccounts[0].id); }, [activeAccounts, accountId]);
-
-  const id = String(item.id || '');
-  const isPlan = id.startsWith('pp-');
-  const isSub = id.startsWith('sub-');
-  const done = !!item.done;
-  const income = item.type === 'income';
-  const doneLabel = done ? (income ? 'Получено' : 'Оплачено') : 'Запланировано';
-
-  if (id.startsWith('inst-')) {
-    // Рассрочка: отмечают на её странице — там же перенос даты и пропуск.
-    const late = String(item.comment || '').includes('просрочено');
-    const label = item.installmentMethod === 'separate'
-      ? (done ? 'Получено' : late ? 'Просрочено' : 'Ожидается')
-      : (done ? (item.installmentReceived === false ? 'На рассрочку' : 'Удержано из зарплаты') : 'Удержим из зарплаты');
-    return (
-      <div className="cal-item-rows">
-        <div className="cal-item-row"><span>Статус</span><b>{label}</b></div>
-        <Link to="/finance/expense/installments" className="btn sm" style={{ alignSelf: 'flex-start', marginTop: 8 }}>Открыть рассрочки</Link>
-      </div>
-    );
-  }
-  if (id.startsWith('smmdue-')) {
-    // Оплату SMM-клиента отмечают на странице SMM — там же частичная оплата.
-    return (
-      <div className="cal-item-rows">
-        <div className="cal-item-row"><span>Статус</span><b>Срок прошёл</b></div>
-        {/* Просрочку SMM считаем по данным текущего месяца — там её и видно. */}
-        <Link to={withYm('/finance/income/smm', currentYm())} className="btn sm" style={{ alignSelf: 'flex-start', marginTop: 8 }}>Открыть SMM</Link>
-      </div>
-    );
-  }
-  if (id.startsWith('due-')) {
-    // Долг со сроком «вернуть до»: отдают на странице «Долги» (сразу или траншем).
-    return (
-      <div className="cal-item-rows">
-        <div className="cal-item-row"><span>Статус</span><b>{item.date < todayISO() ? 'Срок прошёл' : 'Вернуть до этого дня'}</b></div>
-        {/* Срок долга — в этом же месяце календаря: «Долги» открываем на нём. */}
-        <Link to={withYm('/finance/expense/debts', ym)} className="btn sm" style={{ alignSelf: 'flex-start', marginTop: 8 }}>Открыть долги</Link>
-      </div>
-    );
-  }
-  if (id.startsWith('fc-')) {
-    // Прогноз по тарифу (14.11.2026): оплату клиента отмечают на странице
-    // направления — раньше карточка была тупиком без действий.
-    const dir = item.direction === 'maintenance' ? 'maintenance' : 'smm';
-    return (
-      <div className="cal-item-rows">
-        <div className="cal-item-row"><span>Статус</span><b>{item.date < todayISO() ? 'Срок прошёл' : 'Ждём оплату'}</b></div>
-        <Link to={withYm(`/finance/income/${dir}`, ym)} className="btn sm" style={{ alignSelf: 'flex-start', marginTop: 8 }}>
-          {dir === 'maintenance' ? 'Открыть обслуживание' : 'Открыть SMM'}
-        </Link>
-      </div>
-    );
-  }
-  if (id.startsWith('salary-') || id.startsWith('salpaid-')) {
-    // Зарплату выплачивают в ведомости за прошлый месяц.
-    return (
-      <div className="cal-item-rows">
-        <div className="cal-item-row"><span>Статус</span><b>{doneLabel}</b></div>
-        <Link to={withYm('/finance/expense/salary', item.salaryYm || shiftYm(ym, -1))} className="btn sm" style={{ alignSelf: 'flex-start', marginTop: 8 }}>Открыть зарплату</Link>
-      </div>
-    );
-  }
-  if (!isPlan && !isSub) {
-    return <div className="cal-item-rows"><div className="cal-item-row"><span>Статус</span><b>{doneLabel}</b></div></div>;
-  }
-  const rawId = isPlan ? id.slice(3) : id.slice(4);
-  const itemDate = String(item.date || '').slice(0, 10) || todayISO();
-  const today = todayISO();
-  // Оплату плана будущей датой не отправляем — сервер её отклонит (15.11.2026).
-  const futurePay = isPlan && !!payDate && payDate > today;
-
-  async function mark() {
-    if (busy || (isPlan && !accountId) || futurePay) return;
-    setBusy(true);
-    try {
-      if (isPlan) await financeApi.receivePlanned(rawId, { accountId, date: payDate || (itemDate > today ? today : itemDate) });
-      else await financeApi.markSubPaid(rawId, { ym, date: payDate || itemDate });
-      invalidateFinanceAll(qc); onClose();
-    } catch (e) { toast.error(apiErr(e)); setBusy(false); }
-  }
-  async function revert() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      if (isPlan) await financeApi.unreceivePlanned(rawId);
-      else await financeApi.unmarkSubPaid(rawId, { ym });
-      invalidateFinanceAll(qc); onClose();
-    } catch (e) { toast.error(apiErr(e)); setBusy(false); }
-  }
-
-  return (
-    <div className="cal-item-status">
-      <div className="cal-item-status-head">Статус: <b>{doneLabel}</b></div>
-      {done ? (
-        <button className="btn ghost" disabled={busy} onClick={revert}>Вернуть в план</button>
-      ) : (
-        <>
-          {isPlan && (
-            <div className="field"><label htmlFor={`${fieldId}-acc`}>{income ? 'На счёт' : 'Со счёта'}</label>
-              <select id={`${fieldId}-acc`} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                {activeAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </div>
-          )}
-          <div className="field"><label htmlFor={`${fieldId}-date`}>{income ? 'Когда пришли деньги' : 'Когда оплатили'}</label>
-            <input id={`${fieldId}-date`} type="date" max={isPlan ? today : undefined} value={payDate} onChange={(e) => setPayDate(e.target.value)} />
-          </div>
-          {futurePay && <p className="mini neg" style={{ margin: 0 }}>Дата оплаты не может быть позже сегодняшней.</p>}
-          <button className="btn primary" disabled={busy || (isPlan && !accountId) || futurePay} onClick={mark}>
-            {income ? 'Отметить полученной' : 'Отметить оплаченной'}
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
 
 export default function FinancePlanningPage() {
   const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
+  // Форма родной страницы, открытая из карточки операции (11.12.2026):
+  // правка операции, позиции аренды/подписки, плана долга.
+  const [form, setForm] = useState<PlanForm | null>(null);
   // Месяц — в адресе (?ym=, с заменой шага, 08.11.2026), как на других
   // страницах «Финансов»: вернулись «Назад» из долгов или SMM — тот же месяц.
   const [calYm, setCalYm] = useYmParam();
@@ -177,7 +44,8 @@ export default function FinancePlanningPage() {
   const debtsQ = useQuery({ queryKey: ['finance', 'debts'], queryFn: () => financeApi.debts() });
   // SMM-оплаты не лежат плановыми платежами — сроки считает страница SMM.
   // Берём её же данные на сегодня (тот же ключ, кэш общий), чтобы просрочки
-  // SMM-клиентов попали в «Просрочено» (08.11.2026: не было Комерцбанка и Chrono).
+  // SMM-клиентов попали в строку «и ещё N просрочено с прошлых месяцев»
+  // (08.11.2026: не было Комерцбанка и Chrono).
   const nowYm = currentYm();
   const smmQ = useQuery({
     queryKey: ['finance', 'income-direction', 'smm', nowYm, ''],
@@ -221,6 +89,13 @@ export default function FinancePlanningPage() {
     planned: plannedQ.data || [], projects: projectsQ.data || [], debts: debtsQ.data || [],
     smmRows: (smmQ.data as any)?.rows || [],
   }), [calYm, plannedQ.data, projectsQ.data, debtsQ.data, smmQ.data]);
+
+  // Записи, по которым карточка операции находит план, долг, позицию или
+  // операцию журнала для своих действий (11.12.2026).
+  const itemSources = {
+    ym: calYm, planned: plannedQ.data || [], projects: projectsQ.data || [], debts: debtsQ.data || [],
+    subscriptions: subsQ.data || [], txItems: txMonthQ.data?.items || [],
+  };
 
   // Перетаскивание операции на другой день сохраняет дату в записи:
   // разовая → дата операции, план-платёж → срок оплаты, подписка → день оплаты.
@@ -272,10 +147,16 @@ export default function FinancePlanningPage() {
       {failed ? <FinLoadError onRetry={() => all.forEach((q) => q.isError && q.refetch())} />
         : loading ? <FinLoading cards={3} /> : (
           <PlanCalendar ym={calYm} txns={calTxns} lateOther={lateOther}
-            renderStatusControl={(item, close) => <PlanningStatusControl item={item} ym={calYm} onClose={close} />}
+            renderStatusControl={(item, close) => (
+              <PlanItemActions item={resolvePlanItem(item, itemSources)} ym={calYm} onClose={close}
+                onOpenForm={(f) => { close(); setForm(f); }} />
+            )}
             onMoveItem={movePlanItem} canMoveItem={canMovePlanItem} />
         )}
       {adding && <TransactionModal onClose={() => setAdding(false)} />}
+      {form?.kind === 'tx' && <TransactionModal initial={form.tx} onClose={() => setForm(null)} />}
+      {form?.kind === 'sub' && <SubFormModal sub={form.sub} onClose={() => setForm(null)} />}
+      {form?.kind === 'debt' && <DebtFormModal debt={form.debt} onClose={() => setForm(null)} />}
     </div>
   );
 }

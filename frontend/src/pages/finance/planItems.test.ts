@@ -181,7 +181,8 @@ describe('Планирование: зарплата', () => {
         { id: 'c', type: 'expense', employeeId: 'e3', date: '2026-11-11', amount: 999, status: 'cancelled' },
       ],
     }));
-    expect(byId(items, 'salpaid-2026-11-10')).toMatchObject({ amount: 18000, done: true, salaryYm: '2026-10' });
+    // Подпись короткая (11.12.2026): кому и сколько — в карточке операции.
+    expect(byId(items, 'salpaid-2026-11-10')).toMatchObject({ amount: 18000, done: true, salaryYm: '2026-10', comment: 'Зарплаты' });
     expect(byId(items, 'salpaid-2026-11-11')).toBeUndefined();
     expect(byId(items, 'salary-2026-11')).toMatchObject({ date: TODAY, amount: 12000, done: false });
   });
@@ -220,6 +221,8 @@ describe('Планирование: прочие операции', () => {
     }));
     expect(ids(items)).toEqual(['misc-2026-11-02', 'tx-c']);
     expect(byId(items, 'misc-2026-11-02')).toMatchObject({ amount: 170, done: true });
+    // id операций — чтобы каждую открыть из карточки (11.12.2026).
+    expect([...byId(items, 'misc-2026-11-02').txIds].sort()).toEqual(['a', 'b']);
   });
 });
 
@@ -268,8 +271,11 @@ describe('Планирование: рассрочки сотрудников', 
         { key: 'i2:2026-11', installmentId: 'i2', ym: '2026-11', date: '2026-11-10', amount: 500, outstanding: 500, status: 'planned', method: 'salary', employeeName: 'Фарзона', name: 'Ноутбук', remaining: 2000 },
       ],
     }));
-    expect(byId(items, 'inst-i1:2026-11')).toMatchObject({ date: TODAY, amount: 600, type: 'income', done: false });
-    expect(byId(items, 'inst-i2:2026-11')).toMatchObject({ type: 'note', amount: 500 });
+    // Просрочено — флагом для янтарной точки, без слова в подписи (11.12.2026).
+    expect(byId(items, 'inst-i1:2026-11')).toMatchObject({
+      date: TODAY, amount: 600, type: 'income', done: false, overdue: true, comment: 'Рассрочка · Бехруз',
+    });
+    expect(byId(items, 'inst-i2:2026-11')).toMatchObject({ type: 'note', amount: 500, overdue: false, comment: 'Рассрочка · Фарзона' });
     expect(total(items, 'income')).toBe(600);
   });
 });
