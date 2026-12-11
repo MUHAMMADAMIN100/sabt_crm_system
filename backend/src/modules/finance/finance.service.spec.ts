@@ -274,6 +274,86 @@ describe('FinanceService correctness', () => {
     expect(result.debts.dueMonth).toBe(75);
   });
 
+  // «Расход» (11.12.2026, владелец: «на карточке одна зарплата, внутри
+  // другая, на графике третья»): зарплата месяца — ведомость прошлого месяца,
+  // одно правило для карточки, ведомости, «Всего», графика и периода.
+  describe('«Расход»: один расчёт месяца', () => {
+    const emp = {
+      id: 'e1', name: 'Сотрудник', role: 'designer', userId: null, category: null,
+      salary: 5_000, hireDate: '2026-03-01', terminationDate: null, status: 'active',
+      employmentHistory: null, salaryHistory: { '2026-03': 5_000 }, salarySnapshots: null,
+      advances: null, bonuses: null, fines: null, vacations: null,
+    };
+    const sub = { id: 'sub-1', name: 'Аренда', amount: 1_000, active: true, dueDate: null, endDate: null, paidMarks: null };
+    const txs = [
+      // Октябрь: аванс в октябре, доплата 10 ноября, 500 ещё не выдали.
+      transaction({ id: 'adv-oct', amount: 2_000, employeeId: 'e1', date: '2026-10-20', salaryYm: '2026-10', comment: 'Аванс' }),
+      transaction({ id: 'pay-oct', amount: 2_500, employeeId: 'e1', date: '2026-11-10', salaryYm: '2026-10', comment: 'Зарплата' }),
+      // Аванс за ноябрь — это уже «Расход» декабря.
+      transaction({ id: 'adv-nov', amount: 1_000, employeeId: 'e1', date: '2026-11-20', salaryYm: '2026-11', comment: 'Аванс' }),
+      transaction({ id: 'rent-nov', amount: 400, subscriptionId: 'sub-1', date: '2026-11-05' }),
+      transaction({ id: 'other-nov', amount: 300, date: '2026-11-12' }),
+    ];
+
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-11-25T07:00:00Z'));
+      jest.spyOn(service as any, 'maps').mockResolvedValue({
+        ...emptyMaps,
+        employees: [emp], emp: new Map([[emp.id, emp]]),
+        subscriptions: [sub], sub: new Map([[sub.id, sub]]),
+      });
+      jest.spyOn(service as any, 'installmentsByEmployee').mockResolvedValue(new Map());
+      // Как SQL salaryTxForMonth: месяц начисления, у старых — по дате.
+      jest.spyOn(service as any, 'salaryTxForMonth').mockImplementation(async (ym: any) =>
+        txs.filter(t => t.employeeId && (t.salaryYm === ym || (!t.salaryYm && t.date.startsWith(ym)))));
+      txRepo.find.mockImplementation(async (options: any) => {
+        const range = options?.where?.date;
+        if (!range) return txs;
+        const [from, to] = range.value ?? range._value;
+        return txs.filter(t => t.date >= from && t.date <= to);
+      });
+      employeeRepo.find.mockResolvedValue([emp]);
+      subscriptionRepo.find.mockResolvedValue([sub]);
+      plannedPaymentRepo.find.mockResolvedValue([]);
+      (dataSource as any).query = jest.fn().mockResolvedValue([]);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('карточка «Зарплата» = ведомость прошлого месяца (выплачено + к выплате), а не деньги по дате', async () => {
+      const summary = await service.expenseSummary('2026-11');
+      const payroll = await service.expenseDetail('salary', '2026-10') as any;
+
+      // Было: по дате в ноябре 2 500 + 1 000 = 3 500. Стало: за октябрь 5 000.
+      expect(summary.salary).toMatchObject({ payrollYm: '2026-10', payDate: '2026-11-10', paid: 4_500, toPay: 500, total: 5_000 });
+      expect(summary.month.lines.salary).toEqual({ fact: 4_500, left: 500, total: 5_000 });
+      expect(payroll.cards.paid).toBe(summary.salary.paid);
+      expect(payroll.cards.toPay).toBe(summary.salary.toPay);
+      expect(payroll.cards.paid + payroll.cards.toPay).toBe(summary.month.lines.salary.total);
+    });
+
+    it('«Всего расходов» = сумма карточек', async () => {
+      const { month } = await service.expenseSummary('2026-11');
+      expect(month.lines.rent).toEqual({ fact: 400, left: 600, total: 1_000 });
+      expect(month.lines.other).toEqual({ fact: 300, left: 0, total: 300 });
+      expect(month.total).toEqual({ fact: 5_200, left: 1_100, total: 6_300 });
+      const sum = Object.values(month.lines).reduce((acc: number, l: any) => acc + l.total, 0);
+      expect(month.total.total).toBe(sum);
+    });
+
+    it('график и период — те же числа, что карточки', async () => {
+      const { month } = await service.expenseSummary('2026-11');
+      const chart = await service.expenseChart('2026-11', 0);
+      const row = chart.rows.find(r => r.ym === '2026-11')!;
+      for (const [key, line] of Object.entries(month.lines) as Array<[string, any]>) {
+        expect({ key, fact: row.fact[key], left: row.left[key] }).toEqual({ key, fact: line.fact, left: line.left });
+      }
+      expect(row.payrollYm).toBe('2026-10');
+
+      const plan = await service.expensePlan(3);
+      expect(plan.rows[0]).toMatchObject({ ym: '2026-11', salary: 500, rent: 600, total: month.total.left });
+    });
+  });
+
   it('excludes future, pending and cancelled transactions from the current account balance', async () => {
     accountRepo.find.mockResolvedValue([{
       id: 'account-1',
