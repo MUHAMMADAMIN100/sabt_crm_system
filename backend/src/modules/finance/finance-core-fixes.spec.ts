@@ -223,3 +223,29 @@ describe('п.4 — счёт с остатком не в архив', () => {
     expect(accRepo.save).toHaveBeenCalledWith(expect.objectContaining({ archived: false, name: 'Алиф банк' }));
   });
 });
+
+describe('п.5 — автоштраф за опоздание не обрывается на выплаченном месяце', () => {
+  it('у одного месяц зафиксирован — его пропускаем, второго штрафуем', async () => {
+    const { service, empRepo, lateRepo } = build();
+    jest.spyOn(service, 'lateOfDay').mockResolvedValue({
+      date: '2026-12-10', amountPerLate: 50, fined: [], forgiven: [],
+      pending: [
+        { userId: 'u-frozen', employeeId: 'e-frozen', arrivedAt: '09:40', startsAt: '09:00' },
+        { userId: 'u-open', employeeId: 'e-open', arrivedAt: '09:30', startsAt: '09:00' },
+      ],
+    } as any);
+    empRepo.findOne.mockImplementation(async ({ where }: any) => (where.id === 'e-frozen'
+      ? { id: 'e-frozen', salarySnapshots: { '2026-12': { paid: 5000 } } }
+      : { id: 'e-open', salarySnapshots: null }));
+    lateRepo.save.mockImplementation(async (v: any) => ({ id: `d-${v.userId}`, ...v }));
+    const add = jest.spyOn(service, 'addEmployeeDeduction').mockResolvedValue(undefined as any);
+
+    const res = await service.applyLateFines({ date: '2026-12-10', amount: 50 });
+
+    expect(res).toMatchObject({ created: 1, finedUserIds: ['u-open'], skippedFrozen: 1 });
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith('e-open', expect.objectContaining({ kind: 'fine', ym: '2026-12', amount: 50 }));
+    // Решение по пропущенному не создано — он остаётся в «не разобрано».
+    expect(lateRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-frozen' }));
+  });
+});

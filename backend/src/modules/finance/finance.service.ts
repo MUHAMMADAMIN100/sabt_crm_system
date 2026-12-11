@@ -5254,9 +5254,21 @@ export class FinanceService implements OnModuleInit {
     const ym = view.date.slice(0, 7);
     let created = 0;
     const finedUserIds: string[] = [];
+    const skippedFrozen: string[] = [];
     for (const item of view.pending) {
       if (dto.userIds?.length && !dto.userIds.includes(item.userId)) continue;
       if (!item.employeeId) continue;
+      // Месяц сотрудника уже выплачен и зафиксирован снимком (11.12.2026):
+      // штраф туда не впишешь. Раньше запись штрафа падала с ошибкой, и цикл
+      // обрывался — остальные опоздавшие (и автоштраф по крону) оставались
+      // без штрафа. Теперь человека пропускаем — он остаётся в «не разобрано»,
+      // решение за владельцем, — и идём дальше.
+      const target = await this.empRepo.findOne({ where: { id: item.employeeId } });
+      if (target && snapOf(target, ym)) {
+        this.logger.warn(`Штраф за опоздание ${view.date}: месяц ${ym} у сотрудника ${item.employeeId} уже выплачен — пропущен`);
+        skippedFrozen.push(item.userId);
+        continue;
+      }
       const note = `Опоздание ${view.date.slice(8, 10)}.${view.date.slice(5, 7)} — пришёл в ${item.arrivedAt}`;
       // Сначала решение — оно уникально по человеку и дню (15.11.2026): крон
       // и ручное «Оштрафовать» одновременно больше не пишут штраф дважды —
@@ -5293,7 +5305,7 @@ export class FinanceService implements OnModuleInit {
       created++;
       finedUserIds.push(item.userId);
     }
-    return { ok: true, created, date: view.date, finedUserIds };
+    return { ok: true, created, date: view.date, finedUserIds, skippedFrozen: skippedFrozen.length };
   }
 
   /** Простить: день разобран, завтра в списке не всплывёт. */
@@ -5343,7 +5355,7 @@ export class FinanceService implements OnModuleInit {
         `Смена начинается в ${item.startsAt}, вы отметились в ${item.arrivedAt}. Предупреждать о позднем приходе нужно заранее — тогда штрафа нет.`,
       ).catch(() => undefined);
     }
-    this.logger.log(`Авто-штрафы за ${view.date}: ${res.created}`);
+    this.logger.log(`Авто-штрафы за ${view.date}: ${res.created}${res.skippedFrozen ? `, пропущено (месяц уже выплачен): ${res.skippedFrozen}` : ''}`);
   }
 
   /** Отменить решение: штраф уходит из журнала, человек снова в списке. */

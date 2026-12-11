@@ -442,7 +442,8 @@ function LateFines() {
   }
   const apply = useMutation({
     mutationFn: () => financeApi.applyLateFines({ date: data?.date, amount, userIds: chosen.map(i => i.userId) }),
-    onSuccess: (r: any) => after(`Штрафов проведено: ${r?.created ?? 0}`),
+    // Месяц выплачен — штраф не вписать, человек остаётся в списке (11.12.2026).
+    onSuccess: (r: any) => after(`Штрафов проведено: ${r?.created ?? 0}${r?.skippedFrozen ? ` · пропущено ${r.skippedFrozen}: месяц уже выплачен` : ''}`),
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Не удалось провести'),
   })
   const forgive = useMutation({
