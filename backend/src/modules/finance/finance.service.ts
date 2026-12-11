@@ -498,6 +498,8 @@ const DIRECTION_CATEGORY_KEY: Record<string, string> = {
 /** Справочники + индексы по id (кэш на один запрос). */
 /** Кредит или рассрочка компании в банке — живёт в «Рассрочках», не в «Долгах». */
 const isBankDebt = (d?: { kind?: string | null } | null) => d?.kind === 'bank';
+/** Снимок месяца — единственная запись о выплате (старые месяцы из Notion). */
+export const SNAPSHOT_ONLY_PAYOUTS = 'Выплаты за этот месяц записаны без операций — открыть его нельзя, иначе история пропадёт';
 /** Правка операции, связанной с рассрочкой или банком (11.12.2026). */
 export const LINKED_INSTALLMENT_EDIT =
   'Эта оплата связана с рассрочкой. Чтобы изменить сумму, дату или тип, отмените её и проведите заново на странице «Рассрочки»';
@@ -5834,6 +5836,23 @@ export class FinanceService implements OnModuleInit {
         ?? periodRepo.create({ ym, status: 'open', closedAt: null, closedById: null, reopenedAt: null });
       const empRepo = em.getRepository(FinanceEmployee);
       const emps = await empRepo.find({ lock: { mode: 'pessimistic_write' } });
+      // Та же защита, что в unlockEmployeeMonth (11.12.2026): у старых месяцев
+      // (перенос из Notion) выплата записана только в снимке, операций нет —
+      // снять снимок значит потерять историю выплат. Проверяем всех ДО
+      // снятия: месяц открывается целиком или никак (бот salary_month_reopen
+      // идёт сюда же через POST /finance/salary/reopen-month).
+      const frozen = emps.filter(e => snapOf(e, ym));
+      if (frozen.length) {
+        const paidBy = new Map<string, number>();
+        for (const t of await this.salaryTxForMonth(ym, undefined, em)) {
+          if (!t.employeeId || isBonusTx(t)) continue;
+          paidBy.set(t.employeeId, r2((paidBy.get(t.employeeId) || 0) + Number(t.amount)));
+        }
+        const lost = frozen.filter(e => (paidBy.get(e.id) || 0) < recordedSalarySnapshotPaid(snapOf(e, ym)) - 0.005);
+        if (lost.length) {
+          throw new BadRequestException(`${SNAPSHOT_ONLY_PAYOUTS} (${lost.map(e => e.name).join(', ')})`);
+        }
+      }
       let reopened = 0;
       for (const e of emps) {
         if (!snapOf(e, ym)) continue;
@@ -5871,7 +5890,7 @@ export class FinanceService implements OnModuleInit {
       const ops = await this.salaryTxForMonth(ym, id, em);
       const paid = r2(ops.filter(t => !isBonusTx(t)).reduce((s, t) => s + Number(t.amount), 0));
       if (paid < recordedSalarySnapshotPaid(snap) - 0.005) {
-        throw new BadRequestException('Выплаты за этот месяц записаны без операций — открыть его нельзя, иначе история пропадёт');
+        throw new BadRequestException(SNAPSHOT_ONLY_PAYOUTS);
       }
       const map = { ...(e.salarySnapshots || {}) };
       delete map[ym];
