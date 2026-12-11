@@ -445,7 +445,7 @@ export const categoryDelete: ToolDef<{ category: string }> = {
   confirm: () => true,
   async preview(args, ctx) {
     const cat = await prepareCategoryDelete(args, ctx);
-    return `🗑 УДАЛИТЬ СТАТЬЮ «${cat.name}»\nТип: ${CAT_TYPE_RU[cat.type] || cat.type}\n⚠ Прежние операции с этой статьёй останутся без статьи. Вернуть удалённую статью кнопкой «Отменить» нельзя.`;
+    return `🗑 УДАЛИТЬ СТАТЬЮ «${cat.name}»\nТип: ${CAT_TYPE_RU[cat.type] || cat.type}\n⚠ Если по статье есть операции, удалить не получится — сначала перенесите их в другую статью. Вернуть удалённую статью кнопкой «Отменить» нельзя.`;
   },
   async run(args, ctx): Promise<WriteOutcome> {
     const cat = await prepareCategoryDelete(args, ctx);

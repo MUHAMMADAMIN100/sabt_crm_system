@@ -337,3 +337,33 @@ describe('п.8а — «Скачал финансовый отчёт» не пи�
     expect(activityRepo.save).not.toHaveBeenCalled();
   });
 });
+
+describe('п.8б — категорию с операциями не удалить', () => {
+  it('по категории 3 операции — 400, категория на месте', async () => {
+    const { service, catRepo, txRepo } = build();
+    catRepo.findOne.mockResolvedValue({ id: 'cat-1', name: 'Канцелярия', builtin: false });
+    const qb = queryBuilder([{}, {}, {}]);
+    txRepo.createQueryBuilder.mockReturnValue(qb);
+    await expect(service.removeCategory('cat-1'))
+      .rejects.toThrow('По категории есть 3 операции — сначала перенесите их в другую категорию');
+    expect(catRepo.delete).not.toHaveBeenCalled();
+    // Отменённые не считаются.
+    expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('<> :cancelled'), { cancelled: FinanceTxStatus.CANCELLED });
+  });
+
+  it('одна операция — «её»', async () => {
+    const { service, catRepo, txRepo } = build();
+    catRepo.findOne.mockResolvedValue({ id: 'cat-1', name: 'Канцелярия', builtin: false });
+    txRepo.createQueryBuilder.mockReturnValue(queryBuilder([{}]));
+    await expect(service.removeCategory('cat-1'))
+      .rejects.toThrow('По категории есть 1 операция — сначала перенесите её в другую категорию');
+  });
+
+  it('операций нет — удаляется', async () => {
+    const { service, catRepo, txRepo } = build();
+    catRepo.findOne.mockResolvedValue({ id: 'cat-1', name: 'Канцелярия', builtin: false });
+    txRepo.createQueryBuilder.mockReturnValue(queryBuilder([]));
+    await expect(service.removeCategory('cat-1')).resolves.toEqual({ ok: true });
+    expect(catRepo.delete).toHaveBeenCalledWith('cat-1');
+  });
+});

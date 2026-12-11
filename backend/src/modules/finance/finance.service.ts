@@ -4940,6 +4940,18 @@ export class FinanceService implements OnModuleInit {
     const c = await this.catRepo.findOne({ where: { id } });
     if (!c) throw new NotFoundException('Категория не найдена');
     if (c.builtin) throw new BadRequestException('Системную категорию нельзя удалить');
+    // По категории есть операции — не удаляем (11.12.2026): они оставались
+    // «без категории» и выпадали из своей статьи в «Расходе» и отчётах.
+    // Отменённые не считаем — их не перенести, и в итоги они не входят.
+    const used = await this.txRepo.createQueryBuilder('t')
+      .where('t."categoryId" = :id', { id })
+      .andWhere(`COALESCE(t.status, 'completed') <> :cancelled`, { cancelled: FinanceTxStatus.CANCELLED })
+      .getCount();
+    if (used > 0) {
+      const word = used % 10 === 1 && used % 100 !== 11 ? 'операция'
+        : [2, 3, 4].includes(used % 10) && ![12, 13, 14].includes(used % 100) ? 'операции' : 'операций';
+      throw new BadRequestException(`По категории есть ${used} ${word} — сначала перенесите ${used === 1 ? 'её' : 'их'} в другую категорию`);
+    }
     await this.catRepo.delete(id);
     return { ok: true };
   }
