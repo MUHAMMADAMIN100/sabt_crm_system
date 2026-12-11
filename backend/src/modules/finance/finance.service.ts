@@ -39,9 +39,10 @@ import {
 } from './finance-report';
 import { TelegramService } from '../telegram/telegram.service';
 import { impersonationStore } from '../auth/impersonation';
-import { calendarPays, FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
+import { FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
+import { DirSums, INCOME_DIRS, journalMonths, matrixWindowStart, unpaidByMonth } from './income-expected.logic';
 import {
   isEarningFinanceProject as isEarning,
   isPostedFinanceTransaction,
@@ -2106,10 +2107,10 @@ export class FinanceService implements OnModuleInit {
     const agg = new Map<string, number>();
     const add = (label: string, amount: number) => agg.set(label, r2((agg.get(label) || 0) + Number(amount)));
 
-    // Направление дохода: карточки считают ПЛАНОВЫЕ оплаты по месяцу плана
-    // (pp.ym, received) только по «зарабатывающим» проектам — разбивка должна
-    // считать ТАК ЖЕ, иначе сумма окна разойдётся с числом карточки (поздняя
-    // оплата в другом месяце, доход по проекту на паузе, доход без плана).
+    // Направление дохода: карточка «Дохода» и «Получено за месяц» внутри
+    // направления считают поступления месяца по дате операции (directionOf) —
+    // разбивка считает так же, иначе сумма окна разойдётся с карточкой
+    // (комментарий поправлен 11.12.2026: здесь было про плановые оплаты).
     if (kind === 'direction') {
       const actualIncome = this.scopeIncomeTx(this.active(await this.txRepo.find({
         where: { date: Between(from, to), type: FinanceTxType.INCOME } as any,
@@ -2180,23 +2181,32 @@ export class FinanceService implements OnModuleInit {
     const m = await this.maps();
     const planned = this.scopePlanned(await this.ppRepo.find(), m, role);
     const { from, to } = monthRange(ym);
-    const actualIncome = this.scopeIncomeTx(this.active(await this.txRepo.find({
+    // Проведённые операции месяца, включая датированные будущим: «получено» —
+    // только по сегодня, будущие — в «ждём» (как на графике).
+    const postedIncome = this.scopeIncomeTx(this.posted(await this.txRepo.find({
       where: { type: FinanceTxType.INCOME, date: Between(from, to) } as any,
     })), m, role);
+    const actualIncome = this.active(postedIncome);
+    // «Ждём» — по правилам календаря «Планирования» и графика (11.12.2026):
+    // раньше — только сохранённые планы месяца, и у обслуживания (его планы
+    // в базу не пишутся) «ожидается» не было никогда, а SMM-клиент без плана
+    // выпадал. Теперь сумма «получено + ждём» на карточке равна точке месяца
+    // на графике «Доход по месяцам». В прошлом месяце «ждём» — то, что так и
+    // не пришло.
+    const unpaid = this.unpaidIncome(m, planned, postedIncome, from, to, todayISO(), role).get(ym);
     // Development-доход у со-основателя «как будто 0» с 1 августа.
     const hideDevPlan = this.hidesDevIncome(role) && ym >= FinanceService.COFOUNDER_DEV_INCOME_FROM.slice(0, 7);
-    const dirs = ['smm', 'development', 'design', 'maintenance'];
     // План месяца — как в обзоре (15.11.2026): SMM и обслуживание платят
     // тариф каждый месяц, а у разработки и дизайна тариф — сумма договора
     // целиком, поэтому их план — платежи этого месяца (получено деньгами +
     // ещё ожидается).
     const MONTHLY_DIRS = new Set(['smm', 'maintenance']);
-    return dirs.map(dir => {
+    return INCOME_DIRS.map(dir => {
       const projs = this.scopeProjects(m.projects.filter(p => p.direction === dir && isEarning(p)), role);
       const earningIds = new Set(projs.map(p => p.id));
       const forMonth = planned.filter(p => p.ym === ym && p.projectId && earningIds.has(p.projectId));
       const received = this.sum(actualIncome.filter(t => this.directionOf(t, m) === dir));
-      const expected = r2(forMonth.filter(p => p.status === 'expected').reduce((s, p) => s + Number(p.amount), 0));
+      const expected = unpaid?.[dir] ?? 0;
       const paused = m.projects.filter(p => p.direction === dir && !p.archived && p.status === 'paused');
       const plan = (hideDevPlan && dir === 'development') ? 0
         : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + tariffFor(p, ym), 0))
@@ -2375,22 +2385,50 @@ export class FinanceService implements OnModuleInit {
     if (direction === 'development' || direction === 'maintenance') {
       // Со-основателю не показываем dev-проекты, добавленные с 1 августа.
       const active = this.scopeProjects(m.projects.filter(p => p.direction === direction && isEarning(p)), role);
-      const winStart = start || this.defaultStart(active, planned);
+      const ids = new Set(active.map(p => p.id));
+      // Окно «сайт × 6 месяцев» содержит выбранный месяц (11.12.2026): раньше
+      // начиналось с первого договора, и текущий месяц уходил за край таблицы.
+      const winStart = start || (direction === 'maintenance'
+        ? matrixWindowStart(this.defaultStart(active, planned), ym)
+        : this.defaultStart(active, planned));
       const months = Array.from({ length: 6 }, (_, i) => shiftYm(winStart, i));
+      // Все проведённые поступления, включая датированные будущим: будущие —
+      // в «ждём», «получено» — только по сегодня.
+      const postedIncome = this.scopeIncomeTx(this.posted(await this.txRepo.find({ where: { type: FinanceTxType.INCOME } as any })), m, role);
+      const devIncome = this.active(postedIncome);
       // Обслуживание — регулярный месячный доход. Отсутствующие планы
       // вычисляются для представления, но GET ничего не пишет в БД. План
       // материализуется только при явном сохранении/получении пользователем.
       const viewPlans = [...planned];
       if (direction === 'maintenance') {
+        // Оплата из «Транзакций» без плана закрывает месяц своей даты
+        // (11.12.2026) — как в «Планировании» и на графике. Раньше месяц висел
+        // «просрочено», хотя деньги пришли.
+        const linked = new Set(planned.map(pp => pp.receivedTxId).filter(Boolean) as string[]);
+        const journal = journalMonths(postedIncome
+          .filter(t => t.projectId && ids.has(t.projectId))
+          .map(t => ({ id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0 })), linked);
         for (const project of active) {
           const tariff = r2(Number(project.tariff) || 0);
-          if (tariff <= 0) continue;
           const firstYm = project.contractDate ? ymOf(project.contractDate) : months[0];
           const dueDay = contractDay(project.contractDate) ?? 1;
           for (const month of months) {
-            if (month < firstYm) continue;
             const existing = viewPlans.find(pp => pp.projectId === project.id && pp.ym === month);
             if (existing) continue;
+            const paid = journal.get(`${project.id}|${month}`);
+            if (paid) {
+              // Деньги с будущей датой ещё не пришли — ячейка «ждём» на эту дату.
+              const came = paid.date <= today;
+              const fromJournal = this.ppRepo.create({
+                projectId: project.id, ym: month, partNo: 1, amount: paid.amount,
+                status: came ? 'received' : 'expected', receivedTxId: came ? paid.txId : null,
+                dueDate: paid.date, auto: false,
+              });
+              fromJournal.id = `journal:${project.id}:${month}`;
+              viewPlans.push(fromJournal);
+              continue;
+            }
+            if (tariff <= 0 || month < firstYm) continue;
             const virtual = this.ppRepo.create({
               projectId: project.id,
               ym: month,
@@ -2406,26 +2444,24 @@ export class FinanceService implements OnModuleInit {
         }
       }
       // Даты операций — для «когда получили» на полученных планах ячеек.
-      const devIncome = this.active(await this.txRepo.find({ where: { type: FinanceTxType.INCOME } as any }));
       const txDates = new Map(devIncome.map(t => [t.id, t.date]));
       const { rows, totals } = this.buildMatrix(active, viewPlans, months, txDates);
-      const ids = new Set(active.map(p => p.id));
-      // Итоги — за просматриваемый месяц ym, а не за текущий (15.11.2026).
-      let stExpected = r2(viewPlans.filter(x => x.projectId && ids.has(x.projectId) && x.ym === ym && x.status === 'expected').reduce((s, x) => s + Number(x.amount), 0));
-      const stReceived = r2(viewPlans.filter(x => x.projectId && ids.has(x.projectId) && x.ym === ym && x.status === 'received').reduce((s, x) => s + Number(x.amount), 0));
-      if (direction === 'maintenance' && !months.includes(ym)) {
-        // Месяц вне окна таблицы: виртуальные планы обслуживания досчитываем
-        // тем же правилом, что выше, но в таблицу их не добавляем.
-        for (const project of active) {
-          const tariff = r2(Number(project.tariff) || 0);
-          if (tariff <= 0) continue;
-          const firstYm = project.contractDate ? ymOf(project.contractDate) : months[0];
-          if (ym < firstYm) continue;
-          if (viewPlans.some(pp => pp.projectId === project.id && pp.ym === ym)) continue;
-          stExpected = r2(stExpected + tariff);
-        }
-      }
-      return { kind: 'matrix', months, rows, totals, stats: { expected: stExpected, received: stReceived, total: totals.tariff } };
+      // Итоги — за просматриваемый месяц ym (15.11.2026). С 11.12.2026 по
+      // тем же правилам, что карточка направления на «Доходе» и график:
+      // «получено» — деньги, пришедшие в этом месяце (в том числе внесённые в
+      // «Транзакциях» и оплата прошлого месяца), «ждём» — календарь
+      // «Планирования». Раньше «получено» брало только плановые оплаты с
+      // месяцем ym, и оплата из журнала давала «0 с.».
+      const { from, to } = monthRange(ym);
+      const monthIncome = devIncome.filter(t => String(t.date) >= from && String(t.date) <= to && this.directionOf(t, m) === direction);
+      const stReceived = this.sum(monthIncome);
+      // Пришло не от проектов таблицы: без проекта, от проекта на паузе или в архиве.
+      const stReceivedOther = this.sum(monthIncome.filter(t => !t.projectId || !ids.has(t.projectId)));
+      const stExpected = this.unpaidIncome(m, planned, postedIncome, from, to, today, role, direction).get(ym)?.[direction as keyof DirSums] ?? 0;
+      return {
+        kind: 'matrix', months, rows, totals,
+        stats: { expected: stExpected, received: stReceived, receivedOther: stReceivedOther, total: totals.tariff },
+      };
     }
 
     if (direction === 'design') {
@@ -2535,6 +2571,8 @@ export class FinanceService implements OnModuleInit {
           plans: cp.map(x => ({
             id: x.id, amount: Number(x.amount), status: x.status, txId: x.receivedTxId, dueDate: x.dueDate ?? null,
             virtual: String(x.id).startsWith('virtual:'),
+            // Оплата из «Транзакций» без плана (11.12.2026): править — в журнале.
+            journal: String(x.id).startsWith('journal:'),
             receivedAt: x.receivedTxId ? (txDates?.get(x.receivedTxId) ?? null) : null,
           })),
           received: r2(cp.filter(x => x.status === 'received').reduce((s, x) => s + Number(x.amount), 0)),
@@ -2551,7 +2589,8 @@ export class FinanceService implements OnModuleInit {
           return {
             id: x.id, amount: Number(x.amount), status: x.status, ym: x.ym,
             dueDate: x.dueDate ?? null, receivedAt, effDate,
-            virtual: String(x.id).startsWith('virtual:'), txId: x.receivedTxId, stageId: x.stageId ?? null,
+            virtual: String(x.id).startsWith('virtual:'), journal: String(x.id).startsWith('journal:'),
+            txId: x.receivedTxId, stageId: x.stageId ?? null,
           };
         })
         .sort((a, b) => (a.effDate < b.effDate ? -1 : a.effDate > b.effDate ? 1 : 0));
@@ -2564,7 +2603,7 @@ export class FinanceService implements OnModuleInit {
           contractDate: p.contractDate, status: p.status, archived: p.archived, total: projectTotal(p),
         },
         paidLife, scheduledLife, cells, parts,
-        stages: stages.length ? stageViews(p, pPlans.filter(x => !String(x.id).startsWith('virtual:'))) : [],
+        stages: stages.length ? stageViews(p, pPlans.filter(x => !String(x.id).startsWith('virtual:') && !String(x.id).startsWith('journal:'))) : [],
       };
     });
     const totals = {
@@ -2939,30 +2978,12 @@ export class FinanceService implements OnModuleInit {
 
     // Ждём — ещё не полученные оплаты текущего и будущих месяцев по дате в
     // календаре: плановые, прогноз по тарифу и операции с будущей датой.
+    // То же правило — у «ждём» на карточках «Дохода» (11.12.2026).
     if (last >= cur) {
-      const plans: FinPlan[] = planned.filter(p => p.projectId).map(p => ({
-        id: p.id, projectId: p.projectId!, ym: p.ym, partNo: Number(p.partNo) || 1, status: p.status,
-        dueDate: p.dueDate ? String(p.dueDate).slice(0, 10) : null, amount: Number(p.amount) || 0,
-        paidAt: null, receivedTxId: p.receivedTxId ?? null,
-      }));
-      const txs: FinTx[] = postedTx.filter(t => t.projectId).map(t => ({
-        id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0,
-        plain: !t.employeeId && !t.subscriptionId && !t.debtId,
-      }));
-      const winTo = monthRange(last).to;
-      const projects = this.scopeProjects(m.projects.filter(p => dirs.includes(p.direction) && isEarning(p)), role);
-      for (const p of projects) {
-        const client = {
-          id: p.id, name: p.name, direction: p.direction, tariff: Number(p.tariff) || 0,
-          contractDate: p.contractDate ? String(p.contractDate).slice(0, 10) : null,
-          cycleAnchor: p.cycleAnchor ? String(p.cycleAnchor).slice(0, 10) : null,
-          archived: !!p.archived, status: p.status ?? null, retentionMonths: p.retentionMonths ?? null,
-        };
-        for (const it of calendarPays(client, plans, txs, `${cur}-01`, winTo, today)) {
-          const iym = ymOf(it.date);
-          if (it.state === 'paid' || iym < cur || iym > last) continue;
-          add(left, iym, p.direction, it.amount);
-        }
+      const unpaid = this.unpaidIncome(m, planned, postedTx, `${cur}-01`, monthRange(last).to, today, role);
+      for (const [iym, row] of unpaid) {
+        if (iym < cur || iym > last) continue;
+        left.set(iym, { ...row });
       }
     }
 
@@ -2974,6 +2995,35 @@ export class FinanceService implements OnModuleInit {
       };
     });
     return { from, months: count, current: cur, rows };
+  }
+
+  /** «Ждём» по направлениям за [from, to] (11.12.2026) — по правилам
+   *  календаря «Планирования» (calendarPays), общим для графика «Дохода»,
+   *  карточек направлений и страниц Development и «Обслуживание». postedTx —
+   *  проведённые операции дохода, включая датированные будущим. */
+  private unpaidIncome(
+    m: FinMaps, planned: FinancePlannedPayment[], postedTx: FinanceTransaction[],
+    from: string, to: string, today: string, role?: string, onlyDir?: string,
+  ): Map<string, DirSums> {
+    const plans: FinPlan[] = planned.filter(p => p.projectId).map(p => ({
+      id: p.id, projectId: p.projectId!, ym: p.ym, partNo: Number(p.partNo) || 1, status: p.status,
+      dueDate: p.dueDate ? String(p.dueDate).slice(0, 10) : null, amount: Number(p.amount) || 0,
+      paidAt: null, receivedTxId: p.receivedTxId ?? null,
+    }));
+    const txs: FinTx[] = postedTx.filter(t => t.projectId && t.type === FinanceTxType.INCOME).map(t => ({
+      id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0,
+      plain: !t.employeeId && !t.subscriptionId && !t.debtId,
+    }));
+    const dirs: readonly string[] = INCOME_DIRS;
+    const clients = this.scopeProjects(m.projects.filter(p => dirs.includes(p.direction)
+      && (!onlyDir || p.direction === onlyDir) && isEarning(p)), role)
+      .map(p => ({
+        id: p.id, name: p.name, direction: p.direction, tariff: Number(p.tariff) || 0,
+        contractDate: p.contractDate ? String(p.contractDate).slice(0, 10) : null,
+        cycleAnchor: p.cycleAnchor ? String(p.cycleAnchor).slice(0, 10) : null,
+        archived: !!p.archived, status: p.status ?? null, retentionMonths: p.retentionMonths ?? null,
+      }));
+    return unpaidByMonth(clients, plans, txs, from, to, today);
   }
 
   /** Первый месяц CRM с операциями (с июня 2026 — до него архив Notion). */

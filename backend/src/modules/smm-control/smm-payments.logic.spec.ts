@@ -457,3 +457,33 @@ describe('карточка и «Контроль» по одним оплата�
     expect(monthPayState([pay({ state: 'late', date: '2026-10-05' })], '2026-11-01', '2026-11-30')).toBe('late');
   });
 });
+
+describe('обслуживание: каждый месяц оплачивают отдельно (11.12.2026)', () => {
+  const TODAY_DEC = '2026-12-11';
+  const DEC_FROM = '2026-12-01';
+  const DEC_TO = '2026-12-31';
+  const site = client({ id: 'c1', direction: 'maintenance', tariff: 500, contractDate: '2026-06-20' });
+
+  it('поздняя оплата ноября 3 декабря не закрывает декабрь — прогноз декабря остаётся', () => {
+    const plans = [plan({ id: 'nov', ym: '2026-11', status: 'received', dueDate: null, paidAt: '2026-12-03', receivedTxId: 't-nov', amount: 500 })];
+    const txs: FinTx[] = [{ id: 't-nov', projectId: 'c1', date: '2026-12-03', amount: 500, plain: true }];
+    const items = calendarPays(site, plans, txs, DEC_FROM, DEC_TO, TODAY_DEC);
+    expect(items.map(i => [i.key, i.date, i.state, i.amount])).toEqual([
+      ['plan:nov', '2026-12-03', 'paid', 500],
+      ['fc:c1:2026-12', '2026-12-20', 'wait', 500],
+    ]);
+  });
+
+  it('оплата из «Транзакций» без плана закрывает свой месяц', () => {
+    const txs: FinTx[] = [{ id: 't-dec', projectId: 'c1', date: '2026-12-05', amount: 500, plain: true }];
+    const items = calendarPays(site, [], txs, DEC_FROM, DEC_TO, TODAY_DEC);
+    expect(items.map(i => [i.key, i.state])).toEqual([['tx:t-dec', 'paid']]);
+  });
+
+  it('у SMM поздняя оплата закрывает месяц, в который пришла: цикл сдвинулся', () => {
+    const smm = client({ id: 'c1', direction: 'smm', tariff: 4000, contractDate: '2026-06-20', cycleAnchor: '2026-12-03' });
+    const plans = [plan({ id: 'nov', ym: '2026-11', status: 'received', dueDate: '2026-11-20', paidAt: '2026-12-03', receivedTxId: 't-nov' })];
+    const txs: FinTx[] = [{ id: 't-nov', projectId: 'c1', date: '2026-12-03', amount: 4000, plain: true }];
+    expect(calendarPays(smm, plans, txs, DEC_FROM, DEC_TO, TODAY_DEC).filter(i => i.source === 'forecast')).toEqual([]);
+  });
+});
