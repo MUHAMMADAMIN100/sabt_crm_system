@@ -550,6 +550,85 @@ describe('FinanceService correctness', () => {
     }
   });
 
+  describe('«Доход» — обслуживание: получено и ждём одинаково везде (11.12.2026)', () => {
+    // Владелец 11.12.2026: «обслуживание — суммы платят, а здесь 0 сомони».
+    // Сайт A оплачен в «Транзакциях» без плана; сайт B за ноябрь заплатил
+    // 2 декабря (через «Получено» — план ноября), за декабрь ещё нет; ещё
+    // 200 с. «Обслуживание» без сайта; сайт C на паузе.
+    const siteA = { id: 'A', name: 'Сайт A', direction: 'maintenance', tariff: 500, contractDate: '2026-06-20', cycleAnchor: null, archived: false, status: 'active', retentionMonths: null };
+    const siteB = { id: 'B', name: 'Сайт B', direction: 'maintenance', tariff: 300, contractDate: '2026-09-10', cycleAnchor: null, archived: false, status: 'active', retentionMonths: null };
+    const siteC = { id: 'C', name: 'Сайт C', direction: 'maintenance', tariff: 900, contractDate: '2026-06-01', cycleAnchor: null, archived: false, status: 'paused', retentionMonths: null };
+    const maintCat = { id: 'c-m', key: 'maintenance', name: 'Обслуживание' };
+
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-11T07:00:00Z'));
+      jest.spyOn(service as any, 'maps').mockResolvedValue({
+        ...emptyMaps, projects: [siteA, siteB, siteC], categories: [maintCat],
+        proj: new Map<string, any>([[siteA.id, siteA], [siteB.id, siteB], [siteC.id, siteC]]),
+        cat: new Map<string, any>([[maintCat.id, maintCat]]),
+      });
+      txRepo.find.mockResolvedValue([
+        transaction({ id: 'tx-a', type: FinanceTxType.INCOME, amount: 500, date: '2026-12-05', projectId: 'A', categoryId: 'c-m' }),
+        transaction({ id: 'tx-b', type: FinanceTxType.INCOME, amount: 300, date: '2026-12-02', projectId: 'B', categoryId: 'c-m' }),
+        transaction({ id: 'tx-free', type: FinanceTxType.INCOME, amount: 200, date: '2026-12-08', categoryId: 'c-m' }),
+      ]);
+      plannedPaymentRepo.find.mockResolvedValue([
+        { id: 'pp-b-nov', projectId: 'B', ym: '2026-11', partNo: 1, status: 'received', dueDate: null, amount: 300, receivedTxId: 'tx-b' },
+      ]);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('страница «Обслуживание»: оплата из журнала закрывает месяц, «получено» — деньги декабря', async () => {
+      const res: any = await service.incomeDirectionDetail('maintenance', '2026-12');
+      // Окно таблицы содержит выбранный месяц: август — январь.
+      expect(res.months).toEqual(['2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01']);
+      const cell = (id: string, ym: string) => res.rows.find((r: any) => r.project.id === id).cells.find((c: any) => c.ym === ym).plans[0];
+      expect(cell('A', '2026-12')).toMatchObject({ status: 'received', amount: 500, journal: true, receivedAt: '2026-12-05' });
+      expect(cell('A', '2026-10')).toMatchObject({ status: 'expected', virtual: true });
+      expect(cell('B', '2026-11')).toMatchObject({ status: 'received', receivedAt: '2026-12-02', journal: false });
+      expect(cell('B', '2026-12')).toMatchObject({ status: 'expected', amount: 300, virtual: true, dueDate: '2026-12-10' });
+      // Было: получено 0 с. (только план с месяцем «декабрь»), ждём 800 с.
+      expect(res.stats).toMatchObject({ received: 1_000, receivedOther: 200, expected: 300 });
+      expect(res.rows.map((r: any) => r.project.id)).toEqual(['A', 'B']);
+    });
+
+    it('карточка «Дохода» и график показывают те же суммы', async () => {
+      const dirs = await service.incomeDirections('2026-12');
+      expect(dirs.find(d => d.direction === 'maintenance')).toMatchObject({ received: 1_000, expected: 300, projectCount: 2, pausedCount: 1 });
+      const chart = await service.incomeChart('2026-12');
+      const dec = chart.rows.find((r: any) => r.ym === '2026-12')!;
+      expect(dec.fact.maintenance).toBe(1_000);
+      expect(dec.left.maintenance).toBe(300);
+      // Январь: оба сайта по тарифу, сайт на паузе — нет.
+      expect(chart.rows.find((r: any) => r.ym === '2027-01')!.left.maintenance).toBe(800);
+    });
+
+    it('прошедший октябрь: «не пришло» = красные ячейки таблицы, на странице и на карточке; график прежний', async () => {
+      // Тестировщик 11.12.2026: в октябре у сайта без оплаты ячейка красная
+      // «просроч.», а над таблицей «Не пришло за месяц: 0 с.». Одна операция
+      // июля без сайта — чтобы октябрь попал в окно графика.
+      txRepo.find.mockResolvedValue([
+        transaction({ id: 'tx-jul', type: FinanceTxType.INCOME, amount: 100, date: '2026-07-03', categoryId: 'c-m' }),
+      ]);
+      const res: any = await service.incomeDirectionDetail('maintenance', '2026-10');
+      const cell = (id: string, ym: string) => res.rows.find((r: any) => r.project.id === id).cells.find((c: any) => c.ym === ym).plans[0];
+      // Октябрь прошёл, оплаты нет — на сайте эти ячейки красные «просроч.».
+      expect(cell('A', '2026-10')).toMatchObject({ status: 'expected', amount: 500, virtual: true });
+      expect(cell('B', '2026-10')).toMatchObject({ status: 'expected', amount: 300, virtual: true });
+      // Было: 0 с. Стало: сумма красных ячеек.
+      expect(res.stats.expected).toBe(800);
+      // Карточка «Обслуживание» на «Доходе» за октябрь — та же цифра.
+      const dirs = await service.incomeDirections('2026-10');
+      expect(dirs.find(d => d.direction === 'maintenance')!.expected).toBe(800);
+      // Ноябрь: B оплатил через «Получено», A — нет.
+      const nov: any = await service.incomeDirectionDetail('maintenance', '2026-11');
+      expect(nov.stats.expected).toBe(500);
+      // «Планирование» и график прошлые долги обслуживания не добавляют.
+      const chart = await service.incomeChart('2026-12');
+      expect(chart.rows.find((r: any) => r.ym === '2026-10')!.left.maintenance).toBe(0);
+    });
+  });
+
   it('uses salaryHistory instead of a legacy snapshot amount in a closed payroll row', async () => {
     employeeRepo.find.mockResolvedValue([{
       id: 'employee-1', name: 'Сотрудник', salary: 5_000,

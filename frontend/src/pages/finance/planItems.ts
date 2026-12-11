@@ -237,11 +237,19 @@ export function buildMonthItems(src: PlanSources): any[] {
     for (const p of src.planned) {
       if (p.projectId && planYmOf(p) === calYm) coveredProjIds.add(p.projectId);
     }
+    // Операции, которыми получены плановые оплаты (любого месяца).
+    const planTxIds = new Set<string>(src.planned.map((p: any) => p.receivedTxId).filter(Boolean));
     for (const t of src.txItems) {
       // Отменённая (удалённая) оплата месяц не закрывает (14.11.2026): иначе
       // после удаления ошибочной оплаты клиент пропадал из календаря.
       if (t.status === 'cancelled') continue;
-      if (t.type === 'income' && t.projectId && String(t.date || '').slice(0, 7) === calYm) coveredProjIds.add(t.projectId);
+      if (t.type !== 'income' || !t.projectId || String(t.date || '').slice(0, 7) !== calYm) continue;
+      // Обслуживание оплачивают за каждый месяц отдельно (11.12.2026): деньги
+      // за ноябрь, пришедшие в декабре (привязаны к плану ноября), декабрь не
+      // закрывают. У SMM закрывают — цикл сдвигается на день оплаты. То же
+      // правило на сервере (smm-payments.logic → calendarPays).
+      if (projById.get(t.projectId)?.direction === 'maintenance' && planTxIds.has(t.id)) continue;
+      coveredProjIds.add(t.projectId);
     }
     for (const proj of projById.values()) {
       if (proj.direction !== 'smm' && proj.direction !== 'maintenance') continue;

@@ -455,7 +455,12 @@ export function calendarPays(
     const curYm = ymOf(today);
     const startYm = client.contractDate ? ymOf(client.contractDate) : curYm;
     const horizon = shiftYm(curYm, client.retentionMonths != null ? Number(client.retentionMonths) : 12);
-    const covered = new Set<string>([...mine.map(planYm), ...myTx.map(t => ymOf(t.date))]);
+    // Обслуживание оплачивают за каждый месяц отдельно (11.12.2026): деньги
+    // за ноябрь, пришедшие 3 декабря (операция привязана к плану ноября), не
+    // закрывают декабрь — раньше прогноз декабря пропадал. У SMM закрывают:
+    // цикл сдвигается на день оплаты, следующий срок — через месяц.
+    const coverTx = client.direction === 'maintenance' ? myTx.filter(t => !linked.has(t.id)) : myTx;
+    const covered = new Set<string>([...mine.map(planYm), ...coverTx.map(t => ymOf(t.date))]);
     // Текущий месяц считаем всегда: его прошедший срок — это «Просрочено».
     const months = new Set([curYm, ...monthsBetween(ymOf(from), ymOf(to))]);
     for (const ym of [...months].sort()) {
