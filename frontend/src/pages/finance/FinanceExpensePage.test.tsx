@@ -38,7 +38,7 @@ vi.mock('@/services/api.service', () => ({
 mocks.expenseSummary.mockImplementation(async () => ({
   ym: '2026-12',
   month: { kind: 'current', otherSource: 'avg', lines, total },
-  salary: { payrollYm: '2026-11', payDate: '2026-12-10', paid: 58_595, toPay: 0, count: 14, paidCount: 14, withoutEmployee: 0, total: 58_595 },
+  salary: { payrollYm: '2026-11', payDate: '2026-12-10', paid: 58_595, toPay: 0, count: 14, paidCount: 14, outsidePayroll: 0, total: 58_595 },
   subscriptions: { count: 3, paidCount: 2, toPay: 4_000, spent: 8_000, monthly: 12_000 },
   debts: { toPay: 10_000, dueMonth: 10_000, spent: 0, overdue: 0, dueItems: [], remaining: 50_000, dueCount: 1 },
   other: { spent: 3_000 },

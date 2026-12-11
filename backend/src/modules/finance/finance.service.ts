@@ -2654,7 +2654,7 @@ export class FinanceService implements OnModuleInit {
         payrollYm: month.payrollYm, payDate: month.payDate,
         paid: month.payroll.paid, toPay: month.payroll.toPay,
         count: month.payroll.count, paidCount: month.payroll.paidCount,
-        withoutEmployee: month.salaryWithoutEmployee,
+        outsidePayroll: month.salaryOutsidePayroll,
         total: month.lines.salary.total,
       },
       subscriptions: { spent: subsSpent, count: subsCount, paidCount: subsPaidCount, monthly: subMonthly, toPay: subsToPay },
@@ -2713,10 +2713,16 @@ export class FinanceService implements OnModuleInit {
 
     // Зарплата: ведомость за прошлый месяц — её выдают 10-го числа этого.
     const payrollYm = payrollYmForExpense(ym);
-    const payroll = this.payrollTotalsOf(payrollYm, m.employees, instMap, this.salaryTxFrom(allExp, payrollYm));
-    // Зарплата без сотрудника (категория «Зарплата» без строки ведомости) —
-    // по дате, иначе эти деньги не попали бы ни в одну статью.
-    const salaryWithoutEmployee = this.sum(monthExp.filter(t => !t.employeeId && this.groupOf(t, m) === 'salary'));
+    const payrollTx = this.salaryTxFrom(allExp, payrollYm);
+    const payroll = this.payrollTotalsOf(payrollYm, m.employees, instMap, payrollTx);
+    // Зарплата вне ведомости — иначе эти деньги не попали бы ни в одну
+    // статью: операции категории «Зарплата» без сотрудника (по дате) и
+    // выплаты за прошлый месяц сотруднику без строки в его ведомости.
+    const payrollIds = new Set(m.employees.filter(e => workedInFinanceMonth(e, payrollYm)).map(e => e.id));
+    const salaryOutsidePayroll = r2(
+      this.sum(monthExp.filter(t => !t.employeeId && this.groupOf(t, m) === 'salary'))
+      + this.sum(payrollTx.filter(t => !payrollIds.has(String(t.employeeId)))),
+    );
 
     // Аренда и подписки: осталось по действующим в месяце позициям.
     const rentLeft = future ? r2(m.subscriptions
@@ -2731,7 +2737,7 @@ export class FinanceService implements OnModuleInit {
     const estimate = own ?? avg.amount;
 
     const lines: ExpenseLines = {
-      salary: salaryExpenseLine(ym, payroll, salaryWithoutEmployee),
+      salary: salaryExpenseLine(ym, payroll, salaryOutsidePayroll),
       rent: datedExpenseLine(ym, cur, ofGroup('rent_subs'), rentLeft),
       debts: datedExpenseLine(ym, cur, ofGroup('debts'), debts.amount),
       installments: datedExpenseLine(ym, cur, ofGroup('installments'), banks.toPay),
@@ -2739,7 +2745,7 @@ export class FinanceService implements OnModuleInit {
     };
     return {
       ym, kind: expenseMonthKind(ym, cur), lines, total: expenseMonthTotal(lines),
-      payrollYm, payDate: salaryPayDate(ym), payroll, salaryWithoutEmployee,
+      payrollYm, payDate: salaryPayDate(ym), payroll, salaryOutsidePayroll,
       installmentsCount: future ? banks.count : 0,
       otherSource: (future ? (own !== undefined ? 'plan' : 'avg') : null) as 'plan' | 'avg' | null,
     };

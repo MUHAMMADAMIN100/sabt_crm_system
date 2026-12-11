@@ -103,7 +103,7 @@ function SplitRows({ line, paidWord, leftWord, approx }: { line: Part; paidWord:
 
 /** «Всего расходов за декабрь» (11.12.2026, владелец: «в самом верху —
  *  общая сумма всех расходов за этот месяц»). Сумма тех же карточек ниже. */
-function MonthTotal({ ym, total, approx }: { ym: string; total: Part; approx: boolean }) {
+function MonthTotal({ ym, total, approx, past }: { ym: string; total: Part; approx: boolean; past: boolean }) {
   return (
     <section className="card fin-exp-total" aria-labelledby="fin-exp-total-h">
       <div className="fin-exp-total-main">
@@ -115,7 +115,9 @@ function MonthTotal({ ym, total, approx }: { ym: string; total: Part; approx: bo
           <div><dt>оплачено</dt><dd>{money(total.fact)}</dd></div>
           <div><dt>осталось оплатить</dt><dd>{approx ? '≈ ' : ''}{money(total.left)}</dd></div>
         </dl>
-      ) : total.total > 0 ? (
+      ) : total.total > 0 && !past ? (
+        // В прошлом месяце «всё оплачено» не пишем: неотданное по долгам и
+        // банкам перешло в текущий месяц и в эту сумму не входит.
         <div className="fin-exp-total-parts"><span className="badge ok"><FinIcon name="check" size={12} /> всё оплачено</span></div>
       ) : null}
     </section>
@@ -172,7 +174,7 @@ function MonthView({ ym }: { ym: string }) {
 
   return (
     <div className={isPlaceholderData ? 'fin-stale-box' : undefined}>
-      <MonthTotal ym={ym} total={total} approx={otherApprox} />
+      <MonthTotal ym={ym} total={total} approx={otherApprox} past={data?.month?.kind === 'fact'} />
       <div className="cards grid-5 fin-exp-cards">
         {/* Зарплата (11.12.2026): число — ведомость за прошлый месяц
             (выплачено + к выплате), ровно то, что видно внутри. Окна
@@ -185,8 +187,10 @@ function MonthView({ ym }: { ym: string }) {
           <div className="fin-exp-body" id="fin-exp-salary-body">
             <div className="mini muted">за {monthName(salaryYm)} · выплата {shortDay(payDate)}</div>
             <SplitRows line={line('salary')} paidWord="выплачено" leftWord="осталось выплатить" />
-            {Number(sal.withoutEmployee) > 0.005 && (
-              <div className="mini muted">без сотрудника в ведомости — {money(sal.withoutEmployee)}</div>
+            {/* Зарплатные операции без строки в ведомости (без сотрудника,
+                уволенному раньше) — в сумме карточки, но не внутри. */}
+            {Number(sal.outsidePayroll) > 0.005 && (
+              <div className="mini muted" title="Зарплата без сотрудника или сотруднику без строки в ведомости — внутри её нет">вне ведомости — {money(sal.outsidePayroll)}</div>
             )}
             {progress(Number(sal.paidCount) || 0, Number(sal.count) || 0, 'выплачено', 'всё выплачено')}
           </div>

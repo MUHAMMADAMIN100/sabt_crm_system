@@ -88,16 +88,18 @@ export function countsLeft(ym: string, currentYm: string): boolean {
 }
 
 /** Зарплата месяца ym: ведомость за прошлый месяц (выплачено + к выплате)
- *  и зарплатные операции без сотрудника, ушедшие в ym (их нет ни в одной
- *  ведомости — без них деньги пропали бы из «Расхода»). Ведомости до начала
- *  учёта в CRM в CRM не велись — их «к выплате» не считаем. */
+ *  и зарплата вне ведомости (outsidePayroll): операции без сотрудника,
+ *  ушедшие в ym, и выплаты за прошлый месяц сотруднику без строки в нём
+ *  (уволен раньше, удалён). Их нет ни в одной ведомости — без них деньги
+ *  пропали бы из «Расхода». Ведомости до начала учёта в CRM в CRM не
+ *  велись — их «к выплате» не считаем. */
 export function salaryExpenseLine(
   ym: string,
   payroll: Pick<PayrollTotals, 'paid' | 'toPay'>,
-  withoutEmployee = 0,
+  outsidePayroll = 0,
 ): ExpenseLine {
   const tracked = payrollYmForExpense(ym) >= CRM_PAYROLL_FROM_YM;
-  return expenseLine(payroll.paid + (Number(withoutEmployee) || 0), tracked ? payroll.toPay : 0);
+  return expenseLine(payroll.paid + (Number(outsidePayroll) || 0), tracked ? payroll.toPay : 0);
 }
 
 /** «Прочее»: потрачено + сколько ещё по плану (своя цифра на месяц или

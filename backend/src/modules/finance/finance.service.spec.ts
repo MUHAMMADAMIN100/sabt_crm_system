@@ -340,6 +340,38 @@ describe('FinanceService correctness', () => {
       expect(month.total.total).toBe(sum);
     });
 
+    it('зарплата вне ведомости (без сотрудника, уволенному) — в карточке отдельно, деньги не теряются', async () => {
+      const extra = [
+        // Выплата за октябрь сотруднику, которого нет в октябрьской ведомости.
+        transaction({ id: 'gone', amount: 100, employeeId: 'fired', date: '2026-11-15', salaryYm: '2026-10', comment: 'Зарплата' }),
+        // Категория «Зарплата» без сотрудника — по дате.
+        transaction({ id: 'no-emp', amount: 50, categoryId: 'cat-salary', date: '2026-11-16' }),
+      ];
+      const all = [...txs, ...extra];
+      txRepo.find.mockImplementation(async (options: any) => {
+        const range = options?.where?.date;
+        if (!range) return all;
+        const [from, to] = range.value;
+        return all.filter(t => t.date >= from && t.date <= to);
+      });
+      const cat = { id: 'cat-salary', key: 'salary', name: 'Зарплата' };
+      jest.spyOn(service as any, 'maps').mockResolvedValue({
+        ...emptyMaps,
+        employees: [emp], emp: new Map([[emp.id, emp]]),
+        subscriptions: [sub], sub: new Map([[sub.id, sub]]),
+        categories: [cat], cat: new Map([[cat.id, cat]]),
+      });
+
+      const summary = await service.expenseSummary('2026-11');
+      const payroll = await service.expenseDetail('salary', '2026-10') as any;
+
+      expect(summary.salary.outsidePayroll).toBe(150);
+      expect(summary.month.lines.salary).toEqual({ fact: 4_650, left: 500, total: 5_150 });
+      // Ведомость — без них; на карточке они отдельной строкой «вне ведомости».
+      expect(payroll.cards.paid + payroll.cards.toPay + summary.salary.outsidePayroll).toBe(summary.month.lines.salary.total);
+      expect(summary.month.lines.other.total).toBe(300);
+    });
+
     it('график и период — те же числа, что карточки', async () => {
       const { month } = await service.expenseSummary('2026-11');
       const chart = await service.expenseChart('2026-11', 0);
