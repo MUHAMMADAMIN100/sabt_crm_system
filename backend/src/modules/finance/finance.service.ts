@@ -7713,17 +7713,25 @@ export class FinanceService implements OnModuleInit {
     });
 
     // Кто и когда скачал всю историю финансов — тоже в журнал.
+    await this.logReportDownload(userId, { operations: txs.length, months: payMonths.length ? payroll.length : 0 });
+    const d = today.split('-');
+    return { buffer, filename: `SABT — финансы — вся история — ${d[2]}.${d[1]}.${d[0]}.xlsx` };
+  }
+
+  /** Запись «Скачал финансовый отчёт» в журнал финансов. Под «Войти как» —
+   *  ничего (11.12.2026, решение владельца 13.11.2026: «Войти как» не
+   *  оставляет следов) — как logAutoLink и FinanceActivityInterceptor. */
+  private async logReportDownload(userId: string | undefined, input: { operations: number; months: number }) {
+    if (impersonationStore.getStore()) return;
     try {
       const repo = this.ds.getRepository(FinanceActivity);
       await repo.save(repo.create({
         userId: userId ?? null, action: 'Скачал финансовый отчёт (Excel)', route: 'GET /api/finance/export/report',
-        details: { input: { operations: txs.length, months: payMonths.length ? payroll.length : 0 } } as any,
+        details: { input } as any,
       }));
     } catch (e: any) {
       this.logger.warn(`finance report activity log failed: ${e?.message || e}`);
     }
-    const d = today.split('-');
-    return { buffer, filename: `SABT — финансы — вся история — ${d[2]}.${d[1]}.${d[0]}.xlsx` };
   }
 
   // ─── Резервная копия / сброс ─────────────────────────────────────

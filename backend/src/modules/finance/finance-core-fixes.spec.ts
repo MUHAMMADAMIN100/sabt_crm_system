@@ -1,6 +1,7 @@
 import { FinanceService, LINKED_BANK_EDIT, LINKED_INSTALLMENT_EDIT, SNAPSHOT_ONLY_PAYOUTS } from './finance.service';
 import { FinanceTransaction, FinanceTxStatus, FinanceTxType } from './finance-transaction.entity';
 import { reportFallbackExpenseGroup, reportRecipientName } from './finance-report';
+import { impersonationStore } from '../auth/impersonation';
 import { FinanceAccount } from './entities/finance-account.entity';
 import { FinanceCategory } from './entities/finance-category.entity';
 import { FinanceProject } from './entities/finance-project.entity';
@@ -311,5 +312,28 @@ describe('п.7 — «Получено», «Оплатить сразу», «От
     txRepo.save.mockImplementation(async (v: any) => ({ id: 'tx-new', ...v }));
     const res = await service.receivePlannedPayment('pp-1', { accountId: 'acc-1', date: '2026-07-01' });
     expect(res).toEqual(expect.objectContaining({ status: 'received', receivedTxId: 'tx-new' }));
+  });
+});
+
+describe('п.8а — «Скачал финансовый отчёт» не пишется под «Войти как»', () => {
+  function withActivityRepo() {
+    const ctx = build();
+    (ctx.ds as any).getRepository = jest.fn(() => ctx.activityRepo);
+    return ctx;
+  }
+
+  it('сам основатель — запись в журнал есть', async () => {
+    const { service, activityRepo } = withActivityRepo();
+    await (service as any).logReportDownload('f', { operations: 10, months: 2 });
+    expect(activityRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'f', action: 'Скачал финансовый отчёт (Excel)', details: { input: { operations: 10, months: 2 } },
+    }));
+  });
+
+  it('«Войти как» — записи нет', async () => {
+    const { service, activityRepo } = withActivityRepo();
+    await impersonationStore.run({ actorId: 'f', targetId: 'e' }, () =>
+      (service as any).logReportDownload('e', { operations: 10, months: 2 }));
+    expect(activityRepo.save).not.toHaveBeenCalled();
   });
 });
