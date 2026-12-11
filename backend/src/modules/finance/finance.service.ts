@@ -43,6 +43,10 @@ import { calendarPays, FinPlan, FinTx, paymentItems as smmPaymentItems } from '.
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
 import {
+  datedExpenseLine, expenseMonthKind, expenseMonthTotal, ExpenseLines, otherExpenseLine,
+  payrollTotals, PayrollTotals, payrollYmForExpense, salaryExpenseLine, salaryPayDate,
+} from './expense-month.logic';
+import {
   isEarningFinanceProject as isEarning,
   isPostedFinanceTransaction,
   isPostedFinanceTransactionAsOf,
@@ -2580,51 +2584,28 @@ export class FinanceService implements OnModuleInit {
   // ─── РАСХОД: сводка и детализация ────────────────────────────────
   async expenseSummary(ym: string) {
     const { from, to } = monthRange(ym);
-    // Независимые чтения — разом (08.11.2026), раньше по очереди.
-    const [m, monthExpRaw, allExpRaw, subs, planned, salarySummaryTx, instMap] = await Promise.all([
+    const cur = currentYm();
+    // Независимые чтения — разом (08.11.2026), раньше по очереди. Свои цифры
+    // «Прочего» нужны только текущему и будущим месяцам (11.12.2026).
+    const [m, monthExpRaw, allExpRaw, subs, planned, instMap, plans] = await Promise.all([
       this.maps(),
       this.txRepo.find({ where: { date: Between(from, to), type: FinanceTxType.EXPENSE } as any }),
       this.txRepo.find({ where: { type: FinanceTxType.EXPENSE } as any }),
       this.subRepo.find(), this.ppRepo.find(),
-      this.salaryTxForMonth(ym), this.installmentsByEmployee(),
+      this.installmentsByEmployee(),
+      ym >= cur ? this.otherPlansMap() : Promise.resolve(new Map<string, number>()),
     ]);
     const monthExp = this.active(monthExpRaw);
     const allExp = this.active(allExpRaw);
 
-    const activeEmps = m.employees.filter(e => workedInFinanceMonth(e, ym));
-    const salaryFund = r2(activeEmps.reduce((s, e) => s + salaryForMonth(e, ym), 0));
-    const salarySpent = this.sum(monthExp.filter(t => this.groupOf(t, m) === 'salary'));
-    // Построчно, с учётом снапшотов (замороженный месяц: остаток 0).
-    // Аванс/бонус — фактические выдачи операциями (входят в «выплачено»);
-    // обязательство = оклад + бонусы − штраф.
-    // По месяцу НАЧИСЛЕНИЯ (salaryYm), а не по дате выплаты.
-    let salaryAdvances = 0, salaryBonuses = 0, salaryFines = 0, salaryToPayAgg = 0, salaryPaidCount = 0;
-    for (const e of activeEmps) {
-      const snap = snapOf(e, ym);
-      if (snap) {
-        salaryAdvances += r2(Number(snap.advance) || 0);
-        salaryBonuses += r2(Number(snap.bonus) || 0);
-        salaryFines += r2(Number(snap.fine) || 0);
-        salaryPaidCount++;
-        continue;
-      }
-      const txs = salarySummaryTx.filter(t => t.employeeId === e.id);
-      const adv = r2(txs.filter(isAdvanceTx).reduce((s, t) => s + Number(t.amount), 0));
-      // Бонус накопительный (bonusOf); «выплачено» — без бонус-операций.
-      const bon = bonusOf(e, ym);
-      const paid = r2(txs.filter(t => !isBonusTx(t)).reduce((s, t) => s + Number(t.amount), 0));
-      const fine = fineOf(e, ym);
-      const vacation = vacationOf(e, ym);
-      const owed = Math.max(0, salaryForMonth(e, ym) + bon - fine - vacation);
-      const due = r2(owed - sumParts(this.installmentDeduction(instMap.get(e.id), e, ym, owed)));
-      const toPay = r2(Math.max(0, due - paid));
-      salaryAdvances += adv; salaryBonuses += bon; salaryFines += fine; salaryToPayAgg += toPay;
-      const gross = r2(salaryForMonth(e, ym) + bon);
-      // Полкопейки допуска — сумма float'ов может недотянуть до r2-округлённого due.
-      if (gross > 0 && (due <= 0 || paid >= due - 0.005)) salaryPaidCount++;
-    }
-    salaryAdvances = r2(salaryAdvances); salaryBonuses = r2(salaryBonuses);
-    salaryFines = r2(salaryFines); salaryToPayAgg = r2(salaryToPayAgg);
+    // Месяц по статьям (11.12.2026) — тем же расчётом, что график и вид
+    // «3 / 6 месяцев / 1 год»: карточки, «Всего расходов» и линии графика
+    // показывают одни и те же числа.
+    const month = this.expenseMonth(ym, {
+      m, allExp, planned, instMap, plans,
+      avg: ym >= cur ? this.otherAverage(allExp, m) : { amount: 0, from: null, to: null, count: 0 },
+      bankDebts: m.debts.filter(isBankDebt),
+    }, monthExp);
 
     // Только действующие в этом месяце — как в таблице «Аренда и подписки»
     // и в расходе по месяцам вперёд (01.11.2026).
@@ -2661,7 +2642,21 @@ export class FinanceService implements OnModuleInit {
 
     return {
       ym,
-      salary: { spent: salarySpent, count: activeEmps.length, paidCount: salaryPaidCount, bonuses: salaryBonuses, fines: salaryFines, toPay: salaryToPayAgg },
+      // Месяц целиком (11.12.2026): по статьям оплачено (fact), осталось
+      // (left) и всего; total — «Всего расходов за месяц» над карточками.
+      month: {
+        kind: month.kind, lines: month.lines, total: month.total,
+        otherSource: month.otherSource,
+      },
+      // Зарплата месяца — ведомость за прошлый месяц (выдают 10-го), те же
+      // «Выплачено» и «К выплате», что на странице ведомости (11.12.2026).
+      salary: {
+        payrollYm: month.payrollYm, payDate: month.payDate,
+        paid: month.payroll.paid, toPay: month.payroll.toPay,
+        count: month.payroll.count, paidCount: month.payroll.paidCount,
+        withoutEmployee: month.salaryWithoutEmployee,
+        total: month.lines.salary.total,
+      },
       subscriptions: { spent: subsSpent, count: subsCount, paidCount: subsPaidCount, monthly: subMonthly, toPay: subsToPay },
       debts: {
         spent: debtsSpent, count: debtCount, remaining: totalRemaining, monthly: debtsMonthly,
@@ -2683,27 +2678,71 @@ export class FinanceService implements OnModuleInit {
     return !['salary', 'rent_subs', 'debts', 'installments'].includes(this.groupOf(t, m) || '');
   }
 
-  /** Причитается за месяц начисления до выплат: оклад + бонус − штраф −
-   *  отпускные − удержание рассрочки (как в ведомости). */
-  private salaryDueOf(e: FinanceEmployee, ym: string, instMap: Map<string, FinanceInstallment[]>): number {
-    const owed = Math.max(0, salaryForMonth(e, ym) + bonusOf(e, ym) - fineOf(e, ym) - vacationOf(e, ym));
-    return r2(owed - sumParts(this.installmentDeduction(instMap.get(e.id), e, ym, owed)));
+  /** Итог ведомости за месяц начисления — теми же строками, что страница
+   *  «Зарплата» (salaryRowOf), поэтому «Расход» показывает ровно её
+   *  «Выплачено за месяц» и «К выплате за месяц» (11.12.2026). Подсказки
+   *  отпусков на суммы не влияют — их здесь не грузим. Будущие месяцы — по
+   *  текущим окладам. */
+  private payrollTotalsOf(
+    ym: string, employees: FinanceEmployee[], instMap: Map<string, FinanceInstallment[]>,
+    salaryTx: FinanceTransaction[],
+  ): PayrollTotals {
+    const vacCtx = { vacations: [] as VacationRecordLike[], schedules: [] as ScheduleRowLike[] };
+    return payrollTotals(employees
+      .filter(e => workedInFinanceMonth(e, ym))
+      .map(e => this.salaryRowOf(e, ym, { salaryTx, instMap, vacCtx })));
   }
 
-  /** Осталось выплатить зарплату за месяц начисления; выплаченный
-   *  (заморожен снимком) — 0. Будущие месяцы — по текущим окладам. */
-  private async salaryToPayFor(
-    salaryYm: string, employees: FinanceEmployee[], instMap: Map<string, FinanceInstallment[]>,
-    preloaded?: FinanceTransaction[],
+  /** Расход месяца по статьям (11.12.2026, владелец: «на карточке одна
+   *  зарплата, внутри другая, на графике третья»). Одно правило для карточек,
+   *  «Всего расходов», графика и вида «3 / 6 месяцев / 1 год»
+   *  (expense-month.logic): зарплата — ведомость за прошлый месяц
+   *  (выплачено + к выплате); остальное — оплачено в месяце по дате плюс
+   *  остаток в текущем и будущих месяцах. monthExp — уже загруженные расходы
+   *  месяца (сводка читает их отдельным запросом), иначе — из allExp. */
+  private expenseMonth(
+    ym: string,
+    ctx: Pick<Awaited<ReturnType<FinanceService['planContext']>>, 'm' | 'allExp' | 'planned' | 'instMap' | 'plans' | 'avg' | 'bankDebts'>,
+    monthExpIn?: FinanceTransaction[],
   ) {
-    const txs = preloaded ?? await this.salaryTxForMonth(salaryYm);
-    let sum = 0;
-    for (const e of employees) {
-      if (!workedInFinanceMonth(e, salaryYm) || snapOf(e, salaryYm)) continue;
-      const paid = this.sum(txs.filter(t => t.employeeId === e.id && !isBonusTx(t)));
-      sum += Math.max(0, this.salaryDueOf(e, salaryYm, instMap) - paid);
-    }
-    return r2(sum);
+    const { m, allExp, planned, instMap, plans, avg, bankDebts } = ctx;
+    const cur = currentYm();
+    const future = ym >= cur;
+    const monthExp = monthExpIn ?? allExp.filter(t => String(t.date).slice(0, 7) === ym);
+    const ofGroup = (g: string) => this.sum(monthExp.filter(t => this.groupOf(t, m) === g));
+
+    // Зарплата: ведомость за прошлый месяц — её выдают 10-го числа этого.
+    const payrollYm = payrollYmForExpense(ym);
+    const payroll = this.payrollTotalsOf(payrollYm, m.employees, instMap, this.salaryTxFrom(allExp, payrollYm));
+    // Зарплата без сотрудника (категория «Зарплата» без строки ведомости) —
+    // по дате, иначе эти деньги не попали бы ни в одну статью.
+    const salaryWithoutEmployee = this.sum(monthExp.filter(t => !t.employeeId && this.groupOf(t, m) === 'salary'));
+
+    // Аренда и подписки: осталось по действующим в месяце позициям.
+    const rentLeft = future ? r2(m.subscriptions
+      .filter(s => s.active && Number(s.amount) > 0 && subLiveIn(s, ym))
+      .reduce((sum, s) => {
+        if ((s.paidMarks || []).some(x => x.ym === ym)) return sum;
+        return sum + remainingFinanceAmount(Number(s.amount), this.sum(monthExp.filter(t => t.subscriptionId === s.id)));
+      }, 0)) : 0;
+    const debts = this.debtsDueIn(ym, m.realDebts, allExp, planned);
+    const banks = this.banksDueIn(ym, bankDebts, allExp, planned);
+    const own = plans.get(ym);
+    const estimate = own ?? avg.amount;
+
+    const lines: ExpenseLines = {
+      salary: salaryExpenseLine(ym, payroll, salaryWithoutEmployee),
+      rent: datedExpenseLine(ym, cur, ofGroup('rent_subs'), rentLeft),
+      debts: datedExpenseLine(ym, cur, ofGroup('debts'), debts.amount),
+      installments: datedExpenseLine(ym, cur, ofGroup('installments'), banks.toPay),
+      other: otherExpenseLine(ym, cur, this.sum(monthExp.filter(t => this.isOtherExpense(t, m))), estimate),
+    };
+    return {
+      ym, kind: expenseMonthKind(ym, cur), lines, total: expenseMonthTotal(lines),
+      payrollYm, payDate: salaryPayDate(ym), payroll, salaryWithoutEmployee,
+      installmentsCount: future ? banks.count : 0,
+      otherSource: (future ? (own !== undefined ? 'plan' : 'avg') : null) as 'plan' | 'avg' | null,
+    };
   }
 
   /** К отдаче по настоящим долгам в месяце: намеченные транши месяца и
@@ -2786,8 +2825,8 @@ export class FinanceService implements OnModuleInit {
     const months = [3, 6, 12].includes(Number(monthsRaw)) ? Number(monthsRaw) : 3;
     const start = currentYm();
     const ctx = await this.planContext();
-    const rows: Array<Awaited<ReturnType<FinanceService['planMonth']>>> = [];
-    for (let i = 0; i < months; i++) rows.push(await this.planMonth(shiftYm(start, i), ctx));
+    const rows: Array<ReturnType<FinanceService['planMonth']>> = [];
+    for (let i = 0; i < months; i++) rows.push(this.planMonth(shiftYm(start, i), ctx));
     const sumOf = (k: 'salary' | 'rent' | 'debts' | 'installments' | 'other' | 'total') => r2(rows.reduce((s, r) => s + Number(r[k] || 0), 0));
     const { m, avg } = ctx;
     return {
@@ -2815,37 +2854,26 @@ export class FinanceService implements OnModuleInit {
   }
 
   /** Сколько осталось отдать в месяце (текущем или будущем) по статьям.
-   *  В текущем — только неоплаченное (и не оплаченное раньше). */
-  private async planMonth(ym: string, ctx: Awaited<ReturnType<FinanceService['planContext']>>) {
-    const { m, allExp, planned, instMap, plans, avg, bankDebts } = ctx;
-    const monthExp = allExp.filter(t => String(t.date).slice(0, 7) === ym);
-    // Выплаты ЗП месяца — из уже загруженных расходов, а не запросом на
-    // каждый месяц (график «Расхода» делал их 12 подряд).
-    const salYm = shiftYm(ym, -1);
-    const salary = await this.salaryToPayFor(salYm, m.employees, instMap, this.salaryTxFrom(allExp, salYm));
-    const rent = r2(m.subscriptions
-      .filter(s => s.active && Number(s.amount) > 0 && subLiveIn(s, ym))
-      .reduce((sum, s) => {
-        if ((s.paidMarks || []).some(x => x.ym === ym)) return sum;
-        return sum + remainingFinanceAmount(Number(s.amount), this.sum(monthExp.filter(t => t.subscriptionId === s.id)));
-      }, 0));
-    const debts = this.debtsDueIn(ym, m.realDebts, allExp, planned);
-    const banks = this.banksDueIn(ym, bankDebts, allExp, planned);
-    const own = plans.get(ym);
-    const estimate = own ?? avg.amount;
-    const otherSpent = ym === currentYm() ? this.sum(monthExp.filter(t => this.isOtherExpense(t, m))) : 0;
-    const other = r2(Math.max(0, estimate - otherSpent));
+   *  В текущем — только неоплаченное (и не оплаченное раньше). Это «осталось»
+   *  того же расчёта месяца, что карточки и график (11.12.2026): зарплата —
+   *  к выплате по ведомости прошлого месяца. */
+  private planMonth(ym: string, ctx: Awaited<ReturnType<FinanceService['planContext']>>) {
+    const mo = this.expenseMonth(ym, ctx);
+    const { lines } = mo;
     return {
-      ym, salary, rent, debts: debts.amount, installments: banks.toPay, installmentsCount: banks.count,
-      other, otherSource: (own !== undefined ? 'plan' : 'avg') as 'plan' | 'avg',
-      total: r2(salary + rent + debts.amount + banks.toPay + other),
+      ym, salary: lines.salary.left, rent: lines.rent.left, debts: lines.debts.left,
+      installments: lines.installments.left, installmentsCount: mo.installmentsCount,
+      other: lines.other.left, otherSource: (mo.otherSource ?? 'avg') as 'plan' | 'avg',
+      total: mo.total.left,
     };
   }
 
   /** График «Расхода» (01.11.2026, линия на каждую статью): прошлые месяцы —
    *  сколько ушло, текущий — ушло и сколько осталось, будущие — план.
    *  Месяц: 12 месяцев вокруг выбранного (не раньше начала CRM); период —
-   *  его месяцы от текущего. */
+   *  его месяцы от текущего. С 11.12.2026 точки — тот же расчёт месяца, что
+   *  карточки (expenseMonth): зарплата месяца — ведомость за прошлый месяц,
+   *  а не деньги, ушедшие на зарплату по дате. */
   async expenseChart(ymRaw?: string, periodRaw?: number) {
     const ctx = await this.planContext();
     const cur = currentYm();
@@ -2859,37 +2887,16 @@ export class FinanceService implements OnModuleInit {
       if (from < crmStart) from = crmStart;
       count = 12;
     }
-    const zero = { salary: 0, rent: 0, debts: 0, installments: 0, other: 0 };
     const rows: Array<Record<string, any>> = [];
     for (let i = 0; i < count; i++) {
-      const ym = shiftYm(from, i);
-      const monthExp = ctx.allExp.filter(t => String(t.date).slice(0, 7) === ym);
-      const ofGroup = (g: string) => this.sum(monthExp.filter(t => this.groupOf(t, ctx.m) === g));
-      const fact = {
-        salary: ofGroup('salary'), rent: ofGroup('rent_subs'), debts: ofGroup('debts'),
-        installments: ofGroup('installments'), other: this.sum(monthExp.filter(t => this.isOtherExpense(t, ctx.m))),
-      };
-      // Зарплата месяца по месяцу НАЧИСЛЕНИЯ (17.11.2026): карточка «Зарплата»
-      // в «Расходе» показывает то же число, что и график, с разбивкой —
-      // доплата за прошлый месяц (выдаётся ~10-го), авансы за этот месяц и
-      // выплаты за другие месяцы.
-      const prevYm = shiftYm(ym, -1);
-      const salarySplit = { prevYm, prev: 0, current: 0, other: 0 };
-      for (const t of monthExp) {
-        if (this.groupOf(t, ctx.m) !== 'salary') continue;
-        const amount = Number(t.amount) || 0;
-        const sym = salaryYmOf(t);
-        if (sym === prevYm) salarySplit.prev = r2(salarySplit.prev + amount);
-        else if (sym === ym) salarySplit.current = r2(salarySplit.current + amount);
-        else salarySplit.other = r2(salarySplit.other + amount);
-      }
-      const plan = ym >= cur ? await this.planMonth(ym, ctx) : null;
+      const mo = this.expenseMonth(shiftYm(from, i), ctx);
+      const part = (k: 'fact' | 'left') => ({
+        salary: mo.lines.salary[k], rent: mo.lines.rent[k], debts: mo.lines.debts[k],
+        installments: mo.lines.installments[k], other: mo.lines.other[k],
+      });
       rows.push({
-        ym, kind: ym < cur ? 'fact' : ym === cur ? 'current' : 'plan',
-        fact,
-        left: plan ? { salary: plan.salary, rent: plan.rent, debts: plan.debts, installments: plan.installments, other: plan.other } : zero,
-        otherSource: plan?.otherSource ?? null,
-        salarySplit,
+        ym: mo.ym, kind: mo.kind, fact: part('fact'), left: part('left'),
+        otherSource: mo.otherSource, payrollYm: mo.payrollYm,
       });
     }
     return { from, months: count, current: cur, rows };
