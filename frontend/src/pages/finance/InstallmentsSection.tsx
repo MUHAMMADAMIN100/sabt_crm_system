@@ -24,7 +24,7 @@ const SALARY_PAY_DAY = 10;
 // Общий разбор суммы (15.11.2026): «1,234.56» раньше читалось как 1.234.
 const num = (s: string) => parseAmount(s) || 0;
 
-type Entry = {
+export type Entry = {
   ym: string; date: string; amount: number; paid: number; outstanding: number;
   status: 'done' | 'planned' | 'overdue' | 'waiting' | 'skip'; frozen: boolean; custom: boolean;
   /** Закрыто деньгами / удержано из зарплаты (выплаченной или отмеченное). */
@@ -35,8 +35,9 @@ type Entry = {
   received?: boolean;
 };
 
-/** Выплаченный месяц «из зарплаты», получение которого ещё не отметили. */
-const awaitingMark = (e: Entry) => e.frozen && e.status === 'done' && e.received === false;
+/** Выплаченный месяц «из зарплаты», получение которого ещё не отметили.
+ *  Экспорт — для карточки «Планирования» (11.12.2026), правила те же. */
+export const awaitingMark = (e: Entry) => e.frozen && e.status === 'done' && e.received === false;
 
 const MONTHS_NOM = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -535,7 +536,7 @@ function BankCreditModal({ bank, onClose }: { bank: any | null; onClose: () => v
 
 /** Платёж месяца можно поправить, пока он не оплачен: «отдельно» — всегда,
  *  «из зарплаты» — пока зарплата месяца не выплачена и период открыт. */
-function entryEditable(row: any, e: Entry, openYm: string): boolean {
+export function entryEditable(row: any, e: Entry, openYm: string): boolean {
   if (row.done || e.status === 'done') return false;
   return isSeparate(row) || (!e.frozen && e.ym >= openYm);
 }

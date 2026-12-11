@@ -185,8 +185,10 @@ export function useModalKeys(onClose?: () => void, dialogRef?: RefObject<HTMLEle
 }
 
 /** Стандартная модалка раздела: overlay + head/body/foot, Escape, aria. */
-export function FinModal({ title, onClose, children, footer, width }: {
+export function FinModal({ title, onClose, children, footer, width, className }: {
   title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number;
+  /** Свой класс окна — для точечных стилей (11.12.2026: карточка «Планирования»). */
+  className?: string;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -194,7 +196,7 @@ export function FinModal({ title, onClose, children, footer, width }: {
   return createPortal(
     <div className="fin-overlay" onClick={onClose}>
       <div className="fin-root fin-modal-scope" style={width ? { maxWidth: width } : undefined}>
-        <div ref={dialogRef} className="modal"
+        <div ref={dialogRef} className={'modal' + (className ? ` ${className}` : '')}
           role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
           onClick={(e) => e.stopPropagation()}>
           <div className="modal-head">

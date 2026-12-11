@@ -299,6 +299,8 @@ export function buildMonthItems(src: PlanSources): any[] {
     out.push({ id: `misc-${d}`, date: d, amount: r2(sum),
       type: 'expense', status: 'completed', done: minor.every((x) => x.done),
       comment: `Прочее · ${pluralRu(minor.length, 'операция', 'операции', 'операций')}`,
+      // id операций — чтобы каждую можно было открыть из карточки (11.12.2026).
+      txIds: minor.map((x) => String(x.id).slice(3)),
       details: detailList(minor.map((x) => ({ label: x.comment, value: money(Number(x.amount) || 0) }))) });
   }
   return out;

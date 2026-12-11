@@ -1,10 +1,12 @@
 // Денежный календарь «Планирования» — вариант А (выбор владельца 03.11.2026).
 //
-// Сверху итоги месяца: сколько придёт и уйдёт, сколько уже прошло и что
-// просрочено. Под ними фильтры и подписанные значки статуса. В клетке — число
-// дня и до трёх операций со значком: ✓ уже прошло, ○ ждём, ! просрочено,
-// пунктир — не влияет на деньги (рассрочка из зарплаты). Остатка на конец дня
-// и кривой остатка больше нет: владелец — «смысла в нём нет».
+// Сверху итоги месяца: сколько придёт и уйдёт и сколько уже прошло. Карточку
+// «Просрочено» владелец убрал 11.12.2026 («смысла нет»). Под итогами фильтры
+// и подписанные значки статуса. В клетке — число дня и до трёх операций со
+// значком: ✓ уже прошло, ○ ждём, ! просрочено, пунктир — не влияет на деньги
+// (рассрочка из зарплаты). Остатка на конец дня и кривой остатка больше нет:
+// владелец — «смысла в нём нет». Нажатие на операцию открывает карточку с
+// действиями (отметить оплату, отменить, изменить сумму или срок).
 //
 // На телефоне сетка 7×5 не вмещает текст операций, поэтому там итоги,
 // мини-календарь с точками и список ближайших дней; день открывается шторкой.
@@ -68,9 +70,8 @@ function Amount({ t }: { t: any }) {
 export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusControl, onMoveItem, canMoveItem }: {
   ym: string;
   txns: any[];
-  /** Просроченное из других месяцев (08.11.2026): долги клиентов и наши
-   *  платежи не пропадают из «Просрочено», когда месяц сменился. В итоги
-   *  месяца не входят — только в карточку «Просрочено» и строку под итогами. */
+  /** Просроченное из других месяцев (08.11.2026). В итоги месяца не входит —
+   *  только строкой «и ещё N просрочено с прошлых месяцев» под итогами. */
   lateOther?: any[];
   renderStatusControl?: (item: any, close: () => void) => any;
   onMoveItem?: (item: any, dateISO: string) => void;
@@ -83,8 +84,18 @@ export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusCon
   // карточки дальше («Открыть долги») — при возврате она снова открыта.
   useHistoryOverlay('pln-day', sheetIso, (v) => setSheetIso(v));
   useHistoryOverlay('pln-op', detail ? String(detail.id) : null, (v) => {
-    setDetail(v ? ([...txns, ...lateOther].find((t) => String(t.id) === v) ?? null) : null);
+    setDetail(v ? (txns.find((t) => String(t.id) === v) ?? null) : null);
   });
+  // Данные обновились, а карточка открыта (11.12.2026) — показываем свежую
+  // операцию: иначе после правки в другом окне карточка держала старую сумму
+  // и статус, и кнопки отправляли устаревшее. Пропала — оставляем как есть.
+  useEffect(() => {
+    setDetail((cur: any) => {
+      if (!cur) return cur;
+      const fresh = txns.find((t) => String(t.id) === String(cur.id));
+      return fresh && fresh !== cur ? fresh : cur;
+    });
+  }, [txns]);
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<Filter>('all');
   const [dragId, setDragId] = useState<string | null>(null);
@@ -131,36 +142,26 @@ export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusCon
   // ── Итоги месяца — по всем операциям, фильтр на них не влияет.
   const sum = useMemo(() => {
     let inc = 0, incDone = 0, exp = 0, expDone = 0;
-    const late: any[] = [];
     for (const t of inMonth) {
       if (t.type !== 'income' && t.type !== 'expense') continue;
       const a = Number(t.amount) || 0;
       const s = statusOf(t);
       if (t.type === 'income') { inc += a; if (s === 'done') incDone += a; }
       else { exp += a; if (s === 'done') expDone += a; }
-      if (s === 'late') late.push(t);
     }
-    // Просроченное других месяцев: прошлые — отдельной строкой под итогами.
+    // Просроченное прошлых месяцев — отдельной строкой под итогами.
     const monthStart = `${ym}-01`;
     let prevInc = 0, prevExp = 0;
-    const seen = new Set(late.map((t) => t.id));
+    const seen = new Set(inMonth.map((t) => t.id));
     for (const t of lateOther) {
-      if (seen.has(t.id) || t.done || effDate(t) >= today) continue;
+      if (seen.has(t.id) || t.done || effDate(t) >= today || effDate(t) >= monthStart) continue;
       seen.add(t.id);
-      late.push(t);
-      if (effDate(t) < monthStart) {
-        if (t.type === 'income') prevInc += Number(t.amount) || 0;
-        else if (t.type === 'expense') prevExp += Number(t.amount) || 0;
-      }
+      if (t.type === 'income') prevInc += Number(t.amount) || 0;
+      else if (t.type === 'expense') prevExp += Number(t.amount) || 0;
     }
-    late.sort((a, b) => effDate(a).localeCompare(effDate(b)));
-    const lateInc = late.filter((t) => t.type === 'income').reduce((a, t) => a + (Number(t.amount) || 0), 0);
-    const lateExp = late.filter((t) => t.type === 'expense').reduce((a, t) => a + (Number(t.amount) || 0), 0);
-    return { inc, incDone, exp, expDone, late, lateInc, lateExp, prevInc, prevExp };
+    return { inc, incDone, exp, expDone, prevInc, prevExp };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inMonth, lateOther, today, ym]);
-  const daysLate = (t: any) => Math.max(1, Math.round(
-    (new Date(`${today}T00:00:00`).getTime() - new Date(`${effDate(t)}T00:00:00`).getTime()) / 86400000));
 
   // ── Операции по дням с учётом фильтра. В дне сверху просроченное и то,
   //    чего ждём, крупное выше; прошедшее — в конце.
@@ -247,30 +248,6 @@ export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusCon
         <span className="sb">уже ушло {moneyBare(sum.expDone)} · осталось {moneyBare(sum.exp - sum.expDone)}</span>
         {sum.prevExp > 0.005 && <span className="sb late-prev">и ещё {money(sum.prevExp)} не оплачено с прошлых месяцев</span>}
         <div className="progress"><i style={{ width: pct(sum.expDone, sum.exp), background: 'var(--red)' }} /></div>
-      </section>
-      <section className={`card pln-tile${sum.late.length ? ' late' : ''}`} aria-label="Просрочено">
-        <span className="lb">Просрочено</span>
-        <span className={`vl ${sum.late.length ? 'neg' : 'pos'}`}>
-          {sum.late.length ? pluralRu(sum.late.length, 'платёж', 'платежа', 'платежей') : 'нет'}
-        </span>
-        {sum.late.length ? (
-          <>
-            <span className="sb">
-              {sum.lateInc > 0.005 && <>ждём <b className="pos">{moneyBare(sum.lateInc)}</b></>}
-              {sum.lateInc > 0.005 && sum.lateExp > 0.005 && ' · '}
-              {sum.lateExp > 0.005 && <>должны <b className="neg">{moneyBare(sum.lateExp)}</b></>}
-            </span>
-            {/* За все месяцы, от самого старого (08.11.2026). */}
-            <span className="late-list">
-              {sum.late.slice(0, 5).map((t) => (
-                <button key={t.id} type="button" onClick={() => setDetail(t)}>
-                  {dayLabel(effDate(t))}: {titleOf(t)} <Amount t={t} /> <span className="late-days">· {daysLate(t)} дн.</span>
-                </button>
-              ))}
-              {sum.late.length > 5 && <span className="sb">ещё {sum.late.length - 5}</span>}
-            </span>
-          </>
-        ) : <span className="sb">всё вовремя</span>}
       </section>
     </div>
   );
@@ -397,7 +374,7 @@ export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusCon
           })}
         </div>
       </div>
-      {onMoveItem && <p className="mini muted fin-table-note">Нажмите операцию — откроется карточка с кнопкой «Получено» или «Оплачено». Перетащите её на другой день, чтобы перенести срок.</p>}
+      {onMoveItem && <p className="mini muted fin-table-note">Нажмите операцию — в карточке можно отметить оплату, отменить её или изменить сумму и срок. Перетащите операцию на другой день, чтобы перенести срок.</p>}
 
       {detail && <CalendarItemModal item={detail} planMode renderStatusControl={renderStatusControl}
         onClose={() => setDetail(null)} />}

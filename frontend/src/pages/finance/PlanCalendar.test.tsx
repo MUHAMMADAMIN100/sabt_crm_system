@@ -43,7 +43,7 @@ describe('PlanCalendar', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('итоги месяца: придёт и уйдёт, уже прошло, просрочено вместе с прошлыми месяцами', () => {
+  it('итоги месяца: придёт и уйдёт, уже прошло, просроченное прошлых месяцев строкой', () => {
     renderCal();
     const inc = screen.getByRole('region', { name: 'Придёт' });
     expect(norm(inc.textContent)).toContain('+8 000 с.');
@@ -54,15 +54,24 @@ describe('PlanCalendar', () => {
     // Пометка «не влияет на деньги» в расход не входит.
     expect(norm(exp.textContent)).toContain('−2 000 с.');
     expect(norm(exp.textContent)).toContain('уже ушло 0 · осталось 2 000');
+  });
 
-    const late = screen.getByRole('region', { name: 'Просрочено' });
-    expect(norm(late.textContent)).toContain('2 платежа');
-    expect(norm(late.textContent)).toContain('ждём 1 000');
-    expect(norm(late.textContent)).toContain('должны 2 000');
-    // Список — от самого старого.
-    const rows = within(late).getAllByRole('button').map((b) => norm(b.textContent));
-    expect(rows[0]).toContain('15 окт.: Комерцбанк');
-    expect(rows[1]).toContain('5 нояб.: Аренда');
+  it('карточки «Просрочено» нет — ни на компьютере, ни на телефоне (11.12.2026)', () => {
+    const { unmount } = renderCal();
+    expect(screen.queryByRole('region', { name: 'Просрочено' })).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.pln-sum > .pln-tile')).toHaveLength(2);
+    unmount();
+    setNarrow(true);
+    renderCal();
+    expect(screen.queryByRole('region', { name: 'Просрочено' })).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.pln-sum > .pln-tile')).toHaveLength(2);
+  });
+
+  it('карточка операции показывает дату: «Срок» у ожидаемого', () => {
+    renderCal({ renderStatusControl: () => <p>действия</p> });
+    fireEvent.click(within(cellOf(20)).getByText('Сайт'));
+    const dialog = screen.getByRole('dialog', { name: 'Операция' });
+    expect(norm(within(dialog).getByText('Срок').closest('.cal-item-row')?.textContent)).toContain('20 ноября 2026');
   });
 
   it('фильтр прячет операции в клетках, но не меняет итоги', () => {

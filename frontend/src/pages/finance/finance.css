@@ -433,6 +433,34 @@
 .fin-root .cal-item-status-head b { color: var(--text); font-weight: 650; }
 .fin-root .cal-item-status .field { gap: 5px; }
 .fin-root .cal-item-status .btn { width: 100%; justify-content: center; padding: 10px; }
+/* Действия в карточке «Планирования» (11.12.2026): формы оплаты как на
+   родных страницах. Сумма и дата — в ряд, подсказки и ошибки — под полями. */
+.fin-root .pln-act-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.fin-root .pln-act-hint { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+.fin-root .pln-act-hint.neg { color: var(--red); }
+.fin-root .pln-act-hint.warn { color: var(--amber); }
+.fin-root .pln-act-sub { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--surface-2); }
+.fin-root .pln-act-ops { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.fin-root .pln-act-op {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
+  font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.fin-root .pln-act-op:hover:not(:disabled) { background: var(--surface-hover); }
+.fin-root .pln-act-op:disabled { opacity: .55; cursor: not-allowed; }
+.fin-root .pln-act-op .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fin-root .pln-act-op .a { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--red); }
+.fin-root .pln-act-op .go { font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+@media (max-width: 720px) {
+  /* Телефон: всё нажимаемое в карточке — не меньше 44 px. */
+  .fin-overlay .modal.pln-item-modal .btn,
+  .fin-overlay .modal.pln-item-modal input,
+  .fin-overlay .modal.pln-item-modal select { min-height: 44px; }
+  .fin-overlay .modal.pln-item-modal .modal-head .btn { min-width: 44px; justify-content: center; }
+}
+@media (max-width: 360px) {
+  .fin-root .pln-act-row { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ─── Календарь транзакций ───────────────────────────────── */
 .fin-root .view-toggle { display: inline-flex; background: var(--surface); border: 1px solid var(--border);
@@ -2456,20 +2484,14 @@
    Итоги месяца, фильтры, подписанные значки статуса; в клетке — число дня
    и до трёх операций. Остатка по дням и кривой нет (решение владельца). */
 .fin-root .pln { display: flex; flex-direction: column; gap: 14px; }
-.fin-root .pln-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+/* Две карточки — «Придёт» и «Уйдёт» — поровну на всю ширину: «Просрочено»
+   владелец убрал 11.12.2026. На телефоне — одна под другой (.pln-narrow). */
+.fin-root .pln-sum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .fin-root .pln-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .fin-root .pln-tile .lb { font-size: 13px; color: var(--muted); }
 .fin-root .pln-tile .vl { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .fin-root .pln-tile .sb { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fin-root .pln-tile .progress { margin-top: 4px; }
-.fin-root .pln-tile.late { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
-.fin-root .pln-tile .late-list { display: flex; flex-direction: column; gap: 2px; }
-.fin-root .pln-tile .late-list button {
-  display: flex; align-items: baseline; gap: 6px; padding: 2px 0; border: 0; background: none;
-  font: inherit; font-size: 12.5px; color: var(--text); text-align: left; cursor: pointer;
-}
-.fin-root .pln-tile .late-list button:hover { text-decoration: underline; text-underline-offset: 3px; }
-.fin-root .pln-tile .late-list .a { font-weight: 650; }
 
 .fin-root .pln-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .fin-root .pln-chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2601,11 +2623,6 @@
 .fin-overlay .pln-sheet-row .move input {
   width: 40px; height: 44px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface); color: var(--muted); font-size: 14px; padding: 0 4px; cursor: pointer;
-}
-
-@media (max-width: 1100px) {
-  .fin-root .pln-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .fin-root .pln-sum > :last-child { grid-column: 1 / -1; }
 }
 
 /* ─── Матрицы на телефоне: карточка вместо «строка × месяцы» ────────────
@@ -3440,9 +3457,8 @@
 .fin-root .fin-tx-mrow .am { text-align: right; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fin-root .fin-tx-mrow .am small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
 
-/* «Просрочено» за все месяцы (08.11.2026). */
+/* «и ещё N просрочено с прошлых месяцев» в карточках итогов (08.11.2026). */
 .fin-root .pln-tile .late-prev { color: var(--red); }
-.fin-root .pln-tile .late-list .late-days { color: var(--red); font-weight: 600; white-space: nowrap; }
 
 /* Смена месяца без пустых заготовок (08.11.2026): цифры прошлого месяца
    бледнеют и не принимают нажатий, пока грузится новый; шапка — рабочая. */
