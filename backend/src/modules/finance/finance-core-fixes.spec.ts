@@ -1,4 +1,4 @@
-import { FinanceService, LINKED_BANK_EDIT, LINKED_INSTALLMENT_EDIT } from './finance.service';
+import { FinanceService, LINKED_BANK_EDIT, LINKED_INSTALLMENT_EDIT, SNAPSHOT_ONLY_PAYOUTS } from './finance.service';
 import { FinanceTransaction, FinanceTxStatus, FinanceTxType } from './finance-transaction.entity';
 import { FinanceAccount } from './entities/finance-account.entity';
 import { FinanceCategory } from './entities/finance-category.entity';
@@ -47,6 +47,18 @@ function transaction(overrides: Partial<FinanceTransaction>): FinanceTransaction
     affectsBalance: true,
     ...overrides,
   } as FinanceTransaction;
+}
+
+/** Цепочка createQueryBuilder(...).where().andWhere()...getMany(). */
+function queryBuilder(rows: any[]) {
+  const qb: any = {};
+  for (const m of ['where', 'andWhere', 'orWhere', 'orderBy', 'addOrderBy', 'select', 'addSelect', 'leftJoin', 'take', 'skip']) {
+    qb[m] = jest.fn(() => qb);
+  }
+  qb.getMany = jest.fn().mockResolvedValue(rows);
+  qb.getOne = jest.fn().mockResolvedValue(rows[0] ?? null);
+  qb.getCount = jest.fn().mockResolvedValue(rows.length);
+  return qb;
 }
 
 function build() {
@@ -135,5 +147,42 @@ describe('правка операции, связанной с рассрочк�
 
     await service.updateTransaction('tx-1', { amount: 700 });
     expect(txRepo.update).toHaveBeenCalledWith('tx-1', expect.objectContaining({ amount: 700 }));
+  });
+});
+
+describe('п.3 — «Переоткрыть месяц» не теряет выплаты, записанные только в снимке', () => {
+  const snap = (paid: number) => ({ '2026-05': { salary: paid, bonus: 0, advance: 0, fine: 0, vacation: 0, paid, paidAt: '2026-06-10' } });
+
+  it('у сотрудника выплата только в снимке (без операций) — 400, ни один снимок не снят', async () => {
+    const { service, empRepo, txRepo, payrollPeriodRepo } = build();
+    payrollPeriodRepo.findOne.mockResolvedValue({ ym: '2026-05', status: 'closed', closedAt: new Date(), closedById: 'f', reopenedAt: null });
+    empRepo.find.mockResolvedValue([
+      { id: 'e-old', name: 'Старый Сотрудник', salarySnapshots: snap(5000) },
+      { id: 'e-new', name: 'Новый Сотрудник', salarySnapshots: snap(3000) },
+    ]);
+    txRepo.createQueryBuilder.mockReturnValue(queryBuilder([
+      transaction({ id: 'pay-1', employeeId: 'e-new', salaryYm: '2026-05', amount: 3000, date: '2026-06-10' }),
+    ]));
+
+    const err = await service.reopenSalaryMonth('2026-05').catch((e) => e);
+    expect(String(err?.message)).toContain(SNAPSHOT_ONLY_PAYOUTS);
+    expect(String(err?.message)).toContain('Старый Сотрудник');
+    expect(String(err?.message)).not.toContain('Новый Сотрудник');
+    expect(empRepo.save).not.toHaveBeenCalled();
+    expect(payrollPeriodRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'open', reopenedAt: expect.any(Date) }));
+  });
+
+  it('все выплаты есть операциями — месяц переоткрывается, снимки сняты', async () => {
+    const { service, empRepo, txRepo, payrollPeriodRepo } = build();
+    payrollPeriodRepo.findOne.mockResolvedValue({ ym: '2026-05', status: 'closed', closedAt: new Date(), closedById: 'f', reopenedAt: null });
+    empRepo.find.mockResolvedValue([{ id: 'e-new', name: 'Новый Сотрудник', salarySnapshots: snap(3000) }]);
+    txRepo.createQueryBuilder.mockReturnValue(queryBuilder([
+      transaction({ id: 'adv', employeeId: 'e-new', salaryYm: '2026-05', amount: 1000, date: '2026-05-25' }),
+      transaction({ id: 'pay', employeeId: 'e-new', salaryYm: '2026-05', amount: 2000, date: '2026-06-10' }),
+    ]));
+
+    const res = await service.reopenSalaryMonth('2026-05');
+    expect(res).toEqual(expect.objectContaining({ ok: true, reopened: 1, status: 'open' }));
+    expect(empRepo.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'e-new', salarySnapshots: null }));
   });
 });
