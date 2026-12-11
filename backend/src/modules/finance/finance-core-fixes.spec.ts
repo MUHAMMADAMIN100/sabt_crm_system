@@ -1,5 +1,6 @@
 import { FinanceService, LINKED_BANK_EDIT, LINKED_INSTALLMENT_EDIT, SNAPSHOT_ONLY_PAYOUTS } from './finance.service';
 import { FinanceTransaction, FinanceTxStatus, FinanceTxType } from './finance-transaction.entity';
+import { reportFallbackExpenseGroup, reportRecipientName } from './finance-report';
 import { FinanceAccount } from './entities/finance-account.entity';
 import { FinanceCategory } from './entities/finance-category.entity';
 import { FinanceProject } from './entities/finance-project.entity';
@@ -247,5 +248,24 @@ describe('п.5 — автоштраф за опоздание не обрыва�
     expect(add).toHaveBeenCalledWith('e-open', expect.objectContaining({ kind: 'fine', ym: '2026-12', amount: 50 }));
     // Решение по пропущенному не создано — он остаётся в «не разобрано».
     expect(lateRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-frozen' }));
+  });
+});
+
+describe('п.6 — Excel-отчёт: «Кому» и статья «Транспорт»', () => {
+  it('«Кому» — имя из ведомости (finance_employees), а не из пользователей CRM', () => {
+    const emp = new Map([['emp-1', 'Самад Самадов']]);
+    const users = new Map([['user-1', 'Самад (аккаунт)']]);
+    expect(reportRecipientName('emp-1', id => emp.get(id), id => users.get(id))).toBe('Самад Самадов');
+    // Старые записи с id пользователя — запасной вариант.
+    expect(reportRecipientName('user-1', id => emp.get(id), id => users.get(id))).toBe('Самад (аккаунт)');
+    expect(reportRecipientName(null, id => emp.get(id), id => users.get(id))).toBeNull();
+  });
+
+  it('в «Транспорт» — только категория «Транспорт» или оплаченная заявка транспорта', () => {
+    expect(reportFallbackExpenseGroup('Транспорт', false)).toBe('transport');
+    expect(reportFallbackExpenseGroup('Канцелярия', true)).toBe('transport');
+    // Расход с «Кому выдано» в своей категории — не транспорт (раньше был).
+    expect(reportFallbackExpenseGroup('Канцелярия', false)).toBe('other');
+    expect(reportFallbackExpenseGroup(null, false)).toBe('other');
   });
 });

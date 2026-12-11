@@ -34,6 +34,7 @@ import { WEBRAND_BACKUP } from './webrand-backup.data';
 import { FinanceScheduler } from './finance.scheduler';
 import {
   buildFinanceReport, describeReportFields, reportMoney, REPORT_TYPE_LABEL,
+  reportFallbackExpenseGroup, reportRecipientName,
   ReportTx, ReportTxStatus, ReportPlan, ReportPayrollRow, ReportEmployee, ReportDebt,
   ReportBank, ReportInstallment, ReportSubscription, ReportAsset, ReportActivity,
 } from './finance-report';
@@ -7493,7 +7494,7 @@ export class FinanceService implements OnModuleInit {
     const today = todayISO();
     const curYm = currentYm();
     const exportedAt = new Date();
-    const [m, txAll, plans, assets, users, board, actRows] = await Promise.all([
+    const [m, txAll, plans, assets, users, board, actRows, transportRows] = await Promise.all([
       this.maps(),
       this.txRepo.find(),
       this.ppRepo.find(),
@@ -7510,7 +7511,11 @@ export class FinanceService implements OnModuleInit {
          FROM finance_activity a LEFT JOIN users u ON u.id = a."userId"
          ORDER BY a."createdAt" DESC`,
       ).catch(() => [] as any[]),
+      // Расходы, которыми оплачены заявки «Транспорт по работе» (11.12.2026).
+      this.ds.query(`SELECT "financeTxId" AS id FROM transport_requests WHERE "financeTxId" IS NOT NULL`)
+        .catch(() => [] as any[]),
     ]);
+    const transportTxIds = new Set<string>((transportRows as any[]).map(x => String(x.id)));
     const userName = new Map<string, string>((users as any[]).map(u => [String(u.id), String(u.name || '')]));
     const accName = (id?: string | null) => (id ? m.acc.get(id)?.name ?? null : null);
     const DIR_LABEL: Record<string, string> = { smm: 'SMM', development: 'Development', design: 'Design', maintenance: 'Обслуживание' };
@@ -7533,7 +7538,7 @@ export class FinanceService implements OnModuleInit {
         expenseGroup = this.groupOf(t, m);
         if (!expenseGroup) {
           const catName = (t.categoryId ? m.cat.get(t.categoryId)?.name : null) ?? t.category ?? '';
-          expenseGroup = t.recipientId || /транспорт/i.test(catName) ? 'transport' : 'other';
+          expenseGroup = reportFallbackExpenseGroup(catName, transportTxIds.has(t.id));
         }
       }
       return {
@@ -7553,7 +7558,7 @@ export class FinanceService implements OnModuleInit {
         project: (t.projectId ? m.proj.get(t.projectId)?.name : null) ?? t.project ?? null,
         employeeId: t.employeeId ?? null,
         employee: t.employeeId ? m.emp.get(t.employeeId)?.name ?? null : null,
-        recipient: t.recipientId ? userName.get(t.recipientId) ?? null : null,
+        recipient: reportRecipientName(t.recipientId, id => m.emp.get(id)?.name, id => userName.get(id)),
         salaryYm: t.employeeId ? (t.salaryYm || null) : null,
         debtId: t.debtId ?? null, debt: t.debtId ? m.debt.get(t.debtId)?.name ?? null : null,
         subscriptionId: t.subscriptionId ?? null,
