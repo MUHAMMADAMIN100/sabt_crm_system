@@ -101,9 +101,9 @@ export default function FinanceIncomeGroupPage() {
         : data.kind === 'smm' ? <SmmSection data={data} ym={ym} />
         : data.kind === 'matrix'
           ? (direction === 'maintenance'
-              ? <MaintenanceSection data={data} direction={direction} archived={archivedOther} onShift={shiftStart} />
-              : <DevSection data={data} direction={direction} archived={archivedOther} onShift={shiftStart} />)
-        : <DesignSection data={data} direction={direction} archived={archivedOther} onShift={shiftStart} />}
+              ? <MaintenanceSection data={data} direction={direction} archived={archivedOther} onShift={shiftStart} ym={ym} />
+              : <DevSection data={data} direction={direction} archived={archivedOther} onShift={shiftStart} ym={ym} />)
+        : <DesignSection data={data} direction={direction} archived={archivedOther} onShift={shiftStart} ym={ym} />}
 
       {showNew && <ProjectFormModal direction={direction} onClose={() => setShowNew(false)} />}
     </div>
@@ -117,6 +117,23 @@ function Stat({ label, value, cls, sub }: { label: string; value: string; cls?: 
       <div className={'value ' + (cls || '')}>{value}</div>
       {sub && <div className="sub" style={{ textTransform: 'capitalize' }}>{sub}</div>}
     </div>
+  );
+}
+
+/** «Ожидается» и «Получено» за ВЫБРАННЫЙ месяц (11.12.2026): подпись раньше
+ *  всегда называла текущий месяц, а суммы были за месяц из адреса.
+ *  «Получено» — деньги, пришедшие в месяце (как карточка на «Доходе»), в
+ *  том числе без проекта в таблице; «ожидается» — по правилам «Планирования».
+ *  В прошлом месяце «ожидается» — то, что так и не пришло. */
+function MonthStats({ stats, ym }: { stats: any; ym: string }) {
+  const month = monthLabel(ym, true);
+  const other = Number(stats?.receivedOther) || 0;
+  return (
+    <>
+      <Stat label={ym < currentYm() ? 'Не пришло за месяц' : 'Ожидается за месяц'} value={money(stats?.expected ?? 0)} sub={month} />
+      <Stat label="Получено за месяц" value={money(stats?.received ?? 0)} cls="pos"
+        sub={other > 0.005 ? `${month} · ${money(other)} — не из таблицы` : month} />
+    </>
   );
 }
 
@@ -860,17 +877,15 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
 
 // ---------- Development (матрица «проект × месяцы») ----------
 
-function DevSection({ data, direction, archived, onShift }: { data: any; direction: string; archived: any[]; onShift: (months: string[], d: number) => void }) {
+function DevSection({ data, direction, archived, onShift, ym }: { data: any; direction: string; archived: any[]; onShift: (months: string[], d: number) => void; ym: string }) {
   const rows: any[] = data.rows || [];
-  const cm = currentYm();
 
   return (
     <>
       {rows.length > 0 ? (
         <>
           <div className="cards grid-3" style={{ marginBottom: 16 }}>
-            <Stat label="Ожидается за месяц" value={money(data.stats.expected)} sub={monthLabel(cm, true)} />
-            <Stat label="Получено за месяц" value={money(data.stats.received)} cls="pos" sub={monthLabel(cm, true)} />
+            <MonthStats stats={data.stats} ym={ym} />
             <Stat label="Всего сумма" value={money(data.totals.tariff)} sub={pluralRu(rows.length, 'проект', 'проекта', 'проектов')} />
           </div>
           <MatrixSection rows={rows} months={data.months} totals={data.totals} direction={direction} onShift={onShift} />
@@ -885,7 +900,7 @@ function DevSection({ data, direction, archived, onShift }: { data: any; directi
 
 const MAINT_MONTH_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
-function MaintenanceSection({ data, direction, archived, onShift }: { data: any; direction: string; archived: any[]; onShift: (months: string[], d: number) => void }) {
+function MaintenanceSection({ data, direction, archived, onShift, ym }: { data: any; direction: string; archived: any[]; onShift: (months: string[], d: number) => void; ym: string }) {
   // «Сайт × шесть месяцев» на телефоне не помещается — там карточка на сайт
   // с полоской месяцев, как у долгов.
   const narrow = useNarrow(720);
@@ -925,8 +940,7 @@ function MaintenanceSection({ data, direction, archived, onShift }: { data: any;
       {rows.length > 0 ? (
         <>
           <div className="cards grid-3" style={{ marginBottom: 16 }}>
-            <Stat label="Ожидается за месяц" value={money(data.stats.expected)} sub={monthLabel(cm, true)} />
-            <Stat label="Получено за месяц" value={money(data.stats.received)} cls="pos" sub={monthLabel(cm, true)} />
+            <MonthStats stats={data.stats} ym={ym} />
             <Stat label="В месяц (MRR)" value={money(data.totals.tariff)} sub={pluralRu(rows.length, 'сайт', 'сайта', 'сайтов')} />
           </div>
 
@@ -1048,7 +1062,7 @@ function MaintenanceSection({ data, direction, archived, onShift }: { data: any;
                         const mShort = MAINT_MONTH_SHORT[Number(m.slice(5, 7)) - 1];
                         const dd = pl.dueDate ? String(pl.dueDate).slice(8, 10) : String(day).padStart(2, '0');
                         const paidShort = pl.receivedAt ? `${String(pl.receivedAt).slice(8, 10)}.${String(pl.receivedAt).slice(5, 7)}` : `${dd}.${m.slice(5, 7)}`;
-                        const title = received ? `Оплачено ${formatDate(pl.receivedAt || pl.dueDate)}`
+                        const title = received ? `Оплачено ${formatDate(pl.receivedAt || pl.dueDate)}${pl.journal ? ' · из «Транзакций»' : ''}`
                           : past ? `Просрочено — было до ${day} ${mShort}`
                           : isCur ? `Ожидается ${money(pl.amount)} до ${day} ${mShort} — нажмите «Получено»`
                           : `Ожидается ${money(pl.amount)} ${formatDate(pl.dueDate) || ''}`;
@@ -1334,6 +1348,23 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
   const today = todayISO();
   const futureDate = !!date && date > today;
 
+  // Оплата из «Транзакций» без плана (11.12.2026): месяц закрыт ею — править
+  // или отменить её можно только там, плана для «Получено» здесь нет.
+  if (plan?.journal) {
+    const came = plan.status === 'received';
+    return (
+      <FinModal title={`${project.name} · ${monthName}`} onClose={onClose} width={440}
+        footer={<button className="btn ghost" onClick={onClose}>Закрыть</button>}>
+        <p style={{ margin: 0 }}>
+          {came
+            ? <>Оплата <b>{money(plan.amount)}</b> получена{plan.receivedAt ? <> <b>{formatDate(plan.receivedAt)}</b></> : null}.</>
+            : <>Оплата <b>{money(plan.amount)}</b> записана на <b>{formatDate(plan.dueDate)}</b> — деньги ещё не пришли.</>}
+        </p>
+        <p className="mini muted" style={{ margin: 0 }}>Внесена в «Транзакциях» без плана — изменить или отменить её можно там.</p>
+      </FinModal>
+    );
+  }
+
   // Ожидаемый план: сумма/срок правятся, оплатить можно частично.
   if (plan && plan.status !== 'received') {
     return (
@@ -1471,14 +1502,13 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
 
 // ---------- Design (разовые работы + брендбуки) ----------
 
-function DesignSection({ data, direction, archived, onShift }: { data: any; direction: string; archived: any[]; onShift: (months: string[], d: number) => void }) {
+function DesignSection({ data, direction, archived, onShift, ym }: { data: any; direction: string; archived: any[]; onShift: (months: string[], d: number) => void; ym: string }) {
   const qc = useQueryClient();
   const [payFor, setPayFor] = useState<any>(null);   // simple row
   const [workFor, setWorkFor] = useState<any>(null); // 'new' | simple row
   const [opsFor, setOpsFor] = useState<any>(null); // операции по проекту
   const simple: any[] = data.simple || [];
   const matrixRows: any[] = data.matrix?.rows || [];
-  const cm = currentYm();
   // «Менеджер» клиента (14.11.2026) — как у разработки: деньги идут в его план продаж.
   const managers = useSmmManagers();
   const narrow = useNarrow(720);
@@ -1490,8 +1520,7 @@ function DesignSection({ data, direction, archived, onShift }: { data: any; dire
   return (
     <>
       <div className="cards grid-3" style={{ marginBottom: 16 }}>
-        <Stat label="Ожидается за месяц" value={money(data.stats.expected)} sub={monthLabel(cm, true)} />
-        <Stat label="Получено за месяц" value={money(data.stats.received)} cls="pos" sub={monthLabel(cm, true)} />
+        <MonthStats stats={data.stats} ym={ym} />
         <Stat label="Всего сумма" value={money(data.stats.total)} sub={pluralRu(simple.length + matrixRows.length, 'проект', 'проекта', 'проектов')} />
       </div>
 

@@ -2407,7 +2407,7 @@ export class FinanceService implements OnModuleInit {
         const linked = new Set(planned.map(pp => pp.receivedTxId).filter(Boolean) as string[]);
         const journal = journalMonths(postedIncome
           .filter(t => t.projectId && ids.has(t.projectId))
-          .map(t => ({ id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0 })), linked);
+          .map(t => ({ id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0 })), linked, today);
         for (const project of active) {
           const tariff = r2(Number(project.tariff) || 0);
           const firstYm = project.contractDate ? ymOf(project.contractDate) : months[0];
@@ -2418,7 +2418,7 @@ export class FinanceService implements OnModuleInit {
             const paid = journal.get(`${project.id}|${month}`);
             if (paid) {
               // Деньги с будущей датой ещё не пришли — ячейка «ждём» на эту дату.
-              const came = paid.date <= today;
+              const came = paid.came;
               const fromJournal = this.ppRepo.create({
                 projectId: project.id, ym: month, partNo: 1, amount: paid.amount,
                 status: came ? 'received' : 'expected', receivedTxId: came ? paid.txId : null,

@@ -320,3 +320,37 @@ describe('Планирование: договор 5-го, октябрь опл
     expect(items.map((x) => [x.id, x.date, x.done])).toEqual([['pp-oct', '2026-10-20', true]]);
   });
 });
+
+describe('Планирование: обслуживание оплачивают за каждый месяц отдельно (11.12.2026)', () => {
+  const site = { id: 'p-site', name: 'Сайт', direction: 'maintenance', tariff: 500, contractDate: '2026-06-20', status: 'active', archived: false, retentionMonths: null };
+  const DEC = { calYm: '2026-12', today: '2026-12-11' };
+
+  it('оплата ноября, пришедшая 3 декабря, декабрь не закрывает — прогноз декабря остаётся', () => {
+    const items = buildMonthItems(base({
+      ...DEC, projects: [site],
+      planned: [{ id: 'nov', projectId: 'p-site', ym: '2026-11', status: 'received', amount: 500, receivedTxId: 't-nov' }],
+      txItems: [{ id: 't-nov', type: 'income', projectId: 'p-site', date: '2026-12-03', amount: 500, status: 'completed' }],
+    }));
+    expect(byId(items, 'tx-t-nov')).toMatchObject({ amount: 500, done: true });
+    expect(byId(items, 'fc-p-site-2026-12')).toMatchObject({ date: '2026-12-20', amount: 500, done: false });
+    expect(total(items, 'income')).toBe(1000);
+  });
+
+  it('оплата из «Транзакций» без плана закрывает свой месяц', () => {
+    const items = buildMonthItems(base({
+      ...DEC, projects: [site],
+      txItems: [{ id: 't-dec', type: 'income', projectId: 'p-site', date: '2026-12-05', amount: 500, status: 'completed' }],
+    }));
+    expect(byId(items, 'fc-p-site-2026-12')).toBeUndefined();
+    expect(total(items, 'income')).toBe(500);
+  });
+
+  it('у SMM поздняя оплата закрывает месяц прихода, как и раньше', () => {
+    const items = buildMonthItems(base({
+      ...DEC, projects: [smm()],
+      planned: [{ id: 'nov', projectId: 'p-smm', ym: '2026-11', dueDate: '2026-11-05', status: 'received', amount: 5000, receivedTxId: 't-nov' }],
+      txItems: [{ id: 't-nov', type: 'income', projectId: 'p-smm', date: '2026-12-03', amount: 5000, status: 'completed' }],
+    }));
+    expect(byId(items, 'fc-p-smm-2026-12')).toBeUndefined();
+  });
+});

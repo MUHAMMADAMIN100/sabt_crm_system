@@ -47,8 +47,9 @@ export function unpaidByMonth(
 /** Поступление по проекту для отметок обслуживания. */
 export interface ProjectIncome { id: string; projectId: string; date: string; amount: number }
 
-/** Месяц сайта, оплаченный в «Транзакциях» без плановой оплаты. */
-export interface JournalMonth { amount: number; txId: string; date: string }
+/** Месяц сайта, оплаченный в «Транзакциях» без плановой оплаты. came —
+ *  деньги уже пришли (дата ≤ сегодня); иначе это оплаты с будущей датой. */
+export interface JournalMonth { amount: number; txId: string; date: string; came: boolean }
 
 /**
  * Обслуживание, оплаченное в «Транзакциях» (11.12.2026): операция дохода с
@@ -56,19 +57,27 @@ export interface JournalMonth { amount: number; txId: string; date: string }
  * «Планировании» и графике. Раньше таблица «Обслуживание» такие деньги не
  * видела: месяц висел «просрочено», «Получено за месяц» — 0 с. Операции,
  * привязанные к плановой оплате (linked), уже видны в своём месяце плана.
- * Ключ — `${projectId}|${YYYY-MM}`; txId и date — последней операции месяца.
+ * Ключ — `${projectId}|${YYYY-MM}`. Если в месяце деньги уже пришли — сумма
+ * пришедших, txId и date последней из них; иначе — оплаты с будущей датой
+ * (сумма, ближайшая дата). Пришедшее и будущее в одну ячейку не сливаем:
+ * иначе уже полученные деньги выглядели бы «ждём».
  */
-export function journalMonths(txs: ProjectIncome[], linked: Set<string>): Map<string, JournalMonth> {
-  const out = new Map<string, JournalMonth>();
+export function journalMonths(txs: ProjectIncome[], linked: Set<string>, today: string): Map<string, JournalMonth> {
+  const came = new Map<string, JournalMonth>();
+  const future = new Map<string, JournalMonth>();
   for (const t of txs) {
     if (!t.projectId || linked.has(t.id)) continue;
     const key = `${t.projectId}|${ymOf(t.date)}`;
-    const cur = out.get(key);
+    const isCame = t.date <= today;
+    const map = isCame ? came : future;
+    const cur = map.get(key);
     const amount = r2((cur?.amount ?? 0) + (Number(t.amount) || 0));
-    const later = !cur || t.date >= cur.date;
-    out.set(key, { amount, txId: later ? t.id : cur!.txId, date: later ? t.date : cur!.date });
+    // У пришедших — последняя операция (когда закрыли месяц), у будущих — ближайшая.
+    const pick = !cur || (isCame ? t.date >= cur.date : t.date < cur.date);
+    map.set(key, { amount, txId: pick ? t.id : cur!.txId, date: pick ? t.date : cur!.date, came: isCame });
   }
-  return out;
+  for (const [key, v] of future) if (!came.has(key)) came.set(key, v);
+  return came;
 }
 
 /** Первый месяц окна таблицы «проект × 6 месяцев» (11.12.2026): раньше окно

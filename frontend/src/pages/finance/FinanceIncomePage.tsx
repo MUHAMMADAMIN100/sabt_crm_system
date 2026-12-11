@@ -2,7 +2,8 @@
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import './finance.css';
-import { money, monthLabel, pluralRu, INCOME_GROUPS, useYmParam, withYm } from './finlib';
+import { money, pluralRu, INCOME_GROUPS, useYmParam, withYm, currentYm } from './finlib';
+import { incomeCardNote, incomeMonthSummary } from './incomeCards';
 import FinIcon, { CatIcon } from './FinIcon';
 import BreakdownHover from './BreakdownHover';
 import MonthNav from './MonthNav';
@@ -42,15 +43,19 @@ export default function FinanceIncomePage() {
           const d: any = (dirs || []).find((x: any) => x.direction === g.key) || {};
           const cash = d.received ?? 0;
           const projects = d.projectCount ?? 0;
-          const expected = d.expected ?? 0;
+          // «Ждём» — по правилам «Планирования» и графика (11.12.2026).
+          const note = incomeCardNote(d, ym, currentYm());
           return (
             <BreakdownHover className="card clickable" key={g.key} ym={ym} kind="direction" id={g.key} title={g.label} color={g.color} icon={g.icon} onClick={() => navigate(withYm(`/finance/income/${g.key}`, ym))}>
               <div className="summary-head">
                 <span className="t" style={{ color: g.color }}><CatIcon icon={g.icon} color={g.color} size={30} /> {g.label}</span>
               </div>
               <div className="value" style={{ fontSize: 26, fontWeight: 700 }}>{money(cash)}</div>
+              {note && (
+                <div className="mini" style={{ marginTop: 6, color: note.late ? 'var(--amber)' : 'var(--muted)' }}>{note.text}</div>
+              )}
               <div className="mini muted" style={{ marginTop: 6 }}>
-                {pluralRu(projects, 'проект', 'проекта', 'проектов')}{expected > 0 ? ` · ожидается ${money(expected)}` : ''}
+                {pluralRu(projects, 'проект', 'проекта', 'проектов')}
                 {(d.pausedCount ?? 0) > 0 ? <span style={{ color: 'var(--amber)' }}> · на паузе {d.pausedCount}</span> : null}
               </div>
               <div className="mini muted" style={{ marginTop: 12 }}>Открыть →</div>
@@ -61,7 +66,10 @@ export default function FinanceIncomePage() {
       )}
 
       <p className="mini muted" style={{ marginTop: 14 }}>
-        {monthLabel(ym, true)} — суммы считаются по доходным операциям выбранного месяца.
+        {/* Итог месяца (11.12.2026): «получено» — деньги, пришедшие в месяце;
+            «ждём» — как в «Планировании» и на графике ниже. */}
+        {dirs ? `${incomeMonthSummary(dirs as any[], ym, currentYm())} ` : ''}
+        «Получено» — деньги, пришедшие в этом месяце; «ждём» — как в «Планировании» и на графике.
       </p>
 
       {/* График — как на «Расходе» (13.11.2026); грузится вместе с карточками. */}
