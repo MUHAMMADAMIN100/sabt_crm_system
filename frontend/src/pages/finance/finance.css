@@ -2481,78 +2481,154 @@
 .fin-root .tx-cal-cell.hl:not(.today) { background: var(--surface-hover); }
 
 /* ─── Денежный календарь «Планирования» — вариант А (03.11.2026) ──────
-   Итоги месяца, фильтры, подписанные значки статуса; в клетке — число дня
-   и до трёх операций. Остатка по дням и кривой нет (решение владельца). */
+   Владелец 11.12.2026 («много текста», макет А2): одна операция — одна
+   строка «название … сумма»; статус — яркостью, у просроченного янтарная
+   точка; итогов дня, значков и строки значков нет. Остатка и кривой нет. */
+.fin-root {
+  /* Светлая тема CRM не включается (всегда тёмная) — запасные значения. */
+  --pln-inc: var(--green);
+  --pln-exp: var(--red);
+  --pln-dim-inc: #3d7a62;
+  --pln-dim-exp: #9b5866;
+  --pln-dim-text: #6b7380;
+  --pln-note: var(--muted);
+}
+.dark .fin-root {
+  /* Цвета сумм (макет А2, 11.12.2026): приход — #4ade80, расход — #fca5a5
+     (#f87171 при наведении давал 4,26:1 — мало). Сделанное — не прозрачностью
+     (0,5 давала 2,3–3,2:1), а готовыми бледными цветами: ≥ 4,7:1 на клетке,
+     прошедшем дне и «сегодня»; при наведении строка становится обычной. */
+  --pln-inc: #4ade80;
+  --pln-exp: #fca5a5;
+  --pln-dim-inc: #40ad6b;
+  --pln-dim-exp: #cb888a;
+  --pln-dim-text: #96999e;
+  --pln-note: #a3abb7;
+}
 .fin-root .pln { display: flex; flex-direction: column; gap: 14px; }
 /* Две карточки — «Придёт» и «Уйдёт» — поровну на всю ширину: «Просрочено»
    владелец убрал 11.12.2026. На телефоне — одна под другой (.pln-narrow). */
 .fin-root .pln-sum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.fin-root .pln-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fin-root .pln-tile { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.fin-root .pln-tile .tl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .fin-root .pln-tile .lb { font-size: 13px; color: var(--muted); }
 .fin-root .pln-tile .vl { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.fin-root .pln-tile .sb { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.fin-root .pln-tile .progress { margin-top: 4px; }
+.fin-root .pln-tile .vl.inc { color: var(--pln-inc); }
+.fin-root .pln-tile .vl.exp { color: var(--pln-exp); }
+.fin-root .pln-tile .sb {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+  font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.fin-root .pln-tile .sb.prev { color: var(--amber); font-size: 12.5px; }
+/* «срок прошёл Z» — включает фильтр «Срок прошёл». */
+.fin-root .pln-late-link {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--amber); white-space: nowrap; cursor: pointer;
+}
+.fin-root .pln-late-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* Тонкая полоса: сделано (зелёным/красным) и срок прошёл (янтарём). */
+.fin-root .pln-meter { display: flex; height: 4px; border-radius: 99px; overflow: hidden;
+  background: color-mix(in srgb, var(--border) 80%, transparent); }
+.fin-root .pln-meter i { display: block; flex: none; height: 100%; }
+.fin-root .pln-meter.inc .done { background: var(--pln-inc); }
+.fin-root .pln-meter.exp .done { background: var(--pln-exp); }
+.fin-root .pln-meter .late { background: var(--amber); }
 
-.fin-root .pln-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.fin-root .pln-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .fin-root .pln-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .fin-root .pln-chips button {
+  display: inline-flex; align-items: center; gap: 7px;
   min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px;
-  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
 }
 .fin-root .pln-chips button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .fin-root .pln-chips button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.fin-root .pln-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
-.fin-root .pln-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.fin-root .pln-chips .cnt { font-weight: 650; font-variant-numeric: tabular-nums; }
 
-/* Значок статуса: ✓ прошло, пустой круг — ждём, ! — просрочено, пунктир — пометка. */
-.fin-root .pln-st, .fin-overlay .pln-st {
-  display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 50%;
-  box-sizing: border-box; font-style: normal; font-size: 10px; font-weight: 800; line-height: 1;
-}
-.fin-root .pln-st.done, .fin-overlay .pln-st.done { background: var(--green-soft); color: var(--green); }
-.fin-root .pln-st.wait, .fin-overlay .pln-st.wait { border: 1.5px solid var(--muted); }
-.fin-root .pln-st.late, .fin-overlay .pln-st.late { background: var(--red); color: var(--surface); }
-.fin-root .pln-st.note, .fin-overlay .pln-st.note { border: 1.5px dashed var(--muted); }
-.fin-root :is(.pln, .pln-sheet) .a.inc { color: var(--green); }
-.fin-root :is(.pln, .pln-sheet) .a.exp { color: var(--red); }
-.fin-root :is(.pln, .pln-sheet) .a.note { color: var(--muted); }
+/* Янтарная точка «срок прошёл» — в строке, на фильтре, в карточке; янтарь ≠
+   красный расхода, чтобы не путать. */
+.fin-root .pln-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
 
 .fin-root .pln-cal { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .fin-root .pln-wd, .fin-root .pln-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+/* Клетки недели — одной высоты (строка сетки); пять строк и «ещё N» не
+   обрезаются — неделя растёт. */
+.fin-root .pln-days { grid-auto-rows: minmax(160px, auto); }
 .fin-root .pln-wd { background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .fin-root .pln-wd > div { padding: 9px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .fin-root .pln-wd > div.wknd { color: color-mix(in srgb, var(--muted) 70%, transparent); }
 .fin-root .pln-cell {
-  min-height: 112px; min-width: 0; padding: 8px 9px; display: flex; flex-direction: column; gap: 4px;
+  min-width: 0; padding: 6px 7px 8px; display: flex; flex-direction: column; gap: 2px;
   border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
 }
 .fin-root .pln-days > :nth-child(7n) { border-right: 0; }
 .fin-root .pln-cell.off { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .fin-root .pln-cell.past { background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); }
 .fin-root .pln-cell.today { background: color-mix(in srgb, var(--accent) 7%, var(--surface)); box-shadow: inset 0 0 0 2px var(--accent); }
-.fin-root .pln-cell.over { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.fin-root .pln-dayhead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 2px; }
-.fin-root .pln-dayhead .n { font-size: 13px; font-weight: 650; color: var(--text); }
-.fin-root .pln-cell.past .pln-dayhead .n { color: var(--muted); }
-.fin-root .pln-dayhead .tag { font-size: 11px; font-weight: 650; color: var(--accent); }
+/* Куда бросить — пунктирной рамкой, а не заливкой: бледные строки на заливке
+   теряли бы контраст. */
+.fin-root .pln-cell.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.fin-root .pln-dayhead { display: flex; align-items: center; min-height: 24px; }
+.fin-root .pln-dayhead .n { font-size: 13px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.fin-root .pln-cell.past .pln-dayhead .n { color: var(--muted); font-weight: 600; }
+/* Сегодня — число в круге, без слова. */
+.fin-root .pln-cell.today .pln-dayhead .n {
+  display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: var(--surface); font-size: 12.5px; font-weight: 750;
+}
+
+/* Строка операции — одна строка: точка · название … сумма. 22 px и 2 px
+   между строками — цель нажатия по WCAG 2.5.8 (круг 24 px не задевает соседей). */
 .fin-root .pln-row {
-  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 4px; margin: 0 -4px; border-radius: 7px;
-  font-size: 12.5px; cursor: pointer;
+  display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 22px;
+  width: calc(100% + 8px); margin: 0 -4px; padding: 3px 4px; border: 0; border-radius: 6px; background: none;
+  color: var(--text); font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer;
 }
 .fin-root .pln-row:hover { background: var(--surface-hover); }
-.fin-root .pln-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.fin-root .pln-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fin-root .pln-row .a { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fin-root .pln-row.done { opacity: .55; }
+.fin-root .pln-row:focus-visible { background: var(--surface-hover); outline: 2px solid var(--accent); outline-offset: 0; }
+.fin-root .pln-row .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-root .pln-row .a { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fin-root .pln-row .pln-dot { width: 6px; height: 6px; }
+.fin-root .pln-row.inc .a { color: var(--pln-inc); }
+.fin-root .pln-row.exp .a { color: var(--pln-exp); }
+/* Сделано — та же строка, бледнее цветом (не прозрачностью). */
+.fin-root .pln-row.done { color: var(--pln-dim-text); }
+.fin-root .pln-row.done .a { font-weight: 500; }
+.fin-root .pln-row.done.inc .a { color: var(--pln-dim-inc); }
+.fin-root .pln-row.done.exp .a { color: var(--pln-dim-exp); }
+/* На фоне наведения бледные цвета дали бы ~4,1:1 — строка становится обычной. */
+.fin-root .pln-row.done:is(:hover, :focus-visible) { color: var(--text); }
+.fin-root .pln-row.done.inc:is(:hover, :focus-visible) .a { color: var(--pln-inc); }
+.fin-root .pln-row.done.exp:is(:hover, :focus-visible) .a { color: var(--pln-exp); }
+/* Не влияет на деньги (рассрочка из зарплаты) — серая строка без знака. */
+.fin-root .pln-row.note, .fin-root .pln-row.note .a { color: var(--pln-note); font-weight: 500; }
 .fin-root .pln-row.movable { cursor: grab; }
 .fin-root .pln-row.dragging { opacity: .35; }
-.fin-root .pln-more { align-self: flex-start; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--accent); cursor: pointer; }
+.fin-root .pln-more {
+  align-self: flex-start; min-height: 22px; margin: 0 0 0 -4px; padding: 3px 4px; border: 0; border-radius: 6px; background: none;
+  font: inherit; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--accent); cursor: pointer;
+}
+.fin-root .pln-more:hover { background: var(--surface-hover); }
+.fin-root .pln-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+
+/* Режим высокой контрастности: тени и фоны пропадают — дублируем рамкой. */
+@media (forced-colors: active) {
+  .fin-root .pln-cell.today { outline: 2px solid Highlight; outline-offset: -2px; }
+  .fin-root .pln-dot { forced-color-adjust: none; background: CanvasText; }
+  .fin-root .pln-row.done { color: GrayText; }
+}
 
 /* ── Телефон ── */
 .fin-root .pln-narrow .pln-sum { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.fin-root .pln-narrow .pln-tile { padding: 14px; gap: 8px; }
+.fin-root .pln-narrow .pln-tile .tl { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; }
 .fin-root .pln-narrow .pln-tile .vl { font-size: 22px; }
-.fin-root .pln-narrow .pln-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
-.fin-root .pln-narrow .pln-chips button { flex: none; min-height: 40px; }
+.fin-root .pln-narrow .pln-tile .sb { gap: 2px 12px; font-size: 12.5px; }
+/* «срок прошёл» — невидимые поля до 44 px, раскладка не меняется. */
+.fin-root .pln-narrow .pln-late-link { padding: 13px 8px; margin: -13px -8px; font-size: 12.5px; }
+.fin-root .pln-narrow .pln-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.fin-root .pln-narrow .pln-chips button { flex: none; min-height: 44px; }
+.fin-root .pln-narrow .pln-chips button:focus-visible { outline-offset: -2px; }
 .fin-root .pln-mini { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 10px; }
 .fin-root .pln-mini-head, .fin-root .pln-mini-body { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .fin-root .pln-mini-head span { text-align: center; font-size: 11px; color: var(--muted); padding-bottom: 4px; }
@@ -2563,12 +2639,18 @@
 .fin-root .pln-mini-cell.off { background: transparent; }
 .fin-root .pln-mini-cell.past { color: var(--muted); }
 .fin-root .pln-mini-cell.today { box-shadow: inset 0 0 0 2px var(--accent); }
-.fin-root .pln-mini-cell.late { box-shadow: inset 0 0 0 2px var(--red); }
 .fin-root .pln-mini-cell .n { font-size: 13px; font-weight: 600; }
 .fin-root .pln-mini-cell .dots { display: flex; gap: 3px; min-height: 5px; }
 .fin-root .pln-mini-cell .dots i { width: 5px; height: 5px; border-radius: 50%; }
 .fin-root .pln-mini-cell .dots i.inc { background: var(--green); }
 .fin-root .pln-mini-cell .dots i.exp { background: var(--red); }
+/* «Планирование»: те же цвета, что у сумм; бледная — всё этого вида сделано. */
+.fin-root .pln-narrow .pln-mini-cell .dots i { width: 6px; height: 6px; }
+.fin-root .pln-narrow .pln-mini-cell .dots i.inc { background: var(--pln-inc); }
+.fin-root .pln-narrow .pln-mini-cell .dots i.exp { background: var(--pln-exp); }
+.fin-root .pln-narrow .pln-mini-cell .dots i.inc.dim { background: var(--pln-dim-inc); }
+.fin-root .pln-narrow .pln-mini-cell .dots i.exp.dim { background: var(--pln-dim-exp); }
+.fin-root .pln-mini-cell .dots i.late { background: var(--amber); }
 /* ── «Транзакции» → календарь на телефоне (вариант А, 05.11.2026): та же
    сетка с точками, что в «Планировании», и операции выбранного дня. ── */
 .fin-root .tx-mcal { display: flex; flex-direction: column; gap: 8px; }
@@ -2596,33 +2678,66 @@
 .fin-root .tx-mday-op.cancelled .t { text-decoration: line-through; }
 .fin-root .tx-mday-add { min-height: 44px; border: 1px dashed var(--border); border-radius: 12px; background: none;
   color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
-.fin-root .pln-next { display: flex; flex-direction: column; gap: 8px; }
+/* Список дней под мини-календарём (телефон, макет А2): дни, где срок
+   прошёл, и дни с сегодняшнего; те же строки в одну линию, каждая — кнопка
+   не ниже 44 px, открывает карточку операции. */
+.fin-root .pln-next { display: flex; flex-direction: column; gap: 10px; }
 .fin-root .pln-next-day {
-  display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px;
-  background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  display: flex; flex-direction: column; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
 }
-.fin-root .pln-next-day .d { font-size: 13px; font-weight: 700; }
-.fin-root .pln-next-day .rows { display: flex; flex-direction: column; gap: 4px; }
-.fin-root .pln-next-day .r { display: flex; align-items: center; gap: 7px; font-size: 13px; min-width: 0; }
-.fin-root .pln-next-day .r .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fin-root .pln-next-day .r .a { font-weight: 650; font-variant-numeric: tabular-nums; }
-.fin-root .pln-next-day .r.done { opacity: .55; }
+.fin-root .pln-next-day.today { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.fin-root .pln-next-day .d {
+  display: flex; align-items: center; gap: 6px; min-height: 26px; margin: 2px 4px;
+  font-size: 13.5px; font-weight: 700; color: var(--text);
+}
+.fin-root .pln-next-day .d .dn {
+  display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: var(--surface); font-size: 13px; font-weight: 750;
+}
+.fin-root :is(.pln-narrow, .pln-sheet) .pln-row {
+  width: 100%; min-height: 44px; margin: 0; padding: 0 6px; gap: 8px; border-radius: 10px; font-size: 15px; line-height: 1.3;
+}
+.fin-root :is(.pln-narrow, .pln-sheet) .pln-row .a { font-weight: 650; }
+.fin-root :is(.pln-narrow, .pln-sheet) .pln-row.done .a,
+.fin-root :is(.pln-narrow, .pln-sheet) .pln-row.note .a { font-weight: 500; }
+.fin-root :is(.pln-narrow, .pln-sheet) .pln-row .pln-dot { width: 7px; height: 7px; }
+.fin-root .pln-next-day .pln-row + .pln-row { box-shadow: inset 0 1px 0 var(--border); }
+.fin-root .pln-narrow .pln-row:focus-visible { outline-offset: -2px; }
+.fin-root .pln-next-day .pln-more {
+  align-self: stretch; min-height: 44px; margin: 0; padding: 0 6px; border-radius: 10px;
+  font-size: 14px; text-align: left; box-shadow: inset 0 1px 0 var(--border);
+}
+.fin-root .pln-all-days {
+  align-self: center; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: none;
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--accent); cursor: pointer;
+}
+.fin-root .pln-all-days:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* ── Шторка дня ── */
-.fin-overlay .pln-sheet { display: flex; flex-direction: column; gap: 8px; }
-.fin-overlay .pln-sheet-tot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 4px; }
-.fin-overlay .pln-sheet-tot > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
-.fin-overlay .pln-sheet-tot b { font-size: 17px; font-variant-numeric: tabular-nums; }
-.fin-overlay .pln-sheet-row { display: flex; align-items: center; gap: 10px; min-height: 52px; border-top: 1px solid var(--border); }
-.fin-overlay .pln-sheet-row .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border: 0; background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
-.fin-overlay .pln-sheet-row .t { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.fin-overlay .pln-sheet-row .s { font-size: 12px; color: var(--muted); }
-.fin-overlay .pln-sheet-row.late .s { color: var(--red); }
-.fin-overlay .pln-sheet-row .a { font-weight: 650; font-variant-numeric: tabular-nums; }
-.fin-overlay .pln-sheet-row.done { opacity: .6; }
-.fin-overlay .pln-sheet-row .move input {
+/* ── Окно дня ── */
+.fin-root .pln-sheet { display: flex; flex-direction: column; }
+.fin-root .pln-sheet > p { margin: 0; }
+.fin-root .pln-sheet-row { display: flex; align-items: center; gap: 6px; }
+.fin-root .pln-sheet-row + .pln-sheet-row { box-shadow: inset 0 1px 0 var(--border); }
+.fin-root .pln-sheet-row .pln-row { flex: 1; min-width: 0; }
+.fin-root .pln-sheet-row .pln-row:focus-visible { outline-offset: -2px; }
+.fin-root .pln-sheet-row .move input {
   width: 40px; height: 44px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface); color: var(--muted); font-size: 14px; padding: 0 4px; cursor: pointer;
+}
+.fin-overlay .modal.pln-day-modal .modal-body { padding: 8px 12px 12px; }
+.fin-overlay .modal.pln-day-modal .modal-head { padding: 8px 8px 8px 16px; }
+.fin-overlay .modal.pln-day-modal .modal-head .btn { min-width: 44px; min-height: 44px; justify-content: center; }
+/* Владелец 11.12.2026: на телефоне окно дня и карточка операции — по центру,
+   а не шторкой снизу; не выше 85 % экрана, по 16 px по бокам, внутри —
+   прокрутка (у .modal-body). */
+@media (max-width: 992px) {
+  .fin-overlay:has(> .fin-modal-scope > .modal:is(.pln-day-modal, .pln-item-modal)) {
+    align-items: center; padding: 16px;
+  }
+  .fin-overlay:has(> .fin-modal-scope > .modal:is(.pln-day-modal, .pln-item-modal)) > .fin-modal-scope { max-width: 520px !important; }
+  .fin-overlay .modal:is(.pln-day-modal, .pln-item-modal) { max-height: 85vh; max-height: 85dvh; border-radius: 20px; }
 }
 
 /* ─── Матрицы на телефоне: карточка вместо «строка × месяцы» ────────────
@@ -3456,9 +3571,6 @@
 .fin-root .fin-tx-mrow .tx span { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fin-root .fin-tx-mrow .am { text-align: right; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fin-root .fin-tx-mrow .am small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
-
-/* «и ещё N просрочено с прошлых месяцев» в карточках итогов (08.11.2026). */
-.fin-root .pln-tile .late-prev { color: var(--red); }
 
 /* Смена месяца без пустых заготовок (08.11.2026): цифры прошлого месяца
    бледнеют и не принимают нажатий, пока грузится новый; шапка — рабочая. */

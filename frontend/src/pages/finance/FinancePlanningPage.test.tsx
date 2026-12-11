@@ -75,9 +75,14 @@ describe('FinancePlanningPage', () => {
     const inc = await screen.findByRole('region', { name: 'Придёт' });
     // 10 000 (просрочено) + 4 000 (пришло 6-го) + 5 000 (прогноз Chrono на 18-е).
     expect(norm(inc.textContent)).toContain('+19 000 с.');
-    expect(norm(inc.textContent)).toContain('уже пришло 4 000');
+    // Пришло + ждём = всего; «срок прошёл» — часть «ждём», янтарём (макет А2).
+    expect(norm(inc.querySelector('.sb > span')?.textContent)).toBe('пришло 4 000 · ждём 15 000');
+    expect(norm(inc.querySelector('.pln-late-link')?.textContent)).toBe('срок прошёл 10 000');
     // Аренда 6 000 + зарплата 12 000.
-    expect(norm(screen.getByRole('region', { name: 'Уйдёт' }).textContent)).toContain('−18 000 с.');
+    const exp = screen.getByRole('region', { name: 'Уйдёт' });
+    expect(norm(exp.textContent)).toContain('−18 000 с.');
+    expect(norm(exp.querySelector('.sb')?.textContent)).toBe('ушло 0 · осталось 18 000');
+    expect(exp.querySelector('.pln-late-link')).toBeNull();
     expect(within(cellOf(6)).getByText('Сайт')).toBeInTheDocument();
     expect(within(cellOf(18)).getByText('Chrono')).toBeInTheDocument();
     expect(within(cellOf(14)).getByText(/Зарплаты за окт/)).toBeInTheDocument();
@@ -104,6 +109,33 @@ describe('FinancePlanningPage', () => {
     await screen.findByRole('region', { name: 'Придёт' });
     expect(screen.getByRole('region', { name: 'Уйдёт' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Просрочено' })).not.toBeInTheDocument();
+  });
+
+  it('строки календаря: приход зелёный, расход красный, сделанное приглушено, просроченное с точкой', async () => {
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    const late = within(cellOf(3)).getByText('Сайт').closest('.pln-row') as HTMLElement;
+    expect(late).toHaveClass('inc', 'late');
+    expect(late.querySelector('.pln-dot')).not.toBeNull();
+    expect(late.querySelector('.a')?.textContent).toBe('+10\u00a0000');
+    const got = within(cellOf(6)).getByText('Сайт').closest('.pln-row') as HTMLElement;
+    expect(got).toHaveClass('inc', 'done');
+    expect(got.querySelector('.pln-dot')).toBeNull();
+    const rent = within(cellOf(25)).getByText('Аренда офиса').closest('.pln-row') as HTMLElement;
+    expect(rent).toHaveClass('exp', 'wait');
+    expect(rent.querySelector('.a')?.textContent).toBe('−6\u00a0000');
+    // Ни итогов дня, ни строки значков.
+    expect(document.querySelector('.pln-legend')).toBeNull();
+    expect(norm(cellOf(25).textContent)).toBe('25Аренда офиса−6 000');
+  });
+
+  it('«Срок прошёл 1» оставляет в календаре только просроченное', async () => {
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    fireEvent.click(screen.getByRole('button', { name: 'Срок прошёл 1' }));
+    expect(within(cellOf(3)).getByText('Сайт')).toBeInTheDocument();
+    expect(within(cellOf(6)).queryByText('Сайт')).not.toBeInTheDocument();
+    expect(within(cellOf(25)).queryByText('Аренда офиса')).not.toBeInTheDocument();
   });
 
   it('«Отменить оплату» у полученной — после подтверждения', async () => {

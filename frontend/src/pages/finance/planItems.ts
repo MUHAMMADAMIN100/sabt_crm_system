@@ -184,7 +184,9 @@ export function buildMonthItems(src: PlanSources): any[] {
   for (const [d, v] of salByDay) {
     items.push({ id: `salpaid-${d}`, date: d, amount: r2(v.sum),
       type: 'expense', status: 'completed', done: d <= today, salaryYm,
-      comment: v.rows.length > 1 ? `Зарплаты · ${pluralRu(v.rows.length, 'выплата', 'выплаты', 'выплат')}` : 'Зарплата',
+      // Владелец 11.12.2026 («много текста»): в строке календаря — только
+      // «Зарплаты», число выплат и кому — в карточке операции.
+      comment: v.rows.length > 1 ? 'Зарплаты' : 'Зарплата',
       details: detailList([{ label: 'Всего за день', value: money(v.sum) }, ...v.rows]) });
   }
   if (salToPay > 0.005) {
@@ -268,7 +270,10 @@ export function buildMonthItems(src: PlanSources): any[] {
       id: `inst-${x.key}`, date, amount: expected ? (Number(x.outstanding) || Number(x.amount)) : Number(x.amount),
       type: expected ? 'income' : 'note', status: 'completed',
       done: paidOff,
-      comment: `Рассрочка · ${x.employeeName}${late ? ' · просрочено' : ''}`,
+      // «Просрочено» — не словом в строке (11.12.2026), а янтарной точкой:
+      // календарь смотрит на overdue (просроченный «платит отдельно»
+      // переносится на сегодня, и по дате срок уже не виден).
+      comment: `Рассрочка · ${x.employeeName}`, overdue: late && !paidOff,
       installmentId: x.installmentId, installmentYm: x.ym, installmentMethod: x.method,
       installmentReceived: x.received !== false,
       details: detailList([
