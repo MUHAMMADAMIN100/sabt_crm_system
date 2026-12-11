@@ -193,6 +193,8 @@ describe('Планирование: прочие операции', () => {
     }));
     expect(ids(items)).toEqual(['misc-2026-11-02', 'tx-c']);
     expect(byId(items, 'misc-2026-11-02')).toMatchObject({ amount: 170, done: true });
+    // id операций — чтобы каждую открыть из карточки (11.12.2026).
+    expect([...byId(items, 'misc-2026-11-02').txIds].sort()).toEqual(['a', 'b']);
   });
 });
 

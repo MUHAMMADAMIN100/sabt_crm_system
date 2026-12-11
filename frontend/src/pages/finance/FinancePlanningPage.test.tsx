@@ -10,6 +10,10 @@ const api = vi.hoisted(() => ({
   accounts: vi.fn(), receivePlanned: vi.fn(), unreceivePlanned: vi.fn(), markSubPaid: vi.fn(),
   unmarkSubPaid: vi.fn(), updatePlanned: vi.fn(), updateSubscription: vi.fn(), updateTransaction: vi.fn(),
   setInstallmentDue: vi.fn(), categories: vi.fn(), employees: vi.fn(),
+  // Действия карточки (11.12.2026) — те же, что на родных страницах.
+  createOperation: vi.fn(), payNow: vi.fn(), payDebt: vi.fn(), cancelDebtPayment: vi.fn(),
+  removeMonthExpenses: vi.fn(), installments: vi.fn(), addInstallmentPayment: vi.fn(),
+  setInstallmentMark: vi.fn(), setInstallmentMonth: vi.fn(), removeInstallmentPayment: vi.fn(), createPlanned: vi.fn(),
 }));
 vi.mock('@/services/api.service', () => ({ financeApi: api }));
 
@@ -59,6 +63,10 @@ describe('FinancePlanningPage', () => {
     api.unreceivePlanned.mockResolvedValue({});
     api.markSubPaid.mockResolvedValue({});
     api.updatePlanned.mockResolvedValue({});
+    api.categories.mockResolvedValue([{ id: 'c-rent', key: 'rent' }]);
+    api.employees.mockResolvedValue([]);
+    api.createOperation.mockResolvedValue({});
+    api.removeMonthExpenses.mockResolvedValue({});
   });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -91,34 +99,100 @@ describe('FinancePlanningPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Операция' })).not.toBeInTheDocument());
   });
 
-  it('«Вернуть в план» у полученной оплаты', async () => {
+  it('карточки «Просрочено» нет — только «Придёт» и «Уйдёт» (11.12.2026)', async () => {
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    expect(screen.getByRole('region', { name: 'Уйдёт' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Просрочено' })).not.toBeInTheDocument();
+  });
+
+  it('«Отменить оплату» у полученной — после подтверждения', async () => {
     renderPage();
     await screen.findByRole('region', { name: 'Придёт' });
     fireEvent.click(within(cellOf(6)).getByText('Сайт'));
-    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Операция' })).getByRole('button', { name: 'Вернуть в план' })); });
-    expect(api.unreceivePlanned).toHaveBeenCalledWith('got');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Операция' })).getByRole('button', { name: 'Отменить оплату' }));
+    const ask = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: 'Отменить оплату' })); });
+    await waitFor(() => expect(api.unreceivePlanned).toHaveBeenCalledWith('got'));
   });
 
-  it('аренда: «Отметить оплаченной» за месяц календаря', async () => {
+  it('аренда: «Оплатить» — расход со счёта, как на «Аренда и подписки»', async () => {
     renderPage();
     await screen.findByRole('region', { name: 'Придёт' });
     fireEvent.click(within(cellOf(25)).getByText('Аренда офиса'));
     const dialog = screen.getByRole('dialog', { name: 'Операция' });
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить оплаченной' })); });
-    expect(api.markSubPaid).toHaveBeenCalledWith('s1', { ym: '2026-11', date: '2026-11-25' });
+    await waitFor(() => expect((within(dialog).getByLabelText('Со счёта') as HTMLSelectElement).value).toBe('acc-alif'));
+    await waitFor(() => expect(api.categories).toHaveBeenCalled());
+    await act(async () => {});
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /^Оплатить/ })); });
+    expect(api.createOperation).toHaveBeenCalledWith({
+      type: 'expense', amount: 6000, date: '2026-11-14', accountId: 'acc-alif',
+      categoryId: 'c-rent', subscriptionId: 's1', comment: 'Аренда офиса',
+    });
   });
 
-  it('прогноз SMM и зарплата ведут туда, где их отмечают', async () => {
+  it('аренда: «Отметить оплаченной без списания» — только отметка', async () => {
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    fireEvent.click(within(cellOf(25)).getByText('Аренда офиса'));
+    const dialog = screen.getByRole('dialog', { name: 'Операция' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить оплаченной без списания' })); });
+    expect(api.markSubPaid).toHaveBeenCalledWith('s1', { ym: '2026-11', date: '2026-11-14' });
+    expect(api.createOperation).not.toHaveBeenCalled();
+  });
+
+  it('оплаченная операциями аренда: отмена снимает оплаты месяца', async () => {
+    api.transactions.mockResolvedValue({ items: [
+      { id: 't-got', type: 'income', projectId: 'p-dev', date: '2026-11-06', amount: 4000, status: 'completed' },
+      { id: 't-rent', type: 'expense', subscriptionId: 's1', date: '2026-11-10', amount: 6000, status: 'completed' },
+    ], total: 2 });
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    fireEvent.click(await within(cellOf(10)).findByText('Аренда офиса'));
+    const dialog = screen.getByRole('dialog', { name: 'Операция' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отменить оплату' }));
+    const ask = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: 'Отменить оплату' })); });
+    await waitFor(() => expect(api.removeMonthExpenses).toHaveBeenCalledWith({ ym: '2026-11', subscriptionId: 's1' }));
+    // Отметки не было — снимать нечего.
+    expect(api.unmarkSubPaid).not.toHaveBeenCalled();
+  });
+
+  it('прогноз SMM и зарплата: ссылки на родные страницы нужного месяца', async () => {
     renderPage();
     await screen.findByRole('region', { name: 'Придёт' });
     fireEvent.click(within(cellOf(18)).getByText('Chrono'));
-    expect(within(screen.getByRole('dialog', { name: 'Операция' })).getByRole('link', { name: 'Открыть SMM' }))
+    expect(await within(screen.getByRole('dialog', { name: 'Операция' })).findByRole('link', { name: 'Открыть «SMM»' }))
       .toHaveAttribute('href', '/finance/income/smm?ym=2026-11');
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Операция' })).getAllByRole('button', { name: 'Закрыть' })[0]);
 
     fireEvent.click(within(cellOf(14)).getByText(/Зарплаты за окт/));
-    expect(within(screen.getByRole('dialog', { name: 'Операция' })).getByRole('link', { name: 'Открыть зарплату' }))
+    expect(within(screen.getByRole('dialog', { name: 'Операция' })).getByRole('link', { name: 'Открыть зарплату за октябрь 2026' }))
       .toHaveAttribute('href', '/finance/expense/salary?ym=2026-10');
+  });
+
+  it('прогноз SMM без плана — «Записать оплату» как на «Доход → SMM» (payNow)', async () => {
+    api.incomeDirectionDetail.mockResolvedValue({ rows: [{ project: { id: 'p-smm', tariff: 5000 }, part1: null, part2: null, nextDue: null }] });
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    fireEvent.click(within(cellOf(18)).getByText('Chrono'));
+    const dialog = screen.getByRole('dialog', { name: 'Операция' });
+    const pay = await within(dialog).findByRole('button', { name: 'Записать оплату' });
+    await waitFor(() => expect((within(dialog).getByLabelText('На счёт') as HTMLSelectElement).value).toBe('acc-alif'));
+    await act(async () => { fireEvent.click(pay); });
+    expect(api.payNow).toHaveBeenCalledWith({ projectId: 'p-smm', ym: '2026-11', partNo: 1, amount: 5000, accountId: 'acc-alif', date: '2026-11-14' });
+  });
+
+  it('обычная операция открывается формой операции', async () => {
+    api.transactions.mockResolvedValue({ items: [
+      { id: 't-got', type: 'income', projectId: 'p-dev', date: '2026-11-06', amount: 4000, status: 'completed' },
+      { id: 't-host', type: 'expense', date: '2026-11-22', amount: 800, status: 'planned', comment: 'Хостинг' },
+    ], total: 2 });
+    renderPage();
+    await screen.findByRole('region', { name: 'Придёт' });
+    fireEvent.click(await within(cellOf(22)).findByText('Хостинг'));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Операция' })).getByRole('button', { name: 'Изменить операцию' }));
+    expect(await screen.findByRole('dialog', { name: 'Изменить операцию' })).toBeInTheDocument();
   });
 
   it('перенос плановой оплаты сохраняет новый срок', async () => {
