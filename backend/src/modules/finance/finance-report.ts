@@ -883,7 +883,8 @@ export async function buildFinanceReport(input: FinanceReportInput): Promise<Buf
     { header: 'Направление', key: 'direction', width: 14 },
     { header: 'Клиент / проект', key: 'project', width: 22 },
     { header: 'Сотрудник', key: 'employee', width: 22 },
-    { header: 'Получатель (транспорт)', key: 'recipient', width: 20 },
+    // «Кому выдано / от кого получено» — строка ведомости, у любой операции (11.12.2026).
+    { header: 'Кому / от кого', key: 'recipient', width: 20 },
     { header: 'Месяц ЗП', key: 'salaryYm', width: 14 },
     { header: 'Долг / кредит', key: 'debt', width: 18 },
     { header: 'Аренда / подписка', key: 'subscription', width: 18 },
@@ -1171,4 +1172,28 @@ export async function buildFinanceReport(input: FinanceReportInput): Promise<Buf
 
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf as ArrayBuffer);
+}
+
+/** Статья расхода в отчёте, когда она не определилась по ЗП, аренде и
+ *  долгам (11.12.2026). «Транспорт» — только категория «Транспорт» или
+ *  оплаченная заявка «Транспорт по работе» (transport_requests.financeTxId).
+ *  «Кому выдано» (recipientId) статью не определяет: его ставят и на
+ *  обычные расходы, и раньше они уезжали в «Транспорт». */
+export function reportFallbackExpenseGroup(
+  categoryName: string | null | undefined, isTransportRequest: boolean,
+): 'transport' | 'other' {
+  return isTransportRequest || /транспорт/i.test(categoryName || '') ? 'transport' : 'other';
+}
+
+/** «Кому выдано» — id строки ведомости (finance_employees), а не
+ *  пользователя CRM (11.12.2026): раньше имя искали среди пользователей,
+ *  и колонка всегда была пустой. Старые записи с id пользователя — запасной
+ *  вариант. */
+export function reportRecipientName(
+  recipientId: string | null | undefined,
+  employeeName: (id: string) => string | null | undefined,
+  userName: (id: string) => string | null | undefined,
+): string | null {
+  if (!recipientId) return null;
+  return employeeName(recipientId) || userName(recipientId) || null;
 }
