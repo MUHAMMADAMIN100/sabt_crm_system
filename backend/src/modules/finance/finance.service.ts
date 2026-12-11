@@ -4633,6 +4633,8 @@ export class FinanceService implements OnModuleInit {
       const pp = await ppRepo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!pp) throw new NotFoundException('Плановая оплата не найдена');
       if (pp.status === 'received') throw new BadRequestException('Оплата уже получена');
+      // Счёт — как у обычной операции (11.12.2026): архивный скрыт из остатков.
+      await this.assertAccountUsable(dto.accountId, em);
       const planned = Number(pp.amount);
       const amount = dto.amount !== undefined ? r2(Number(dto.amount)) : planned;
       if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Сумма должна быть больше нуля');
@@ -4747,6 +4749,8 @@ export class FinanceService implements OnModuleInit {
       if (dto.projectId) dupQb.andWhere('pp.projectId = :id', { id: dto.projectId });
       else dupQb.andWhere('pp.debtId = :id', { id: dto.debtId });
       if (await dupQb.getOne()) throw new BadRequestException('Такая оплата только что проведена — проверьте журнал');
+      // Счёт — как у обычной операции (11.12.2026): архивный скрыт из остатков.
+      await this.assertAccountUsable(dto.accountId, em);
 
       const tx = await this.buildLinkedTx(em, { projectId: dto.projectId ?? null, debtId: dto.debtId ?? null, amount }, dto.accountId, date, dto.comment);
       const pp = em.getRepository(FinancePlannedPayment).create({
@@ -7335,6 +7339,8 @@ export class FinanceService implements OnModuleInit {
         .andWhere(`pp.createdAt > now() - interval '60 seconds'`)
         .getOne();
       if (dup) throw new BadRequestException('Такая оплата только что проведена — проверьте журнал');
+      // Счёт — как у обычной операции (11.12.2026): архивный скрыт из остатков.
+      await this.assertAccountUsable(dto.accountId, em);
       const tx = await this.buildLinkedTx(em, { debtId: id, amount }, dto.accountId, date, dto.comment?.trim() || undefined);
       await ppRepo.save(ppRepo.create({
         debtId: id, ym: date.slice(0, 7), partNo: 1, amount, status: 'received', receivedTxId: tx.id, auto: true, dueDate: date,

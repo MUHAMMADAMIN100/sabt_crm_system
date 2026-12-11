@@ -95,7 +95,7 @@ function build() {
     debtRepo as any, ppRepo as any, repository() as any, repository() as any, repository() as any,
     payrollPeriodRepo as any, lateRepo as any, ds as any, {} as any, telegram as any, instRepo as any,
   );
-  return { service, txRepo, accRepo, catRepo, empRepo, debtRepo, ppRepo, payrollPeriodRepo, instRepo, lateRepo, activityRepo, ds, telegram, managerQuery };
+  return { service, txRepo, accRepo, catRepo, projRepo, empRepo, debtRepo, ppRepo, payrollPeriodRepo, instRepo, lateRepo, activityRepo, ds, telegram, managerQuery };
 }
 
 describe('правка операции, связанной с рассрочкой или банком', () => {
@@ -267,5 +267,49 @@ describe('п.6 — Excel-отчёт: «Кому» и статья «Трансп
     // Расход с «Кому выдано» в своей категории — не транспорт (раньше был).
     expect(reportFallbackExpenseGroup('Канцелярия', false)).toBe('other');
     expect(reportFallbackExpenseGroup(null, false)).toBe('other');
+  });
+});
+
+describe('п.7 — «Получено», «Оплатить сразу», «Отдать» не проводят деньги на архивный счёт', () => {
+  const ARCHIVED = { id: 'acc-old', name: 'Старая карта', archived: true };
+
+  it('«Получено» на архивный счёт — 400, операции нет', async () => {
+    const { service, ppRepo, accRepo, txRepo } = build();
+    ppRepo.findOne.mockResolvedValue({ id: 'pp-1', projectId: 'p-1', debtId: null, ym: '2026-12', partNo: 1, amount: 1000, status: 'expected' });
+    accRepo.findOne.mockResolvedValue(ARCHIVED);
+    await expect(service.receivePlannedPayment('pp-1', { accountId: 'acc-old', date: '2026-07-01' }))
+      .rejects.toThrow('Счёт не найден или в архиве');
+    expect(txRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('«Оплатить сразу» на несуществующий счёт — 400, операции нет', async () => {
+    const { service, ppRepo, accRepo, txRepo } = build();
+    ppRepo.createQueryBuilder.mockReturnValue(queryBuilder([]));
+    accRepo.findOne.mockResolvedValue(null);
+    await expect(service.payNow({ projectId: 'p-1', accountId: 'acc-none', ym: '2026-07', amount: 1000, date: '2026-07-01' }))
+      .rejects.toThrow('Счёт не найден или в архиве');
+    expect(txRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('«Отдать» долг с архивного счёта — 400, операции нет', async () => {
+    const { service, debtRepo, accRepo, txRepo, ppRepo } = build();
+    debtRepo.findOne.mockResolvedValue({ id: 'd-1', name: 'Долг', kind: 'debt', totalAmount: 5000, paidBefore: 0 });
+    txRepo.find.mockResolvedValue([]);
+    ppRepo.createQueryBuilder.mockReturnValue(queryBuilder([]));
+    accRepo.findOne.mockResolvedValue(ARCHIVED);
+    await expect(service.payDebt('d-1', { accountId: 'acc-old', amount: 1000, date: '2026-07-01' }))
+      .rejects.toThrow('Счёт не найден или в архиве');
+    expect(txRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('рабочий счёт — «Получено» проводится как раньше', async () => {
+    const { service, ppRepo, accRepo, txRepo, catRepo, projRepo } = build();
+    ppRepo.findOne.mockResolvedValue({ id: 'pp-1', projectId: null, debtId: 'd-1', ym: '2026-07', partNo: 1, amount: 1000, status: 'expected' });
+    accRepo.findOne.mockResolvedValue({ id: 'acc-1', archived: false });
+    catRepo.findOne.mockResolvedValue({ id: 'cat-debt', name: 'Долг' });
+    projRepo.findOne.mockResolvedValue(null);
+    txRepo.save.mockImplementation(async (v: any) => ({ id: 'tx-new', ...v }));
+    const res = await service.receivePlannedPayment('pp-1', { accountId: 'acc-1', date: '2026-07-01' });
+    expect(res).toEqual(expect.objectContaining({ status: 'received', receivedTxId: 'tx-new' }));
   });
 });
