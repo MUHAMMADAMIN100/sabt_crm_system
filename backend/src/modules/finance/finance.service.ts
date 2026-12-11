@@ -498,6 +498,11 @@ const DIRECTION_CATEGORY_KEY: Record<string, string> = {
 /** Справочники + индексы по id (кэш на один запрос). */
 /** Кредит или рассрочка компании в банке — живёт в «Рассрочках», не в «Долгах». */
 const isBankDebt = (d?: { kind?: string | null } | null) => d?.kind === 'bank';
+/** Правка операции, связанной с рассрочкой или банком (11.12.2026). */
+export const LINKED_INSTALLMENT_EDIT =
+  'Эта оплата связана с рассрочкой. Чтобы изменить сумму, дату или тип, отмените её и проведите заново на странице «Рассрочки»';
+export const LINKED_BANK_EDIT =
+  'Это платёж банку по графику. Чтобы изменить сумму, дату или тип, отмените его и проведите заново на странице «Рассрочки»';
 /** Дата транша: срок плановой оплаты, у старых без срока — 10-е её месяца. */
 const trancheDate = (p: { dueDate?: string | null; ym: string }) => (p.dueDate ? String(p.dueDate).slice(0, 10) : `${p.ym}-10`);
 /** «6 500 с.» — для сообщений об ошибках. */
@@ -3790,6 +3795,35 @@ export class FinanceService implements OnModuleInit {
     if (!a || a.archived) throw new BadRequestException('Счёт не найден или в архиве');
   }
 
+  /** Платёж по рассрочке сотрудника и платёж банку (11.12.2026): их сумма и
+   *  дата записаны ещё и в рассрочке (payments[] с разбивкой по месяцам) или
+   *  в графике банка (полученная плановая оплата). Правка только операции
+   *  разводила их — рассрочка и график показывали старую сумму. Поэтому
+   *  сумму, дату, тип и долг здесь не меняем; комментарий, счёт и категорию
+   *  — можно. Покупка в рассрочку (purchaseTxId) — обычный расход: её сумма
+   *  нигде больше не хранится, править можно. */
+  private async assertLinkedMoneyUnchanged(t: FinanceTransaction, dto: any): Promise<void> {
+    const amountChanged = dto.amount != null && Math.abs(Number(dto.amount) - Number(t.amount)) > 0.005;
+    const dateChanged = dto.date !== undefined && String(dto.date ?? '').slice(0, 10) !== String(t.date ?? '').slice(0, 10);
+    const typeChanged = dto.type !== undefined && dto.type !== t.type;
+    const debtChanged = dto.debtId !== undefined && (dto.debtId || null) !== (t.debtId || null);
+    if (!amountChanged && !dateChanged && !typeChanged && !debtChanged) return;
+    if (this.instRepo) {
+      const rows: Array<{ id: string }> = await this.instRepo.query(
+        `SELECT id FROM finance_installments WHERE COALESCE(payments, '[]'::jsonb) @> $1::jsonb LIMIT 1`,
+        [JSON.stringify([{ txId: t.id }])],
+      );
+      if (rows?.length) throw new BadRequestException(LINKED_INSTALLMENT_EDIT);
+    }
+    if (t.debtId && isBankDebt(await this.debtRepo.findOne({ where: { id: t.debtId } }))) {
+      throw new BadRequestException(LINKED_BANK_EDIT);
+    }
+    // Перенести обычный расход на банк тоже нельзя — как и создать (createOperation).
+    if (debtChanged && dto.debtId && isBankDebt(await this.debtRepo.findOne({ where: { id: dto.debtId } }))) {
+      throw new BadRequestException('Платёж банку отмечается в «Рассрочках» — там он закроет платёж по графику');
+    }
+  }
+
   /** Пересчитать снапшот выплаченного месяца сотрудника: закрыт остаток —
    *  фиксируем (или обновляем paid); выплату откатили — размораживаем. */
   private async refreshSalarySnapshot(employeeId: string, ym: string) {
@@ -3860,6 +3894,7 @@ export class FinanceService implements OnModuleInit {
       const a = Number(dto.amount);
       if (!Number.isFinite(a) || a <= 0) throw new BadRequestException('Сумма должна быть больше нуля');
     }
+    await this.assertLinkedMoneyUnchanged(t, dto);
     const patch: any = {};
     for (const k of ['amount', 'date', 'comment', 'categoryId', 'accountId', 'fromAccountId', 'toAccountId', 'projectId', 'employeeId', 'recipientId', 'debtId', 'subscriptionId', 'type', 'salaryYm']) {
       if (dto[k] !== undefined) patch[k] = dto[k];
