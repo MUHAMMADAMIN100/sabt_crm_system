@@ -226,17 +226,24 @@ describe('FinanceService correctness', () => {
   });
 
   it('counts on the overview only subscriptions live in the month, like the expense page', async () => {
-    jest.spyOn(service as any, 'maps').mockResolvedValue(emptyMaps);
+    const subs = [
+      { id: 'rent', name: 'Аренда', amount: 6_000, active: true, dueDate: null, endDate: null, paidMarks: null },
+      { id: 'ended', name: 'Подписка', amount: 500, active: true, dueDate: null, endDate: '2026-10-31', paidMarks: null },
+      { id: 'future', name: 'Сервис', amount: 300, active: true, dueDate: '2026-12-05', endDate: null, paidMarks: null },
+    ];
+    // Расчёт месяца берёт подписки из справочников (maps), «Регулярные / мес» — из таблицы:
+    // в проде это одни и те же строки, в тесте подставляем их в оба места (16.12.2026).
+    jest.spyOn(service as any, 'maps').mockResolvedValue({
+      ...emptyMaps,
+      subscriptions: subs,
+      sub: new Map(subs.map(x => [x.id, x])),
+    });
     jest.spyOn(service as any, 'salaryTxForMonth').mockResolvedValue([]);
     jest.spyOn(service as any, 'installmentsByEmployee').mockResolvedValue(new Map());
     txRepo.find.mockResolvedValue([]);
     plannedPaymentRepo.find.mockResolvedValue([]);
     assetRepo.find.mockResolvedValue([]);
-    subscriptionRepo.find.mockResolvedValue([
-      { id: 'rent', name: 'Аренда', amount: 6_000, active: true, dueDate: null, endDate: null, paidMarks: null },
-      { id: 'ended', name: 'Подписка', amount: 500, active: true, dueDate: null, endDate: '2026-10-31', paidMarks: null },
-      { id: 'future', name: 'Сервис', amount: 300, active: true, dueDate: '2026-12-05', endDate: null, paidMarks: null },
-    ]);
+    subscriptionRepo.find.mockResolvedValue(subs);
 
     // Ноябрь — текущий месяц: аренда ещё не оплачена, она в «осталось».
     jest.useFakeTimers().setSystemTime(new Date('2026-11-20T07:00:00Z'));

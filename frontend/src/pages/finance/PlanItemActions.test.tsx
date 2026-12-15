@@ -188,6 +188,8 @@ describe('PlanItemActions', () => {
       renderActions(tranche);
       await accountsLoaded('Со счёта');
       expect((screen.getByLabelText('Сколько отдаём') as HTMLInputElement).value).toBe('2000');
+      // Счёт по умолчанию ставится эффектом после загрузки списка — ждём, пока кнопка оживёт (16.12.2026).
+      await waitFor(() => expect(btn(/^Отдать/)).not.toBeDisabled());
       await click(btn(/^Отдать/));
       expect(api.payDebt).toHaveBeenCalledWith('d1', { amount: 2000, accountId: 'acc-alif', date: '2026-11-14' });
       expect(api.receivePlanned).not.toHaveBeenCalled();
@@ -211,6 +213,7 @@ describe('PlanItemActions', () => {
     it('«вернуть до» — тоже payDebt', async () => {
       renderActions({ id: 'due-d1', date: '2026-11-30', amount: 1000, type: 'expense', done: false, comment: 'Вернуть долг', debtId: 'd1', debt, debtKind: 'debt', debtRemaining: 1000 });
       await accountsLoaded('Со счёта');
+      await waitFor(() => expect(btn(/^Отдать/)).not.toBeDisabled());
       await click(btn(/^Отдать/));
       expect(api.payDebt).toHaveBeenCalledWith('d1', { amount: 1000, accountId: 'acc-alif', date: '2026-11-14' });
     });
