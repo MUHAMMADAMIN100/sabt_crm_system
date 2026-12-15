@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -98,6 +98,45 @@ describe('FeedbackButton', () => {
     expect(screen.getByRole('radio', { name: /Ошибка/ })).toBeChecked()
     await act(async () => { await user.click(screen.getByRole('radio', { name: /Идея/ })) })
     expect(screen.getByLabelText('Что улучшить?')).toBeInTheDocument()
+  })
+
+  it('при прокрутке вниз кнопка прячется, при прокрутке вверх и у верха — возвращается', () => {
+    renderAt('/')
+    const btn = screen.getByRole('button', { name: 'Сообщить о проблеме или идее' })
+    // Прокручивается <main>, а не окно (16.12.2026).
+    const main = document.createElement('main')
+    document.body.appendChild(main)
+    const scrollTo = (top: number) => {
+      Object.defineProperty(main, 'scrollTop', { value: top, configurable: true })
+      fireEvent.scroll(main)
+    }
+    try {
+      scrollTo(100)                 // первая точка — только запоминаем
+      expect(btn).not.toHaveAttribute('data-hidden')
+      scrollTo(300)                 // вниз
+      expect(btn).toHaveAttribute('data-hidden', 'true')
+      scrollTo(295)                 // дрожь пальца меньше 12px — не трогаем
+      expect(btn).toHaveAttribute('data-hidden', 'true')
+      scrollTo(200)                 // вверх
+      expect(btn).not.toHaveAttribute('data-hidden')
+      scrollTo(400)
+      expect(btn).toHaveAttribute('data-hidden', 'true')
+      scrollTo(10)                  // у самого верха — всегда видна
+      expect(btn).not.toHaveAttribute('data-hidden')
+      // Прокрутка внутри окна — не про страницу: кнопка не прячется.
+      const dialog = document.createElement('div')
+      dialog.setAttribute('role', 'dialog')
+      const list = document.createElement('div')
+      dialog.appendChild(list)
+      main.appendChild(dialog)
+      for (const top of [100, 400]) {
+        Object.defineProperty(list, 'scrollTop', { value: top, configurable: true })
+        fireEvent.scroll(list)
+      }
+      expect(btn).not.toHaveAttribute('data-hidden')
+    } finally {
+      main.remove()
+    }
   })
 
   it('под «Войти как» кнопки нет', () => {

@@ -133,6 +133,39 @@ async function compressImage(file: Blob): Promise<string> {
   }
 }
 
+/**
+ * Решение владельца 16.12.2026: на телефоне кнопка закрывала суммы в правом
+ * столбце — пока листают вниз, она уезжает за край, при прокрутке вверх, у верха
+ * страницы и на новой странице возвращается. По Modern Web Guidance
+ * («Hide persistent bars while the user scrolls down»): скрывать только после
+ * заметного сдвига, «пружину» прокрутки iPhone не считать за смену направления.
+ * Прокручивается не окно, а <main> (и окна внутри) — слушаем scroll на захвате.
+ */
+export function useHideOnScroll(enabled: boolean, resetKey: string) {
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => { setHidden(false) }, [resetKey])
+  useEffect(() => {
+    if (!enabled) return
+    const last = new WeakMap<Element, number>()
+    const onScroll = (e: Event) => {
+      const el = e.target === document ? document.scrollingElement : e.target
+      if (!(el instanceof Element)) return
+      // Прокрутка внутри окон (и самой панели «Мои заявки») — не про страницу (после ревью 16.12.2026).
+      if (el.closest('dialog, [role="dialog"], [role="alertdialog"]')) return
+      const max = Math.max(0, el.scrollHeight - el.clientHeight)
+      const top = Math.max(0, Math.min(el.scrollTop, max || el.scrollTop))
+      const prev = last.get(el)
+      if (prev === undefined || top <= 48) { last.set(el, top); if (top <= 48) setHidden(false); return }
+      if (Math.abs(top - prev) < 12) return
+      last.set(el, top)
+      setHidden(top > prev)
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', onScroll, { capture: true })
+  }, [enabled])
+  return hidden
+}
+
 const supportsPopover = () => typeof HTMLElement !== 'undefined' && Object.prototype.hasOwnProperty.call(HTMLElement.prototype, 'popover')
 
 /** variant="inline" (оболочка игры, 05.12.2026): кнопка стоит на месте — в панели игры, без плавания
@@ -234,6 +267,9 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
+  // Новая страница, открытие или закрытие панели — кнопка снова на месте.
+  const scrolledAway = useHideOnScroll(variant !== 'inline', `${location.pathname}|${open}`)
+
   if (!user || user.impersonator) return null
 
   const updates = unseenUpdates(mine.data ?? [], seen)
@@ -302,6 +338,9 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
     }
   }
 
+  // Открытую панель кнопка не бросает: она же её и закрывает.
+  const hideFab = scrolledAway && !open
+
   const fabLabel = badge
     ? (isOwner ? `Заявки и ошибки CRM: новых ${badge}` : `Сообщить о проблеме или идее. Новости по заявкам: ${badge}`)
     : 'Сообщить о проблеме или идее'
@@ -314,16 +353,21 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
         aria-label={fabLabel}
         aria-expanded={open}
         title="Сообщить о проблеме или идее"
+        data-hidden={!inline && hideFab ? 'true' : undefined}
         className={inline ? clsx('relative', className) : clsx(
-          'fixed right-4 z-[35] flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg',
-          'transition-colors hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900 lg:right-6',
+          // Телефон (16.12.2026): 40px вместо 48 — меньше закрывает; зона нажатия всё равно больше 24px (WCAG 2.5.8).
+          'fixed right-4 z-[35] flex h-10 w-10 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg lg:h-12 lg:w-12',
+          'transition-[background-color,transform,opacity] duration-200 motion-reduce:transition-none hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900 lg:right-6',
           onDirect ? 'bottom-[calc(10rem+env(safe-area-inset-bottom))] lg:bottom-24' : 'bottom-[calc(6.25rem+env(safe-area-inset-bottom))] lg:bottom-6',
+          // Прячем только на телефоне; с фокусом клавиатуры кнопка видна всегда.
+          hideFab && 'pointer-events-none translate-y-40 opacity-0 focus-visible:pointer-events-auto focus-visible:translate-y-0 focus-visible:opacity-100 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100',
         )}
       >
-        <MessageSquarePlus size={inline ? 20 : 22} aria-hidden="true" />
+        <MessageSquarePlus size={inline ? 20 : 22} aria-hidden="true" className={inline ? undefined : 'h-[18px] w-[18px] lg:h-[22px] lg:w-[22px]'} />
         {inline && label && <span aria-hidden="true">{label}</span>}
         {badge > 0 && (
-          <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-[20px] rounded-full bg-red-600 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
+          <span aria-hidden="true" className={clsx('absolute -right-1 -top-1 rounded-full bg-red-600 text-center font-semibold text-white',
+            inline ? 'min-w-[20px] px-1.5 text-[11px] leading-5' : 'min-w-[18px] px-1 text-[10px] leading-[18px] lg:min-w-[20px] lg:px-1.5 lg:text-[11px] lg:leading-5')}>
             {badge > 99 ? '99+' : badge}
           </span>
         )}
