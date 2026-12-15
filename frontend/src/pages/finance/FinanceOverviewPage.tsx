@@ -264,7 +264,8 @@ export default function FinanceOverviewPage() {
               Со счетов на зарплату в {monthPrep(ym)} ушло {money(salaryCash.total)}
               {salaryCash.forPayroll > 0.005 ? `: за ${monthName(salaryCash.payrollYm)} — ${money(salaryCash.forPayroll)}` : ''}
               {salaryCash.ahead > 0.005 ? `, авансы за ${monthName(ym)} — ${money(salaryCash.ahead)}` : ''}
-              {salaryCash.other > 0.005 ? `, прочее — ${money(salaryCash.other)}` : ''}.
+              {/* Без своей точки (16.12.2026): сумма и так кончается на «с.» — было «3 250 с.. Ещё». */}
+              {salaryCash.other > 0.005 ? `, прочее — ${money(salaryCash.other)}` : ''}
               {salaryCash.payrollPaidBefore > 0.005 ? ` Ещё ${money(salaryCash.payrollPaidBefore)} за ${monthName(salaryCash.payrollYm)} выдали раньше, авансами.` : ''}
             </p>
           )}
