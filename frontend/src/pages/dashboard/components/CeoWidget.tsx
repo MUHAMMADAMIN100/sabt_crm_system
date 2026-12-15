@@ -1,4 +1,5 @@
-// Виджет «Я как CEO» на панели основателя (28.11.2026, CEO_SPEC §4.1):
+// Виджет «Я как CEO» на панели основателя (28.11.2026, CEO_SPEC §4.1);
+// заголовок — «Я как Мухаммад Бобоев» (решение владельца 15.12.2026):
 // оба индекса прошлой недели с изменением, приоритеты текущей и одна
 // кнопка — «Составить план» или «Заполнить чек-ин». Один лёгкий запрос.
 import { Link } from 'react-router-dom'
@@ -19,7 +20,7 @@ export default function CeoWidget() {
     <section aria-labelledby="ceo-widget-title" className="card flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline gap-2">
         <h3 id="ceo-widget-title" className="flex-1 text-sm font-semibold text-surface-900 dark:text-surface-100">
-          <Link to="/ceo" className="hover:underline">Я как CEO</Link>
+          <Link to="/ceo" className="hover:underline">Я как Мухаммад Бобоев</Link>
         </h3>
         <span className={clsx('text-xs', MUTED)}>прошлая неделя {weekRangeLabel(d.last.weekStart, d.today)}</span>
       </div>
