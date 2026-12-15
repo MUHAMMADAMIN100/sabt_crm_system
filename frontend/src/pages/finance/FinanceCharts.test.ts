@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPlanningChartRows, flowBarPercent, formatChartMoney, type PlanningChartPoint } from './FinanceCharts';
+import { buildPlanningChartRows, expenseShareLabel, flowBarPercent, formatChartMoney, type PlanningChartPoint } from './FinanceCharts';
 
 const point = (overrides: Partial<PlanningChartPoint> = {}): PlanningChartPoint => ({
   ym: '2026-08',
@@ -37,5 +37,18 @@ describe('finance chart data transforms', () => {
     expect(flowBarPercent(1, 1000, 1)).toBe(3);
     expect(flowBarPercent(0, 1000, 0)).toBe(0);
     expect(flowBarPercent(1000, 1000, 500)).toBe(100);
+  });
+});
+
+// «Расходы составляют 100% от дохода» при прибыли +195 с. (16.12.2026).
+describe('доля расхода в доходе', () => {
+  it('между 99 и 100 — с одним знаком и без округления вверх', () => {
+    expect(expenseShareLabel(58_305, 58_500)).toBe('99,6');
+    expect(expenseShareLabel(99_970, 100_000)).toBe('99,9');
+  });
+  it('в остальных случаях — целое', () => {
+    expect(expenseShareLabel(50_000, 100_000)).toBe('50');
+    expect(expenseShareLabel(98_600, 100_000)).toBe('99');
+    expect(expenseShareLabel(100_000, 100_000)).toBe('100');
   });
 });

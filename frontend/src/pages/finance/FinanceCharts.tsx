@@ -65,6 +65,15 @@ function ChartLegend({ children, label }: { children: ReactNode; label: string }
   return <div className="fin-chart-legend" aria-label={label}>{children}</div>;
 }
 
+/** Доля расхода в доходе для подписи «Расходы составляют N% от дохода».
+ *  16.12.2026: при прибыли +195 с. писалось «100%» — округление съедало
+ *  разницу. Между 99 и 100 — с одним знаком («99,7»). */
+export function expenseShareLabel(expense: number, income: number): string {
+  const pct = (expense / income) * 100;
+  if (pct > 99 && pct < 100) return (Math.floor(pct * 10) / 10).toFixed(1).replace('.', ',');
+  return String(Math.round(pct));
+}
+
 export function MonthlyFlowComparison({ income, expense, profit, amortization = 0 }: {
   income: number;
   expense: number;
@@ -72,8 +81,10 @@ export function MonthlyFlowComparison({ income, expense, profit, amortization = 
   amortization?: number;
 }) {
   const hasFlow = income !== 0 || expense !== 0;
-  const expenseRatio = income > 0 ? Math.round((expense / income) * 100) : null;
-  const afterAmortization = profit - amortization;
+  const expenseRatio = income > 0 ? expenseShareLabel(expense, income) : null;
+  // Амортизация — оценка, копейки в ней только мешают (16.12.2026: «44,44 с.»).
+  const amort = Math.round(amortization);
+  const afterAmortization = Math.round(profit - amortization);
   const explanation = !hasFlow
     ? 'За месяц пока нет проведённых операций'
     : income <= 0
@@ -109,9 +120,9 @@ export function MonthlyFlowComparison({ income, expense, profit, amortization = 
         </div>
       </div>
 
-      {amortization > 0 && (
+      {amort > 0 && (
         <div className="fin-flow-after">
-          <span>После амортизации <small>{money(amortization)}</small></span>
+          <span>После амортизации <small>{money(amort)}</small></span>
           <b className={afterAmortization < 0 ? 'neg' : 'pos'}>{money(afterAmortization, true)}</b>
         </div>
       )}

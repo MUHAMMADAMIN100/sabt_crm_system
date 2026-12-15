@@ -55,7 +55,15 @@ describe('PlanItemActions', () => {
     api.incomeDirectionDetail.mockResolvedValue({ rows: [] });
     api.installments.mockResolvedValue({ rows: [] });
   });
-  afterEach(() => { vi.useRealTimers(); });
+  // Незакрытый вопрос (свой корень React вне render) не должен переходить в
+  // следующий тест: закрываем его «Оставить как есть».
+  afterEach(async () => {
+    for (const d of screen.queryAllByRole('alertdialog')) {
+      const keep = within(d).queryByRole('button', { name: 'Оставить как есть' });
+      if (keep) await act(async () => { fireEvent.click(keep); });
+    }
+    vi.useRealTimers();
+  });
 
   describe('плановая оплата клиента — как «Доход → …»', () => {
     const plan = {
@@ -113,8 +121,12 @@ describe('PlanItemActions', () => {
 
     it('двойной клик по «Отменить оплату» — один вопрос и один запрос', async () => {
       renderActions({ ...plan, done: true });
-      fireEvent.click(btn('Отменить оплату'));
-      fireEvent.click(btn('Отменить оплату'));
+      // Та же кнопка дважды (16.12.2026): после первого нажатия открыт вопрос
+      // с кнопкой «Отменить оплату», и поиск по имени находил две кнопки —
+      // тест падал и оставлял вопрос открытым для следующих тестов.
+      const cancelBtn = btn('Отменить оплату');
+      fireEvent.click(cancelBtn);
+      fireEvent.click(cancelBtn);
       await screen.findByRole('alertdialog');
       expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
       await confirm('Отменить оплату');

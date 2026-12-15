@@ -448,6 +448,20 @@ function exportSmmCsv(rows: any[], ym: string, managerOf: (financeProjectId: str
   downloadCsv(`smm-${ym}.csv`, [header, ...body]);
 }
 
+/** «+2 000 с. сверх тарифа» (16.12.2026): клиент заплатил за цикл больше
+ *  тарифа (Akispharma: тариф 3 500, за декабрь пришло 5 500) — без пометки
+ *  итог таблицы не сходился с «Всего за месяц». Проверить: переплата или
+ *  тариф изменился без записи. */
+function OverTariff({ row }: { row: any }) {
+  const over = (Number(row.monthPaid) || 0) - (Number(row.project?.tariff) || 0);
+  if (!(Number(row.project?.tariff) > 0) || over <= 0.005) return null;
+  return (
+    <span className="mini nowrap" style={{ color: 'var(--amber)' }} title="За цикл пришло больше тарифа: проверьте тариф или переплату">
+      +{money(over)} сверх тарифа
+    </span>
+  );
+}
+
 /** Таблица «менеджер · срок · оплата» (макет владельца 13.10.2026). Вместо
  *  колонок «Часть 1 / Часть 2 / Полная оплата / Комментарий» — одна «Оплата»
  *  и один «Срок»; строки идут по срочности двумя группами. */
@@ -475,6 +489,11 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
   };
   const receivedSum = rows.reduce((s, r) => s + (Number(r.monthPaid) || 0), 0);
   const remainingSum = rows.reduce((s, r) => s + (Number(r.remaining) || 0), 0);
+  // Итог строки «Итого» = получено + осталось (16.12.2026): раньше стояла
+  // сумма тарифов (32 000), а рядом «получено 28 500 · осталось 5 500» — в
+  // сумме 34 000, как «Всего за месяц» сверху. Тарифы — мелко, если другие.
+  const footTotal = receivedSum + remainingSum;
+  const tariffDiffers = totals?.tariff != null && Math.abs((Number(totals.tariff) || 0) - footTotal) > 0.005;
   const managerName = (id: string) => managers?.clients.find((c) => c.financeProjectId === id)?.manager?.name ?? null;
 
   async function archiveProject(p: any) {
@@ -625,6 +644,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                 </button>
                 {r.due && <span className="mini muted nowrap">след. {dayMon(r.due.date)}</span>}
               </div>
+              <OverTariff row={r} />
             </div>
           ))}
 
@@ -632,11 +652,12 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
             <div className="fin-smm-card totals">
               <div className="head static">
                 <b>Итого · {pluralRu(rows.length, 'проект', 'проекта', 'проектов')}</b>
-                <span className="num">{money(totals.tariff)}</span>
+                <span className="num">{money(footTotal)}</span>
               </div>
               <div className="fin-smm-total">
                 <span className="got">получено {money(receivedSum)}</span>
                 <span className="left">осталось {money(remainingSum)}</span>
+                {tariffDiffers && <span className="muted">тарифы {money(totals?.tariff ?? 0)}</span>}
               </div>
             </div>
           )}
@@ -707,6 +728,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                           <span className="fin-smm-chip ok"><FinIcon name="check" size={13} /> {money(got[0].amount)}</span>
                           {r.paidAt && <span className="mini muted nowrap">{dayMonth(r.paidAt)}</span>}
                           <button className="btn ghost sm" title="Отменить оплату" onClick={() => undoPartAsk(r, got[0])}><FinIcon name="undo" size={15} /></button>
+                          <OverTariff row={r} />
                         </>
                       ) : (
                         <>
@@ -717,6 +739,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                             </span>
                           ))}
                           {r.paidAt && <span className="mini muted nowrap">{dayMonth(r.paidAt)}</span>}
+                          <OverTariff row={r} />
                         </>
                       )}
                     </div>
@@ -731,7 +754,10 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
               <tr>
                 <td><b>Итого · {pluralRu(rows.length, 'проект', 'проекта', 'проектов')}</b></td>
                 <td />
-                <td className="num"><b>{money(totals.tariff)}</b></td>
+                <td className="num">
+                  <b>{money(footTotal)}</b>
+                  {tariffDiffers && <div className="mini muted nowrap">тарифы {money(totals?.tariff ?? 0)}</div>}
+                </td>
                 <td />
                 <td>
                   <div className="fin-smm-total">

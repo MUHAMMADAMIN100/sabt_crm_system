@@ -145,6 +145,22 @@ describe('«Доход → SMM»: менеджер, срок и оплата', (
     expect(screen.getByText('след. 6 ноября')).toBeInTheDocument();
   });
 
+  // 16.12.2026: Akispharma — тариф 3 500, за декабрь пришло 5 500. «Итого»
+  // показывал сумму тарифов (32 000), а рядом «получено 28 500 · осталось
+  // 5 500» — не сходилось с «Всего за месяц» 34 000.
+  it('клиент заплатил больше тарифа — пометка в строке, «Итого» = получено + осталось, тарифы мелко', async () => {
+    const over = ROWS.map((r: any) => (r.project.id === 'D'
+      ? { ...r, monthPaid: 5500, part1: { ...r.part1, amount: 5500 }, receivedParts: [{ plannedId: 'pl9', amount: 5500, partNo: 1, txId: 't9' }] }
+      : r));
+    mocks.incomeDirectionDetail.mockResolvedValue({ ...DATA, rows: over });
+    renderPage();
+    await screen.findByText('Ждём оплату · 3');
+    expect(screen.getByText('+2 000 с. сверх тарифа')).toBeInTheDocument();
+    // получено 5 500 + осталось 14 500 = 20 000; сумма тарифов — 18 000.
+    expect(screen.getByText('20 000 с.')).toBeInTheDocument();
+    expect(screen.getByText('тарифы 18 000 с.')).toBeInTheDocument();
+  });
+
   it('менеджер виден в строке и назначается прямо из таблицы', async () => {
     const user = userEvent.setup();
     renderPage();

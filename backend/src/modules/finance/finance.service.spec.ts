@@ -238,13 +238,21 @@ describe('FinanceService correctness', () => {
       { id: 'future', name: 'Сервис', amount: 300, active: true, dueDate: '2026-12-05', endDate: null, paidMarks: null },
     ]);
 
-    const overview = await service.overview('2026-11');
-    const expense = await service.expenseSummary('2026-11');
+    // Ноябрь — текущий месяц: аренда ещё не оплачена, она в «осталось».
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-20T07:00:00Z'));
+    (dataSource as any).query = jest.fn().mockResolvedValue([]);
+    try {
+      const overview = await service.overview('2026-11');
+      const expense = await service.expenseSummary('2026-11');
 
-    // Ноябрь: действует только аренда — 6 000, и на «Обзоре», и на «Расходе».
-    expect(overview.stats.subsMonthly).toBe(6_000);
-    expect(overview.expensePlan.find(x => x.group === 'rent_subs')?.plan).toBe(6_000);
-    expect(expense.subscriptions.monthly).toBe(6_000);
+      // Ноябрь: действует только аренда — 6 000, и на «Обзоре», и на «Расходе».
+      expect(overview.stats.subsMonthly).toBe(6_000);
+      expect(overview.expensePlan.find(x => x.group === 'rent_subs')?.plan).toBe(6_000);
+      expect(expense.subscriptions.monthly).toBe(6_000);
+      expect(expense.month.lines.rent.total).toBe(6_000);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('uses the requested month for debt dueMonth', async () => {
@@ -370,6 +378,48 @@ describe('FinanceService correctness', () => {
       // Ведомость — без них; на карточке они отдельной строкой «вне ведомости».
       expect(payroll.cards.paid + payroll.cards.toPay + summary.salary.outsidePayroll).toBe(summary.month.lines.salary.total);
       expect(summary.month.lines.other.total).toBe(300);
+    });
+
+    // «Обзор» (16.12.2026, владелец: «за ноябрь плачу 10 декабря… чтобы
+    // цифры совпадали»): «Расход по статьям» — тот же расчёт месяца.
+    it('«Обзор»: «Расход по статьям» = карточки «Расхода», зарплата со счетов разложена по ведомостям', async () => {
+      assetRepo.find.mockResolvedValue([]);
+      const overview: any = await service.overview('2026-11');
+      const { month } = await service.expenseSummary('2026-11');
+      const row = (g: string) => overview.expensePlan.find((x: any) => x.group === g);
+
+      // Было: зарплата «потрачено 3 500 / план 5 000» — деньги ноября по дате
+      // против ведомости ноября (её выдадут 10 декабря). Стало: ведомость за
+      // октябрь, как карточка «Расхода»: выплачено 4 500 из 5 000.
+      expect(row('salary')).toEqual({ group: 'salary', plan: 5_000, fact: 4_500 });
+      expect(row('rent_subs')).toEqual({ group: 'rent_subs', plan: month.lines.rent.total, fact: month.lines.rent.fact });
+      expect(row('debts')).toEqual({ group: 'debts', plan: month.lines.debts.total, fact: month.lines.debts.fact });
+      expect(row('installments')).toEqual({ group: 'installments', plan: month.lines.installments.total, fact: month.lines.installments.fact });
+      expect(row('other')).toEqual({ group: 'other', plan: month.lines.other.total, fact: month.lines.other.fact });
+      expect(overview.expenseMonth).toMatchObject({ payrollYm: '2026-10', payDate: '2026-11-10', total: month.total });
+
+      // Со счетов на зарплату в ноябре — 3 500: за октябрь 2 500 и аванс за
+      // ноябрь 1 000; ещё 2 000 за октябрь выдали авансом в октябре.
+      expect(overview.stats.salaryCash).toMatchObject({ total: 3_500, payrollYm: '2026-10', forPayroll: 2_500, ahead: 1_000, other: 0, payrollPaidBefore: 2_000 });
+      // Ведомость ноября (выдадут 10 декабря): всего 5 000, авансом 1 000.
+      expect(overview.stats).toMatchObject({ salaryPlan: 5_000, salaryAccruedPaid: 1_000, salaryToPay: 4_000 });
+    });
+
+    it('подписка «оплачена без списания» — в «оплачено» карточки, в окне разбивки и в «Всего»', async () => {
+      const marked = { ...sub, id: 'sub-2', name: 'Capcut', amount: 100, paidMarks: [{ ym: '2026-11', date: '2026-11-10' }] };
+      jest.spyOn(service as any, 'maps').mockResolvedValue({
+        ...emptyMaps,
+        employees: [emp], emp: new Map([[emp.id, emp]]),
+        subscriptions: [sub, marked], sub: new Map([[sub.id, sub], [marked.id, marked]]),
+      });
+      subscriptionRepo.find.mockResolvedValue([sub, marked]);
+      const summary = await service.expenseSummary('2026-11');
+      // Было: 1 000 (100 с. Capcut не было ни в «оплачено», ни в «осталось»).
+      expect(summary.month.lines.rent).toEqual({ fact: 500, left: 600, total: 1_100 });
+      expect(summary.subscriptions).toMatchObject({ monthly: 1_100, outside: 100 });
+      const hover = await service.breakdown('2026-11', 'group', 'rent_subs');
+      expect(hover.total).toBe(500);
+      expect(hover.items.map((x: any) => x.label)).toContain('Capcut · без списания');
     });
 
     it('график и период — те же числа, что карточки', async () => {
@@ -626,6 +676,54 @@ describe('FinanceService correctness', () => {
       // «Планирование» и график прошлые долги обслуживания не добавляют.
       const chart = await service.incomeChart('2026-12');
       expect(chart.rows.find((r: any) => r.ym === '2026-10')!.left.maintenance).toBe(0);
+    });
+  });
+
+  // «Обзор» = «Доход» (16.12.2026). Было: часть Payk на 55 000 с. со сроком
+  // 06.01.2027, записанная в декабрь, попадала в декабрь — «Development
+  // 30 000 / 95 000», «ожидается ещё 70 500», прогноз января 32 450. На
+  // «Доходе» и графике — по сроку: 40 000, ждём 10 000, январь с Payk.
+  describe('«Обзор»: доход как на «Доходе»', () => {
+    const dev: any = { id: 'd1', name: 'Payk', direction: 'development', tariff: 210_000, status: 'active', archived: false, contractDate: '2026-07-01', cycleAnchor: null, retentionMonths: null };
+    const loyal: any = { id: 'd2', name: 'Пайк лоялность', direction: 'development', tariff: 55_000, status: 'active', archived: false, contractDate: '2026-11-01', cycleAnchor: null, retentionMonths: null };
+    const txs = [
+      transaction({ id: 'tx-loyal', type: FinanceTxType.INCOME, amount: 30_000, date: '2026-12-01', projectId: 'd2' }),
+    ];
+    beforeEach(() => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-16T07:00:00Z'));
+      jest.spyOn(service as any, 'maps').mockResolvedValue({
+        ...emptyMaps, projects: [dev, loyal], proj: new Map<string, any>([[dev.id, dev], [loyal.id, loyal]]),
+      });
+      jest.spyOn(service as any, 'salaryTxForMonth').mockResolvedValue([]);
+      jest.spyOn(service as any, 'installmentsByEmployee').mockResolvedValue(new Map());
+      txRepo.find.mockImplementation(async (options: any) => {
+        const range = options?.where?.date;
+        if (!range) return txs;
+        const [from, to] = range.value ?? range._value;
+        return txs.filter(t => t.date >= from && t.date <= to);
+      });
+      plannedPaymentRepo.find.mockResolvedValue([
+        { id: 'pp-loyal-got', projectId: 'd2', ym: '2026-12', partNo: 1, status: 'received', dueDate: '2026-12-01', amount: 30_000, receivedTxId: 'tx-loyal' },
+        { id: 'pp-loyal', projectId: 'd2', ym: '2026-12', partNo: 2, status: 'expected', dueDate: '2026-12-15', amount: 10_000, receivedTxId: null },
+        { id: 'pp-payk', projectId: 'd1', ym: '2026-12', partNo: 1, status: 'expected', dueDate: '2027-01-06', amount: 55_000, receivedTxId: null },
+      ]);
+      subscriptionRepo.find.mockResolvedValue([]);
+      assetRepo.find.mockResolvedValue([]);
+      (dataSource as any).query = jest.fn().mockResolvedValue([]);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('Development 30 000 / 40 000, ждём 10 000, прогноз января — с Payk', async () => {
+      const overview: any = await service.overview('2026-12');
+      const cards = await service.incomeDirections('2026-12');
+      const devCard = cards.find(c => c.direction === 'development')!;
+      expect(devCard).toMatchObject({ received: 30_000, expected: 10_000 });
+      expect(overview.incomePlan.find((x: any) => x.direction === 'development')).toMatchObject({ fact: 30_000, plan: 40_000 });
+      expect(overview.stats.expectedThisMonth).toBe(10_000);
+      const jan = await service.incomeDirections('2027-01');
+      const janTotal = jan.reduce((s, d) => s + d.received + d.expected, 0);
+      expect(janTotal).toBe(55_000);
+      expect(overview.stats.forecastNextMonth).toBe(janTotal);
     });
   });
 

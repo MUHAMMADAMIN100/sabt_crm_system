@@ -1880,9 +1880,12 @@ export class FinanceService implements OnModuleInit {
     const { from, to } = monthRange(ym);
     // Независимые чтения — разом (08.11.2026): раньше шли по очереди, и обзор
     // отвечал ~1,4 с. Порядок вызовов прежний, считается всё так же.
-    const [m, allTxRaw, plannedRaw, subs, salaryAccrualTx, instMap, assets] = await Promise.all([
+    const cur = currentYm();
+    const [m, allTxRaw, plannedRaw, subs, salaryAccrualTx, instMap, assets, otherPlans] = await Promise.all([
       this.maps(), this.txRepo.find(), this.ppRepo.find(), this.subRepo.find(),
       this.salaryTxForMonth(ym), this.installmentsByEmployee(), this.assetRepo.find(),
+      // Свои цифры «Прочего» — только текущему и будущим месяцам, как на «Расходе».
+      ym >= cur ? this.otherPlansMap() : Promise.resolve(new Map<string, number>()),
     ]);
     const allTx = this.active(allTxRaw);
     const balanceTx = this.postedAsOf(allTx);
@@ -1912,43 +1915,27 @@ export class FinanceService implements OnModuleInit {
     }> = this.byCategoryList(monthIncome, m);
     const expenseByCategory = this.byCategoryList(monthExpense, m);
 
-    // План/факт дохода по направлениям (пауза и лиды — вне денег).
+    // Доход по направлениям — тем же расчётом, что карточки «Дохода» и график
+    // «Доход по месяцам» (16.12.2026). Владелец: «чтобы цифры совпадали».
+    // Было: план разработки брался по месяцу записи части, и часть Payk на
+    // 55 000 с. со сроком 06.01.2027 (записана в декабрь) попадала в декабрь —
+    // «Обзор» показывал Development 30 000 / 95 000 и «ожидается ещё 70 500»,
+    // а «Доход» — 40 000 и 15 950. SMM брал тарифы (32 000), а «Доход» —
+    // получено + ждём (34 000). Теперь «план» направления = получено + ждём
+    // (ждём — по сроку каждой части, как в «Планировании»).
     const dirs = ['smm', 'development', 'design', 'maintenance'];
     const earningProjectIds = new Set(m.projects.filter(isEarning).map(p => p.id));
-    // Development-доход у со-основателя «как будто 0» с 1 августа: и факт (через
-    // scopedTx), и план (тариф) прячем за месяцы от августа.
-    const hideDevPlan = this.hidesDevIncome(role) && ym >= FinanceService.COFOUNDER_DEV_INCOME_FROM.slice(0, 7);
-    // SMM и обслуживание платят тариф каждый месяц — план месяца = тарифы.
-    // У разработки и дизайна тариф — сумма договора целиком, поэтому план
-    // месяца — их платежи этого месяца, как на карточке «Доход за месяц» и на
-    // странице направления (08.11.2026: здесь стояло 370 050 с. вместо 30 000 с.).
-    const MONTHLY_DIRS = new Set(['smm', 'maintenance']);
-    const incomePlan = dirs.map(dir => {
-      const projs = this.scopeProjects(m.projects.filter(p => p.direction === dir && isEarning(p)), role);
-      const ids = new Set(projs.map(p => p.id));
-      const plan = (hideDevPlan && dir === 'development') ? 0
-        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + tariffFor(p, ym), 0))
-        : r2(planned
-          .filter(pp => pp.ym === ym && pp.projectId && ids.has(pp.projectId)
-            && (pp.status === 'expected' || (pp.status === 'received' && pp.receivedTxId)))
-          .reduce((s, pp) => s + Number(pp.amount), 0));
-      const fact = this.sum(monthIncome.filter(t => this.directionOf(t, m) === dir));
-      return { direction: dir, plan, fact };
-    });
+    const dirCards = this.incomeDirectionsFrom(ym, m, plannedRaw, allTxRaw, role);
+    const incomePlan = dirCards.map(d => ({
+      direction: d.direction, plan: r2(d.received + d.expected), fact: d.received, expected: d.expected,
+    }));
 
-    // «Получено / получим» на карточке «Доход за месяц»: план месяца направления
-    // из таблиц планов (получено деньгами + ещё ожидается; освоенное вне счёта
-    // не считаем — его не будет в журнале). План вешаем только на базовую
-    // категорию направления, чтобы подкатегории
-    // SMM 1/2 не задваивали его; направление без операций получает строку с нулём.
+    // «Получено / получим» на карточке «Доход за месяц» — те же получено + ждём
+    // направления. План вешаем только на базовую категорию направления, чтобы
+    // подкатегории SMM 1/2 не задваивали его; направление без операций
+    // получает строку с нулём.
     for (const dir of dirs) {
-      const ids = new Set(m.projects
-        .filter(p => p.direction === dir && isEarning(p))
-        .map(p => p.id));
-      const planMonth = r2(planned
-        .filter(pp => pp.ym === ym && pp.projectId && ids.has(pp.projectId)
-          && (pp.status === 'expected' || (pp.status === 'received' && pp.receivedTxId)))
-        .reduce((s, pp) => s + Number(pp.amount), 0));
+      const planMonth = incomePlan.find(x => x.direction === dir)?.plan ?? 0;
       if (planMonth <= 0) continue;
       const baseCat = m.categories.find(c => c.key === dir);
       if (!baseCat) continue;
@@ -1991,6 +1978,10 @@ export class FinanceService implements OnModuleInit {
     }
     const salaryToPay = r2(salaryToPayAcc);
     const salaryPlan = r2(salaryPlanAcc);
+    // Выплачено за этот месяц (авансы + выплаты) — «уже выдано» на карточке
+    // «Зарплата за декабрь · выплата 10 января» (16.12.2026).
+    const salaryAccruedPaid = r2(activeEmps.reduce((s, e) => s + salaryAccrualTx
+      .filter(t => t.employeeId === e.id && !isBonusTx(t)).reduce((a, t) => a + Number(t.amount), 0), 0));
     const salaryAdvances = r2(salaryAdvAcc);
     const salaryBonuses = r2(salaryBonAcc);
 
@@ -1998,55 +1989,60 @@ export class FinanceService implements OnModuleInit {
     // правило, что на «Расходе» и в таблице «Аренда и подписки», иначе
     // закончившаяся подписка завышала «Регулярные / мес» на «Обзоре».
     const subsMonthly = r2(subs.filter(s => s.active && subLiveIn(s, ym)).reduce((s, x) => s + Number(x.amount), 0));
-    const rentSubFact = this.sum(monthExpense.filter(t => this.groupOf(t, m) === 'rent_subs'));
 
     // Долги — только настоящие; кредиты и рассрочки банков — отдельной строкой.
     const totalDebt = r2(m.realDebts.reduce((s, d) => s + this.debtRemaining(d, allTx), 0));
-    // План по настоящим долгам — транши этого месяца (31.10.2026): платежа в
-    // месяц у них больше нет, отдают сразу или частями.
-    const debtPlan = this.debtTranchesForYm(planned, m.realDebts, ym);
-    const debtFact = this.sum(monthExpense.filter(t => this.groupOf(t, m) === 'debts'));
-    const bankDebts = m.debts.filter(isBankDebt);
-    // Остаток — на начало просматриваемого месяца (15.11.2026): у прошлых
-    // месяцев план не обнуляется оттого, что кредит уже выплачен сегодня.
-    const txBeforeMonth = allTx.filter(t => t.date < from);
-    const bankPlan = r2(bankDebts.reduce((s, d) => s + Math.min(Number(d.monthlyPayment), this.debtRemaining(d, txBeforeMonth)), 0));
-    const bankFact = this.sum(monthExpense.filter(t => this.groupOf(t, m) === 'installments'));
 
+    // «Расход по статьям» — тот же расчёт месяца, что на «Расходе» (16.12.2026,
+    // владелец: «за ноябрь плачу зарплату 10 декабря… чтобы цифры совпадали»).
+    // Было: зарплата «потрачено 41 595 / план 43 085» — деньги, ушедшие по дате
+    // в декабре (в основном доплата за ноябрь), против ведомости за декабрь,
+    // которую выдадут только 10 января; итог 68 030 с. Стало: как карточки
+    // «Расхода» — зарплата = ведомость за прошлый месяц (её выдают 10-го),
+    // аренда, долги, банки и «Прочее» — оплачено + осталось; итог равен
+    // «Всего расходов за месяц» на «Расходе». Деньги не меняются — только
+    // то, как «Обзор» их показывает.
+    const allExp = allTx.filter(t => t.type === FinanceTxType.EXPENSE);
+    const month = this.expenseMonth(ym, {
+      m, allExp, planned: plannedRaw, instMap, plans: otherPlans,
+      avg: ym >= cur ? this.otherAverage(allExp, m) : { amount: 0, from: null, to: null, count: 0 },
+      bankDebts: m.debts.filter(isBankDebt),
+    }, monthExpense);
+    const L = month.lines;
     const expensePlan = [
-      // План ЗП — полное обязательство месяца (фонд + бонусы − авансы), а не
-      // остаток: после выплат «потрачено 31 750 / план 0» выглядело нонсенсом.
-      { group: 'salary', plan: salaryPlan, fact: salaryPaid },
-      { group: 'rent_subs', plan: subsMonthly, fact: rentSubFact },
-      { group: 'debts', plan: debtPlan, fact: debtFact },
-      { group: 'installments', plan: bankPlan, fact: bankFact },
+      { group: 'salary', plan: L.salary.total, fact: L.salary.fact },
+      { group: 'rent_subs', plan: L.rent.total, fact: L.rent.fact },
+      { group: 'debts', plan: L.debts.total, fact: L.debts.fact },
+      { group: 'installments', plan: L.installments.total, fact: L.installments.fact },
+      { group: 'other', plan: L.other.total, fact: L.other.fact },
     ];
+    // Зарплата со счетов в этом месяце по месяцам ведомости — почему она не
+    // равна ведомости за прошлый месяц: часть той ведомости выдали авансами
+    // ещё в прошлом месяце, а авансы за этот месяц войдут в следующий.
+    const salaryCashFor = r2(this.sum(monthExpense.filter(t => t.employeeId
+      && salaryYmOf(t) === month.payrollYm)));
+    const salaryCashAhead = r2(this.sum(monthExpense.filter(t => t.employeeId
+      && salaryYmOf(t) > month.payrollYm)));
+    const salaryCash = {
+      total: salaryPaid, payrollYm: month.payrollYm, payDate: month.payDate,
+      forPayroll: salaryCashFor, ahead: salaryCashAhead,
+      other: r2(Math.max(0, salaryPaid - salaryCashFor - salaryCashAhead)),
+      // Выдано по той ведомости ещё до этого месяца (авансы) — по датам операций.
+      payrollPaidBefore: this.sum(this.salaryTxFrom(allExp, month.payrollYm).filter(t => String(t.date) < from)),
+    };
 
     const expectedIncome = r2(planned
       .filter(p => p.status === 'expected' && p.projectId && earningProjectIds.has(p.projectId))
       .reduce((s, p) => s + Number(p.amount), 0));
 
-    // Доход: ожидается ещё в ЭТОМ месяце, прогноз следующего месяца
-    // (SMM — тарифы активных проектов: цикл повторяется каждый месяц;
-    // Dev/Design — ожидаемые планы матриц на следующий месяц) и за всё время.
-    const expectedThisMonth = r2(planned
-      .filter(pp => pp.projectId && pp.status === 'expected' && pp.ym === ym && earningProjectIds.has(pp.projectId))
-      .reduce((s, pp) => s + Number(pp.amount), 0));
+    // Доход: ожидается ещё в ЭТОМ месяце и прогноз приходящего месяца — как
+    // карточки «Дохода» и точки графика «Доход по месяцам» (16.12.2026):
+    // ждём — по сроку каждой части (часть со сроком в январе — в январе),
+    // у SMM и обслуживания без плана — тариф.
+    const expectedThisMonth = r2(dirCards.reduce((s, d) => s + d.expected, 0));
     const nextYm = shiftYm(ym, 1);
-    // SMM и Обслуживание — повторяющийся месячный доход по тарифу (у обслуживания
-    // планы не материализуются в БД, поэтому берём тариф активных проектов —
-    // иначе обслуживание выпадало из прогноза следующего месяца). Dev/Design —
-    // по ожидаемым планам матриц.
-    const smmForecast = r2(m.projects
-      .filter(p => (p.direction === 'smm' || p.direction === 'maintenance') && isEarning(p))
-      .reduce((s, p) => s + Number(p.tariff), 0));
-    const otherIds = new Set(m.projects
-      .filter(p => !['smm', 'maintenance'].includes(p.direction) && isEarning(p))
-      .map(p => p.id));
-    const otherForecast = r2(planned
-      .filter(pp => pp.projectId && otherIds.has(pp.projectId) && pp.status === 'expected' && pp.ym === nextYm)
-      .reduce((s, pp) => s + Number(pp.amount), 0));
-    const forecastNextMonth = r2(smmForecast + otherForecast);
+    const forecastNextMonth = r2(this.incomeDirectionsFrom(nextYm, m, plannedRaw, allTxRaw, role)
+      .reduce((s, d) => s + d.received + d.expected, 0));
     const incomeAllTime = this.sum(allTx.filter(t => t.type === FinanceTxType.INCOME));
     const expenseAllTime = this.sum(allTx.filter(t => t.type === FinanceTxType.EXPENSE));
 
@@ -2078,6 +2074,9 @@ export class FinanceService implements OnModuleInit {
       expectedIncome, expectedThisMonth, forecastNextMonth, incomeAllTime, expenseAllTime,
       salaryToPay, salaryFund, salaryAdvances, salaryBonuses, salaryPaid, totalDebt, subsMonthly,
       amortMonthly,
+      // Ведомость за этот месяц (её выдают 10-го следующего): всего и уже выдано.
+      salaryPlan, salaryAccruedPaid,
+      salaryCash,
     };
 
     const transactions = await this.decorate(this.sortByDateDesc(monthTx), m);
@@ -2086,6 +2085,12 @@ export class FinanceService implements OnModuleInit {
       ym, income, expense, profit: r2(income - expense),
       balances, incomeByCategory, expenseByCategory, incomePlan, expensePlan, stats, transactions,
       monthlySeries,
+      // Месяц «Расхода» целиком: оплачено, осталось, всего; зарплата — за какой
+      // месяц и когда её выдают (16.12.2026).
+      expenseMonth: {
+        kind: month.kind, total: month.total, payrollYm: month.payrollYm, payDate: month.payDate,
+        otherSource: month.otherSource, rentOutside: month.rentOutside,
+      },
       // Legacy-алиасы (совместимость со старым фронтом).
       incomeByDirection: incomePlan.map(x => ({ direction: x.direction, received: x.fact, plan: x.plan })),
       expectedIncome, salaryFund, salaryPaid, salaryToPay, totalDebt, regularMonthly: subsMonthly,
@@ -2160,14 +2165,34 @@ export class FinanceService implements OnModuleInit {
     }
 
     const labelOf = (t: FinanceTransaction): string => {
-      if (salaryMode) return isAdvanceTx(t) ? 'Авансы' : isBonusTx(t) ? 'Бонусы' : 'Зарплата';
+      // Зарплата — по месяцу ведомости (16.12.2026, владелец: «за ноябрь плачу
+      // 10 декабря»): «Зарплата за ноябрь», «Авансы за декабрь», а не просто
+      // «Зарплата» и «Авансы» вперемешку за разные месяцы.
+      if (salaryMode) {
+        const what = isAdvanceTx(t) ? 'Авансы' : isBonusTx(t) ? 'Бонусы' : 'Зарплата';
+        if (!t.employeeId) return what;
+        const sym = salaryYmOf(t);
+        return `${what} за ${RU_MONTHS_NOM[Number(sym.slice(5, 7)) - 1] || sym}`;
+      }
       // Подписки/аренда: имя позиции хранится в комментарии операции.
       if (kind === 'group' && id === 'rent_subs') return (t.comment || '').trim() || 'Аренда/подписка';
       if (kind === 'group' && (id === 'debts' || id === 'installments')) return (t.debtId && m.debt.get(t.debtId)?.name) || (t.comment || '').trim() || 'Долг';
       return (t.comment || '').trim() || 'Без описания';
     };
     for (const t of txs) add(labelOf(t), Number(t.amount));
-    return this.finalizeBreakdown(agg, txs.length);
+    // «Аренда и подписки»: оплаченное без списания со счёта — тоже оплачено
+    // в месяце, как на карточке «Расхода» (16.12.2026).
+    let outsideCount = 0;
+    if (kind === 'group' && id === 'rent_subs') {
+      for (const sub of m.subscriptions) {
+        if (!(Number(sub.amount) > 0) || !(sub.paidMarks || []).some(x => x.ym === ym)) continue;
+        const rest = remainingFinanceAmount(Number(sub.amount), this.sum(txs.filter(t => t.subscriptionId === sub.id)));
+        if (rest <= 0.005) continue;
+        add(`${sub.name} · без списания`, rest);
+        outsideCount++;
+      }
+    }
+    return this.finalizeBreakdown(agg, txs.length + outsideCount);
   }
 
   /** Сборка результата разбивки: сортировка по убыванию, топ-8 + «Прочее». */
@@ -2190,14 +2215,28 @@ export class FinanceService implements OnModuleInit {
 
   // ─── ДОХОД: направления и детализация ────────────────────────────
   async incomeDirections(ym: string, role?: string) {
-    const m = await this.maps();
-    const planned = this.scopePlanned(await this.ppRepo.find(), m, role);
+    const { from, to } = monthRange(ym);
+    const [m, plannedRaw, monthIncomeRaw] = await Promise.all([
+      this.maps(), this.ppRepo.find(),
+      this.txRepo.find({ where: { type: FinanceTxType.INCOME, date: Between(from, to) } as any }),
+    ]);
+    return this.incomeDirectionsFrom(ym, m, plannedRaw, monthIncomeRaw, role);
+  }
+
+  /** Карточки «Дохода» по уже загруженным данным (16.12.2026): тем же
+   *  расчётом пользуется «Обзор» — «получено / план» направлений, «ожидается
+   *  ещё в этом месяце» и прогноз приходящего месяца там равны карточкам
+   *  «Дохода» и точкам графика «Доход по месяцам». txRaw — любые операции,
+   *  здесь берутся доходы выбранного месяца. */
+  private incomeDirectionsFrom(
+    ym: string, m: FinMaps, plannedRaw: FinancePlannedPayment[], txRaw: FinanceTransaction[], role?: string,
+  ) {
+    const planned = this.scopePlanned(plannedRaw, m, role);
     const { from, to } = monthRange(ym);
     // Проведённые операции месяца, включая датированные будущим: «получено» —
     // только по сегодня, будущие — в «ждём» (как на графике).
-    const postedIncome = this.scopeIncomeTx(this.posted(await this.txRepo.find({
-      where: { type: FinanceTxType.INCOME, date: Between(from, to) } as any,
-    })), m, role);
+    const postedIncome = this.scopeIncomeTx(this.posted(txRaw.filter(t =>
+      t.type === FinanceTxType.INCOME && String(t.date) >= from && String(t.date) <= to)), m, role);
     const actualIncome = this.active(postedIncome);
     // «Ждём» — по правилам календаря «Планирования» и графика (11.12.2026):
     // раньше — только сохранённые планы месяца, и у обслуживания (его планы
@@ -2715,7 +2754,7 @@ export class FinanceService implements OnModuleInit {
         outsidePayroll: month.salaryOutsidePayroll,
         total: month.lines.salary.total,
       },
-      subscriptions: { spent: subsSpent, count: subsCount, paidCount: subsPaidCount, monthly: subMonthly, toPay: subsToPay },
+      subscriptions: { spent: subsSpent, count: subsCount, paidCount: subsPaidCount, monthly: subMonthly, toPay: subsToPay, outside: month.rentOutside },
       debts: {
         spent: debtsSpent, count: debtCount, remaining: totalRemaining, monthly: debtsMonthly,
         dueMonth: debtDue.amount, toPay: debtDue.amount, overdue: debtDue.overdue,
@@ -2782,6 +2821,13 @@ export class FinanceService implements OnModuleInit {
       + this.sum(payrollTx.filter(t => !payrollIds.has(String(t.employeeId)))),
     );
 
+    // Оплачено вне счетов (16.12.2026): позиция отмечена «оплачена без
+    // списания» — деньги ушли мимо счетов CRM, но месяц оплачен. Раньше такая
+    // сумма не входила ни в «оплачено», ни в «осталось»: «Аренда и подписки»
+    // на «Расходе» — 10 560 с., а в самой таблице и на «Обзоре» — 10 660 с.
+    const rentOutside = r2(m.subscriptions
+      .filter(s => Number(s.amount) > 0 && (s.paidMarks || []).some(x => x.ym === ym))
+      .reduce((sum, s) => sum + remainingFinanceAmount(Number(s.amount), this.sum(monthExp.filter(t => t.subscriptionId === s.id))), 0));
     // Аренда и подписки: осталось по действующим в месяце позициям.
     const rentLeft = future ? r2(m.subscriptions
       .filter(s => s.active && Number(s.amount) > 0 && subLiveIn(s, ym))
@@ -2796,14 +2842,14 @@ export class FinanceService implements OnModuleInit {
 
     const lines: ExpenseLines = {
       salary: salaryExpenseLine(ym, payroll, salaryOutsidePayroll),
-      rent: datedExpenseLine(ym, cur, ofGroup('rent_subs'), rentLeft),
+      rent: datedExpenseLine(ym, cur, r2(ofGroup('rent_subs') + rentOutside), rentLeft),
       debts: datedExpenseLine(ym, cur, ofGroup('debts'), debts.amount),
       installments: datedExpenseLine(ym, cur, ofGroup('installments'), banks.toPay),
       other: otherExpenseLine(ym, cur, this.sum(monthExp.filter(t => this.isOtherExpense(t, m))), estimate),
     };
     return {
       ym, kind: expenseMonthKind(ym, cur), lines, total: expenseMonthTotal(lines),
-      payrollYm, payDate: salaryPayDate(ym), payroll, salaryOutsidePayroll,
+      payrollYm, payDate: salaryPayDate(ym), payroll, salaryOutsidePayroll, rentOutside,
       installmentsCount: future ? banks.count : 0,
       otherSource: (future ? (own !== undefined ? 'plan' : 'avg') : null) as 'plan' | 'avg' | null,
     };

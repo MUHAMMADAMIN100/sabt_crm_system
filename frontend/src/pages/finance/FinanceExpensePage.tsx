@@ -6,7 +6,7 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { financeApi } from '@/services/api.service';
-import { money, moneyBare, EXPENSE_GROUPS, OTHER_GROUP, BANK_GROUP, useYmParam, withYm, shiftYm, monthLabel, pluralRu, currentYm } from './finlib';
+import { money, moneyBare, EXPENSE_GROUPS, OTHER_GROUP, BANK_GROUP, useYmParam, withYm, shiftYm, monthLabel, pluralRu, currentYm, todayISO } from './finlib';
 import FinIcon, { CatIcon } from './FinIcon';
 import BreakdownHover from './BreakdownHover';
 import MonthNav from './MonthNav';
@@ -204,6 +204,10 @@ function MonthView({ ym }: { ym: string }) {
           <div className="fin-exp-body">
             <div className="mini muted">{pluralRu(Number(subs.count) || 0, 'позиция', 'позиции', 'позиций')}</div>
             <SplitRows line={line('rent')} paidWord="оплачено" leftWord="осталось оплатить" />
+            {/* Отмечено «оплачено без списания» — в сумме, но не в журнале (16.12.2026). */}
+            {Number(subs.outside) > 0.005 && (
+              <div className="mini muted" title="Отмечено оплаченным без списания со счёта — этих денег нет в «Транзакциях»">в т.ч. без списания со счёта — {money(subs.outside)}</div>
+            )}
             {progress(subs.paidCount ?? 0, subs.count ?? 0, 'оплачено', 'всё оплачено')}
           </div>
           <div className="fin-exp-open mini muted">Открыть →</div>
@@ -261,7 +265,17 @@ function DebtsMonth({ ym, d, line, past }: { ym: string; d?: any; line: Part; pa
       {!past && overdue > 0 && <div className="mini" style={{ color: 'var(--red)' }}>не отдано с прошлых месяцев {money(overdue)}</div>}
       {!past && items.length > 0 && (
         <div className="mini muted">
-          {items.slice(0, 2).map((x) => `${x.name} — ${moneyBare(x.amount)}, ${dayOf(x.date, 'short')}`).join(' · ')}
+          {/* Срок транша прошёл — красным (16.12.2026): «Пиров Човидо — 2 500,
+              14 дек.» 16-го выглядело как обычный будущий платёж. */}
+          {items.slice(0, 2).map((x, i) => {
+            const late = String(x.date).slice(0, 10) < todayISO();
+            return (
+              <span key={`${x.debtId}-${x.date}-${i}`}>
+                {i > 0 ? ' · ' : ''}{x.name} — {moneyBare(x.amount)}, {dayOf(x.date, 'short')}
+                {late && <span style={{ color: 'var(--red)' }}> · срок прошёл</span>}
+              </span>
+            );
+          })}
           {items.length > 2 ? ` · ещё ${items.length - 2}` : ''}
         </div>
       )}

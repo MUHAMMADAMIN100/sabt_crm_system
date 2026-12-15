@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
-import { money, apiErr, INCOME_GROUPS, EXPENSE_GROUPS, BANK_GROUP, useYmParam, withYm, todayISO } from './finlib';
+import { money, apiErr, INCOME_GROUPS, EXPENSE_GROUPS, BANK_GROUP, OTHER_GROUP, useYmParam, withYm, todayISO, currentYm, shiftYm } from './finlib';
 import FinIcon, { CatIcon } from './FinIcon';
 import BreakdownHover from './BreakdownHover';
 import MonthNav from './MonthNav';
@@ -15,6 +15,17 @@ import { keepMonth, FinLoading, FinLoadError, invalidateFinance } from './FinKit
 import { financeApi } from '@/services/api.service';
 import { MonthlyFlowComparison, OverviewCashFlowChart } from './FinanceCharts';
 import { AccountLabel } from './AccountIdentity';
+
+/** «ноябрь» — месяц словом, для подписей «за ноябрь». */
+function monthName(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('ru-RU', { month: 'long' });
+}
+const MONTHS_PREP = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+/** «в декабре» — месяц в предложном падеже. */
+const monthPrep = (ym: string) => MONTHS_PREP[Number(ym.slice(5, 7)) - 1] ?? 'этом месяце';
+/** «10 дек.» — день выплаты ЗП. */
+const shortDay = (iso: string) => new Date(String(iso).slice(0, 10) + 'T00:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 
 /** Ошибка при скачивании файла приходит Blob'ом — достаём из него текст. */
 async function blobErr(e: any): Promise<string> {
@@ -59,13 +70,22 @@ export default function FinanceOverviewPage() {
   }), [ov.incomePlan]);
   const incomeReceivedTotal = incomeRows.reduce((s, r) => s + r.fact, 0);
 
-  // Расход по статьям: план/факт из бэка (expensePlan), метаданные из EXPENSE_GROUPS
-  // Кредиты и рассрочки банков — своей строкой после долгов (30.10.2026).
-  const expenseRows = useMemo(() => [...EXPENSE_GROUPS, BANK_GROUP].map((g) => {
+  // Расход по статьям (16.12.2026) — те же числа, что карточки «Расхода»:
+  // зарплата — ведомость за прошлый месяц (её выдают 10-го), остальное —
+  // оплачено + осталось; «Прочее» — с оценкой по плану или среднему.
+  // Владелец: «за ноябрь плачу 10 декабря… чтобы цифры совпадали».
+  const expenseRows = useMemo(() => [...EXPENSE_GROUPS, BANK_GROUP, OTHER_GROUP].map((g) => {
     const p = (ov.expensePlan || []).find((x: any) => x.group === g.key);
     return { ...g, plan: p?.plan || 0, fact: p?.fact || 0 };
-  }).filter((r) => r.key !== 'installments' || r.plan > 0 || r.fact > 0), [ov.expensePlan]);
-  const expensePlanTotal = expenseRows.reduce((s, r) => s + r.plan, 0);
+  }).filter((r) => r.key === 'salary' || r.key === 'rent_subs' || r.key === 'debts' || r.plan > 0 || r.fact > 0), [ov.expensePlan]);
+  const em: any = ov.expenseMonth || null;
+  const expenseTotal: number = em?.total?.total ?? expenseRows.reduce((s, r) => s + r.plan, 0);
+  const expenseLeft: number = em?.total?.left ?? expenseRows.reduce((s, r) => s + Math.max(0, r.plan - r.fact), 0);
+  const otherApprox = expenseRows.some((r) => r.key === 'other' && r.plan - r.fact > 0.005);
+  const payrollYm: string = em?.payrollYm || shiftYm(ym, -1);
+  const payDate: string = em?.payDate || `${ym}-10`;
+  const salaryCash: any = stats.salaryCash || null;
+  const pastMonth = ym < currentYm();
 
   const handleDelete = async (t: any) => {
     const id = typeof t === 'string' || typeof t === 'number' ? t : t?.id;
@@ -153,8 +173,10 @@ export default function FinanceOverviewPage() {
             { label: 'Доход за всё время', value: money(stats.incomeAllTime || 0), cls: 'pos' },
           ]}
         />
+        {/* Деньги со счетов по дате операций — как «Транзакции» и остатки
+            счетов. По статьям, с ведомостью за прошлый месяц, — ниже. */}
         <SummaryContainer
-          title="Расход за месяц" hint="все операции месяца · по категориям"
+          title="Расход по операциям" hint="ушло со счетов в месяце · по категориям"
           icon="expense" color="var(--red)" total={expense}
           rows={expCats} ym={ym} txType="expense" onClick={() => navigate(withYm('/finance/expense', ym))}
           footerRows={[
@@ -179,7 +201,7 @@ export default function FinanceOverviewPage() {
                 с полными тарифами Dev только запутывала). */}
             <span className="total" style={{ color: 'var(--green)' }}>{money(incomeReceivedTotal)}</span>
           </div>
-          <div className="brk-legend"><span>только проекты · за месяц</span><span>получено / план</span></div>
+          <div className="brk-legend"><span>только проекты · за месяц</span><span>получено / всего с ожидаемым</span></div>
           <div className="brk">
             {incomeRows.map((r) => (
               <BreakdownHover key={r.key} className="brk-row" ym={ym} kind="direction" id={r.key} title={r.label} color={r.color} icon={r.icon}>
@@ -189,7 +211,8 @@ export default function FinanceOverviewPage() {
             ))}
           </div>
           <div className="between" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
-            <span className="mini muted">Ожидается ещё в этом месяце</span>
+            {/* Как «ждём» на карточках «Дохода»: по сроку каждой части (16.12.2026). */}
+            <span className="mini muted">{pastMonth ? 'Не пришло за месяц' : 'Ожидается ещё в этом месяце'}</span>
             <b>{money(stats.expectedThisMonth || 0)}</b>
           </div>
           <button className="btn ghost sm fin-open-details" onClick={() => navigate(withYm('/finance/income', ym))}>Открыть доходы <FinIcon name="arrowRight" size={14} /></button>
@@ -198,23 +221,53 @@ export default function FinanceOverviewPage() {
         <div className="card">
           <div className="summary-head">
             <span className="t" style={{ color: 'var(--red)' }}><FinIcon name="expense" size={18} /> Расход по статьям</span>
-            <span className="total" style={{ color: 'var(--red)' }}>{money(expensePlanTotal)}</span>
+            <span className="total" style={{ color: 'var(--red)' }}>{otherApprox ? '≈ ' : ''}{money(expenseTotal)}</span>
           </div>
-          <div className="brk-legend"><span>план месяца по статьям</span><span>потрачено / план</span></div>
+          <div className="brk-legend"><span>как на «Расходе» · за месяц</span><span>оплачено / всего</span></div>
           <div className="brk">
-            {expenseRows.map((r) => (
-              <BreakdownHover key={r.key} className="brk-row" ym={ym} kind="group" id={r.key} title={r.label} color={r.color} icon={r.icon}>
-                <span className="name" style={{ color: r.color }}><CatIcon icon={r.icon} color={r.color} size={22} /><span style={{ color: 'var(--text)' }}>{r.label}</span></span>
-                <span className="num"><span className="muted" style={{ fontWeight: 500 }}>{money(r.fact)}</span> / {money(r.plan)}</span>
-              </BreakdownHover>
-            ))}
+            {expenseRows.map((r) => {
+              const approx = r.key === 'other' && r.plan - r.fact > 0.005;
+              const num = <span className="num"><span className="muted" style={{ fontWeight: 500 }}>{money(r.fact)}</span> / {approx ? '≈ ' : ''}{money(r.plan)}</span>;
+              // Зарплата — ведомость за прошлый месяц: окно «оплачено по дате»
+              // показало бы другую сумму (так же, как на «Расходе»), поэтому
+              // строка просто ведёт в ведомость.
+              if (r.key === 'salary') {
+                return (
+                  <button key={r.key} type="button" className="brk-row fin-breakdown-trigger" style={{ cursor: 'pointer' }}
+                    title={`Ведомость за ${monthName(payrollYm)} — её выдают ${shortDay(payDate)}`}
+                    onClick={() => navigate(withYm('/finance/expense/salary', payrollYm))}>
+                    <span className="name" style={{ color: r.color }}>
+                      <CatIcon icon={r.icon} color={r.color} size={22} />
+                      <span style={{ color: 'var(--text)' }}>{r.label} за {monthName(payrollYm)} <span className="mini muted">· выплата {shortDay(payDate)}</span></span>
+                    </span>
+                    {num}
+                  </button>
+                );
+              }
+              return (
+                <BreakdownHover key={r.key} className="brk-row" ym={ym} kind="group" id={r.key} title={r.label} color={r.color} icon={r.icon}>
+                  <span className="name" style={{ color: r.color }}><CatIcon icon={r.icon} color={r.color} size={22} /><span style={{ color: 'var(--text)' }}>{r.label}</span></span>
+                  {num}
+                </BreakdownHover>
+              );
+            })}
           </div>
-          {/* «Потрачено за месяц» дублировало заголовок верхней карточки —
-              вместо него остаток по плану статей. */}
           <div className="between" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
-            <span className="mini muted">Осталось оплатить по плану</span>
-            <b>{money(expenseRows.reduce((s, r) => s + Math.max(0, r.plan - r.fact), 0))}</b>
+            <span className="mini muted">Осталось оплатить</span>
+            <b>{otherApprox ? '≈ ' : ''}{money(expenseLeft)}</b>
           </div>
+          {/* Почему зарплата здесь не равна «Зарплате» в карточке «Расход по
+              операциям» (16.12.2026): там деньги, ушедшие в этом месяце по
+              дате, здесь — ведомость за прошлый месяц. */}
+          {salaryCash && salaryCash.total > 0.005 && (
+            <p className="mini muted" style={{ margin: '8px 0 0' }}>
+              Со счетов на зарплату в {monthPrep(ym)} ушло {money(salaryCash.total)}
+              {salaryCash.forPayroll > 0.005 ? `: за ${monthName(salaryCash.payrollYm)} — ${money(salaryCash.forPayroll)}` : ''}
+              {salaryCash.ahead > 0.005 ? `, авансы за ${monthName(ym)} — ${money(salaryCash.ahead)}` : ''}
+              {salaryCash.other > 0.005 ? `, прочее — ${money(salaryCash.other)}` : ''}.
+              {salaryCash.payrollPaidBefore > 0.005 ? ` Ещё ${money(salaryCash.payrollPaidBefore)} за ${monthName(salaryCash.payrollYm)} выдали раньше, авансами.` : ''}
+            </p>
+          )}
           <button className="btn ghost sm fin-open-details" onClick={() => navigate(withYm('/finance/expense', ym))}>Открыть расходы <FinIcon name="arrowRight" size={14} /></button>
         </div>
       </div>
@@ -227,10 +280,17 @@ export default function FinanceOverviewPage() {
               ожидаемое за месяц, и это число нигде больше не встречалось. */}
           <div className="sub">по планам оплат за все месяцы · в этом — {money(stats.expectedThisMonth || 0)}</div>
         </button>
+        {/* Ведомость этого месяца — её выдают 10-го следующего (16.12.2026):
+            «К выплате ЗП за месяц» в декабре было непонятно — за какой месяц
+            и когда. */}
         <button type="button" className="card stat clickable" onClick={() => navigate(withYm('/finance/expense/salary', ym))}>
-          <div className="label"><FinIcon name="salary" size={15} /> К выплате ЗП за месяц</div>
+          <div className="label"><FinIcon name="salary" size={15} /> Зарплата за {monthName(ym)} · выплата {shortDay(`${shiftYm(ym, 1)}-10`)}</div>
           <div className="value">{money(stats.salaryToPay || 0)}</div>
-          <div className="sub">фонд {money(stats.salaryFund || 0)}{(stats.salaryBonuses || 0) > 0 ? ` + бонусы ${money(stats.salaryBonuses)}` : ''} − удержания − уже выплачено</div>
+          <div className="sub">
+            {stats.salaryPlan != null
+              ? `к выплате · всего ${money(stats.salaryPlan)}${(stats.salaryAccruedPaid || 0) > 0.005 ? `, уже выдано ${money(stats.salaryAccruedPaid)}` : ''}`
+              : `фонд ${money(stats.salaryFund || 0)} − удержания − уже выплачено`}
+          </div>
         </button>
         <button type="button" className="card stat clickable" onClick={() => navigate(withYm('/finance/expense/debts', ym))}>
           <div className="label"><FinIcon name="receipt" size={15} /> Всего должны</div>

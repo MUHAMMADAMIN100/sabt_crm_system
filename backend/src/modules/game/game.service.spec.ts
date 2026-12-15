@@ -735,7 +735,11 @@ describe('GameService v3 — свойства, «чем занят», ремес
 
   it('свойства: основатель отмечает «нет интернета» — у человека гаснет свет; себе — без заметок; чужим — без причин', async () => {
     const states = { u1: { userId: 'u1', chests: {}, decorations: [], restoreUsedAt: null, look: null, lastLevel: null, props: { internet: { has: false, note: 'нет дома' } } } };
-    const { svc, calls } = make({ states });
+    const { svc, calls, data } = make({ states });
+    // ИИ-помощником человек пользовался (16.12.2026): тест зависел от
+    // «первой недели» журнала ИИ (AI_LOG_GRACE_UNTIL = 11.12.2026) и после неё
+    // падал — к «интернету» добавлялся «ии-помощник».
+    (data as any).aiLight = async (ids: string[]) => by(ids, () => ({ allowed: true, lastUsedAt: null, usedLast7: true }));
     const out = await svc.setPersonProps(FOUNDER, 'u1', { items: [{ id: 'internet', has: false, note: 'нет дома' }] });
     expect(calls.setProps[0]).toEqual(['u1', [{ id: 'internet', has: false, note: 'нет дома' }], 'f1']);
     expect(out.find(p => p.id === 'internet')).toMatchObject({ has: false, source: 'founder', note: 'нет дома' });
