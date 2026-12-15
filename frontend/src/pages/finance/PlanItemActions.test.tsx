@@ -34,8 +34,15 @@ function renderActions(item: any, extra: { ym?: string; onOpenForm?: any } = {})
   return { ...utils, onClose };
 }
 const btn = (name: string | RegExp) => screen.getByRole('button', { name });
-const accountsLoaded = (label: string) =>
-  waitFor(() => expect(within(screen.getByLabelText(label)).getAllByRole('option', { name: /^Алиф/ }).length).toBe(1));
+// Счёт по умолчанию ставится эффектом уже ПОСЛЕ загрузки списка: ждём и его,
+// иначе кнопка ещё недоступна и нажатие уходит в пустоту — тесты падали через
+// раз (16.12.2026). withDefault=false — поле без счёта по умолчанию (банк).
+const accountsLoaded = (label: string, withDefault = true) =>
+  waitFor(() => {
+    const select = screen.getByLabelText(label) as HTMLSelectElement;
+    expect(within(select).getAllByRole('option', { name: /^Алиф/ }).length).toBe(1);
+    if (withDefault) expect(select.value).toBe('acc-alif');
+  });
 async function click(el: HTMLElement) { await act(async () => { fireEvent.click(el); }); }
 /** Отмена денег — только после подтверждения: жмём кнопку в окне вопроса. */
 async function confirm(label: string) {
@@ -160,7 +167,7 @@ describe('PlanItemActions', () => {
 
     it('счёт выбирают сами, потом receivePlanned', async () => {
       renderActions(bank);
-      await accountsLoaded('С какого счёта');
+      await accountsLoaded('С какого счёта', false);
       expect((screen.getByLabelText('С какого счёта') as HTMLSelectElement).value).toBe('');
       expect(btn('Оплатили банку')).toBeDisabled();
       fireEvent.change(screen.getByLabelText('С какого счёта'), { target: { value: 'acc-alif' } });
@@ -188,8 +195,6 @@ describe('PlanItemActions', () => {
       renderActions(tranche);
       await accountsLoaded('Со счёта');
       expect((screen.getByLabelText('Сколько отдаём') as HTMLInputElement).value).toBe('2000');
-      // Счёт по умолчанию ставится эффектом после загрузки списка — ждём, пока кнопка оживёт (16.12.2026).
-      await waitFor(() => expect(btn(/^Отдать/)).not.toBeDisabled());
       await click(btn(/^Отдать/));
       expect(api.payDebt).toHaveBeenCalledWith('d1', { amount: 2000, accountId: 'acc-alif', date: '2026-11-14' });
       expect(api.receivePlanned).not.toHaveBeenCalled();
@@ -213,7 +218,6 @@ describe('PlanItemActions', () => {
     it('«вернуть до» — тоже payDebt', async () => {
       renderActions({ id: 'due-d1', date: '2026-11-30', amount: 1000, type: 'expense', done: false, comment: 'Вернуть долг', debtId: 'd1', debt, debtKind: 'debt', debtRemaining: 1000 });
       await accountsLoaded('Со счёта');
-      await waitFor(() => expect(btn(/^Отдать/)).not.toBeDisabled());
       await click(btn(/^Отдать/));
       expect(api.payDebt).toHaveBeenCalledWith('d1', { amount: 1000, accountId: 'acc-alif', date: '2026-11-14' });
     });
