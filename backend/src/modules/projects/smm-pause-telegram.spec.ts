@@ -40,14 +40,22 @@ describe('проект на паузе', () => {
     await expect(svc.setPaused('p', true, SPEC)).resolves.toMatchObject({ paused: true, pausedAt: dushanbeToday() });
     expect(project.status).toBe('on_hold');
     expect(project.smmData).toMatchObject({ pausedAt: dushanbeToday(), pausedFrom: 'planning' });
+    // Отрезок паузы для KPI — открытый, с сегодняшнего дня.
+    expect(project.smmData.pauses).toEqual([{ from: dushanbeToday(), to: null }]);
     expect(svc.activityLog.log).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ paused: true }) }));
     expect(svc.gateway.broadcast).toHaveBeenCalledWith('projects:changed', { projectId: 'p' });
   });
 
   it('снятие паузы возвращает прежний статус и убирает отметки', async () => {
-    const { svc, project } = make({ status: 'on_hold' }, { smmSpecialistIds: ['s'], pausedAt: '2026-12-09', pausedFrom: 'planning' });
+    const { svc, project } = make({ status: 'on_hold' }, {
+      smmSpecialistIds: ['s'], pausedAt: '2026-12-09', pausedFrom: 'planning', pauses: [{ from: '2026-12-09', to: null }],
+    });
     await svc.setPaused('p', false, SPEC);
     expect(project.status).toBe('planning');
+    // Отрезок закрыт вчерашним днём (сегодня проект уже работает).
+    expect(project.smmData.pauses).toHaveLength(1);
+    expect(project.smmData.pauses[0].from).toBe('2026-12-09');
+    expect(project.smmData.pauses[0].to < dushanbeToday()).toBe(true);
     expect(project.smmData.pausedAt).toBeUndefined();
     expect(project.smmData.pausedFrom).toBeUndefined();
   });

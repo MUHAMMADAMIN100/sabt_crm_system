@@ -30,6 +30,7 @@ import { recordLeadEvent } from '../clients/lead-events';
 import { escapeHtml } from '../../common/html-escape';
 import { dushanbeToday } from '../employees/vacation';
 import { tiktokLogOf, tiktokNeeded, tiktokOnAt, toggleTiktokLog } from '../../common/tiktok';
+import { pauseLogOf, togglePauseLog } from './smm-pause.logic';
 import {
   AccessUser, assertCanViewProject, canEditSmmProject, canSeeProjectFiles, directionTypesOf, hasAnyRole, inDirection,
   isAssignedSalesManager, isOwnProject, isSmmManagement, isTop, patchSmmData, rolesOf,
@@ -60,7 +61,7 @@ const SMM_DATA_OWNED_KEYS = [
   'cycleStartDay', 'cycleAnchor', 'normReels', 'normPosts', 'storiesPerMonth',
   'smmSpecialistIds', 'salesManagerId', 'salesManagerHistory', 'tiktokOff', 'tiktokLog', 'autoPlan',
   'adsRunning', 'adsSince', 'adsById', 'financeProjectId',
-  'videographerIds', 'videoEditorIds', 'designerIds', 'pausedAt', 'pausedFrom', 'telegram',
+  'videographerIds', 'videoEditorIds', 'designerIds', 'pausedAt', 'pausedFrom', 'pauses', 'telegram',
 ];
 
 /** Кто видит и задаёт цену индивидуального тарифа. Один список и на чтение
@@ -2344,8 +2345,10 @@ export class ProjectsService implements OnModuleInit {
 
   /** Проект на паузе (16.12.2026, заявка Навруза «проект на паузе — всё
    *  серое и не в календаре»). Статус on_hold был в схеме, но не использовался.
-   *  Пауза НЕ архив: проект в списке (серый), данные и деньги не трогаем,
-   *  KPI считается как раньше. С какого дня — smmData.pausedAt. */
+   *  Пауза НЕ архив: проект в списке (серый), данные и деньги не трогаем.
+   *  С какого дня — smmData.pausedAt; отрезки пауз — smmData.pauses: по ним
+   *  KPI не считает публикации проекта на время паузы (решение владельца
+   *  16.12.2026). Сторис пауза не трогает — их ведёт «Архив историй». */
   async setPaused(id: string, paused: boolean, user?: AccessUser & { id: string; role: string; name?: string }) {
     const project = await this.repo.findOne({ where: { id }, relations: ['members'] });
     if (!project) throw new NotFoundException('Project not found');
@@ -2364,8 +2367,11 @@ export class ProjectsService implements OnModuleInit {
     const from = String(project.smmData?.pausedFrom || '');
     const status = paused ? ProjectStatus.ON_HOLD : (BACK.includes(from) ? from as ProjectStatus : ProjectStatus.IN_PROGRESS);
     await this.repo.update(id, { status });
+    // Отрезки пауз — для KPI: публикации проекта на время паузы не считаются
+    // (решение владельца 16.12.2026).
+    const pauses = togglePauseLog(pauseLogOf(project.smmData), paused, dushanbeToday());
     await patchSmmData(this.repo.manager, id,
-      paused ? { pausedAt, pausedFrom: prevStatus } : {},
+      paused ? { pausedAt, pausedFrom: prevStatus, pauses } : { pauses },
       paused ? [] : ['pausedAt', 'pausedFrom']);
     await this.activityLog.log({
       userId: user?.id,

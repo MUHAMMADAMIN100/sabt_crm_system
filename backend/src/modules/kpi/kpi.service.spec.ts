@@ -1,4 +1,4 @@
-import { ACTIVE_DAYS_SQL, CONTENT_ON_TIME_SQL, KpiService } from './kpi.service';
+import { ACTIVE_DAYS_SQL, ADS_KPI_FROM, ADS_REPORT_SQL, CONTENT_ON_TIME_SQL, KpiService } from './kpi.service';
 
 /** «Один KPI» (15.11.2026, SALES_SPEC §6): у менеджера продаж /kpi/user —
  *  те же 5 метрик и тот же общий процент, что /clients/kpi. */
@@ -85,6 +85,7 @@ describe('KpiService — запросы только по нужным метр�
     expect(sql).toContain(ACTIVE_DAYS_SQL);
     expect(sql.some(s => s.includes('FROM tasks t'))).toBe(true);
     expect(sql).not.toContain(CONTENT_ON_TIME_SQL);
+    expect(sql).not.toContain(ADS_REPORT_SQL);
   });
 
   it('SMM-специалисту — публикации и задачи в срок, без активных дней', async () => {
@@ -94,5 +95,44 @@ describe('KpiService — запросы только по нужным метр�
     expect(sql).toContain(CONTENT_ON_TIME_SQL);
     expect(sql.some(s => s.includes('FROM tasks t'))).toBe(true);
     expect(sql).not.toContain(ACTIVE_DAYS_SQL);
+    expect(sql).toContain(ADS_REPORT_SQL);
+  });
+});
+
+/** Решения владельца 16.12.2026 (заявки Навруза): публикации проекта на
+ *  время паузы в KPI не считаются; реклама — пункт «Отчёт по рекламе в срок»,
+ *  как KPI SMM и без денег. */
+describe('KpiService — пауза и реклама', () => {
+  it('публикации в срок не считают дни паузы проекта', () => {
+    expect(CONTENT_ON_TIME_SQL).toContain(`p."smmData"->'pauses'`);
+    expect(CONTENT_ON_TIME_SQL).toMatch(/NOT EXISTS \(\s*SELECT 1 FROM jsonb_array_elements/);
+  });
+
+  it('реклама — без сумм, отчёт в течение 2 дней, с 16.12.2026', () => {
+    expect(ADS_REPORT_SQL).not.toMatch(/budget|spent/);
+    expect(ADS_REPORT_SQL).toContain(`a."endDate"::date + 2`);
+    expect(ADS_KPI_FROM).toBe('2026-12-16');
+  });
+
+  it('SMM-специалист: отчёт по рекламе — отдельный пункт, входит в общий процент', async () => {
+    const svc = make({ id: 's', role: 'smm_specialist', secondaryRole: null });
+    svc.taskRepo.manager.query.mockImplementation(async (sql: string) => {
+      if (sql === ADS_REPORT_SQL) return [{ uid: 's', planned: 2, earned: 1.4 }];
+      if (sql === CONTENT_ON_TIME_SQL) return [{ uid: 's', planned: 10, earned: 10 }];
+      return [];
+    });
+    const k = await svc.computeUserKpi('s', '2026-12-01', '2026-12-31');
+    const ads = k!.items.find((i: any) => i.key === 'ads_report');
+    expect(ads).toMatchObject({ label: 'Отчёт по рекламе в срок', target: 2, value: 1.4, percent: 70, done: false });
+    expect(k!.overallPercent).toBe(85);
+  });
+
+  it('рекламы не было — пункта нет, процент не меняется', async () => {
+    const svc = make({ id: 's', role: 'smm_specialist', secondaryRole: null });
+    svc.taskRepo.manager.query.mockImplementation(async (sql: string) =>
+      sql === CONTENT_ON_TIME_SQL ? [{ uid: 's', planned: 10, earned: 10 }] : []);
+    const k = await svc.computeUserKpi('s', '2026-12-01', '2026-12-31');
+    expect(k!.items.map((i: any) => i.key)).toEqual(['content_on_time']);
+    expect(k!.overallPercent).toBe(100);
   });
 });

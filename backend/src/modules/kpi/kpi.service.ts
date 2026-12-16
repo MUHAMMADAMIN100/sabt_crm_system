@@ -55,6 +55,59 @@ const PRODUCTION_LABEL: Record<string, string> = {
 };
 
 /**
+ * День, когда проект p НЕ был на паузе (16.12.2026, решение владельца: на
+ * время паузы публикации проекта в KPI не считаются). Отрезки пауз —
+ * smmData.pauses [{from, to|null}], их пишет только setPaused; кривой отрезок
+ * просто не исключает ничего (CASE без приведения неверной строки к дате).
+ */
+export const notPausedOn = (dayExpr: string): string => `NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p."smmData"->'pauses') = 'array'
+                                              THEN p."smmData"->'pauses' ELSE '[]'::jsonb END) AS pz(v)
+       WHERE ${dayExpr} >= CASE WHEN pz.v->>'from' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN (pz.v->>'from')::date END
+         AND (pz.v->>'to' IS NULL
+              OR ${dayExpr} <= CASE WHEN pz.v->>'to' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN (pz.v->>'to')::date END))`;
+
+/** С какого дня считается «Отчёт по рекламе в срок»: правило с дня решения
+ *  владельца (16.12.2026), прошлые кампании без отчёта задним числом не бьют. */
+export const ADS_KPI_FROM = '2026-12-16';
+/** Сколько дней после конца рекламы даётся на отчёт. */
+export const ADS_REPORT_DAYS = 2;
+
+/**
+ * «Отчёт по рекламе в срок» (16.12.2026, заявка Навруза «сумма таргета — в
+ * KPI», решение владельца «как KPI SMM, без денег»). Реклама проектов SMM-
+ * специалиста в «Контроле» (project_ads): кампания закончилась — в течение
+ * ${ADS_REPORT_DAYS} дней внести отчёт (потрачено, итог). Суммы на KPI не влияют.
+ * ПЛАН — кампании с концом в периоде, у которых срок отчёта наступил или
+ * отчёт уже есть; ЗАЧЁТ — отчёт в срок 1.0, позже 0.4, нет отчёта 0. Срок
+ * в день отсутствия — без отчёта в план не идёт (как у публикаций).
+ * $1 = userIds, $2/$3 = границы периода, $4 = сегодня (Душанбе),
+ * $5 = дни отсутствия (jsonb), $6 = ADS_KPI_FROM.
+ */
+export const ADS_REPORT_SQL = `
+  WITH mine AS (
+    SELECT a.id, u.uid, (a."endDate"::date + ${ADS_REPORT_DAYS}) AS due,
+           (a."reportedAt" AT TIME ZONE 'Asia/Dushanbe')::date AS reported
+    FROM project_ads a
+    JOIN projects p ON p.id = a."projectId" AND p."isArchived" = false AND p."projectType" = 'SMM'
+    JOIN LATERAL unnest($1::uuid[]) AS u(uid) ON (
+      jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), u.uid::text)
+      OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId" = u.uid))
+    WHERE a."endDate" IS NOT NULL
+      AND a."endDate"::date >= $6::date
+      AND a."endDate"::date BETWEEN $2::date AND $3::date
+      AND ((a."endDate"::date + ${ADS_REPORT_DAYS}) <= $4::date OR a."reportedAt" IS NOT NULL)
+      AND (a."reportedAt" IS NOT NULL OR NOT jsonb_exists(
+            COALESCE($5::jsonb -> u.uid::text, '[]'::jsonb),
+            to_char(a."endDate"::date + ${ADS_REPORT_DAYS}, 'YYYY-MM-DD')))
+  )
+  SELECT uid,
+         COUNT(*)::int AS planned,
+         ROUND(SUM(CASE WHEN reported IS NULL THEN 0
+                        WHEN reported <= due THEN 1.0 ELSE 0.4 END), 2)::float AS earned
+  FROM mine GROUP BY uid`;
+
+/**
  * Сдача в срок по контент-плану (17.10.2026, профиль сотрудника). Правило то
  * же, что у задач разработки: ПЛАН — карточки с днём в периоде, день которых
  * уже наступил, либо уже сданные; ЗАЧЁТ — сдано в свой день 1.0, позже 0.4,
@@ -62,6 +115,7 @@ const PRODUCTION_LABEL: Record<string, string> = {
  * (publishedAt, по Душанбе; 15.11.2026), у старых карточек без него —
  * последнее изменение: любая поздняя правка делала бы сданное просрочкой.
  * Несданная карточка с днём в отпуске/отгуле сотрудника в план не идёт.
+ * Карточка с днём, когда проект был на паузе, не идёт вовсе (16.12.2026).
  *  · SMM-специалист — публикации своих проектов (назначен или участник);
  *  · видеограф, монтажёр-дизайнер — карточки подготовки (съёмка, монтаж,
  *    дизайн), где он исполнитель.
@@ -87,6 +141,8 @@ export const CONTENT_ON_TIME_SQL = `
       AND (ci."publishDate"::date <= $4::date OR ci.status::text = 'published')
       AND (ci.status::text = 'published' OR NOT jsonb_exists(
             COALESCE($5::jsonb -> u.uid::text, '[]'::jsonb), to_char(ci."publishDate"::date, 'YYYY-MM-DD')))
+      -- Проект в этот день был на паузе — не считаем (16.12.2026).
+      AND ${notPausedOn('ci."publishDate"::date')}
   )
   SELECT uid,
          COUNT(*)::int AS planned,
@@ -396,6 +452,8 @@ export class KpiService {
     const needActivity = counted.some(u => isDevTeamRole(u.role));
     const needContent = counted.some(u => SMM_ROLES.has(u.role) || PRODUCTION_ROLES.has(u.role));
     const needDelivery = needActivity || needContent;
+    // «Отчёт по рекламе в срок» — SMM-специалистам (16.12.2026).
+    const needAds = counted.some(u => SMM_ROLES.has(u.role));
     const storyUserIds = counted.filter(u => isStoryMaker(u)).map(u => u.id);
     const noRows = Promise.resolve([] as any[]);
 
@@ -411,7 +469,7 @@ export class KpiService {
     // только у продаж, а у них теперь один KPI — тот же, что /clients/kpi.
     // Суммы сторис и число проектов менеджера убраны (27.11.2026): их
     // результат с отказа от этих метрик никто не читал.
-    const [sessionRows, deliveryRows, contentRows] = await Promise.all([
+    const [sessionRows, deliveryRows, contentRows, adsRows] = await Promise.all([
       // «Активных дней» (15.11.2026) — дни по Душанбе, когда человек работал:
       // была смена (work_shifts.date — уже дата Душанбе) или он был в
       // системе (вход или последний сигнал сессии). Раньше считали только
@@ -465,6 +523,11 @@ export class KpiService {
         CONTENT_ON_TIME_SQL,
         [userIds, fromIso, toIso, todayIso, offJson],
       ).catch(e => { this.logger.warn(`content on-time KPI query failed: ${e?.message || e}`); return [] as any[]; }),
+      // Отчёт по рекламе в срок — SMM-специалисты (16.12.2026).
+      !needAds ? noRows : this.taskRepo.manager.query(
+        ADS_REPORT_SQL,
+        [userIds, fromIso, toIso, todayIso, offJson, ADS_KPI_FROM],
+      ).catch(e => { this.logger.warn(`ads report KPI query failed: ${e?.message || e}`); return [] as any[]; }),
     ]);
 
     // 3) Индексируем по userId для быстрого доступа
@@ -477,6 +540,10 @@ export class KpiService {
     const contentByUid = new Map<string, { planned: number; earned: number }>();
     for (const r of contentRows) {
       contentByUid.set(r.uid, { planned: Number(r.planned) || 0, earned: Number(r.earned) || 0 });
+    }
+    const adsByUid = new Map<string, { planned: number; earned: number }>();
+    for (const r of adsRows) {
+      adsByUid.set(r.uid, { planned: Number(r.planned) || 0, earned: Number(r.earned) || 0 });
     }
     /** Метрика «сдано в срок»: план, зачёт и процент. */
     const deliveryItem = (key: string, label: string, d?: { planned: number; earned: number }): KpiItem | null => {
@@ -613,6 +680,11 @@ export class KpiService {
         const tasks = deliveryItem('task_delivery', 'Задачи сдано в срок', deliveryByUid.get(uid));
         if (tasks) items.push(tasks);
       }
+      // Реклама (16.12.2026): только если за период была кампания с отчётом к сроку.
+      if (SMM_ROLES.has(user.role)) {
+        const ads = deliveryItem('ads_report', 'Отчёт по рекламе в срок', adsByUid.get(uid));
+        if (ads) items.push(ads);
+      }
 
       // Overall: среднее процентов всех метрик
       const overall = items.length > 0
@@ -674,7 +746,7 @@ export class KpiService {
     // всегда работаем с префиксом sales_*. Универсальные метрики остаются как есть.
     const UNIVERSAL_KEYS = new Set([
       'deadline_rate', 'activity_days', 'stories_posted', 'projects_managed', 'stories_plan',
-      'content_on_time', 'task_delivery',
+      'content_on_time', 'task_delivery', 'ads_report',
     ]);
 
     const normalized = UNIVERSAL_KEYS.has(metric)
@@ -942,6 +1014,7 @@ export class KpiService {
              AND ci."publishDate"::date BETWEEN $2::date AND $3::date
              AND (ci."publishDate"::date <= $4::date OR ci.status::text = 'published')
              AND (ci.status::text = 'published' OR NOT (to_char(ci."publishDate"::date, 'YYYY-MM-DD') = ANY($5::text[])))
+             AND ${notPausedOn('ci."publishDate"::date')}
              AND ((ci."shootForItemId" IS NULL AND ci."contentType"::text <> 'story' AND (
                     jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $1::text)
                     OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId" = $1::uuid)))
@@ -958,6 +1031,42 @@ export class KpiService {
             subtitle: `${r.project} · ${!done ? 'не сдано' : onTime ? 'в срок' : 'с опозданием'}`,
             date: r.due,
             link: null,
+            meta: { onTime, done },
+          };
+        });
+      }
+
+      // ─── Отчёт по рекламе в срок (16.12.2026) ──────────────────────────
+      case 'ads_report': {
+        const rows: any[] = await this.taskRepo.manager.query(
+          `SELECT a.id, p.name AS project,
+                  to_char(a."startDate"::date, 'YYYY-MM-DD') AS start,
+                  to_char(a."endDate"::date, 'YYYY-MM-DD') AS "end",
+                  to_char(a."endDate"::date + ${ADS_REPORT_DAYS}, 'YYYY-MM-DD') AS due,
+                  to_char((a."reportedAt" AT TIME ZONE 'Asia/Dushanbe')::date, 'YYYY-MM-DD') AS reported
+           FROM project_ads a
+           JOIN projects p ON p.id = a."projectId" AND p."isArchived" = false AND p."projectType" = 'SMM'
+           WHERE a."endDate" IS NOT NULL
+             AND a."endDate"::date >= $6::date
+             AND a."endDate"::date BETWEEN $2::date AND $3::date
+             AND ((a."endDate"::date + ${ADS_REPORT_DAYS}) <= $4::date OR a."reportedAt" IS NOT NULL)
+             AND (a."reportedAt" IS NOT NULL
+                  OR NOT (to_char(a."endDate"::date + ${ADS_REPORT_DAYS}, 'YYYY-MM-DD') = ANY($5::text[])))
+             AND (jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $1::text)
+                  OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId" = $1::uuid))
+           ORDER BY a."endDate" DESC`,
+          [userId, this.isoDay(periodFrom), this.isoDay(periodTo), this.todayLocal(), await offDays(), ADS_KPI_FROM],
+        ).catch(() => []);
+        const dm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+        return rows.map(r => {
+          const done = !!r.reported;
+          const onTime = done && r.reported <= r.due;
+          return {
+            id: r.id,
+            title: `${r.project} · реклама ${dm(r.start)}–${dm(r.end)}`,
+            subtitle: !done ? `нет отчёта (срок ${dm(r.due)})` : onTime ? 'отчёт в срок' : 'отчёт с опозданием',
+            date: r.end,
+            link: '/smm/control',
             meta: { onTime, done },
           };
         });
