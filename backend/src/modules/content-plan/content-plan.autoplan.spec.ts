@@ -110,15 +110,18 @@ describe('календарь: пауза и «Не запланировано»'
     { id: P2, name: 'На паузе', status: 'on_hold', projectType: 'SMM', smmData: { pausedAt: '2026-12-09' } },
   ];
 
-  it('общий календарь: проект на паузе в списке (paused), его карточек нет', async () => {
+  it('общий календарь: проект на паузе в списке (paused), его карточек нет, сторис — есть', async () => {
     const { svc, calls } = make({ projects });
     const res = await svc.smmCalendar('2026-12-01', '2026-12-31');
     const paused = res.projects.find((p: any) => p.id === P2);
     expect(paused).toMatchObject({ paused: true, pausedAt: '2026-12-09' });
     expect(res.projects.find((p: any) => p.id === P1)).toMatchObject({ paused: false, pausedAt: null });
-    const idLists = calls.filter(c => /ANY\(\$1::uuid\[\]\)/.test(c.sql)).map(c => c.params[0]);
-    expect(idLists.length).toBeGreaterThan(0);
-    for (const ids of idLists) expect(ids).toEqual([P1]);
+    const withIds = calls.filter(c => /ANY\(\$1::uuid\[\]\)/.test(c.sql));
+    const content = withIds.filter(c => !/story_logs/.test(c.sql));
+    expect(content.length).toBeGreaterThan(0);
+    for (const c of content) expect(c.params[0]).toEqual([P1]);
+    // Сторис пауза не трогает: их ведёт «Архив историй» (и KPI сторис).
+    expect(withIds.find(c => /story_logs/.test(c.sql))?.params[0]).toEqual([P1, P2]);
   });
 
   it('страница одного проекта на паузе — его карточки на месте', async () => {

@@ -428,11 +428,17 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
     return mineIds.has(e.projectId)
   }
   // Только раздел СММ: тот же календарь в «Разработке» живёт по-старому.
-  const showScope = !embeddedProjectId && mineIds.size > 0 && mineIds.size < rawProjects.length
+  // Проекты на паузе (16.12.2026) в календаре не видны — и в счёт «Мои / Все» не идут.
+  const liveProjects = rawProjects.filter(p => !p.paused)
+  const liveMine = liveProjects.filter(p => mineIds.has(p.id)).length
+  const showScope = !embeddedProjectId && liveMine > 0 && liveMine < liveProjects.length
   const mineOnly = showScope && scope === 'mine'
   const inScope = (pid: string) => !mineOnly || mineIds.has(pid)
   // Встроенный режим: показываем только выбранный проект (ограничиваем данные у истока).
-  const allEvents = (data?.events ?? []).filter(e => (!embeddedProjectId || e.projectId === embeddedProjectId) && inScope(e.projectId) && !isEditPrep(e))
+  // Сторис проекта на паузе сервер присылает (их ведёт «Архив историй»), но в
+  // календаре проекта на паузе нет совсем (16.12.2026).
+  const pausedIds = new Set(rawProjects.filter(p => p.paused).map(p => p.id))
+  const allEvents = (data?.events ?? []).filter(e => (embeddedProjectId ? e.projectId === embeddedProjectId : !pausedIds.has(e.projectId)) && inScope(e.projectId) && !isEditPrep(e))
   // Проект на паузе (16.12.2026) в общем календаре не показываем — его карточек
   // сервер и так не присылает; на странице самого проекта он остаётся.
   const projects = rawProjects.filter(p => (embeddedProjectId ? p.id === embeddedProjectId : !p.paused) && inScope(p.id))

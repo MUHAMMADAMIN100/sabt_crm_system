@@ -1703,9 +1703,11 @@ export class ContentPlanService implements OnModuleInit {
     // Проект на паузе (16.12.2026, заявка Навруза): в общем календаре его
     // публикаций, съёмок и «Не запланировано» нет; сам проект в списке остаётся
     // (paused) — страница «Проекты» показывает его серым. Запрос одного проекта
-    // (его страница) отдаёт всё как есть.
+    // (его страница) отдаёт всё как есть. Сторис пауза не трогает: их план и
+    // KPI ведёт «Архив историй», как раньше.
+    const allIds = active.map(p => p.id);
     const ids = active.filter(p => one || String(p.status) !== ProjectStatus.ON_HOLD).map(p => p.id);
-    if (!ids.length) return { from: f, to: t, events: [], projects, backlog: [], colorIds };
+    if (!allIds.length) return { from: f, to: t, events: [], projects, backlog: [], colorIds };
 
     // Умный календарь работает на СВОЁМ хранилище (content_plan_items),
     // отдельном от «Доски проектов». Контент управляется НОРМОЙ цикла
@@ -1775,7 +1777,7 @@ export class ContentPlanService implements OnModuleInit {
        WHERE sl."projectId" = ANY($1::uuid[]) AND sl."storiesCount" > 0
          AND sl.date::date >= ($2)::date AND sl.date::date <= ($3)::date
        GROUP BY sl."projectId", sl.date`,
-      [ids, f, t],
+      [allIds, f, t],
     ).catch((e: any) => { this.logger.warn(`smmCalendar stories failed: ${e?.message || e}`); return []; });
 
     const events = [

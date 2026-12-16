@@ -2354,7 +2354,8 @@ export class ProjectsService implements OnModuleInit {
       throw new BadRequestException('Проект в архиве — сначала верните его');
     }
     this.assertSmmOwn(project, user);
-    const was = project.status === ProjectStatus.ON_HOLD;
+    const prevStatus = project.status;
+    const was = prevStatus === ProjectStatus.ON_HOLD;
     if (was === paused) return { id, paused };
     const pausedAt = paused ? dushanbeToday() : null;
     // Снимаем паузу — возвращаем статус, что был до неё («планируется» или
@@ -2364,7 +2365,7 @@ export class ProjectsService implements OnModuleInit {
     const status = paused ? ProjectStatus.ON_HOLD : (BACK.includes(from) ? from as ProjectStatus : ProjectStatus.IN_PROGRESS);
     await this.repo.update(id, { status });
     await patchSmmData(this.repo.manager, id,
-      paused ? { pausedAt, pausedFrom: project.status } : {},
+      paused ? { pausedAt, pausedFrom: prevStatus } : {},
       paused ? [] : ['pausedAt', 'pausedFrom']);
     await this.activityLog.log({
       userId: user?.id,
