@@ -174,6 +174,8 @@ export function cleanSourceParams(source: string, raw: unknown): Partial<Record<
 
 /** Границы суток по Душанбе (UTC+5 круглый год) — строкой для ::timestamptz. */
 const dayStart = (iso: string) => `${iso}T00:00:00+05:00`;
+/** Сегодня по Душанбе 'YYYY-MM-DD' — запасной вариант, если вызывающий не передал. */
+const dushanbeToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dushanbe' }).format(new Date());
 const dayEnd = (iso: string) => `${iso}T23:59:59.999+05:00`;
 
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v) || 0);
@@ -350,8 +352,10 @@ export async function newLeads(db: Queryable, win: DayWindow, p: SourceParams = 
  * периоде, не отменённые; в срок — опубликовано не позже своей даты (день
  * публикации по Душанбе; у старых без publishedAt — последняя правка).
  * userId — только проекты специалиста (назначен или участник).
+ * Сегодняшняя карточка — только опубликованная; несданная ждёт конца дня
+ * (решение владельца 17.12.2026, как в KPI).
  */
-export async function contentOntime(db: Queryable, win: DayWindow, p: SourceParams = {}): Promise<SourceResult> {
+export async function contentOntime(db: Queryable, win: DayWindow, p: SourceParams = {}, today?: string): Promise<SourceResult> {
   const r = await rows(db,
     `SELECT COUNT(*)::int AS total,
             COUNT(*) FILTER (WHERE ci.status::text = 'published'
@@ -362,12 +366,13 @@ export async function contentOntime(db: Queryable, win: DayWindow, p: SourcePara
       WHERE ci.status::text <> 'cancelled'
         AND ci."publishDate" IS NOT NULL
         AND ci."publishDate"::date BETWEEN $1::date AND $2::date
+        AND (ci."publishDate"::date < $4::date OR ci.status::text = 'published')
         AND ci."shootForItemId" IS NULL
         AND ci."contentType"::text <> 'story'
         AND ($3::text IS NULL
           OR jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $3::text)
           OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId"::text = $3::text))`,
-    [win.from, win.to, p.userId || null], 'content on time');
+    [win.from, win.to, p.userId || null, today || dushanbeToday()], 'content on time');
   if (!r) return empty();
   const total = num(r[0]?.total);
   const ontime = num(r[0]?.ontime);
@@ -375,13 +380,14 @@ export async function contentOntime(db: Queryable, win: DayWindow, p: SourcePara
 }
 
 /**
- * Задачи в срок: задачи с дедлайном в периоде, который уже наступил, не
- * отменённые; в срок — сданы (done) не позже дедлайна (момент сдачи как в
+ * Задачи в срок: задачи с дедлайном в периоде, не отменённые, день срока
+ * которых (по Душанбе) уже прошёл либо уже сданные — срок сегодня ждёт
+ * конца дня (решение владельца 17.12.2026, как в KPI); в срок — сданы (done) не позже дедлайна (момент сдачи как в
  * profile-stats: completedAt → reviewedAt → updatedAt). department=dev —
  * задачи dev-проектов, smm — SMM-проектов. userId — исполнитель (основной
  * или в очереди исполнителей).
  */
-export async function tasksOntime(db: Queryable, win: DayWindow, p: SourceParams = {}): Promise<SourceResult> {
+export async function tasksOntime(db: Queryable, win: DayWindow, p: SourceParams = {}, today?: string): Promise<SourceResult> {
   const dept = p.department === 'dev' || p.department === 'smm' ? p.department : null;
   const r = await rows(db,
     `SELECT COUNT(*)::int AS total,
@@ -392,14 +398,16 @@ export async function tasksOntime(db: Queryable, win: DayWindow, p: SourceParams
       WHERE t.status::text <> 'cancelled'
         AND t.deadline IS NOT NULL
         AND t.deadline >= $1::timestamptz
-        AND t.deadline <= LEAST($2::timestamptz, now())
+        AND t.deadline <= $2::timestamptz
+        AND (t.status::text = 'done'
+             OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $6::date)
         AND ($3::text IS NULL
           OR ($3::text = 'dev' AND p."projectType" = ANY($5::text[]))
           OR ($3::text = 'smm' AND p."projectType" = 'SMM'))
         AND ($4::text IS NULL
           OR t."assigneeId"::text = $4::text
           OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta."taskId" = t.id AND ta."userId"::text = $4::text))`,
-    [dayStart(win.from), dayEnd(win.to), dept, p.userId || null, DEV_PROJECT_TYPES], 'tasks on time');
+    [dayStart(win.from), dayEnd(win.to), dept, p.userId || null, DEV_PROJECT_TYPES, today || dushanbeToday()], 'tasks on time');
   if (!r) return empty();
   const total = num(r[0]?.total);
   const ontime = num(r[0]?.ontime);
@@ -499,8 +507,8 @@ export async function runSource(
     case 'smm_retention': return smmRetention(db, win);
     case 'won_deals': return wonDeals(db, win, params);
     case 'new_leads': return newLeads(db, win, params);
-    case 'content_ontime': return contentOntime(db, win, params);
-    case 'tasks_ontime': return tasksOntime(db, win, params);
+    case 'content_ontime': return contentOntime(db, win, params, deps.today);
+    case 'tasks_ontime': return tasksOntime(db, win, params, deps.today);
     case 'stories_norm': return storiesNorm(db, win, deps.today);
     case 'kpi_efficiency': return kpiEfficiency(deps.kpi, win, { ...params, memberIds: deps.memberIds ?? null });
     default: return empty();

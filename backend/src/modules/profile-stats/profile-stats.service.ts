@@ -168,19 +168,22 @@ export class ProfileStatsService {
     return rows.map((r: any) => ({ day: r.day, projects: Number(r.projects) || 0, covered: Number(r.covered) || 0, mine: Number(r.mine) || 0 }));
   }
 
-  /** Всё, что сдавалось со сроком: задачи и (по направлению) карточки контент-плана. */
+  /** Всё, что сдавалось со сроком: задачи и (по направлению) карточки контент-плана.
+   *  Срок сегодня (по Душанбе) — только сданное; несданное ждёт конца дня и
+   *  серию «в срок подряд» не рвёт (решение владельца 17.12.2026, как в KPI). */
   private async deliveries(userId: string, kind: WorkKind, today: string): Promise<Delivery[]> {
     const [tasks, content] = await Promise.all([
       this.q(
-        `SELECT to_char(t.deadline::date, 'YYYY-MM-DD') AS due,
+        `SELECT to_char((t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date, 'YYYY-MM-DD') AS due,
                 (t.status::text = 'done' AND COALESCE(t."completedAt", t."reviewedAt", t."updatedAt") <= t.deadline) AS "onTime"
          FROM tasks t
          WHERE (t."assigneeId" = $1::uuid
                 OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta."taskId" = t.id AND ta."userId" = $1::uuid))
            AND t.status::text <> 'cancelled'
            AND t.deadline IS NOT NULL
-           AND (t.deadline <= now() OR t.status::text = 'done')`,
-        [userId], 'deliveries tasks',
+           AND (t.status::text = 'done'
+                OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $2::date)`,
+        [userId, today], 'deliveries tasks',
       ),
       kind === 'tasks' ? Promise.resolve([]) : this.q(
         `SELECT to_char(ci."publishDate"::date, 'YYYY-MM-DD') AS due,
@@ -192,7 +195,7 @@ export class ProfileStatsService {
          JOIN projects p ON p.id = ci."projectId" AND p."projectType" = 'SMM'
          WHERE ci.status::text <> 'cancelled'
            AND ci."publishDate" IS NOT NULL
-           AND (ci."publishDate"::date <= $2::date OR ci.status::text = 'published')
+           AND (ci."publishDate"::date < $2::date OR ci.status::text = 'published')
            AND (($3 = 'smm' AND ci."shootForItemId" IS NULL AND ci."contentType"::text <> 'story' AND (
                    jsonb_exists(COALESCE(p."smmData"->'smmSpecialistIds', '[]'::jsonb), $1::text)
                    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId" = $1::uuid)))
@@ -398,12 +401,13 @@ export class ProfileStatsService {
   private async sourceMetrics(userId: string, ym: string, need: Array<string | null>): Promise<Partial<GoalMetrics>> {
     const want = need.filter((m): m is string => !!m && SOURCE_GOAL_METRICS.includes(m));
     if (!want.length) return {};
-    const win = monthWindow(ym, todayDushanbe());
+    const today = todayDushanbe();
+    const win = monthWindow(ym, today);
     if (!win) return {};
     const [won, content, tasks] = await Promise.all([
       want.includes('won_deals') ? wonDeals(this.ds, win, { ownerId: userId }) : Promise.resolve(null),
-      want.includes('content_ontime') ? contentOntime(this.ds, win, { userId }) : Promise.resolve(null),
-      want.includes('tasks_ontime') ? tasksOntime(this.ds, win, { userId }) : Promise.resolve(null),
+      want.includes('content_ontime') ? contentOntime(this.ds, win, { userId }, today) : Promise.resolve(null),
+      want.includes('tasks_ontime') ? tasksOntime(this.ds, win, { userId }, today) : Promise.resolve(null),
     ]);
     const out: Partial<GoalMetrics> = {};
     if (won) out.wonDeals = won.value;
