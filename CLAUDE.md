@@ -77,6 +77,7 @@ CRM агентства **WeBrand** (Душанбе): SMM, разработка, 
 - Стили: Tailwind (`primary-*`, `surface-*` — через CSS-переменные, тёмная тема), классы `.card .btn .btn-primary .btn-secondary .btn-ghost .input .badge` (`index.css`), иконки `lucide-react` 0.288, тосты `react-hot-toast`. **Финансы — свой CSS** `pages/finance/finance.css` в `.fin-root` (переменные `--accent`, `--muted`, …).
 - Телефон: граница `lg` = 993px (меньше — нижнее меню, 62px + safe-area); `useNarrow`. Плавающие элементы на телефоне — выше `bottom: ~100px`.
 - Ошибки: `PageErrorBoundary` («Вышла новая версия CRM» при устаревших чанках — перезагрузка не чаще раза в 8 с) + `lib/errorReporter.ts` (ошибки → журнал).
+- **404 на `/assets/` кешируется на год** (vercel.json ставит immutable и на ответ «не найден»). Первый запуск страхует `public/asset-heal.js` (стоит в `index.html` раньше файлов сборки: файл не загрузился, пока CRM не на экране → перекачать мимо кеша и перезагрузить раз в минуту). Был белый экран у владельца 16.12.2026. После выкладки проверять сайт в новой вкладке — не только curl.
 - Деньги/даты: `pages/finance/finlib.ts` — `money()` («12 300 с.», неразрывные пробелы), `monthLabel`, `todayISO` (Asia/Dushanbe), `shiftYm`. Есть ещё `salesFormat.ts`.
 - `__BUILD_ID__` (коммит Vercel) — `BUILD_ID` в `lib/persistCache.ts`.
 - Тесты: Vitest + jsdom; мок API — `vi.mock('@/services/…', () => …)`, мок входа — `vi.mock('@/store/auth.store', () => ({ useAuthStore: sel => sel({ user }) }))`, рендер в `QueryClientProvider` + `MemoryRouter`.
