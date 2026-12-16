@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, subMonths } from 'date-fns'
 import clsx from 'clsx'
+import { kpiDay } from './kpiPeriod'
 
 /** Период для KPI-карточки. Совпадает по ключам с виджетом на дашборде. */
 export type KpiPeriod = 'today' | 'week' | 'month' | 'prev_month'
@@ -276,8 +277,8 @@ export default function EmployeeKpiCard({
             <div>
               <p className="text-sm font-medium text-surface-600 dark:text-surface-300">Нет данных за период</p>
               <p className="text-xs text-surface-400 dark:text-surface-500">
-                {new Date(kpi.periodFrom).toLocaleDateString('ru-RU')}{' — '}
-                {new Date(kpi.periodTo).toLocaleDateString('ru-RU')}: работы для оценки не было
+                {kpiDay(kpi.periodFrom)}{' — '}
+                {kpiDay(kpi.periodTo)}: работы для оценки не было
               </p>
             </div>
           </div>
@@ -335,8 +336,8 @@ export default function EmployeeKpiCard({
               Выполнение KPI за период
             </p>
             <p className="text-xs text-surface-400 dark:text-surface-500">
-              {new Date(kpi.periodFrom).toLocaleDateString('ru-RU')}{' — '}
-              {new Date(kpi.periodTo).toLocaleDateString('ru-RU')}
+              {kpiDay(kpi.periodFrom)}{' — '}
+              {kpiDay(kpi.periodTo)}
             </p>
           </div>
         </div>
