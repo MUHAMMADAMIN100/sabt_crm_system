@@ -7,7 +7,10 @@
 // dev-проектов появились рилсы, циклы и контент-план. У разработки теперь
 // свои страницы в pages/dev; режим «разработка» сюда не возвращать.
 
-export const PROJ_COLORS = ['#e0865a', '#d9b74a', '#a7c14f', '#5fbd80', '#3fb6a0', '#4aa6cf', '#6f8bea', '#9a7be0', '#c77be0', '#e07ac0', '#e07a90', '#d0616a', '#c08a5a', '#8a97a6']
+// Серого в палитре нет (17.12.2026): серый — цвет «на паузе» (PAUSED_COLOR),
+// а 14-й цвет был тем же серым, и рабочий «ФИКСПАРК АЛМОСИ» выглядел
+// приостановленным. Палитра совпадает с SmmPage.tsx — менять в обоих местах.
+export const PROJ_COLORS = ['#e0865a', '#d9b74a', '#a7c14f', '#5fbd80', '#3fb6a0', '#4aa6cf', '#6f8bea', '#9a7be0', '#c77be0', '#e07ac0', '#e07a90', '#d0616a', '#c08a5a', '#7cc35e']
 
 const _projColorMap = new Map<string, string>()
 export function assignProjectColors(ids: string[]): void {

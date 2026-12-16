@@ -420,6 +420,14 @@ export default function SmmProjectPage() {
   // ── Меню ⋯ в шапке + подтверждение завершения сотрудничества ──
   const [menuOpen, setMenuOpen] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
+  // Esc закрывает меню ⋯ (17.12.2026): при проверке в Chrome меню не
+  // закрывалось клавишей — только нажатием рядом.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [menuOpen])
 
   // ── SMM-специалист проекта ──
   // Назначает руководство SMM; сам специалист видит назначенных, но не меняет.
