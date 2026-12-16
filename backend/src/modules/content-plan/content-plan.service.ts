@@ -16,7 +16,7 @@ import {
 import { ShootSession } from './shoot-session.entity';
 import { ActivityLog, ActivityAction } from '../activity-log/activity-log.entity';
 import { Task, TaskStatus, TaskPriority } from '../tasks/task.entity';
-import { Project } from '../projects/project.entity';
+import { Project, ProjectStatus } from '../projects/project.entity';
 import { User, UserRole } from '../users/user.entity';
 import { AppGateway } from '../gateway/app.gateway';
 import { emitTasksChanged as sendTasksChanged, TasksChangedPayload } from '../gateway/tasks-changed';
@@ -1367,6 +1367,19 @@ export class ContentPlanService implements OnModuleInit {
     return ContentPlanService.isoOf(d);
   }
 
+  /** Вышла или отменена — такую позицию авторасстановка не ставит (16.12.2026). */
+  static isClosedStatus(status: any): boolean {
+    return status === ContentPlanStatus.PUBLISHED || status === ContentPlanStatus.CANCELLED;
+  }
+
+  /** Этот цикл уже расставлен (16.12.2026). Раньше сравнивали lastCycle только
+   *  с началом окна: сменили день начала цикла (1 → 6) — окно сдвинулось, и
+   *  утренний проход расставлял тот же месяц второй раз. Теперь цикл считается
+   *  расставленным, если отметка лежит внутри текущего окна. */
+  static cycleAlreadyPlanned(lastCycle: any, win: { start: string; end: string }): boolean {
+    return typeof lastCycle === 'string' && ISO_DAY_RE.test(lastCycle) && lastCycle >= win.start && lastCycle <= win.end;
+  }
+
   /** Окно цикла так же, как его видит календарь (activeCycle на фронте): если
    *  задан якорь и сегодня раньше него — предстоящий цикл, иначе цикл с сегодняшним днём. */
   private activeCycleWindow(project: Project | null | undefined, todayIso: string): { start: string; end: string } | null {
@@ -1495,7 +1508,10 @@ export class ContentPlanService implements OnModuleInit {
       if (pl.itemId) {
         item = await this.repo.findOne({ where: { id: String(pl.itemId) } }).catch(() => null);
         // Чужая позиция, задача подготовки или её уже поставили на дату — не трогаем.
-        if (!item || item.projectId !== project.id || item.shootForItemId || item.publishDate) { skipped++; continue; }
+        // Вышедшее и отменённое тоже (16.12.2026, заявка Навруза): авторасстановка
+        // ставила рилсы, опубликованные в ноябре, на свободные дни декабря.
+        if (!item || item.projectId !== project.id || item.shootForItemId || item.publishDate
+          || ContentPlanService.isClosedStatus(item.status)) { skipped++; continue; }
       } else {
         const label = pl.type === ContentItemType.REEL ? 'Рилс' : 'Пост';
         const n = await nextStubNo(pl.type, label);
@@ -1542,7 +1558,7 @@ export class ContentPlanService implements OnModuleInit {
     const backlog: any[] = await this.repo.manager.query(
       `SELECT id, "contentType"::text AS kind FROM content_plan_items
         WHERE "projectId" = $1 AND "contentType" <> 'story' AND "shootForItemId" IS NULL
-          AND "publishDate" IS NULL AND status <> 'cancelled'
+          AND "publishDate" IS NULL AND status::text NOT IN ('published', 'cancelled')
         ORDER BY "createdAt" ASC, topic ASC`,
       [project.id],
     ).catch(() => []);
@@ -1579,10 +1595,12 @@ export class ContentPlanService implements OnModuleInit {
     const out: Array<{ projectName: string; placed: number; window: { start: string; end: string }; notify: string[] }> = [];
     for (const p of projects) {
       if (String(p.status) === 'archived') continue;
+      // Проект на паузе (16.12.2026) — не расставляем.
+      if (String(p.status) === ProjectStatus.ON_HOLD) continue;
       const ap: any = p.smmData?.autoPlan;
       if (!ap || ap.auto !== true) continue;
       const win = this.activeCycleWindow(p, today);
-      if (!win || today < win.start || ap.lastCycle === win.start) continue;
+      if (!win || today < win.start || ContentPlanService.cycleAlreadyPlanned(ap.lastCycle, win)) continue;
       try {
         const placed = await this.autoPlanProject(p, win, today);
         const fresh = await projectRepo.findOne({ where: { id: p.id } });
@@ -1677,9 +1695,16 @@ export class ContentPlanService implements OnModuleInit {
         autoPlan: p.smmData?.autoPlan ? this.sanitizeAutoPlan(p.smmData.autoPlan) : null,
         // Адрес съёмок проекта — подсказка у поля «Другое место».
         shootAddress: typeof p.smmData?.shootAddress === 'string' ? p.smmData.shootAddress : null,
+        // На паузе (16.12.2026): с какого дня — для подписи «на паузе с 16 дек.».
+        paused: String(p.status) === ProjectStatus.ON_HOLD,
+        pausedAt: String(p.status) === ProjectStatus.ON_HOLD && typeof p.smmData?.pausedAt === 'string' ? p.smmData.pausedAt : null,
       }))
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru'));
-    const ids = active.map(p => p.id);
+    // Проект на паузе (16.12.2026, заявка Навруза): в общем календаре его
+    // публикаций, съёмок и «Не запланировано» нет; сам проект в списке остаётся
+    // (paused) — страница «Проекты» показывает его серым. Запрос одного проекта
+    // (его страница) отдаёт всё как есть.
+    const ids = active.filter(p => one || String(p.status) !== ProjectStatus.ON_HOLD).map(p => p.id);
     if (!ids.length) return { from: f, to: t, events: [], projects, backlog: [], colorIds };
 
     // Умный календарь работает на СВОЁМ хранилище (content_plan_items),
@@ -1769,6 +1794,8 @@ export class ContentPlanService implements OnModuleInit {
         topic: p.title || null, scriptText: p.scriptText || null, status: p.status || undefined, taskId: p.taskId || null,
         // TikTok (14.11.2026): нужен ли он этой публикации и когда отметили.
         tiktok: tiktokNeeded(smmDataById.get(p.projectId), p.date), tiktokAt: p.tiktokAt || null,
+        // Проект выходит и в Telegram-канале (16.12.2026) — подсказка в окне публикации.
+        ...(smmDataById.get(p.projectId)?.telegram === true ? { telegram: true } : {}),
         time: p.time || null,   // время съёмки ('HH:MM') — для часовой сетки недели
         durationMin: Number(p.durationMin) > 0 ? Number(p.durationMin) : null, // длительность (мин)
       })),
@@ -1807,7 +1834,11 @@ export class ContentPlanService implements OnModuleInit {
               to_char(ci."updatedAt"::date, 'YYYY-MM-DD') AS "changedAt"
        FROM content_plan_items ci
        WHERE ci."projectId" = ANY($1::uuid[])
-         AND ci."contentType" <> 'story' AND ci."shootForItemId" IS NULL AND ci."publishDate" IS NULL`,
+         AND ci."contentType" <> 'story' AND ci."shootForItemId" IS NULL AND ci."publishDate" IS NULL
+         -- Вышедшее и отменённое расставлять не нужно (16.12.2026): у Навруза
+         -- «Не запланировано» было забито опубликованными рилсами, снятыми с дат,
+         -- и «Расставить N» брало их вместо новых.
+         AND ci.status::text NOT IN ('published', 'cancelled')`,
       [ids],
     ).catch((e: any) => { this.logger.warn(`smmCalendar backlog pubs failed: ${e?.message || e}`); return []; });
     // Несплан­ированные авто-съёмки (сняли с даты) — тоже в «Не запланировано».

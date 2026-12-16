@@ -1,4 +1,4 @@
-import { CalendarRange, Film, Image as ImageIcon } from 'lucide-react'
+import { CalendarRange, Film, Image as ImageIcon, Pause } from 'lucide-react'
 
 /** Карточка SMM-проекта — общий вид для сетки «Проекты» и для схемы нагрузки. */
 export type SmmCard = {
@@ -7,7 +7,14 @@ export type SmmCard = {
   // Успеваемость по плану (опубликовано рилсов+постов / норма цикла), 0–100 или
   // null, если норма контента не задана. Мирроит «Выполнение плана» проекта.
   pct: number | null
+  /** На паузе (16.12.2026): карточка серая, вместо цифр — «на паузе». */
+  paused?: boolean
+  /** С какого дня на паузе — подпись «на паузе с 9 декабря». */
+  pausedLabel?: string | null
 }
+
+/** Серый цвет проекта на паузе. */
+export const PAUSED_COLOR = '#8a97a6'
 
 // Порог цвета успеваемости: ≥80 зелёный, ≥50 жёлтый, иначе красный.
 export function pctTextCls(pct: number): string {
@@ -35,12 +42,14 @@ export function SmmProjectMiniBox({ c }: { c: SmmCard }) {
       <div className="flex items-center gap-2">
         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: c.color }} />
         <span className="text-[12.5px] font-bold text-gray-900 dark:text-gray-100 truncate flex-1">{c.name}</span>
-        {c.pct != null
+        {c.paused
+          ? <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 shrink-0">на паузе</span>
+          : c.pct != null
           ? <span className={'text-[12px] font-extrabold tabular-nums shrink-0 ' + pctTextCls(c.pct)}>{c.pct}%</span>
           : <span className="text-[11px] font-semibold text-gray-400 shrink-0">—</span>}
       </div>
       <div className="text-[10.5px] text-gray-400 dark:text-gray-500 mt-1 truncate">{meta}</div>
-      {c.pct != null && (
+      {c.pct != null && !c.paused && (
         <div className="h-1 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden mt-1.5">
           <div className={'h-full rounded-full ' + pctBarCls(c.pct)} style={{ width: `${c.pct}%` }} />
         </div>
@@ -56,6 +65,18 @@ export const CARD_CLS = 'rounded-2xl border border-gray-200 dark:border-gray-800
 /** Внутренность карточки (без внешнего контейнера) — цвет-точка, имя, норма/остаток,
  *  бейджи цикла и норм рилсов/постов. */
 export function SmmProjectCardBox({ c }: { c: SmmCard }) {
+  // На паузе (16.12.2026, заявка Навруза): всё серое, вместо нормы — «на паузе с …».
+  if (c.paused) return (
+    <>
+      <div className="flex items-center gap-2 mb-3">
+        <span className="w-3 h-3 rounded-full shrink-0" style={{ background: PAUSED_COLOR }} />
+        <span className="text-[15px] font-bold truncate text-gray-500 dark:text-gray-400">{c.name}</span>
+      </div>
+      <span className="inline-flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded-lg bg-gray-500/10 text-gray-500 dark:text-gray-400">
+        <Pause size={13} aria-hidden="true" /> {c.pausedLabel ? `на паузе с ${c.pausedLabel}` : 'на паузе'}
+      </span>
+    </>
+  )
   return (
     <>
       <div className="flex items-center gap-2 mb-3">

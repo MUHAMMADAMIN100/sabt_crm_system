@@ -60,7 +60,7 @@ const SMM_DATA_OWNED_KEYS = [
   'cycleStartDay', 'cycleAnchor', 'normReels', 'normPosts', 'storiesPerMonth',
   'smmSpecialistIds', 'salesManagerId', 'salesManagerHistory', 'tiktokOff', 'tiktokLog', 'autoPlan',
   'adsRunning', 'adsSince', 'adsById', 'financeProjectId',
-  'videographerIds', 'videoEditorIds', 'designerIds',
+  'videographerIds', 'videoEditorIds', 'designerIds', 'pausedAt', 'pausedFrom', 'telegram',
 ];
 
 /** Кто видит и задаёт цену индивидуального тарифа. Один список и на чтение
@@ -2342,6 +2342,43 @@ export class ProjectsService implements OnModuleInit {
     return { id, storiesArchived: archived };
   }
 
+  /** Проект на паузе (16.12.2026, заявка Навруза «проект на паузе — всё
+   *  серое и не в календаре»). Статус on_hold был в схеме, но не использовался.
+   *  Пауза НЕ архив: проект в списке (серый), данные и деньги не трогаем,
+   *  KPI считается как раньше. С какого дня — smmData.pausedAt. */
+  async setPaused(id: string, paused: boolean, user?: AccessUser & { id: string; role: string; name?: string }) {
+    const project = await this.repo.findOne({ where: { id }, relations: ['members'] });
+    if (!project) throw new NotFoundException('Project not found');
+    if (project.projectType !== 'SMM') throw new BadRequestException('Пауза есть только у SMM-проектов');
+    if (project.isArchived || project.status === ProjectStatus.ARCHIVED) {
+      throw new BadRequestException('Проект в архиве — сначала верните его');
+    }
+    this.assertSmmOwn(project, user);
+    const was = project.status === ProjectStatus.ON_HOLD;
+    if (was === paused) return { id, paused };
+    const pausedAt = paused ? dushanbeToday() : null;
+    // Снимаем паузу — возвращаем статус, что был до неё («планируется» или
+    // «в работе»), он лежит в smmData.pausedFrom; нет его — «в работе».
+    const BACK: string[] = [ProjectStatus.PLANNING, ProjectStatus.IN_PROGRESS, ProjectStatus.COMPLETED];
+    const from = String(project.smmData?.pausedFrom || '');
+    const status = paused ? ProjectStatus.ON_HOLD : (BACK.includes(from) ? from as ProjectStatus : ProjectStatus.IN_PROGRESS);
+    await this.repo.update(id, { status });
+    await patchSmmData(this.repo.manager, id,
+      paused ? { pausedAt, pausedFrom: project.status } : {},
+      paused ? [] : ['pausedAt', 'pausedFrom']);
+    await this.activityLog.log({
+      userId: user?.id,
+      userName: user?.name,
+      action: ActivityAction.PROJECT_UPDATE,
+      entity: 'project',
+      entityId: id,
+      entityName: project.name,
+      details: { paused, ...(paused ? { pausedAt } : {}) },
+    });
+    this.gateway.broadcast('projects:changed', { projectId: id });
+    return { id, paused, pausedAt };
+  }
+
   /** Настройки месячного цикла SMM-проекта (Умный календарь): день старта
    *  цикла (1..31) + норма за цикл (рилсы/посты). Цикл сбрасывается каждый
    *  месяц. Хранится в smmData (merge, без миграции), отдельно от тарифа/Доски. */
@@ -2561,6 +2598,8 @@ export class ProjectsService implements OnModuleInit {
       tiktok: tiktokOnAt(sd, today),
       tiktokHistory: tiktokLogOf(sd).reverse().map(e => ({ from: e.from, on: e.on, byName: e.byName, at: e.at })),
       tiktokPending: await this.tiktokPendingCount(id, sd, today),
+      // Telegram-канал (16.12.2026): выходит ли проект и там.
+      telegram: sd.telegram === true,
     };
   }
 
@@ -2589,7 +2628,7 @@ export class ProjectsService implements OnModuleInit {
     id: string,
     dto: { ownerName?: string | null; keyDate?: string | null; keyDateNote?: string | null; collabSince?: string | null; preferences?: string | null; metrics?: any[]; followers?: { ym: string; value: number }[]; smmSpecialistIds?: string[];
       videographerIds?: string[]; videoEditorIds?: string[]; designerIds?: string[];
-      shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; tiktok?: boolean },
+      shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; tiktok?: boolean; telegram?: boolean },
     user?: AccessUser & { id: string; role: string; name?: string },
   ) {
     const project = await this.repo.findOne({ where: { id }, relations: ['members'] });
@@ -2634,6 +2673,11 @@ export class ProjectsService implements OnModuleInit {
       setOrDel('tiktokLog', log.length ? log : null);
       setOrDel('tiktokOff', on ? null : true);
     }
+    // Telegram-канал (16.12.2026, заявка Навруза «тгк сделайте сюда»): только
+    // отметка «проект выходит и в Telegram-канале», по умолчанию выключено.
+    // Своей отметки «выложено» у публикаций нет — на KPI не влияет.
+    // Правит тот же круг, что TikTok.
+    if ('telegram' in dto) setOrDel('telegram', dto.telegram === true ? true : null);
     // Съёмки: адрес, ссылка на карту (только http/https — она уходит ссылкой
     // в Telegram) и человек на месте. Пусто — поле убираем.
     if ('shootAddress' in dto) setOrDel('shootAddress', str(dto.shootAddress, 300));

@@ -84,6 +84,9 @@ export const projectsApi = {
   // Архив историй сторисмейкера (не настоящий архив проекта).
   setStoriesArchived: (id: string, archived: boolean) =>
     api.patch(`/projects/${id}/stories-archive`, { archived }).then(r => r.data),
+  // Проект на паузе (16.12.2026): серый, в общем календаре его нет.
+  setPaused: (id: string, paused: boolean) =>
+    api.patch(`/projects/${id}/pause`, { paused }).then(r => r.data),
   // Настройки месячного цикла SMM-проекта (Умный календарь): день старта +
   // норма за цикл (рилсы/посты). null у поля — сбросить.
   setSmmCycle: (id: string, data: { day?: number | null; normReels?: number | null; normPosts?: number | null; anchor?: string | null; storiesPerMonth?: number | null }) =>

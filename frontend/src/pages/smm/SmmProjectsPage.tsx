@@ -8,7 +8,8 @@ import { contentPlanApi, projectsApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
 import { assignProjectColors, projColor, type SmmProj } from './smmShared'
 import SmmProjectCreateModal from './SmmProjectCreateModal'
-import { SmmProjectCardBox, CARD_CLS, type SmmCard } from './SmmProjectCard'
+import { SmmProjectCardBox, CARD_CLS, PAUSED_COLOR, type SmmCard } from './SmmProjectCard'
+import { dayMonth, dushanbeToday } from '@/lib/taskDue'
 import { useUrlState } from '@/lib/urlState'
 import SmmSpecialistBoard from './SmmSpecialistBoard'
 import SmmManagerBoard from './SmmManagerBoard'
@@ -103,17 +104,22 @@ export default function SmmProjectsPage() {
         doneBy.set(e.projectId, (doneBy.get(e.projectId) ?? 0) + 1)
       }
     }
-    return projects.map(p => {
+    const today = dushanbeToday()
+    const list = projects.map(p => {
       const norm = (p.normReels ?? 0) + (p.normPosts ?? 0)
       const done = doneBy.get(p.id) ?? 0
       const pct = norm > 0 ? Math.min(100, Math.round(done / norm * 100)) : null
+      const paused = !!p.paused
       return {
-        id: p.id, name: p.name, color: projColor(p.id),
+        id: p.id, name: p.name, color: paused ? PAUSED_COLOR : projColor(p.id),
         day: p.cycleStartDay ?? null,
         reels: p.normReels ?? 0, posts: p.normPosts ?? 0,
         norm, left: backlogBy.get(p.id) ?? 0, pct,
+        paused, pausedLabel: paused && p.pausedAt ? dayMonth(p.pausedAt, today) : null,
       }
     })
+    // На паузе — в конце списка (16.12.2026).
+    return [...list.filter(c => !c.paused), ...list.filter(c => c.paused)]
   }, [projects, backlog, events])
   const cardById = useMemo(() => new Map(cards.map(c => [c.id, c])), [cards])
 

@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect, useLayoutEffect, useRef, type ReactNode }
 import { createPortal } from 'react-dom'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Loader2, ChevronLeft, ChevronRight, Calendar, Film, Image as ImageIcon, Camera, Users, Eye, Heart, Target, Pencil, Check, Plus, Minus, TrendingUp, TrendingDown, Gift, FileText, X, Printer, MoreVertical, Archive, MapPin, Music2, Instagram } from 'lucide-react'
+import { Loader2, ChevronLeft, ChevronRight, Calendar, Film, Image as ImageIcon, Camera, Users, Eye, Heart, Target, Pencil, Check, Plus, Minus, TrendingUp, TrendingDown, Gift, FileText, X, Printer, MoreVertical, Archive, MapPin, Music2, Instagram, Pause, Play, Send } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import { contentPlanApi, projectsApi, usersApi } from '@/services/api.service'
@@ -19,7 +19,8 @@ import { isProductionOnly } from '@/lib/permissions'
 import { pubDone, tiktokCaption, tiktokHistoryLine, tiktokPendingText, type TiktokChange } from './tiktok'
 import QuickTaskSheet from '@/components/tasks/QuickTaskSheet'
 import { serverMessage } from '@/lib/taskCabinet'
-import { dushanbeToday } from '@/lib/taskDue'
+import { dayMonth, dushanbeToday } from '@/lib/taskDue'
+import { PAUSED_COLOR } from './SmmProjectCard'
 
 type Ev = { projectId: string; kind?: string; contentType?: string; status?: string; count?: number; date?: string }
 // mine — «мой проект» для смотрящего (менеджер, участник, назначенный специалист).
@@ -40,7 +41,7 @@ const CREW_ROWS: { field: CrewField; out: CrewOut; label: string; roles?: string
   { field: 'videoEditorIds',  out: 'videoEditors',  label: 'Монтажёр-дизайнер' },
 ]
 
-type SmmProfile = { ownerName: string | null; keyDate: string | null; keyDateNote: string | null; collabSince: string | null; preferences: string | null; shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; metrics: MPoint[]; smmSpecialistIds?: string[]; smmSpecialists?: SmmSpec[]; tiktok?: boolean }
+type SmmProfile = { ownerName: string | null; keyDate: string | null; keyDateNote: string | null; collabSince: string | null; preferences: string | null; shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; metrics: MPoint[]; smmSpecialistIds?: string[]; smmSpecialists?: SmmSpec[]; tiktok?: boolean; telegram?: boolean }
   // TikTok с дня изменения (17.11.2026): история переключений (новые сверху) и
   // сколько прошлых публикаций ещё ждут отметки TikTok.
   & { tiktokHistory?: TiktokChange[]; tiktokPending?: number }
@@ -278,6 +279,22 @@ export default function SmmProjectPage() {
       qc.invalidateQueries({ queryKey: ['content-plan'] })
     },
   })
+  // Telegram-канал (16.12.2026, заявка Навруза): отметка «выходит и там».
+  // Правят те же, кто TikTok; на KPI не влияет.
+  const telegramMut = useMutation({
+    mutationFn: (on: boolean) => projectsApi.setSmmProfile(id!, { telegram: on } as any),
+    onMutate: async (on) => {
+      await qc.cancelQueries({ queryKey: ['smm-profile', id] })
+      const prev = qc.getQueryData<SmmProfile>(['smm-profile', id])
+      qc.setQueryData(['smm-profile', id], (old: any) => ({ ...(old || {}), telegram: on }))
+      return { prev }
+    },
+    onError: (e, _v, ctx: any) => { if (ctx?.prev) qc.setQueryData(['smm-profile', id], ctx.prev); toast.error(serverMessage(e, 'Не удалось сохранить')) },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['smm-profile', id] })
+      qc.invalidateQueries({ queryKey: ['smm-calendar'] })
+    },
+  })
   const cycleMut = useMutation({
     mutationFn: async (patch: { day?: number | null; normReels?: number | null; normPosts?: number | null; storiesPerMonth?: number | null }) => {
       const res = await projectsApi.setSmmCycle(id!, patch)
@@ -303,6 +320,16 @@ export default function SmmProjectPage() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['smm-calendar'] }); qc.invalidateQueries({ queryKey: ['smm-archived'] }); toast.success('Сотрудничество завершено — проект в архиве'); navigate('/smm/projects', { replace: true }) },
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Не удалось завершить'),
   })
+  // Проект на паузе (16.12.2026, заявка Навруза): серый, в общем календаре его
+  // нет, авторасстановка пропускает. Ставит и снимает тот, кто правит проект.
+  const pauseMut = useMutation({
+    mutationFn: (paused: boolean) => projectsApi.setPaused(id!, paused),
+    onSuccess: (_r, paused) => {
+      qc.invalidateQueries({ queryKey: ['smm-calendar'] })
+      toast.success(paused ? 'Проект на паузе — в календаре его не видно' : 'Пауза снята — проект снова в календаре')
+    },
+    onError: (e) => toast.error(serverMessage(e, 'Не удалось сохранить')),
+  })
 
   const projects = data?.projects ?? []
   const backlog = data?.backlog ?? []
@@ -315,7 +342,7 @@ export default function SmmProjectPage() {
     const left = backlog.filter(b => b.projectId === p.id).length
     const placed = Math.max(0, norm - left)
     const cycle = p.cycleStartDay ? cycleBoundsFor(new Date(), p.cycleStartDay) : null
-    return { p, color: projColor(p.id), norm, left, placed, cycle }
+    return { p, color: p.paused ? PAUSED_COLOR : projColor(p.id), norm, left, placed, cycle }
   }, [projects, backlog, id, data?.colorIds])
   const p = info?.p
 
@@ -573,16 +600,24 @@ export default function SmmProjectPage() {
             </button>
           )}
           <button onClick={() => setReportOpen(true)} className="inline-flex items-center gap-2 text-sm font-bold px-4 py-2 rounded-xl bg-[#3068D8] text-white hover:brightness-110"><FileText size={16} /> Получить отчёт</button>
-          {canRename && (
+          {(canRename || canEdit) && (
             <div className="relative">
-              <button onClick={() => setMenuOpen(o => !o)} className="p-2 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800" title="Ещё"><MoreVertical size={18} /></button>
+              <button onClick={() => setMenuOpen(o => !o)} aria-label="Ещё действия" aria-expanded={menuOpen} className="p-2 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-800" title="Ещё"><MoreVertical size={18} /></button>
               {menuOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
                   <div className="absolute right-0 mt-1 z-50 w-64 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-xl py-1">
-                    <button onClick={() => { setMenuOpen(false); setConfirmArchive(true) }} className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">
-                      <Archive size={15} /> Завершить сотрудничество
-                    </button>
+                    {canEdit && (
+                      <button onClick={() => { setMenuOpen(false); pauseMut.mutate(!p.paused) }} disabled={pauseMut.isPending}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-60">
+                        {p.paused ? <><Play size={15} /> Снять с паузы</> : <><Pause size={15} /> Поставить на паузу</>}
+                      </button>
+                    )}
+                    {canRename && (
+                      <button onClick={() => { setMenuOpen(false); setConfirmArchive(true) }} className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">
+                        <Archive size={15} /> Завершить сотрудничество
+                      </button>
+                    )}
                   </div>
                 </>
               )}
@@ -631,6 +666,23 @@ export default function SmmProjectPage() {
           ))}
         </div>
       </div>
+
+      {/* На паузе (16.12.2026) — плашка над вкладками проекта. */}
+      {p.paused && (
+        <div role="status" className="flex items-center gap-3 flex-wrap rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 px-4 py-3">
+          <Pause size={18} className="shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+          <p className="flex-1 min-w-[200px] text-sm text-gray-600 dark:text-gray-300">
+            <span className="font-semibold text-gray-800 dark:text-gray-100">{p.pausedAt ? `На паузе с ${dayMonth(p.pausedAt, dushanbeToday())}.` : 'На паузе.'}</span>{' '}
+            В общем календаре проекта нет, авторасстановка его не трогает.
+          </p>
+          {canEdit && (
+            <button type="button" onClick={() => pauseMut.mutate(false)} disabled={pauseMut.isPending}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold px-4 py-2 min-h-[44px] lg:min-h-0 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-gray-800 disabled:opacity-60">
+              {pauseMut.isPending ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />} Снять с паузы
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ОБЗОР — цикл/норма + выполнение плана */}
       {tab === 'overview' && (
@@ -812,6 +864,7 @@ export default function SmmProjectPage() {
             действует с этого дня — прошлые публикации остаются как были. */}
         {profile && (() => {
           const tiktokOn = profile.tiktok !== false
+          const telegramOn = profile.telegram === true
           const history = profile.tiktokHistory ?? []
           const today = dushanbeToday()
           const pendingText = tiktokPendingText(profile.tiktokPending)
@@ -857,6 +910,25 @@ export default function SmmProjectPage() {
                   )}
                 </>
               )}
+              {/* Telegram-канал (16.12.2026): по умолчанию выключен. */}
+              <div className="flex items-center gap-3.5 min-h-[56px] mt-1 border-t border-gray-100 dark:border-gray-800">
+                <Send size={22} className="shrink-0 text-gray-700 dark:text-gray-200" aria-hidden="true" />
+                <span id={`telegram-label-${id}`} className="flex-1 min-w-0 text-[15px] font-medium">Telegram-канал</span>
+                {canTiktok ? (
+                  <button type="button" role="switch" aria-checked={telegramOn} aria-labelledby={`telegram-label-${id}`}
+                    disabled={telegramMut.isPending} onClick={() => telegramMut.mutate(!telegramOn)}
+                    className={clsx("relative w-[52px] h-[30px] rounded-full transition shrink-0 disabled:opacity-60 after:absolute after:-inset-2 after:content-['']",
+                      telegramOn ? 'bg-[#3f7a58]' : 'bg-gray-300 dark:bg-gray-600')}>
+                    <span className={clsx('absolute top-1 w-[22px] h-[22px] rounded-full bg-white shadow transition-all',
+                      telegramOn ? 'left-[26px]' : 'left-1')} />
+                  </button>
+                ) : (
+                  <span className={telegramOn ? 'text-sm font-semibold text-gray-700 dark:text-gray-200' : 'text-sm text-gray-400'}>
+                    {telegramOn ? 'да' : 'нет'}
+                  </span>
+                )}
+              </div>
+              {telegramOn && <p className="text-[13px] leading-relaxed text-gray-500">Рилсы и посты выкладываем и в Telegram-канал.</p>}
             </div>
           )
         })()}
@@ -974,7 +1046,9 @@ export default function SmmProjectPage() {
       )}
 
       {/* Контент-план проекта — Умный календарь, ограниченный этим проектом (DnD «Не запланировано» → даты) */}
-      {tab === 'plan' && id && <SmmPage embeddedProjectId={id} />}
+      {tab === 'plan' && id && (p.paused
+        ? <p className="text-sm text-gray-500 py-10 text-center">Проект на паузе — календарь скрыт. Снимите паузу, чтобы планировать публикации.</p>
+        : <SmmPage embeddedProjectId={id} />)}
 
       {/* Подтверждение завершения сотрудничества (архив) */}
       {confirmArchive && createPortal(

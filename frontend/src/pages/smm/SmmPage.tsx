@@ -8,7 +8,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import {
   addDays, addMonths, startOfWeek, endOfWeek, startOfMonth, endOfMonth, format, isSameDay,
 } from 'date-fns'
-import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Loader2, Camera, X, Check, CheckCircle2, RotateCcw, Search, Film, AlignLeft, Image as ImageIcon, Circle, Inbox, Settings, CalendarRange, ExternalLink, CheckSquare, Palette, Scissors, Sparkles, Instagram, Music2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Loader2, Camera, X, Check, CheckCircle2, RotateCcw, Search, Film, AlignLeft, Image as ImageIcon, Circle, Inbox, Settings, CalendarRange, ExternalLink, CheckSquare, Palette, Scissors, Sparkles, Instagram, Music2, Send } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { contentPlanApi, projectsApi } from '@/services/api.service'
@@ -37,6 +37,8 @@ export type Ev = {
   placeKind?: PlaceKind | null
   // TikTok (14.11.2026): нужен ли он публикации и когда отметили «выложено».
   tiktok?: boolean; tiktokAt?: string | null
+  /** Проект выходит и в Telegram-канале (16.12.2026) — только подсказка. */
+  telegram?: boolean
 }
 // Статус дня по сторис на странице «Сторисы»: сделано (цель достигнута) / частично / не сделано.
 export type SDay = 'done' | 'partial' | 'none'
@@ -83,6 +85,8 @@ type Proj = {
   specialistIds?: string[]; mine?: boolean; autoPlan?: AutoRules | null
   /** Адрес съёмок из карточки проекта — подсказка у «Места» съёмки. */
   shootAddress?: string | null
+  /** На паузе (16.12.2026): в общем календаре проекта нет. */
+  paused?: boolean; pausedAt?: string | null
 }
 type CalData = { from: string; to: string; events: Ev[]; projects: Proj[]; backlog: Ev[] }
 type View = 'month' | 'week' | 'day' | 'stories'
@@ -429,7 +433,9 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
   const inScope = (pid: string) => !mineOnly || mineIds.has(pid)
   // Встроенный режим: показываем только выбранный проект (ограничиваем данные у истока).
   const allEvents = (data?.events ?? []).filter(e => (!embeddedProjectId || e.projectId === embeddedProjectId) && inScope(e.projectId) && !isEditPrep(e))
-  const projects = rawProjects.filter(p => (!embeddedProjectId || p.id === embeddedProjectId) && inScope(p.id))
+  // Проект на паузе (16.12.2026) в общем календаре не показываем — его карточек
+  // сервер и так не присылает; на странице самого проекта он остаётся.
+  const projects = rawProjects.filter(p => (embeddedProjectId ? p.id === embeddedProjectId : !p.paused) && inScope(p.id))
   const backlog = (data?.backlog ?? []).filter(b => (!embeddedProjectId || b.projectId === embeddedProjectId) && inScope(b.projectId) && !isEditPrep(b))
   // Проекты из адреса, которых в списке нет (архив, чужая ссылка, режим «Мои»),
   // убираем при первой загрузке: иначе календарь пустой без видимой причины.
@@ -677,7 +683,9 @@ export default function SmmPage({ embeddedProjectId }: { embeddedProjectId?: str
             }
           }
         } else {
-          backlog.push({ ...ev, date: undefined, time: null })   // обратно в корзину
+          // Обратно в корзину. Вышедшую публикацию — нет (16.12.2026): сервер её
+          // в «Не запланировано» не показывает, она просто уходит с календаря.
+          if (!(ev.kind === 'publication' && ev.status === 'published')) backlog.push({ ...ev, date: undefined, time: null })
           // Возврат рилса в корзину → бэк удаляет его авто-съёмку; убираем её из кэша
           // сразу (иначе съёмка «висит» на календаре до полного рефетча ±1 год ≈ 3–4 с).
           if (ev.itemId && ev.kind !== 'shoot') events = events.filter(e => !(e.kind === 'shoot' && e.reelId === ev.itemId))
@@ -2248,10 +2256,14 @@ function EventModal({ e, onClose, onMark, onTiktok, marking, onUnschedule, onDur
   }, [onClose])
   const inp = 'w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-gray-400 dark:focus:border-gray-500'
   const lab = 'text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1.5'
+  // Вышедшая публикация в «Не запланировано» не попадает (16.12.2026): кнопка
+  // честно говорит, что она уйдёт с календаря.
+  const outPub = !isShoot && e.status === 'published'
   const returnBtn = !readOnly && e.date ? (
     <button onClick={onUnschedule}
+      title={outPub ? 'Публикация уже вышла: уйдёт с календаря и в «Не запланировано» не появится' : 'Снять с даты — в «Не запланировано»'}
       className="w-full flex items-center justify-center gap-2 rounded-lg border border-gray-200 dark:border-gray-700 py-2.5 text-sm font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800">
-      <Inbox size={15} /> Вернуть
+      <Inbox size={15} /> {outPub ? 'Убрать с календаря' : 'Вернуть'}
     </button>
   ) : null
   // Съёмку, монтаж и дизайн тоже отмечают выполненными. Раньше кнопки здесь
@@ -2462,6 +2474,11 @@ function EventModal({ e, onClose, onMark, onTiktok, marking, onUnschedule, onDur
         )}
 
         {platforms}
+        {e.kind === 'publication' && e.telegram && (
+          <p className="mt-3 flex items-center gap-1.5 text-[13px] text-gray-500 dark:text-gray-400">
+            <Send size={14} aria-hidden="true" /> Выложить и в Telegram-канал проекта
+          </p>
+        )}
         {platforms ? (returnBtn && <div className="mt-2">{returnBtn}</div>) : (returnBtn || primaryBtn) && (
           <div className={(both ? 'grid grid-cols-2 gap-2' : 'space-y-2') + ' mt-4'}>
             {returnBtn}{primaryBtn}

@@ -133,7 +133,8 @@ export class ProducerService implements OnModuleDestroy {
     const rows: any[] = await this.ds.query(
       `${SHOOT_SELECT}
         WHERE p."projectType" = 'SMM' AND COALESCE(p."isArchived", false) = false
-          AND COALESCE(p.status::text, '') <> 'archived'
+          -- Проект на паузе (16.12.2026) — его съёмок в планах продюсера нет.
+          AND COALESCE(p.status::text, '') NOT IN ('archived', 'on_hold')
           AND ci."publishDate" IS NOT NULL
           AND ci."publishDate"::date >= ($1)::date AND ci."publishDate"::date <= ($2)::date
           AND ci.status::text <> 'cancelled'

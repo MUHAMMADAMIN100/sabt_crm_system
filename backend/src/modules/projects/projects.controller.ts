@@ -5,6 +5,7 @@ import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { SetDevStageDto } from './dto/set-dev-stage.dto';
 import { SetStoriesArchiveDto } from './dto/set-stories-archive.dto';
+import { SetPauseDto } from './dto/set-pause.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/guards/roles.guard';
 import { PermissionsGuard, RequirePerm } from '../auth/guards/permissions.guard';
@@ -91,6 +92,15 @@ export class ProjectsController {
     return this.service.setStoriesArchived(id, dto.archived, req.user);
   }
 
+  /** Проект на паузе (16.12.2026, заявка Навруза): серый в списке, в общем
+   *  календаре его не видно, авторасстановка пропускает. Ставят те же, кто
+   *  правит проект: SMM-специалист своего проекта и руководство. */
+  @Patch(':id/pause')
+  @Roles(UserRole.ADMIN, UserRole.FOUNDER, UserRole.SMM_DIRECTOR, UserRole.SMM_SPECIALIST)
+  setPaused(@Param('id') id: string, @Body() dto: SetPauseDto, @Request() req) {
+    return this.service.setPaused(id, dto.paused, req.user);
+  }
+
   /** Настройки месячного цикла SMM-проекта (Умный календарь): день старта
    *  (1..31) + норма за цикл (рилсы/посты). null у поля — сбросить его.
    *  Только SMM-роли: у проектов разработки циклов и норм нет (14.10.2026). */
@@ -129,7 +139,7 @@ export class ProjectsController {
     @Param('id') id: string,
     @Body() body: { ownerName?: string | null; keyDate?: string | null; keyDateNote?: string | null; collabSince?: string | null; preferences?: string | null; followers?: { ym: string; value: number }[]; smmSpecialistIds?: string[];
       videographerIds?: string[]; videoEditorIds?: string[]; designerIds?: string[];
-      shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; tiktok?: boolean },
+      shootAddress?: string | null; shootMapUrl?: string | null; shootContact?: string | null; tiktok?: boolean; telegram?: boolean },
     @Request() req,
   ) {
     return this.service.setSmmProfile(id, body || {}, req.user);

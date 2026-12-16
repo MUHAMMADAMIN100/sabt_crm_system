@@ -74,6 +74,8 @@ export type SmmProj = {
   cycleStartDay?: number | null; normReels?: number | null; normPosts?: number | null
   storiesPerMonth?: number | null; storiesPerDay?: number | null
   startDate?: string | null; endDate?: string | null
+  /** На паузе (16.12.2026) и с какого дня. */
+  paused?: boolean; pausedAt?: string | null
 }
 
 /** Дневная норма сторис проекта НА ДАТУ: месячная норма / реальное число дней месяца

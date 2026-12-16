@@ -41,7 +41,8 @@ export class ProductionDigestService {
          AND p."projectType" = 'SMM'
          -- Архивные проекты в сводку не попадают (28.11.2026), как и в кабинет.
          AND COALESCE(p."isArchived", false) = false
-         AND COALESCE(p.status::text, '') <> 'archived'
+         -- И проекты на паузе (16.12.2026).
+         AND COALESCE(p.status::text, '') NOT IN ('archived', 'on_hold')
          AND ci."publishDate"::date = ($1)::date
          AND ci.status NOT IN ('published', 'cancelled')
          AND NOT (COALESCE(ci."prepStage"::text, '') = 'shoot'
