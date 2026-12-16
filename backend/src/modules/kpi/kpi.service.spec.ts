@@ -110,6 +110,26 @@ describe('KpiService — пауза и реклама', () => {
 
   // Решение владельца 17.12.2026: несданная публикация на сегодня ждёт конца
   // дня — в 00:30 KPI Навруза падал с 87 до 79 % из-за 16 сегодняшних карточек.
+  // То же для задач и сторис (решение владельца 17.12.2026).
+  it('задачи в срок: срок сегодня — только сданные, «сегодня» — день по Душанбе', async () => {
+    const svc = make({ id: 'd', role: 'developer', secondaryRole: null });
+    await svc.computeUserKpi('d', '2026-12-01', '2026-12-31');
+    const call = svc.taskRepo.manager.query.mock.calls.find((c: any[]) => String(c[0]).includes('FROM tasks t') && String(c[0]).includes('WITH mine'));
+    expect(call).toBeDefined();
+    expect(String(call[0])).toContain(`(t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $4::date`);
+    expect(String(call[0])).not.toContain('t.deadline <= $4');
+    expect(call[1][3]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('план сторис: сегодняшний проекто-день без историй в план не идёт', async () => {
+    const svc = make({ id: 's', role: 'smm_specialist', secondaryRole: null });
+    await svc.computeUserKpi('s', '2026-12-01', '2026-12-31');
+    const call = svc.taskRepo.manager.query.mock.calls.find((c: any[]) => String(c[0]).includes('story_logs') && String(c[0]).includes('AS planned'));
+    expect(call).toBeDefined();
+    expect(String(call[0])).toContain('COALESCE(l.total, 0) = 0 AND g.day < $4::date');
+    expect(call[1][3]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
   it('публикации в срок: сегодняшнее — только сданное', () => {
     expect(CONTENT_ON_TIME_SQL).toContain(`ci."publishDate"::date < $4::date OR ci.status::text = 'published'`);
     expect(CONTENT_ON_TIME_SQL).not.toContain(`ci."publishDate"::date <= $4::date`);

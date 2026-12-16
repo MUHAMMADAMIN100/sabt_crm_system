@@ -258,7 +258,9 @@ export class KpiService {
    *    · закрыл другой участник    → не в плане (команда подстраховала);
    *    · не закрыл никто           → в плане, без зачёта.
    *  Дни после сегодняшнего в план не идут — текущий месяц не выглядит
-   *  проваленным из-за ещё не наступивших дней.
+   *  проваленным из-за ещё не наступивших дней. Сегодняшний проекто-день
+   *  идёт в план, только когда закрыт; незакрытый ждёт конца дня (решение
+   *  владельца 17.12.2026).
    *
    *  $1 = userId, $2/$3 = границы периода, $4 = сегодня (Душанбе),
    *  $5 = покрывает ли сотрудник ВСЕ SMM-проекты (флаг «сторисмейкер»),
@@ -316,7 +318,8 @@ export class KpiService {
       )
       SELECT
         COUNT(*) FILTER (WHERE COALESCE(l.mine, 0) > 0)::int AS closed,
-        COUNT(*) FILTER (WHERE COALESCE(l.total, 0) = 0 OR COALESCE(l.mine, 0) > 0)::int AS planned
+        COUNT(*) FILTER (WHERE COALESCE(l.mine, 0) > 0
+                            OR (COALESCE(l.total, 0) = 0 AND g.day < $4::date))::int AS planned
       FROM grid g LEFT JOIN logs l ON l.pid = g.pid AND l.day = g.day`;
   }
 
@@ -483,8 +486,10 @@ export class KpiService {
         .catch(e => { this.logger.warn(`activity days KPI query failed: ${e?.message || e}`); return [] as any[]; }),
       // Сдача задач в срок — метрика команды разработки. Нормы «столько-то
       // задач в месяц» у них нет: сколько выдали, столько и должны сдать.
-      // ПЛАН   — задачи со сроком в периоде, срок которых уже наступил
-      //          (ещё не наступивший срок не штрафуем) либо уже закрытые.
+      // ПЛАН   — задачи со сроком в периоде, день срока которых уже прошёл
+      //          (по Душанбе), либо уже закрытые. Задача со сроком сегодня
+      //          ждёт конца дня — решение владельца 17.12.2026 (раньше шла
+      //          в план с нулём, как только наступало время срока).
       // ЗАЧЁТ  — сдано вовремя 1.0, с опозданием 0.4, не сдано 0.
       // Задачи БЕЗ дедлайна не участвуют вовсе: соблюдать нечего, а иначе
       // показатель накручивался бы бессрочными задачами.
@@ -506,7 +511,8 @@ export class KpiService {
              AND t.status::text <> 'cancelled'
              AND t.deadline IS NOT NULL
              AND t.deadline BETWEEN $2 AND $3
-             AND (t.deadline <= $4 OR t.status::text = 'done')
+             AND (t.status::text = 'done'
+                  OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $4::date)
              -- Несданная задача со сроком в день отсутствия в план не идёт.
              AND (t.status::text = 'done' OR NOT jsonb_exists(
                    COALESCE($5::jsonb -> u.uid::text, '[]'::jsonb),
@@ -520,7 +526,7 @@ export class KpiService {
                        ELSE 0.4 END
                 ), 2)::float AS earned
          FROM mine GROUP BY uid`,
-        [userIds, periodFrom, periodTo, new Date(), offJson],
+        [userIds, periodFrom, periodTo, todayIso, offJson],
       ).catch(e => { this.logger.warn(`task delivery KPI query failed: ${e?.message || e}`); return [] as any[]; }),
       // Публикации и карточки производства в срок — SMM и производство.
       !needContent ? noRows : this.taskRepo.manager.query(
@@ -798,7 +804,8 @@ export class KpiService {
            FROM proj CROSS JOIN days
            LEFT JOIN logs l ON l.pid = proj.id AND l.day = days.day
            WHERE days.day >= proj.since
-             AND (COALESCE(l.total, 0) = 0 OR COALESCE(l.mine, 0) > 0)
+             -- Сегодня без историй — ждёт конца дня (17.12.2026), как в KPI.
+             AND (COALESCE(l.mine, 0) > 0 OR (COALESCE(l.total, 0) = 0 AND days.day < $4::date))
            ORDER BY days.day DESC, proj.name ASC`,
           [userId, periodFrom, periodTo, this.todayLocal(), !!emp?.isStoryMaker, storiesAssignedOnly(user), await offDays()],
         ).catch(() => []);
@@ -1088,11 +1095,13 @@ export class KpiService {
              AND t.status::text <> 'cancelled'
              AND t.deadline IS NOT NULL
              AND t.deadline BETWEEN $2 AND $3
-             AND (t.deadline <= $4 OR t.status::text = 'done')
+             -- Срок сегодня — только сданные (17.12.2026), как в расчёте KPI.
+             AND (t.status::text = 'done'
+                  OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $4::date)
              AND (t.status::text = 'done' OR NOT (
                    to_char((t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date, 'YYYY-MM-DD') = ANY($5::text[])))
            ORDER BY t.deadline DESC`,
-          [userId, periodFrom, periodTo, new Date(), await offDays()],
+          [userId, periodFrom, periodTo, this.todayLocal(), await offDays()],
         ).catch(() => []);
         return rows.map(t => {
           const done = t.status === 'done';
