@@ -108,9 +108,10 @@ export const ADS_REPORT_SQL = `
   FROM mine GROUP BY uid`;
 
 /**
- * Сдача в срок по контент-плану (17.10.2026, профиль сотрудника). Правило то
- * же, что у задач разработки: ПЛАН — карточки с днём в периоде, день которых
- * уже наступил, либо уже сданные; ЗАЧЁТ — сдано в свой день 1.0, позже 0.4,
+ * Сдача в срок по контент-плану (17.10.2026, профиль сотрудника). ПЛАН —
+ * карточки с днём в периоде, день которых уже прошёл, либо уже сданные
+ * (сегодняшняя несданная ждёт конца дня — решение владельца 17.12.2026);
+ * ЗАЧЁТ — сдано в свой день 1.0, позже 0.4,
  * не сдано 0. Отменённые не считаются. День сдачи — момент публикации
  * (publishedAt, по Душанбе; 15.11.2026), у старых карточек без него —
  * последнее изменение: любая поздняя правка делала бы сданное просрочкой.
@@ -138,7 +139,10 @@ export const CONTENT_ON_TIME_SQL = `
     WHERE ci.status::text <> 'cancelled'
       AND ci."publishDate" IS NOT NULL
       AND ci."publishDate"::date BETWEEN $2::date AND $3::date
-      AND (ci."publishDate"::date <= $4::date OR ci.status::text = 'published')
+      -- Сегодняшнее — только когда сдано (решение владельца 17.12.2026): до конца
+      -- дня несданная карточка не «проваливает» KPI. Раньше в 00:30 все
+      -- публикации на сегодня сразу шли в план с нулём.
+      AND (ci."publishDate"::date < $4::date OR ci.status::text = 'published')
       AND (ci.status::text = 'published' OR NOT jsonb_exists(
             COALESCE($5::jsonb -> u.uid::text, '[]'::jsonb), to_char(ci."publishDate"::date, 'YYYY-MM-DD')))
       -- Проект в этот день был на паузе — не считаем (16.12.2026).
@@ -1012,7 +1016,8 @@ export class KpiService {
            WHERE ci.status::text <> 'cancelled'
              AND ci."publishDate" IS NOT NULL
              AND ci."publishDate"::date BETWEEN $2::date AND $3::date
-             AND (ci."publishDate"::date <= $4::date OR ci.status::text = 'published')
+             -- Сегодняшнее — только сданное (17.12.2026), как в CONTENT_ON_TIME_SQL.
+             AND (ci."publishDate"::date < $4::date OR ci.status::text = 'published')
              AND (ci.status::text = 'published' OR NOT (to_char(ci."publishDate"::date, 'YYYY-MM-DD') = ANY($5::text[])))
              AND ${notPausedOn('ci."publishDate"::date')}
              AND ((ci."shootForItemId" IS NULL AND ci."contentType"::text <> 'story' AND (

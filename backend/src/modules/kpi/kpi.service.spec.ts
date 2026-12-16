@@ -108,6 +108,13 @@ describe('KpiService — пауза и реклама', () => {
     expect(CONTENT_ON_TIME_SQL).toMatch(/NOT EXISTS \(\s*SELECT 1 FROM jsonb_array_elements/);
   });
 
+  // Решение владельца 17.12.2026: несданная публикация на сегодня ждёт конца
+  // дня — в 00:30 KPI Навруза падал с 87 до 79 % из-за 16 сегодняшних карточек.
+  it('публикации в срок: сегодняшнее — только сданное', () => {
+    expect(CONTENT_ON_TIME_SQL).toContain(`ci."publishDate"::date < $4::date OR ci.status::text = 'published'`);
+    expect(CONTENT_ON_TIME_SQL).not.toContain(`ci."publishDate"::date <= $4::date`);
+  });
+
   it('реклама — без сумм, отчёт в течение 2 дней, с 16.12.2026', () => {
     expect(ADS_REPORT_SQL).not.toMatch(/budget|spent/);
     expect(ADS_REPORT_SQL).toContain(`a."endDate"::date + 2`);
