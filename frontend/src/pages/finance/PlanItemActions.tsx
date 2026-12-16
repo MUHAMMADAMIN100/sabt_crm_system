@@ -19,7 +19,7 @@
 //   рассрочка сотрудника     — «Рассрочки», окно месяца
 //   зарплата                 — ссылка на ведомость нужного месяца
 //   обычная операция         — форма операции «Транзакций»
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -80,11 +80,11 @@ function useActiveAccounts(): any[] {
 /** Выбор счёта. withDefault — подставить первый счёт (так у оплат клиентов,
  *  подписок и долгов); без него счёт выбирают сами (банк, рассрочки). */
 function useAccount(accounts: any[], withDefault: boolean) {
-  const [accountId, setAccountId] = useState('');
-  useEffect(() => {
-    if (withDefault && !accountId && accounts.length) setAccountId(accounts[0].id);
-  }, [withDefault, accounts, accountId]);
-  return [accountId, setAccountId] as const;
+  const [picked, setPicked] = useState('');
+  // Первый счёт — сразу при отрисовке, а не эффектом следом (16.12.2026): поле уже
+  // показывало «Алиф», а кнопка ещё мгновение была неактивной — тесты долгов падали через раз.
+  const accountId = picked || (withDefault && accounts.length ? accounts[0].id : '');
+  return [accountId, setPicked] as const;
 }
 
 /** Выполнить действие: запрос → обновить «Финансы» → тост → закрыть карточку.
