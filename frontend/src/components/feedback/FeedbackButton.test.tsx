@@ -139,6 +139,31 @@ describe('FeedbackButton', () => {
     }
   })
 
+  it('первый же рывок вниз одним событием прячет кнопку — начало страницы известно заранее', () => {
+    // Проверка в Chrome 16.12.2026: колесо мыши прокручивало 0 → 500 одним событием,
+    // кнопка его только запоминала и оставалась над суммами.
+    const main = document.createElement('main')
+    document.body.appendChild(main)
+    try {
+      Object.defineProperty(main, 'scrollTop', { value: 0, configurable: true })
+      renderAt('/')
+      const btn = screen.getByRole('button', { name: 'Сообщить о проблеме или идее' })
+      expect(btn).toHaveAttribute('aria-haspopup', 'dialog')
+      Object.defineProperty(main, 'scrollTop', { value: 500, configurable: true })
+      fireEvent.scroll(main)
+      expect(btn).toHaveAttribute('data-hidden', 'true')
+    } finally {
+      main.remove()
+    }
+  })
+
+  it('у владельца подпись кнопки объясняет красное число — и голосом, и при наведении', async () => {
+    mocks.user = { id: 'f1', name: 'Мухаммад', role: 'founder', isActive: true }
+    renderAt('/')
+    const btn = await screen.findByRole('button', { name: 'Сообщить о проблеме или идее. Новых заявок и ошибок: 3' })
+    expect(btn).toHaveAttribute('title', 'Сообщить о проблеме или идее. Новых заявок и ошибок: 3')
+  })
+
   it('под «Войти как» кнопки нет', () => {
     mocks.user = { id: 'u1', role: 'employee', impersonator: { id: 'f1', name: 'Владелец' } }
     renderAt('/')

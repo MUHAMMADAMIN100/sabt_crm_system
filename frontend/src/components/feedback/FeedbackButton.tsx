@@ -147,6 +147,12 @@ export function useHideOnScroll(enabled: boolean, resetKey: string) {
   useEffect(() => {
     if (!enabled) return
     const last = new WeakMap<Element, number>()
+    // Проверка в Chrome 16.12.2026: первый рывок колесом (0 → 500 одним событием) кнопка
+    // только запоминала и оставалась над суммами, а нижнее меню уже пряталось. Начальное
+    // положение страницы берём сразу, как нижнее меню (BottomNav).
+    for (const el of [document.querySelector('main'), document.scrollingElement]) {
+      if (el) last.set(el, el.scrollTop)
+    }
     const onScroll = (e: Event) => {
       const el = e.target === document ? document.scrollingElement : e.target
       if (!(el instanceof Element)) return
@@ -341,8 +347,10 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
   // Открытую панель кнопка не бросает: она же её и закрывает.
   const hideFab = scrolledAway && !open
 
+  // Подпись (разбор текстов 16.12.2026): сначала действие, потом что значит красное число;
+  // та же строка — подсказка при наведении, иначе число на кнопке владельца не объяснено.
   const fabLabel = badge
-    ? (isOwner ? `Заявки и ошибки CRM: новых ${badge}` : `Сообщить о проблеме или идее. Новости по заявкам: ${badge}`)
+    ? `Сообщить о проблеме или идее. ${isOwner ? `Новых заявок и ошибок: ${badge}` : `Новости по заявкам: ${badge}`}`
     : 'Сообщить о проблеме или идее'
 
   const fab = (
@@ -351,12 +359,15 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
         type="button"
         onClick={() => (open ? close() : openPanel())}
         aria-label={fabLabel}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        title="Сообщить о проблеме или идее"
+        title={fabLabel}
         data-hidden={!inline && hideFab ? 'true' : undefined}
         className={inline ? clsx('relative', className) : clsx(
-          // Телефон (16.12.2026): 40px вместо 48 — меньше закрывает; зона нажатия всё равно больше 24px (WCAG 2.5.8).
+          // Телефон (16.12.2026): 40px вместо 48 — меньше закрывает. Зона нажатия — 48px
+          // невидимым краем (::before), не меньше 44px по Apple и WCAG 2.5.5 (аудит доступности 16.12.2026).
           'fixed right-4 z-[35] flex h-10 w-10 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg lg:h-12 lg:w-12',
+          "before:absolute before:-inset-1 before:rounded-full before:content-[''] lg:before:content-none",
           'transition-[background-color,transform,opacity] duration-200 motion-reduce:transition-none hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900 lg:right-6',
           onDirect ? 'bottom-[calc(10rem+env(safe-area-inset-bottom))] lg:bottom-24' : 'bottom-[calc(6.25rem+env(safe-area-inset-bottom))] lg:bottom-6',
           // Прячем только на телефоне; с фокусом клавиатуры кнопка видна всегда.
@@ -367,7 +378,9 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
         {inline && label && <span aria-hidden="true">{label}</span>}
         {badge > 0 && (
           <span aria-hidden="true" className={clsx('absolute -right-1 -top-1 rounded-full bg-red-600 text-center font-semibold text-white',
-            inline ? 'min-w-[20px] px-1.5 text-[11px] leading-5' : 'min-w-[18px] px-1 text-[10px] leading-[18px] lg:min-w-[20px] lg:px-1.5 lg:text-[11px] lg:leading-5')}>
+            // Красный на синем почти одной яркости (1,08:1) — тёмная обводка отделяет счётчик от кнопки;
+            // на телефоне 11px вместо 10 — цифры читаются (аудит доступности 16.12.2026).
+            inline ? 'min-w-[20px] px-1.5 text-[11px] leading-5' : 'min-w-[18px] px-1 text-[11px] leading-[18px] ring-2 ring-surface-900 lg:min-w-[20px] lg:px-1.5 lg:leading-5')}>
             {badge > 99 ? '99+' : badge}
           </span>
         )}
