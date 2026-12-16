@@ -138,4 +138,12 @@ describe('календарь: пауза и «Не запланировано»'
     const sql = calls.find(c => /ci\."shootForItemId" IS NULL AND ci\."publishDate" IS NULL/.test(c.sql))?.sql ?? '';
     expect(sql).toMatch(/ci\.status::text NOT IN \('published', 'cancelled'\)/);
   });
+
+  it('в «Не запланировано» не попадает готовая и отменённая подготовка', async () => {
+    const { svc, calls } = make({ projects });
+    await svc.smmCalendar('2026-12-01', '2026-12-31');
+    const sql = calls.find(c => /ci\."shootForItemId" IS NOT NULL AND ci\."publishDate" IS NULL/.test(c.sql))?.sql ?? '';
+    expect(sql).not.toBe('');
+    expect(sql).toMatch(/ci\.status::text NOT IN \('published', 'cancelled'\)/);
+  });
 });

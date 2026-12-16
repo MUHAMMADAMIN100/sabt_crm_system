@@ -1851,7 +1851,10 @@ export class ContentPlanService implements OnModuleInit {
               to_char(reel."publishDate"::date, 'YYYY-MM-DD') AS "reelDate"
        FROM content_plan_items ci
        LEFT JOIN content_plan_items reel ON reel.id = ci."shootForItemId"
-       WHERE ci."projectId" = ANY($1::uuid[]) AND ci."shootForItemId" IS NOT NULL AND ci."publishDate" IS NULL`,
+       WHERE ci."projectId" = ANY($1::uuid[]) AND ci."shootForItemId" IS NOT NULL AND ci."publishDate" IS NULL
+         -- Готовую и отменённую подготовку расставлять не нужно (16.12.2026):
+         -- у Sabt в «Не запланировано» висели 6 уже снятых съёмок и дизайнов.
+         AND ci.status::text NOT IN ('published', 'cancelled')`,
       [ids],
     ).catch((e: any) => { this.logger.warn(`smmCalendar backlog shootItems failed: ${e?.message || e}`); return []; });
     const bshoots: any[] = await this.repo.manager.query(

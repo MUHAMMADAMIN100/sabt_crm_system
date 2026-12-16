@@ -98,3 +98,20 @@ export function storiesDailyTarget(
   const d = Number((p as any)?.storiesPerDay ?? sd.storiesPerDay)
   return Number.isFinite(d) && d > 0 ? d : 3
 }
+
+/** Сколько рилсов и постов проекта стоит на датах диапазона (цикла), кроме
+ *  отменённых (16.12.2026). Вышедшие считаются: они тоже на календаре цикла.
+ *  Сторис и подготовка (съёмка, монтаж, дизайн) не считаются — норма только
+ *  про рилсы и посты. */
+export function countPlaced(
+  events: { projectId: string; kind?: string; contentType?: string; status?: string; date?: string }[],
+  projectId: string,
+  range: { start: string; end: string },
+): number {
+  return events.filter(e =>
+    e.projectId === projectId && e.kind === 'publication'
+    && (e.contentType === 'reel' || e.contentType === 'video' || e.contentType === 'design')
+    && e.status !== 'cancelled'
+    && !!e.date && e.date >= range.start && e.date <= range.end,
+  ).length
+}

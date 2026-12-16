@@ -9,7 +9,7 @@ import { contentPlanApi, projectsApi, usersApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
 import { Avatar, Modal } from '@/components/ui'
 import { DatePicker } from '@/components/ui/DatePicker'
-import { assignProjectColors, projColor, cycleBoundsFor, fmtCycleRange, type SmmProj } from './smmShared'
+import { assignProjectColors, projColor, cycleBoundsFor, fmtCycleRange, countPlaced, type SmmProj } from './smmShared'
 import SmmPage from './SmmPage'
 import ClientPaymentRow from './ClientPaymentRow'
 import ClientAccountCard from './ClientAccountCard'
@@ -226,8 +226,11 @@ export default function SmmProjectPage() {
   const canRename = isMgmt
 
   const now = new Date()
-  const from = iso(new Date(now.getFullYear(), now.getMonth(), 1))
-  const to = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0))
+  // С прошлого месяца по следующий (16.12.2026): цикл с 15-го, 20-го и т. п.
+  // захватывает два месяца, а «Запланировано в календаре» считается по циклу.
+  // «Выполнение плана» по-прежнему за этот месяц (фильтр по monthPref ниже).
+  const from = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+  const to = iso(new Date(now.getFullYear(), now.getMonth() + 2, 0))
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
   const monthPref = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   const monthTitle = `${MONTHS[now.getMonth()]} ${now.getFullYear()}`
@@ -340,10 +343,13 @@ export default function SmmProjectPage() {
     if (!p) return null
     const norm = (p.normReels ?? 0) + (p.normPosts ?? 0)
     const left = backlog.filter(b => b.projectId === p.id).length
-    const placed = Math.max(0, norm - left)
     const cycle = p.cycleStartDay ? cycleBoundsFor(new Date(), p.cycleStartDay) : null
+    // Сколько рилсов и постов реально стоит на датах цикла (16.12.2026). Раньше
+    // считали «норма − всё в «Не запланировано»», и туда попадали готовые
+    // съёмки: у Sabt было «5 из 11», а в декабре стоял 0 новых публикаций.
+    const placed = countPlaced(events, p.id, cycle ?? { start: `${monthPref}-01`, end: `${monthPref}-31` })
     return { p, color: p.paused ? PAUSED_COLOR : projColor(p.id), norm, left, placed, cycle }
-  }, [projects, backlog, id, data?.colorIds])
+  }, [projects, backlog, events, id, data?.colorIds, monthPref])
   const p = info?.p
 
   // ── Цикл (редактирование) ──
@@ -532,8 +538,9 @@ export default function SmmProjectPage() {
 
   const { color, norm, left, placed, cycle } = info
 
-  // Выполнение плана (из событий календаря этого месяца).
-  const myEv = events.filter(e => e.projectId === p.id)
+  // Выполнение плана (из событий календаря этого месяца). Запрос шире месяца
+  // (ради цикла), поэтому месяц отбираем здесь.
+  const myEv = events.filter(e => e.projectId === p.id && (e.date ?? '').startsWith(monthPref))
   const isPub = (e: Ev) => e.kind === 'publication'
   // Вышло — в Instagram и, если нужен, в TikTok (14.11.2026).
   const done = (e: Ev) => pubDone(e)
@@ -548,7 +555,8 @@ export default function SmmProjectPage() {
 
   // Печать отчёта: имя PDF-файла = WeBrand-(проект) - дата-дата (через document.title перед print).
   const dmy = (isoStr: string) => { const [y, m, d] = isoStr.split('-'); return `${d}.${m}.${y}` }
-  const rangeStart = cycle ? cycle.start : from, rangeEnd = cycle ? cycle.end : to
+  // Без цикла — календарный месяц (запрос календаря теперь шире месяца).
+  const rangeStart = cycle ? cycle.start : `${monthPref}-01`, rangeEnd = cycle ? cycle.end : iso(new Date(now.getFullYear(), now.getMonth() + 1, 0))
   const reportFile = `WeBrand-${p.name.replace(/[\\/:*?"<>|]+/g, '').trim()} - ${dmy(rangeStart)}-${dmy(rangeEnd)}`
   const printReport = () => {
     const prev = document.title
