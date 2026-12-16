@@ -138,7 +138,10 @@ export default function Layout() {
           'flex-1',
           directRoute
             ? clsx('min-h-0 overflow-hidden', !directChatOpen && 'pb-24 lg:pb-0')
-            : 'overflow-y-auto p-4 lg:p-6 pb-24 lg:pb-6',
+            // Снизу на компьютере 96px (16.12.2026): круглая кнопка заявок
+            // (48px, отступ 24px) не прячется при прокрутке и закрывала
+            // последнюю строку справа — переключатель «Telegram-канал» у проекта.
+            : 'overflow-y-auto p-4 lg:p-6 pb-24 lg:pb-24',
           financeRoute && 'finance-workspace min-w-0 overflow-x-hidden',
         )}>
           {/* key on pathname so each navigation re-triggers the animation */}
