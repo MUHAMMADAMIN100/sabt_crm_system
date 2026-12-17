@@ -4325,7 +4325,7 @@ export class FinanceService implements OnModuleInit {
     const tx = await this.txRepo.findOne({ where: { id: txId } });
     // Операция оплаты вперёд (17.12.2026): на неё ссылаются несколько
     // месяцев — правка суммы делит её заново, второй план не создаём.
-    const prepayGroup = (await this.ppRepo.find({ where: { receivedTxId: txId } })).filter(x => x.prepay);
+    const prepayGroup = ((await this.ppRepo.find({ where: { receivedTxId: txId } })) || []).filter(x => x.prepay);
     if (prepayGroup.length) {
       await this.resplitPrepay(prepayGroup, tx);
       return;
