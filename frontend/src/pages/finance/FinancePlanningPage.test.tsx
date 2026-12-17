@@ -247,14 +247,16 @@ describe('FinancePlanningPage', () => {
     renderPage();
     await screen.findByRole('region', { name: 'Придёт' });
     const dt = { effectAllowed: '', setData: vi.fn() };
-    const dragRentTo = (day: number) => {
+    // Как в тесте выше: «взяли» и «навели» — отдельными событиями, чтобы
+    // React успел запомнить перетаскиваемую строку до «отпустили».
+    const dragRentTo = async (day: number) => {
       const row = within(cellOf(25)).getByText('Аренда офиса').closest('.pln-row') as HTMLElement;
       fireEvent.dragStart(row, { dataTransfer: dt });
       fireEvent.dragOver(cellOf(day), { dataTransfer: dt });
-      fireEvent.drop(cellOf(day), { dataTransfer: dt });
+      await act(async () => { fireEvent.drop(cellOf(day), { dataTransfer: dt }); });
     };
 
-    await act(async () => { dragRentTo(21); });
+    await dragRentTo(21);
     let ask = await screen.findByRole('alertdialog');
     expect(ask).toHaveTextContent('Перенести оплату «Аренда офиса» на 21-е число каждого месяца?');
     await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: 'Отмена' })); });
@@ -262,7 +264,7 @@ describe('FinancePlanningPage', () => {
     await waitFor(() => expect(within(cellOf(25)).getByText('Аренда офиса')).toBeInTheDocument());
     expect(within(cellOf(21)).queryByText('Аренда офиса')).not.toBeInTheDocument();
 
-    await act(async () => { dragRentTo(21); });
+    await dragRentTo(21);
     ask = await screen.findByRole('alertdialog');
     await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: 'Перенести' })); });
     await waitFor(() => expect(api.updateSubscription).toHaveBeenCalledWith('s1', { dueDay: 21 }));
