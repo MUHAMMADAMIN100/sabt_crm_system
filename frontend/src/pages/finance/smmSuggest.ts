@@ -1,7 +1,7 @@
 // Подсказки в «Новом проекте» направления SMM (решение владельца 18.12.2026):
 // проекты SMM из CRM, у которых ещё нет клиента в «Финансах», — чтобы не
-// придумывать название заново. Свои проекты агентства владелец просто не
-// выбирает.
+// придумывать название заново. Собственные проекты агентства — не клиенты,
+// их не предлагаем.
 
 export type SmmProjectRef = { id: string; name: string; taken?: boolean; hasClient?: boolean }
 
@@ -10,11 +10,17 @@ export type SmmProjectRef = { id: string; name: string; taken?: boolean; hasClie
 export const nameKey = (s?: string | null) => String(s || '').toLowerCase().replace(/ё/g, 'е')
   .replace(/[^a-zа-я0-9]+/gi, ' ').trim().split(' ').filter(Boolean).sort().join(' ')
 
-/** Проекты SMM без клиента в «Финансах», по алфавиту. */
+/** Собственные проекты агентства (решение владельца 18.12.2026: «скрой наши
+ *  NAMO, Sabt, SAMAD, Webrand») — в «Финансы» как клиентов их не заводят. */
+export const OWN_PROJECTS = ['WeBrand', 'NAMO', 'Sabt', 'SAMAD'] as const
+const OWN_KEYS = new Set<string>(OWN_PROJECTS.map((n) => nameKey(n)))
+
+/** Проекты SMM без клиента в «Финансах», по алфавиту, без своих проектов. */
 export function freeSmmProjects(projects?: SmmProjectRef[] | null): { id: string; name: string }[] {
   return (projects ?? [])
     // Старый сервер без hasClient — по «уже связан».
     .filter((p) => (p.hasClient === undefined ? !p.taken : !p.hasClient))
+    .filter((p) => !OWN_KEYS.has(nameKey(p.name)))
     .map((p) => ({ id: p.id, name: p.name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
 }

@@ -46,6 +46,12 @@ describe('подсказки проектов SMM — расчёт', () => {
     expect(freeSmmProjects(null)).toEqual([])
   })
 
+  it('свои проекты агентства — NAMO, Sabt, SAMAD, Webrand — не предлагаются (18.12.2026)', () => {
+    const own = ['Webrand', 'NAMO', 'Sabt', 'SAMAD', 'WeBrand'].map((name, i) => ({ id: `own-${i}`, name, taken: false, hasClient: false }))
+    const client = { id: 'crm-almosi', name: 'РЕСТОРАН АЛМОСИ', taken: false, hasClient: false }
+    expect(freeSmmProjects([...own, client]).map((p) => p.id)).toEqual(['crm-almosi'])
+  })
+
   it('фильтр по набранному и точное совпадение без регистра, «ё» и порядка слов', () => {
     const free = freeSmmProjects(MANAGERS.projects)
     expect(suggestFor(free, '').length).toBe(2)
