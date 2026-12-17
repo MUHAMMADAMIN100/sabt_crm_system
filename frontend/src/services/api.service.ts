@@ -657,7 +657,8 @@ export type FinanceManagers = {
   /** direct — менеджер хранится у клиента в «Финансах» (разработка, дизайн, обслуживание), без проекта CRM. */
   clients: { financeProjectId: string; project: { id: string; name: string } | null; by: 'manual' | 'name' | null; manager: FinancePerson | null; direct?: boolean }[]
   managers: FinancePerson[]
-  projects: { id: string; name: string; taken: boolean }[]
+  /** hasClient — у проекта есть клиент SMM в «Финансах» (связь или то же название). */
+  projects: { id: string; name: string; taken: boolean; hasClient?: boolean }[]
 }
 
 export const contentPlanApi = {

@@ -132,4 +132,15 @@ describe('SmmPaymentsService — чьи деньги', () => {
     expect(updates[0][0]).toBe('E');
     expect(JSON.parse(updates[0][1])).toEqual([{ managerId: 'D', from: '2026-09-01' }, { managerId: 'E', from: '2026-11-21' }]);
   });
+
+  it('«Новый проект» в «Доход → SMM»: подсказки — только проекты SMM без клиента в «Финансах» (18.12.2026)', async () => {
+    const { svc } = make();
+    const res = await svc.financeManagers({ id: 'f', role: 'founder' });
+    // Chrono связан по названию; у SMM-проекта «Alif» клиента SMM нет —
+    // «Alif» в «Финансах» только у разработки. Архивный проект не предлагается.
+    expect(res.projects).toEqual([
+      { id: 'crm-alif', name: 'Alif', taken: false, hasClient: false },
+      { id: 'crm-chrono', name: 'Chrono', taken: true, hasClient: true },
+    ]);
+  });
 });

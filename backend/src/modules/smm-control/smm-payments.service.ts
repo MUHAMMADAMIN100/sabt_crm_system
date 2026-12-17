@@ -446,9 +446,11 @@ export class SmmPaymentsService {
         .filter(u => u.isActive && (SALES_ROLES.includes(u.role) || SALES_ROLES.includes(u.secondaryRole || '')))
         .map(u => ({ id: u.id, name: u.name, avatar: u.avatar || null }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ru')),
-      // Проекты CRM для «связать»: свободные первыми.
+      // Проекты CRM для «связать»: свободные первыми. hasClient — у проекта
+      // есть клиент SMM в «Финансах» (ручная связь или то же название); без
+      // него проект — подсказка в «Новом проекте» (решение владельца 18.12.2026).
       projects: projects
-        .map(p => ({ id: p.id, name: p.name, taken: linkedProject.has(p.id) }))
+        .map(p => ({ id: p.id, name: p.name, taken: linkedProject.has(p.id), hasClient: links.has(p.id) }))
         .sort((a, b) => Number(a.taken) - Number(b.taken) || a.name.localeCompare(b.name, 'ru')),
     };
   }

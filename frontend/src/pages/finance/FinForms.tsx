@@ -7,7 +7,9 @@ import toast from 'react-hot-toast';
 import { apiErr, todayISO, currentYm, monthLabel, money, INCOME_GROUPS, parseAmount } from './finlib';
 import { FinModal, finConfirm, invalidateFinanceAll } from './FinKit';
 import type { FinProject, FinEmployee, FinSubscription, FinDebt } from './types';
-import { financeApi, usersApi } from '@/services/api.service';
+import { financeApi, smmPaymentsApi, usersApi } from '@/services/api.service';
+import { useSmmManagers } from './SmmManagerCell';
+import { exactSmmProject, freeSmmProjects, suggestFor } from './smmSuggest';
 
 // QA 17.12.2026: непонятная сумма («1234,567», «0.125», «-500») раньше молча
 // сохранялась нулём (`parseAmount(s) || 0`). Теперь: пусто — как раньше 0,
@@ -135,6 +137,14 @@ export function ProjectFormModal({ project, direction, onClose }: {
     project ? (project.retentionMonths != null ? String(project.retentionMonths) : '') : '6');
   const [status, setStatus] = useState(project?.status ?? 'active');
   const [busy, setBusy] = useState(false);
+  // Проекты SMM, которых нет в «Финансах», — подсказки названия нового
+  // клиента SMM (решение владельца 18.12.2026). Выбранный — связываем.
+  const smmSuggest = !isEdit && dir === 'smm';
+  const smmLinks = useSmmManagers(smmSuggest);
+  const freeSmm = smmSuggest ? freeSmmProjects(smmLinks?.projects) : [];
+  const shownSmm = suggestFor(freeSmm, name);
+  const linkTo = exactSmmProject(freeSmm, name);
+  const suggestLabelId = useId();
   // Значения, с которыми форма открылась, — в том же виде, что уйдут на сервер.
   const [initialValues] = useState<Record<string, unknown>>(() => {
     const d = project?.direction ?? direction ?? 'smm';
@@ -168,7 +178,15 @@ export function ProjectFormModal({ project, direction, onClose }: {
         // сбрасывала дату цикла оплаты (сервер сбрасывает её при новой дате договора).
         for (const k of Object.keys(p)) if (p[k] === initialValues[k]) delete p[k];
         if (Object.keys(p).length) await financeApi.updateProject(project.id, p);
-      } else await financeApi.createProject(p);
+      } else {
+        const created = await financeApi.createProject(p);
+        // Связь с проектом SMM — сразу, а не только по названию: так она
+        // держится и после переименования одного из них.
+        if (linkTo && created?.id) {
+          try { await smmPaymentsApi.linkClient(created.id, linkTo.id); }
+          catch (e) { toast.error(`Клиент добавлен, но не связан с проектом SMM: ${apiErr(e)}`); }
+        }
+      }
       invalidateFinanceAll(qc);
       onClose();
     } catch (e) {
@@ -185,6 +203,16 @@ export function ProjectFormModal({ project, direction, onClose }: {
         <button className="btn primary" disabled={!name.trim() || tariffBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
       </>}>
       <div className="field"><label>Название</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
+      {shownSmm.length > 0 && (
+        <div className="field fin-suggest">
+          <span id={suggestLabelId} className="mini muted">Проекты SMM, которых нет в «Финансах»</span>
+          <div className="fin-suggest-list" role="group" aria-labelledby={suggestLabelId}>
+            {shownSmm.map((p) => (
+              <button key={p.id} type="button" aria-pressed={linkTo?.id === p.id} onClick={() => setName(p.name)}>{p.name}</button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="form-grid">
         <div className="field"><label>Направление</label>
           <select value={dir} disabled={dirLocked} onChange={(e) => setDir(e.target.value)}>
