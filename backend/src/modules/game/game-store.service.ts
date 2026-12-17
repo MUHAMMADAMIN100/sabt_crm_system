@@ -448,6 +448,9 @@ export class GameStoreService {
             WHERE t.status::text <> 'cancelled'
               AND COALESCE(t.kind, 'task') <> 'meeting'
               AND COALESCE(t.scope::text, '') <> 'personal'
+              -- Копии публикаций из контент-плана — не задачи (17.12.2026):
+              -- теперь они закрываются вместе с публикацией и иначе пошли бы сюда.
+              AND NOT EXISTS (SELECT 1 FROM content_plan_items cpx WHERE cpx."taskId" = t.id)
               AND ((t.status::text = 'done'
                     AND ${DAY('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")')} BETWEEN $1::date AND $2::date)
                 OR (t.status::text <> 'done' AND t.deadline IS NOT NULL
@@ -488,6 +491,8 @@ export class GameStoreService {
             WHERE t.status::text = 'done'
               AND COALESCE(t.kind, 'task') <> 'meeting'
               AND COALESCE(t.scope::text, '') <> 'personal'
+              -- Копии публикаций — не задачи (17.12.2026), см. weekTasks.
+              AND NOT EXISTS (SELECT 1 FROM content_plan_items cpx WHERE cpx."taskId" = t.id)
               AND (t."projectId" IS NOT NULL OR EXISTS (SELECT 1 FROM game_task_links gl WHERE gl."taskId" = t.id))
          )
          SELECT d."projectId"::text AS "projectId", pr."projectType" AS "projectType", l."townId" AS "linkTown",

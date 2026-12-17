@@ -131,8 +131,14 @@ export class ContentPlanService implements OnModuleInit {
 
   /** Копия публикации закрывается вместе с ней (решение владельца
    *  17.12.2026) — см. copy-tasks.sql.ts. ids — карточки (null — все);
-   *  reopen — у этих карточек сейчас сменили статус: копию вернувшейся в
-   *  работу карточки снова открыть. Сбой не мешает основной правке. */
+   *  reopen — карточки вернули из «опубликовано»/«отменено» в работу (см.
+   *  leftFinal): их копии снова открыть. Сбой не мешает основной правке. */
+  /** Карточка ушла из конечного статуса (вышла/отменена) обратно в работу. */
+  static leftFinal(from?: string | null, to?: string | null): boolean {
+    const fin = (s?: string | null) => s === ContentPlanStatus.PUBLISHED || s === ContentPlanStatus.CANCELLED;
+    return !!to && fin(from) && !fin(to);
+  }
+
   async syncCopyTasks(ids: string[] | null, reopen = false): Promise<number> {
     if (ids && !ids.length) return 0;
     // UPDATE через TypeORM (postgres) отдаёт [строки, сколько затронуто].
@@ -703,7 +709,9 @@ export class ContentPlanService implements OnModuleInit {
     if (!Object.keys(upd).length) return { id, status: item.status };
     Object.assign(upd, publishedAtPatch(upd.status, item.status));
     await this.repo.update(id, upd);
-    if (upd.status && upd.status !== item.status) await this.syncCopyTasks([id], true);
+    if (upd.status && upd.status !== item.status) {
+      await this.syncCopyTasks([id], ContentPlanService.leftFinal(item.status, upd.status));
+    }
     // След в истории задачи (27.11.2026): перенос и отметку исполнителя из
     // «Моих задач» журнал не видел — в отличие от правок из умного календаря
     // (smartUpdateItem), и в «Истории» карточки их не было.
@@ -1054,7 +1062,9 @@ export class ContentPlanService implements OnModuleInit {
     }
     // Копия — вслед за статусом карточки (17.12.2026). После syncTaskForItem:
     // он мог завести копию заново.
-    if (after.status !== before.status) await this.syncCopyTasks([id], true);
+    if (after.status !== before.status) {
+      await this.syncCopyTasks([id], ContentPlanService.leftFinal(before.status, after.status));
+    }
     if (after.status === ContentPlanStatus.PUBLISHED && before.status !== ContentPlanStatus.PUBLISHED) {
       await this.closeShootAfterEdit(after, updatedById ? { id: updatedById } : null);
     }
@@ -1274,7 +1284,9 @@ export class ContentPlanService implements OnModuleInit {
     Object.assign(set, publishedAtPatch(set.status, before?.status));
     if (Object.keys(set).length) await this.repo.update(id, set);
     // Копия — вслед за статусом карточки (17.12.2026).
-    if (set.status && set.status !== before?.status) await this.syncCopyTasks([id], true);
+    if (set.status && set.status !== before?.status) {
+      await this.syncCopyTasks([id], ContentPlanService.leftFinal(before?.status, set.status));
+    }
     // Авто-съёмка при переносе рилса: если съёмки нет (удалили) или она без даты (сняли) —
     // создаём/возвращаем на X−1. Если съёмка на дате — НЕ двигаем (остаётся на месте).
     const item = await this.repo.findOne({ where: { id } });

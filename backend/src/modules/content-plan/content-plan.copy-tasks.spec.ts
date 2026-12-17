@@ -46,6 +46,8 @@ describe('копии публикаций: SQL', () => {
   it('вышла — копия «готово», сдана в момент публикации; закрытые не трогаем', () => {
     expect(CLOSE_PUBLISHED_COPIES_SQL).toContain(`SET status = 'done'`);
     expect(CLOSE_PUBLISHED_COPIES_SQL).toContain(`"completedAt" = COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt"`);
+    // Аналитика датирует сданное по updatedAt — то же время, не день выкладки.
+    expect(CLOSE_PUBLISHED_COPIES_SQL).toContain(`"updatedAt" = COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt"`);
     expect(CLOSE_PUBLISHED_COPIES_SQL).toContain(`ci."taskId" = t.id`);
     expect(CLOSE_PUBLISHED_COPIES_SQL).toContain(`ci.status::text = 'published'`);
     expect(CLOSE_PUBLISHED_COPIES_SQL).toContain(`t.status::text NOT IN ('done', 'cancelled')`);
@@ -95,11 +97,27 @@ describe('копии публикаций: сверка', () => {
 });
 
 describe('копии публикаций: смена статуса карточки', () => {
-  it('умный календарь: «опубликовано» — копия сверяется по этой карточке', async () => {
+  it('умный календарь: «опубликовано» — копия закрывается по этой карточке', async () => {
     const { svc } = make([reel()]);
     svc.syncCopyTasks = jest.fn(async () => 1);
     await svc.smartUpdateItem('reel', { status: ContentPlanStatus.PUBLISHED });
+    expect(svc.syncCopyTasks).toHaveBeenCalledWith(['reel'], false);
+  });
+
+  it('умный календарь: вернули из «опубликовано» в план — копию открыть', async () => {
+    const { svc } = make([reel({ status: 'published' })]);
+    svc.syncCopyTasks = jest.fn(async () => 1);
+    await svc.smartUpdateItem('reel', { status: ContentPlanStatus.PLANNED });
     expect(svc.syncCopyTasks).toHaveBeenCalledWith(['reel'], true);
+  });
+
+  it('открываем только при выходе из «вышла/отменена»: смена между рабочими статусами — нет', () => {
+    expect(ContentPlanService.leftFinal('published', 'planned')).toBe(true);
+    expect(ContentPlanService.leftFinal('cancelled', 'planned')).toBe(true);
+    expect(ContentPlanService.leftFinal('planned', 'in_production')).toBe(false);
+    expect(ContentPlanService.leftFinal('planned', 'published')).toBe(false);
+    expect(ContentPlanService.leftFinal('published', 'cancelled')).toBe(false);
+    expect(ContentPlanService.leftFinal('published', null)).toBe(false);
   });
 
   it('умный календарь: только перенос даты — копию не трогаем', async () => {
@@ -113,8 +131,9 @@ describe('копии публикаций: смена статуса карто�
     const { svc } = make([reel()]);
     svc.syncCopyTasks = jest.fn(async () => 1);
     await svc.updateMyWork('u', 'reel', { done: true });
-    expect(svc.syncCopyTasks).toHaveBeenCalledWith(['reel'], true);
+    expect(svc.syncCopyTasks).toHaveBeenLastCalledWith(['reel'], false);
     await svc.updateMyWork('u', 'reel', { done: false });
+    expect(svc.syncCopyTasks).toHaveBeenLastCalledWith(['reel'], true);
     expect(svc.syncCopyTasks).toHaveBeenCalledTimes(2);
   });
 });

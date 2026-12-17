@@ -9,9 +9,9 @@
  *
  *  • карточка опубликована → копия «готово», сдана в момент публикации;
  *  • карточка отменена → копия отменена;
- *  • карточку вернули в работу → копия снова «новая». Только при явной смене
- *    статуса карточки, не в общей сверке: копию, которую закрыли руками,
- *    сверка не открывает.
+ *  • карточку вернули из «опубликовано»/«отменено» в работу → копия снова
+ *    «новая». Только при такой смене статуса карточки, не в общей сверке и не
+ *    при смене между рабочими статусами: копию, закрытую руками, не открываем.
  *
  * В KPI, целях и профиле копии не считаются (tasks/task-ontime.sql.ts) —
  * от закрытия цифры KPI не меняются.
@@ -21,11 +21,15 @@
  */
 const NOW_UTC = `(now() AT TIME ZONE 'UTC')`;
 
+/** Время правки = время сдачи: аналитика датирует сданное по updatedAt, и
+ *  разовое закрытие старых копий не должно лечь на день выкладки. */
+const PUBLISHED_AT = `COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt", ${NOW_UTC})`;
+
 export const CLOSE_PUBLISHED_COPIES_SQL = `
   UPDATE tasks t
      SET status = 'done',
-         "completedAt" = COALESCE(ci."publishedAt" AT TIME ZONE 'UTC', ci."updatedAt", ${NOW_UTC}),
-         "updatedAt" = ${NOW_UTC}
+         "completedAt" = ${PUBLISHED_AT},
+         "updatedAt" = ${PUBLISHED_AT}
     FROM content_plan_items ci
    WHERE ci."taskId" = t.id
      AND ci.status::text = 'published'
