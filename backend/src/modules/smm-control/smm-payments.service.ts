@@ -315,6 +315,7 @@ export class SmmPaymentsService {
     const rows: any[] = await this.ds.query(
       `SELECT pp.id, pp."projectId" AS "projectId", pp.ym, pp."partNo" AS "partNo", pp.status,
               to_char(pp."dueDate", 'YYYY-MM-DD') AS "dueDate", pp.amount::float AS amount,
+              COALESCE(pp.discount, 0)::float AS discount,
               CASE WHEN COALESCE(tx.status, 'completed') <> 'cancelled' THEN to_char(tx.date, 'YYYY-MM-DD') END AS "paidAt",
               pp."receivedTxId" AS "receivedTxId"
          FROM finance_planned_payments pp
@@ -323,7 +324,7 @@ export class SmmPaymentsService {
           AND (pp.status = 'expected' OR pp.ym >= $2 OR pp."dueDate" >= $3::date)`,
       [clientIds, shiftMonth(lo, -1), `${shiftMonth(lo, -1)}-01`],
     ).catch((e: any) => { this.logger.warn(`finance calendar plans query failed: ${e?.message || e}`); return []; });
-    return rows.map(r => ({ ...r, partNo: Number(r.partNo) || 1, amount: Number(r.amount) || 0 }));
+    return rows.map(r => ({ ...r, partNo: Number(r.partNo) || 1, amount: Number(r.amount) || 0, discount: Number(r.discount) || 0 }));
   }
 
   /** Поступления по клиентам за месяцы окна — для «получено» без плана и

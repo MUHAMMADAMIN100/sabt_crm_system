@@ -46,6 +46,9 @@ import { FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
 import {
+  checkPrepay, coverOf, prepayGroupOf, prepayHistoryText, prepayMonths, splitPrepay,
+} from './smm-prepay.logic';
+import {
   DirSums, INCOME_DIRS, journalMonths, maintenanceNotCame, matrixWindowStart, receivedOutsideMonth, unpaidByMonth,
 } from './income-expected.logic';
 import {
@@ -759,6 +762,10 @@ export class FinanceService implements OnModuleInit {
       "createdAt" timestamptz DEFAULT now())`);
     await run(`ALTER TABLE finance_planned_payments ADD COLUMN IF NOT EXISTS "dueDate" date`);
     await run(`ALTER TABLE finance_planned_payments ADD COLUMN IF NOT EXISTS "stageId" varchar(40)`);
+    // Оплата SMM вперёд со скидкой (17.12.2026): скидка месяца и признак
+    // предоплаты (см. smm-prepay.logic). То же делает миграция SmmPrepay.
+    await run(`ALTER TABLE finance_planned_payments ADD COLUMN IF NOT EXISTS discount numeric(15,2) NOT NULL DEFAULT 0`);
+    await run(`ALTER TABLE finance_planned_payments ADD COLUMN IF NOT EXISTS prepay boolean NOT NULL DEFAULT false`);
 
     // Инвентарь (оборудование + линейная амортизация).
     await run(`CREATE TABLE IF NOT EXISTS finance_assets (
@@ -2341,7 +2348,7 @@ export class FinanceService implements OnModuleInit {
           const prevYm = [...new Set(pPlans.filter(x => x.ym < ym).map(x => x.ym))].sort().pop();
           if (prevYm) {
             const prev = pPlans.filter(x => x.ym === prevYm);
-            const prevPaid = r2(prev.filter(x => x.status === 'received').reduce((s, x) => s + Number(x.amount), 0));
+            const prevPaid = r2(prev.filter(x => x.status === 'received').reduce((s, x) => s + coverOf(x), 0));
             const unclosed = tariff > 0 && prevPaid < tariffFor(p, prevYm) - 0.005;
             const closedThisYm = !!p.cycleAnchor && ymOf(p.cycleAnchor) === ym;
             if (unclosed || closedThisYm) cyclePlans = prev;
@@ -2363,6 +2370,8 @@ export class FinanceService implements OnModuleInit {
         };
         const paidLife = r2(pPlans.filter(x => x.status === 'received').reduce((s, x) => s + Number(x.amount), 0));
         const cyclePaid = r2(cyclePlans.filter(x => x.status === 'received').reduce((s, x) => s + Number(x.amount), 0));
+        // Закрыт ли цикл: деньги + скидка оплаты вперёд (17.12.2026).
+        const cycleCover = r2(cyclePlans.filter(x => x.status === 'received').reduce((s, x) => s + coverOf(x), 0));
         // Ближайший ожидаемый платёж ЛЮБОГО месяца: у частично оплаченных
         // остаток может числиться в прошлом месяце — иначе срок не виден
         // (жалоба «не показывает, когда должны»).
@@ -2382,7 +2391,7 @@ export class FinanceService implements OnModuleInit {
           },
           pPlans.map(x => ({
             id: x.id, projectId: p.id, ym: x.ym, partNo: x.partNo, status: x.status,
-            dueDate: x.dueDate ?? null, amount: Number(x.amount), paidAt: null,
+            dueDate: x.dueDate ?? null, amount: Number(x.amount), discount: Number(x.discount) || 0, paidAt: null,
           })),
           today,
         ).find(it => it.state !== 'paid') ?? null;
@@ -2411,13 +2420,24 @@ export class FinanceService implements OnModuleInit {
             .filter(x => x.status === 'received')
             .sort((a, b) => a.partNo - b.partNo || ((a.createdAt?.getTime?.() ?? 0) - (b.createdAt?.getTime?.() ?? 0)))
             .map(x => ({ plannedId: x.id, amount: Number(x.amount), partNo: x.partNo, txId: x.receivedTxId })),
+          // Месяц отображаемого цикла (17.12.2026): с него начинается оплата
+          // вперёд из окна «Отметить оплату».
+          cycleYm: cyclePlans[0]?.ym ?? ym,
           // Дата цикла «катится»: контракт 20.01 → в просмотре февраля 20.02.
           cycleDate: this.smmCycleDate(p, ym),
           part1: partOf(1), part2: partOf(2), paidLife, monthPaid: cyclePaid,
           nextDue: nextPlan ? { plannedId: nextPlan.id, ym: nextPlan.ym, amount: Number(nextPlan.amount), dueDate: nextPlan.dueDate ?? null } : null,
           // «Оплачено» — про отображаемый цикл (не пожизненно).
-          fullyPaid: tariff > 0 && cyclePaid >= tariffFor(p, cyclePlans[0]?.ym ?? ym) - 0.005,
+          fullyPaid: tariff > 0 && cycleCover >= tariffFor(p, cyclePlans[0]?.ym ?? ym) - 0.005,
           alert: this.smmAlert(p, pPlans, today),
+          // Оплата вперёд, которой закрыт отображаемый цикл (17.12.2026): за
+          // какие месяцы, сколько пришло и какая скидка; isFirst — месяц, с
+          // которого она начинается (там видна скидка).
+          prepaid: (() => {
+            const pre = cyclePlans.find(x => x.status === 'received' && x.prepay && x.receivedTxId);
+            const g = pre ? prepayGroupOf(pPlans, pre.receivedTxId) : null;
+            return g ? { ...g, isFirst: g.fromYm === pre!.ym, cycleYm: pre!.ym, plannedId: pre!.id } : null;
+          })(),
         };
       });
       // Свежая дата — сверху. Сортируем по отображаемой дате цикла, чтобы
@@ -2433,7 +2453,19 @@ export class FinanceService implements OnModuleInit {
       // «обнуляется» сразу после постановки проекта на паузу (баг).
       const dirIds = new Set(projects.map(p => p.id));
       const monthReceived = planned.filter(x => x.projectId && dirIds.has(x.projectId) && x.ym === ym && x.status === 'received');
-      const receivedCash = r2(monthReceived.filter(x => x.receivedTxId).reduce((s, x) => s + Number(x.amount), 0));
+      // Оплата вперёд (17.12.2026) — доход месяца оплаты, как на счёте
+      // (решение владельца): вся сумма операции в месяце её даты, а не доля
+      // в каждом оплаченном месяце.
+      const prepayTxIds = [...new Set(planned
+        .filter(x => x.projectId && dirIds.has(x.projectId) && x.status === 'received' && x.prepay && x.receivedTxId)
+        .map(x => x.receivedTxId as string))];
+      const prepayTx = prepayTxIds.length
+        ? (await this.txRepo.find({ where: { id: In(prepayTxIds) } })).filter(t => isPostedFinanceTransaction(t))
+        : [];
+      const prepayCash = r2(prepayTx.filter(t => ymOf(String(t.date)) === ym).reduce((s, t) => s + Number(t.amount), 0));
+      const receivedCash = r2(monthReceived
+        .filter(x => x.receivedTxId && !x.prepay)
+        .reduce((s, x) => s + Number(x.amount), 0) + prepayCash);
       const spentOffAccount = r2(monthReceived.filter(x => !x.receivedTxId).reduce((s, x) => s + Number(x.amount), 0));
       // Итоги частей — по планам, отображаемым в ячейках строк (включая
       // перетёкшие циклы прошлого месяца), чтобы tfoot совпадал с таблицей.
@@ -2457,8 +2489,11 @@ export class FinanceService implements OnModuleInit {
       const remainingSum = r2(rows.reduce((s, r) => s + r.remaining, 0));
       const overdueSum = r2(rows.reduce((s, r) => s + r.overdue, 0));
       const receivedInactive = r2(monthReceived
-        .filter(x => x.receivedTxId && !activeIds.has(x.projectId as string))
-        .reduce((s, x) => s + Number(x.amount), 0));
+        .filter(x => x.receivedTxId && !x.prepay && !activeIds.has(x.projectId as string))
+        .reduce((s, x) => s + Number(x.amount), 0)
+        + prepayTx
+          .filter(t => ymOf(String(t.date)) === ym && !activeIds.has(t.projectId as string))
+          .reduce((s, t) => s + Number(t.amount), 0));
       return {
         kind: 'smm', rows: rowsOut,
         summary: {
@@ -2641,7 +2676,7 @@ export class FinanceService implements OnModuleInit {
     if (p.cycleAnchor && due <= p.cycleAnchor) return null;
     // До начала контракта долгов нет.
     if (!p.cycleAnchor && p.contractDate && due < p.contractDate) return null;
-    const recv = pPlans.filter(x => x.ym === ymOf(due) && x.status === 'received').reduce((s, x) => s + Number(x.amount), 0);
+    const recv = pPlans.filter(x => x.ym === ymOf(due) && x.status === 'received').reduce((s, x) => s + coverOf(x), 0);
     if (recv >= tariffFor(p, ymOf(due)) - 0.005) return null;
     if (recv <= 0) return 'pay';
     const daysIn = Math.floor((new Date(today).getTime() - new Date(due).getTime()) / 86400000);
@@ -3147,7 +3182,7 @@ export class FinanceService implements OnModuleInit {
     const plans: FinPlan[] = planned.filter(p => p.projectId).map(p => ({
       id: p.id, projectId: p.projectId!, ym: p.ym, partNo: Number(p.partNo) || 1, status: p.status,
       dueDate: p.dueDate ? String(p.dueDate).slice(0, 10) : null, amount: Number(p.amount) || 0,
-      paidAt: null, receivedTxId: p.receivedTxId ?? null,
+      discount: Number(p.discount) || 0, paidAt: null, receivedTxId: p.receivedTxId ?? null,
     }));
     const txs: FinTx[] = postedTx.filter(t => t.projectId && t.type === FinanceTxType.INCOME).map(t => ({
       id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0,
@@ -3656,8 +3691,9 @@ export class FinanceService implements OnModuleInit {
         // цикла — тариф месяца ym по истории проекта (оплаченные циклы — по
         // старому тарифу), а не сегодняшний.
         const paidElsewhere = receivedOutsideMonth(
+          // Скидка оплаты вперёд закрывает месяц так же, как деньги (17.12.2026).
           plans.filter(pp => pp.projectId === project.id).map(pp => ({
-            ym: pp.ym, status: pp.status, amount: Number(pp.amount) || 0, receivedTxId: pp.receivedTxId ?? null,
+            ym: pp.ym, status: pp.status, amount: coverOf(pp), receivedTxId: pp.receivedTxId ?? null,
           })),
           ym, incomeTxDate);
         const remaining = Math.max(0, tariffFor(project, ym) - received - paidElsewhere);
@@ -4231,7 +4267,13 @@ export class FinanceService implements OnModuleInit {
       // Идемпотентно восстанавливаем связанные планы даже после сбоя старой
       // неатомарной версии отмены.
       const linked = await ppRepo.find({ where: { receivedTxId: id } });
-      for (const p of linked) {
+      // Оплата вперёд (17.12.2026): первый месяц снова ждёт оплату по тарифу,
+      // остальные месяцы группы удаляются.
+      // Обычные планы отбираем ДО отмены группы: вернувшийся в «ждём» первый
+      // месяц уже не prepay и второй раз обрабатываться не должен.
+      const plain = linked.filter(x => !x.prepay);
+      if (plain.length < linked.length) await this.undoPrepayGroup(em, id);
+      for (const p of plain) {
         if (p.auto) await ppRepo.delete(p.id);
         else {
           p.status = 'expected';
@@ -4281,6 +4323,13 @@ export class FinanceService implements OnModuleInit {
    *  чтобы она отображалась в таблице SMM (категория smm1/smm2 + проект). */
   private async syncSmmPartLink(txId: string, prevDate?: string | null) {
     const tx = await this.txRepo.findOne({ where: { id: txId } });
+    // Операция оплаты вперёд (17.12.2026): на неё ссылаются несколько
+    // месяцев — правка суммы делит её заново, второй план не создаём.
+    const prepayGroup = (await this.ppRepo.find({ where: { receivedTxId: txId } })).filter(x => x.prepay);
+    if (prepayGroup.length) {
+      await this.resplitPrepay(prepayGroup, tx);
+      return;
+    }
     const existing = await this.ppRepo.findOne({ where: { auto: true, receivedTxId: txId } });
     // Оплата уже связана с плановой через «Получено»/«Оплатить» (14.11.2026):
     // второй план на ту же операцию не создаём (смена категории на «SMM
@@ -4490,7 +4539,8 @@ export class FinanceService implements OnModuleInit {
     const yms = received.map(x => x.ym).sort();
     const lastYm = yms[yms.length - 1];
     const cycleParts = received.filter(x => x.ym === lastYm);
-    const cycleReceived = r2(cycleParts.reduce((s, x) => s + Number(x.amount), 0));
+    // Деньги + скидка оплаты вперёд (17.12.2026): скидка — не долг клиента.
+    const cycleReceived = r2(cycleParts.reduce((s, x) => s + coverOf(x), 0));
     const monthPlans = plans.filter(x => x.ym === lastYm);
     // Тариф этого цикла (02.12.2026): после смены тарифа закрытые циклы
     // считаются по старому.
@@ -4618,7 +4668,7 @@ export class FinanceService implements OnModuleInit {
         byYm.get(x.ym)!.push(x);
       }
       const coveredYms = [...byYm.keys()]
-        .filter(ym => byYm.get(ym)!.reduce((s, x) => s + Number(x.amount), 0) >= tariffFor(p, ym) - 0.005)
+        .filter(ym => byYm.get(ym)!.reduce((s, x) => s + coverOf(x), 0) >= tariffFor(p, ym) - 0.005)
         .sort();
       const lastYm = coveredYms[coveredYms.length - 1];
       if (lastYm) {
@@ -4626,7 +4676,7 @@ export class FinanceService implements OnModuleInit {
         const parts: Array<{ date: string; amount: number; created: number }> = [];
         for (const x of byYm.get(lastYm)!) {
           const tx = x.receivedTxId ? await txRepo.findOne({ where: { id: x.receivedTxId } }) : null;
-          parts.push({ date: tx?.date || fallbackDate, amount: Number(x.amount), created: x.createdAt?.getTime?.() ?? 0 });
+          parts.push({ date: tx?.date || fallbackDate, amount: coverOf(x), created: x.createdAt?.getTime?.() ?? 0 });
         }
         parts.sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
         let acc = 0;
@@ -4665,7 +4715,7 @@ export class FinanceService implements OnModuleInit {
 
       const sums = new Map<string, number>();
       for (const x of plans.filter(y => y.status === 'received')) {
-        sums.set(x.ym, (sums.get(x.ym) ?? 0) + Number(x.amount));
+        sums.set(x.ym, (sums.get(x.ym) ?? 0) + coverOf(x));
       }
       const coveredYms = [...sums.entries()].filter(([ym, s]) => s >= tariffFor(p, ym) - 0.005).map(([ym]) => ym).sort();
       const lastCovered = coveredYms[coveredYms.length - 1] ?? null;
@@ -4909,11 +4959,17 @@ export class FinanceService implements OnModuleInit {
     });
   }
 
-  async unreceivePlannedPayment(id: string) {
+  async unreceivePlannedPayment(id: string, actor?: { id?: string | null; name?: string | null } | null) {
     return this.ds.transaction(async (em) => {
       const ppRepo = em.getRepository(FinancePlannedPayment);
       const pp = await ppRepo.findOne({ where: { id } });
       if (!pp) throw new NotFoundException('Плановая оплата не найдена');
+      // Оплата вперёд отменяется только целиком (17.12.2026): у всех её
+      // месяцев одна операция.
+      if (pp.prepay && pp.receivedTxId) {
+        const back = await this.undoPrepayGroup(em, pp.receivedTxId, actor);
+        if (back) return { ...back, amount: Number(back.amount) };
+      }
       if (pp.receivedTxId) {
         await em.getRepository(FinanceTransaction).update(pp.receivedTxId, { status: FinanceTxStatus.CANCELLED });
       }
@@ -4928,11 +4984,17 @@ export class FinanceService implements OnModuleInit {
     });
   }
 
-  async removePlannedPayment(id: string) {
+  async removePlannedPayment(id: string, actor?: { id?: string | null; name?: string | null } | null) {
     return this.ds.transaction(async (em) => {
       const ppRepo = em.getRepository(FinancePlannedPayment);
       const pp = await ppRepo.findOne({ where: { id } });
       if (!pp) throw new NotFoundException('Плановая оплата не найдена');
+      // Месяц оплаты вперёд не удаляется по одному (17.12.2026): отменяем
+      // всю оплату, как «↩».
+      if (pp.prepay && pp.receivedTxId) {
+        const back = await this.undoPrepayGroup(em, pp.receivedTxId, actor);
+        if (back) return { ok: true, projectId: back.projectId ?? null, dismiss: null };
+      }
       // Удалили ожидаемый план SMM — запоминаем, чтобы сверка не создала его
       // снова и не прислала «Цикл оплачен» повторно (15.11.2026). Есть оплаты
       // в этом месяце — это остаток цикла (при данной сумме), нет — план цикла.
@@ -4941,7 +5003,7 @@ export class FinanceService implements OnModuleInit {
         const project = await em.getRepository(FinanceProject).findOne({ where: { id: pp.projectId } });
         if (project?.direction === 'smm') {
           const sameYm = await ppRepo.find({ where: { projectId: pp.projectId, ym: pp.ym } });
-          const received = r2(sameYm.filter(x => x.status === 'received').reduce((s, x) => s + Number(x.amount), 0));
+          const received = r2(sameYm.filter(x => x.status === 'received').reduce((s, x) => s + coverOf(x), 0));
           dismiss = received > 0 ? { ym: pp.ym, kind: 'rest', received } : { ym: pp.ym, kind: 'next' };
         }
       }
@@ -5005,6 +5067,134 @@ export class FinanceService implements OnModuleInit {
       if (res.projectId) await this.ensureSmmFollowUps(res.projectId);
       return res;
     });
+  }
+
+  /** Оплата SMM вперёд на несколько месяцев со скидкой (решение владельца
+   *  17.12.2026). Деньги — одной операцией дохода на всю сумму: это доход
+   *  месяца оплаты, как на счёте. Каждый оплаченный месяц — полученный план
+   *  со своей долей и скидкой (prepay = true, одна операция на всех).
+   *  Ожидаемые планы этих месяцев закрываются; следующий платёж — после
+   *  оплаченных месяцев по тарифу (ensureSmmFollowUps). */
+  async prepaySmm(dto: any, actor?: { id?: string | null; name?: string | null } | null) {
+    if (!dto.projectId) throw new BadRequestException('Укажите проект');
+    if (!dto.accountId) throw new BadRequestException('Укажите счёт');
+    const startYm = String(dto.startYm || '');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(startYm)) throw new BadRequestException('Укажите первый оплаченный месяц');
+    const date = String(dto.date || todayISO()).slice(0, 10);
+    // Будущая дата — та же «оплата нигде», что и у «Получено» (15.11.2026).
+    if (date > todayISO()) throw new BadRequestException('Дата оплаты не может быть в будущем — проведите её, когда деньги придут');
+    const amount = r2(Number(dto.amount));
+    const result = await this.ds.transaction(async (em) => {
+      const projRepo = em.getRepository(FinanceProject);
+      const ppRepo = em.getRepository(FinancePlannedPayment);
+      // Сверки цикла проекта идут по очереди — та же блокировка, что у
+      // ensureSmmFollowUps и «Оплатить сразу». Повторное нажатие ждёт её и
+      // дальше упирается в «уже есть оплата».
+      await em.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [`fin-smm:${dto.projectId}`]);
+      const p = await projRepo.findOne({ where: { id: dto.projectId } });
+      if (!p) throw new NotFoundException('Проект не найден');
+      if (p.direction !== 'smm') throw new BadRequestException('Оплата вперёд — только у SMM-проектов');
+      if (p.archived || ['done', 'archived'].includes(p.status || '')) {
+        throw new BadRequestException('Проект в архиве — сначала верните его в работу');
+      }
+      const months = prepayMonths(startYm, Number(dto.months)).map(ym => ({ ym, tariff: tariffFor(p, ym) }));
+      const check = checkPrepay(amount, months);
+      if (!check.ok) throw new BadRequestException(check.error);
+      await this.assertAccountUsable(dto.accountId, em);
+
+      const plans = await ppRepo.find({ where: { projectId: p.id } });
+      const yms = new Set(months.map(m => m.ym));
+      const busy = plans.filter(x => yms.has(x.ym) && x.status === 'received').map(x => x.ym).sort()[0];
+      if (busy) {
+        throw new BadRequestException(`За ${ymNominative(busy)} уже есть оплата — начните оплату вперёд с месяца, за который клиент ещё не платил`);
+      }
+      const group = { fromYm: months[0].ym, toYm: months[months.length - 1].ym, total: amount, discount: check.discount };
+      const text = prepayHistoryText(group);
+      const comment = String(dto.comment || '').trim() || `Оплата вперёд ${text} — ${p.name}`;
+      const tx = await this.buildLinkedTx(em, { projectId: p.id, amount }, dto.accountId, date, comment);
+      // Ожидаемые планы оплаченных месяцев закрыты этой оплатой. Срок плана
+      // первого месяца храним у его полученной части: отмена вернёт месяц
+      // с тем же сроком.
+      const open = plans.filter(x => yms.has(x.ym) && x.status === 'expected');
+      const firstDue = open.filter(x => x.ym === startYm && x.dueDate).map(x => String(x.dueDate)).sort()[0] ?? null;
+      if (open.length) await ppRepo.delete(open.map(x => x.id));
+      const split = splitPrepay(amount, months);
+      for (const [i, row] of split.entries()) {
+        await ppRepo.save(ppRepo.create({
+          projectId: p.id, ym: row.ym, partNo: 1, amount: row.amount, discount: row.discount,
+          status: 'received', receivedTxId: tx.id, auto: false, prepay: true,
+          dueDate: i === 0 ? firstDue : null,
+        }));
+      }
+      // История проекта: «Оплата вперёд: дек.–фев.: 14 850 с., скидка 1 650 с.».
+      const history = appendHistory(p.history, {
+        at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null,
+        changes: [{ field: 'prepaid', from: null, to: text }],
+      });
+      await projRepo.update(p.id, { history } as any);
+      return {
+        ok: true, projectId: p.id, txId: tx.id, fromYm: group.fromYm, toYm: group.toYm,
+        months: months.length, total: amount, full: check.full, discount: check.discount,
+      };
+    });
+    // После коммита: якорь цикла и план следующего платежа после оплаченных месяцев.
+    await this.ensureSmmFollowUps(result.projectId);
+    return result;
+  }
+
+  /** Отменить оплату вперёд целиком (17.12.2026): операция отменяется, первый
+   *  оплаченный месяц снова ждёт оплату по тарифу (с прежним сроком), остальные
+   *  месяцы группы удаляются — их план появится сам, когда до них дойдёт цикл.
+   *  Возвращает вернувшийся в «ждём» план или null, если группы нет. */
+  private async undoPrepayGroup(
+    em: EntityManager, txId: string, actor?: { id?: string | null; name?: string | null } | null,
+  ): Promise<FinancePlannedPayment | null> {
+    const ppRepo = em.getRepository(FinancePlannedPayment);
+    const group = (await ppRepo.find({ where: { receivedTxId: txId } }))
+      .filter(x => x.prepay)
+      .sort((a, b) => a.ym.localeCompare(b.ym));
+    if (!group.length) return null;
+    const summary = prepayGroupOf(group, txId);
+    const projRepo = em.getRepository(FinanceProject);
+    const p = group[0].projectId ? await projRepo.findOne({ where: { id: group[0].projectId } }) : null;
+    await em.getRepository(FinanceTransaction).update(txId, { status: FinanceTxStatus.CANCELLED });
+    const [first, ...rest] = group;
+    if (rest.length) await ppRepo.delete(rest.map(x => x.id));
+    first.amount = p ? tariffFor(p, first.ym) : coverOf(first);
+    first.discount = 0;
+    first.prepay = false;
+    first.status = 'expected';
+    first.receivedTxId = null;
+    first.auto = false;
+    await ppRepo.save(first);
+    if (p && summary) {
+      const history = appendHistory(p.history, {
+        at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null,
+        changes: [{ field: 'prepaidCancelled', from: prepayHistoryText(summary), to: null }],
+      });
+      await projRepo.update(p.id, { history } as any);
+    }
+    return first;
+  }
+
+  /** Сумму операции оплаты вперёд поправили в журнале (17.12.2026): делим её
+   *  по месяцам заново и пересчитываем скидку каждого месяца. */
+  private async resplitPrepay(group: FinancePlannedPayment[], tx: FinanceTransaction | null) {
+    if (!tx || !isPostedFinanceTransaction(tx) || tx.type !== FinanceTxType.INCOME || !(Number(tx.amount) > 0)) return;
+    const total = r2(group.reduce((s, x) => s + Number(x.amount), 0));
+    const projectId = group[0].projectId;
+    if (!projectId || Math.abs(total - Number(tx.amount)) <= 0.005) {
+      if (projectId) await this.ensureSmmFollowUps(projectId);
+      return;
+    }
+    const p = await this.projRepo.findOne({ where: { id: projectId } });
+    if (!p) return;
+    const sorted = [...group].sort((a, b) => a.ym.localeCompare(b.ym));
+    const split = splitPrepay(Number(tx.amount), sorted.map(x => ({ ym: x.ym, tariff: tariffFor(p, x.ym) })));
+    for (const [i, row] of split.entries()) {
+      await this.ppRepo.update(sorted[i].id, { amount: row.amount, discount: row.discount });
+    }
+    await this.ensureSmmFollowUps(projectId);
   }
 
   /** Отменить все оплаты проекта (кнопка «Отменить оплату» у разовых работ):
@@ -7916,6 +8106,8 @@ export class FinanceService implements OnModuleInit {
         receivedTxId: live ? p.receivedTxId : null,
         receivedTx: live ? { no: live.no, date: live.date, amount: live.amount, account: live.accountName } : null,
         auto: !!p.auto,
+        prepay: !!p.prepay,
+        discount: r2(Number(p.discount) || 0),
       };
     });
 

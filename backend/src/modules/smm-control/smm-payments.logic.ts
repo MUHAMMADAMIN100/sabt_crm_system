@@ -32,6 +32,8 @@ export interface FinPlan {
   status: string;
   dueDate: string | null;
   amount: number;
+  /** Скидка месяца при оплате вперёд (17.12.2026): закрывает месяц, как деньги. */
+  discount?: number;
   /** Дата операции, которой платёж получен (finance_transactions.date).
    *  Операция отменена или удалена — null. */
   paidAt: string | null;
@@ -314,8 +316,15 @@ export function paymentItems(client: FinClient, plans: FinPlan[], today: string,
   }
 
   const since = addDays(today, -paidDays);
-  for (const x of mine) {
+  // Оплата вперёд (17.12.2026) — одна операция на несколько месяцев:
+  // «оплачено» показываем один раз, а не на каждый месяц.
+  const shownTx = new Set<string>();
+  for (const x of [...mine].sort((a, b) => a.ym.localeCompare(b.ym))) {
     if (x.status !== 'received' || !x.paidAt || x.paidAt < since || x.paidAt > today) continue;
+    if (x.receivedTxId) {
+      if (shownTx.has(x.receivedTxId)) continue;
+      shownTx.add(x.receivedTxId);
+    }
     items.push({
       key: `plan:${x.id}`, date: x.dueDate || x.paidAt, dueDate: x.dueDate,
       partNo: x.partNo === 2 ? 2 : 1, state: 'paid', paidAt: x.paidAt,
@@ -338,9 +347,10 @@ function calendarDue(client: FinClient, mine: FinPlan[], today: string): PayItem
   const day = dayOf(anchor);
   if (tariff <= 0 || !anchor || day === null) return null;
 
+  // Деньги + скидка оплаты вперёд (17.12.2026): скидка — не долг клиента.
   const received = (ym: string) => mine
     .filter(x => x.ym === ym && x.status === 'received')
-    .reduce((s, x) => s + (Number(x.amount) || 0), 0);
+    .reduce((s, x) => s + (Number(x.amount) || 0) + (Number(x.discount) || 0), 0);
   // Срок не позже последней полной оплаты уже покрыт ею; до начала договора
   // долгов нет.
   const open = (due: string) =>

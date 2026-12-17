@@ -65,6 +65,19 @@ export interface ReportPlan {
   receivedTx: { no: number; date: string; amount: number; account: string | null } | null;
   receivedTxId: string | null;
   auto: boolean;
+  /** Месяц оплаты SMM вперёд (17.12.2026): одна операция на несколько
+   *  месяцев, у месяца — своя доля и скидка. */
+  prepay?: boolean;
+  discount?: number;
+}
+
+/** Сколько получено по плановой оплате для отчёта (17.12.2026). Обычно —
+ *  сумма операции; у месяца оплаты вперёд — его доля: операция одна на все
+ *  оплаченные месяцы, иначе «Получено всего» считало её столько раз, сколько
+ *  месяцев. */
+export function reportPlanGot(p: Pick<ReportPlan, 'amount' | 'receivedTx' | 'prepay'>): number {
+  if (p.prepay) return p.amount;
+  return p.receivedTx ? p.receivedTx.amount : p.amount;
 }
 
 export interface ReportPayrollRow {
@@ -926,7 +939,7 @@ export async function buildFinanceReport(input: FinanceReportInput): Promise<Buf
   for (const p of input.plans) {
     const x = byClient.get(p.project) || { direction: p.direction, manager: p.manager, status: p.projectStatus, planned: 0, received: 0, overdue: 0, overdueN: 0, next: null };
     if (p.status === 'received' || p.earning) x.planned = r2(x.planned + p.amount);
-    if (p.status === 'received') x.received = r2(x.received + (p.receivedTx ? p.receivedTx.amount : p.amount));
+    if (p.status === 'received') x.received = r2(x.received + reportPlanGot(p));
     if (p.status === 'expected' && p.earning && p.dueDate && p.dueDate < today) { x.overdue = r2(x.overdue + p.amount); x.overdueN++; }
     if (p.status === 'expected' && p.earning && p.dueDate && p.dueDate >= today && (!x.next || p.dueDate < x.next)) x.next = p.dueDate;
     byClient.set(p.project, x);
@@ -956,9 +969,9 @@ export async function buildFinanceReport(input: FinanceReportInput): Promise<Buf
   ], [...input.plans].sort((a, b) => a.ym.localeCompare(b.ym) || a.project.localeCompare(b.project, 'ru') || a.partNo - b.partNo).map(p => {
     const overdue = p.status === 'expected' && p.earning && !!p.dueDate && p.dueDate < today;
     const status = p.status === 'received'
-      ? (p.receivedTxId ? 'Получено' : 'Отмечено без операции')
+      ? (p.receivedTxId ? (p.prepay ? 'Оплачено вперёд' : 'Получено') : 'Отмечено без операции')
       : !p.earning ? `Не ждём (${p.projectStatus})` : overdue ? 'Просрочено' : 'Ждём';
-    const got = p.receivedTx ? p.receivedTx.amount : 0;
+    const got = p.receivedTx ? reportPlanGot(p) : 0;
     return {
       client: p.project, direction: p.direction, manager: p.manager, tariff: p.tariff, ym: monthLabel(p.ym), part: p.partNo,
       amount: p.amount, due: p.dueDate, status, rDate: p.receivedTx?.date ?? null, rAmount: p.receivedTx ? got : null,

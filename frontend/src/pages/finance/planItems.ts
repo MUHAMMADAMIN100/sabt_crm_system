@@ -66,6 +66,10 @@ export function buildMonthItems(src: PlanSources): any[] {
     // оплата считалась дважды: операцией в месяце прихода и «получено» здесь.
     // Полученное без операции («вне счёта») остаётся в своём месяце.
     if (done && p.receivedTxId && (!paidTx || paidTx.status === 'cancelled')) continue;
+    // Оплата SMM вперёд (17.12.2026): одна операция на несколько месяцев, у
+    // месяца — только доля. Показываем саму операцию целиком (источник 4):
+    // иначе в месяце оплаты стояла доля 4 950 вместо пришедших 14 850.
+    if (done && p.prepay && p.receivedTxId) continue;
     if (p.receivedTxId) linkedTxIds.add(p.receivedTxId);
     let date = paidTx?.date ? String(paidTx.date).slice(0, 10)
       : (p.dueDate ? String(p.dueDate).slice(0, 10) : '');

@@ -36,6 +36,7 @@ const LABELS: Array<{ re: RegExp; method?: string; label: string }> = [
   { re: /\/planned-payments\/[^/]+\/receive/, label: 'Отметил оплату полученной' },
   { re: /\/planned-payments\/[^/]+\/unreceive/, label: 'Отменил получение оплаты' },
   { re: /\/pay-now/, label: 'Провёл оплату (сейчас)' },
+  { re: /\/planned-payments\/prepay$/, label: 'Провёл оплату SMM вперёд (несколько месяцев)' },
   { re: /\/planned-payments/, label: 'Изменил план оплат' },
   { re: /\/projects\/[^/]+$/, method: 'PATCH', label: 'Изменил проект (финансы)' },
   { re: /\/projects\/[^/]+$/, method: 'DELETE', label: 'Архивировал проект (финансы)' },

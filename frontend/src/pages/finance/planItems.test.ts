@@ -409,3 +409,27 @@ describe('Планирование: обслуживание оплачиваю�
     expect(byId(items, 'fc-p-smm-2026-12')).toBeUndefined();
   });
 });
+
+describe('Планирование: оплата SMM вперёд (17.12.2026)', () => {
+  // Клиент 10 ноября заплатил за ноябрь–январь 13 500 со скидкой 10%: одна
+  // операция, у каждого месяца — доля 4 500 и скидка 500.
+  const share = (id: string, ym: string, dueDate: string | null) => ({
+    id, projectId: 'p-smm', ym, dueDate, status: 'received', amount: 4500, discount: 500, prepay: true, receivedTxId: 't-pre',
+  });
+  const planned = [share('nov', '2026-11', '2026-11-05'), share('dec', '2026-12', null), share('jan', '2027-01', null)];
+  const tx = { id: 't-pre', type: 'income', projectId: 'p-smm', date: '2026-11-10', amount: 13500, status: 'completed', comment: 'Оплата вперёд нояб.–янв.' };
+
+  it('в месяце оплаты — вся операция, а не доля месяца', () => {
+    const nov = buildMonthItems(base({ projects: [smm({ tariff: 5000 })], planned, txItems: [tx] }));
+    expect(byId(nov, 'tx-t-pre')).toMatchObject({ amount: 13500, date: '2026-11-10', done: true });
+    expect(byId(nov, 'pp-nov')).toBeUndefined();
+    expect(total(nov, 'income')).toBe(13500);
+  });
+
+  it('оплаченные вперёд месяцы — без прихода и без прогноза по тарифу', () => {
+    for (const calYm of ['2026-12', '2027-01']) {
+      const items = buildMonthItems(base({ calYm, projects: [smm({ tariff: 5000 })], planned, txItems: [] }));
+      expect(total(items, 'income')).toBe(0);
+    }
+  });
+});

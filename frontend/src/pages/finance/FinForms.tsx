@@ -84,6 +84,9 @@ export function projectChangeText(c: { field: string; from: any; to: any; fromYm
     case 'stageAdded': return `Новый этап: ${c.to ?? ''}`;
     case 'stageChanged': return `Этап изменён: ${c.from ?? ''} → ${c.to ?? ''}`;
     case 'stageRemoved': return `Этап удалён: ${c.from ?? ''}`;
+    // Оплата SMM вперёд на несколько месяцев (17.12.2026).
+    case 'prepaid': return `Оплата вперёд: ${c.to ?? ''}`;
+    case 'prepaidCancelled': return `Оплата вперёд отменена: ${c.from ?? ''}`;
     default: return c.field;
   }
 }

@@ -3663,3 +3663,27 @@
 .fin-root .fin-stage-state.ok { color: var(--green); display: inline-flex; align-items: center; gap: 4px; }
 .fin-root .fin-stage-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) { .fin-root .fin-stage > summary::before { transition: none; } }
+
+/* Оплата SMM вперёд на несколько месяцев со скидкой (17.12.2026, макет утверждён). */
+.fin-root .fin-prepay-switch { padding: 14px 20px 0; }
+.fin-root .fin-prepay-toggle,
+.fin-root .fin-prepay .fin-segments { display: flex; width: 100%; margin: 0; }
+.fin-root .fin-prepay-toggle button,
+.fin-root .fin-prepay .fin-segments button { flex: 1 1 0; white-space: nowrap; }
+.fin-root .fin-prepay .field > .mini { display: block; margin-top: 6px; }
+.fin-root .fin-prepay-sum {
+  display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; font-size: 13px;
+  background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 30%, transparent);
+}
+.fin-root .fin-prepay-sum > div { display: flex; justify-content: space-between; gap: 12px; }
+.fin-root .fin-prepay-sum > div > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fin-root .fin-prepay-tag {
+  display: inline-block; font-size: 12px; line-height: 1.35; padding: 2px 8px; border-radius: 7px;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.fin-root .fin-smm-card .fin-prepay-tag { margin-top: 6px; align-self: flex-start; }
+@media (max-width: 720px) {
+  .fin-root .fin-prepay-switch { padding: 12px 16px 0; }
+  .fin-root .fin-prepay-toggle button,
+  .fin-root .fin-prepay .fin-segments button { padding: 6px 8px; }
+}

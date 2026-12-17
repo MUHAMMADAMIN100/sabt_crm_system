@@ -55,6 +55,17 @@ export class FinancePlannedPayment {
   @Column({ type: 'boolean', default: false })
   auto: boolean;
 
+  /** Скидка этого месяца при оплате вперёд (17.12.2026): месяц закрыт, когда
+   *  деньги + скидка ≥ тарифу (smm-prepay.logic coverOf). Обычно 0. */
+  @Column({ type: 'decimal', precision: 15, scale: 2, default: 0 })
+  discount: number;
+
+  /** Месяц оплачен вперёд одной операцией вместе с соседними (17.12.2026):
+   *  все планы предоплаты ссылаются на одну операцию (receivedTxId) и
+   *  отменяются вместе. */
+  @Column({ type: 'boolean', default: false })
+  prepay: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
 }

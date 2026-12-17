@@ -18,6 +18,7 @@ import { CreateProjectStageDto, UpdateProjectStageDto } from './dto/project-stag
 import { UpdatePlannedPaymentDto } from './dto/update-planned-payment.dto';
 import { ReceivePlannedPaymentDto } from './dto/receive-planned-payment.dto';
 import { PayNowDto } from './dto/pay-now.dto';
+import { PrepaySmmDto } from './dto/prepay-smm.dto';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
@@ -178,12 +179,15 @@ export class FinanceController {
   updatePlanned(@Param('id') id: string, @Body() dto: UpdatePlannedPaymentDto) { return this.service.updatePlannedPayment(id, dto); }
   @Post('planned-payments/pay-now')
   payNow(@Body() dto: PayNowDto) { return this.service.payNow(dto); }
+  /** Оплата SMM вперёд на несколько месяцев со скидкой (17.12.2026). */
+  @Post('planned-payments/prepay')
+  prepaySmm(@Body() dto: PrepaySmmDto, @Request() req) { return this.service.prepaySmm(dto, req.user); }
   @Post('planned-payments/:id/receive')
   receivePlanned(@Param('id') id: string, @Body() dto: ReceivePlannedPaymentDto) { return this.service.receivePlannedPayment(id, dto); }
   @Post('planned-payments/:id/unreceive')
-  unreceivePlanned(@Param('id') id: string) { return this.service.unreceivePlannedPayment(id); }
+  unreceivePlanned(@Param('id') id: string, @Request() req) { return this.service.unreceivePlannedPayment(id, req.user); }
   @Delete('planned-payments/:id')
-  removePlanned(@Param('id') id: string) { return this.service.removePlannedPayment(id); }
+  removePlanned(@Param('id') id: string, @Request() req) { return this.service.removePlannedPayment(id, req.user); }
 
   // ─── Справочники: Счета ──────────────────────────────────────────
   @Get('accounts') listAccounts() { return this.service.listAccounts(); }

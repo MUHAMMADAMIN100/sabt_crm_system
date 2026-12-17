@@ -883,6 +883,9 @@ export const financeApi = {
   unreceivePlanned: (id: string) => api.post(`/finance/planned-payments/${id}/unreceive`, {}).then(r => r.data),
   removePlanned: (id: string) => api.delete(`/finance/planned-payments/${id}`).then(r => r.data),
   payNow: (data: any) => api.post('/finance/planned-payments/pay-now', dropEmptyDates(data)).then(r => r.data),
+  /** Оплата SMM вперёд на несколько месяцев со скидкой (17.12.2026). */
+  prepaySmm: (data: { projectId: string; startYm: string; months: number; amount: number; accountId: string; date?: string }) =>
+    api.post('/finance/planned-payments/prepay', dropEmptyDates(data)).then(r => r.data),
 
   // Резервная копия / сброс
   exportAll: () => api.get('/finance/backup/export').then(r => r.data),

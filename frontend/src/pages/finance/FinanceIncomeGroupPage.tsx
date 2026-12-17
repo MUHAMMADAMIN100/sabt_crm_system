@@ -14,6 +14,8 @@ import useNarrow from '@/hooks/useNarrow';
 import SmmManagerCell, { useSmmManagers } from './SmmManagerCell';
 import { splitSmmRows, overdueRows, dueTone, dayMonth, dayMon } from './smmIncome';
 import { BackLink } from '@/lib/navMemory'
+import { PrepayForm, PrepayToggle, canPrepay } from './SmmPrepay';
+import { monthNom, prepayShort, untilLabel } from './smmPrepay';
 
 function useAccounts(): any[] {
   const { data } = useQuery({ queryKey: ['finref', 'accounts'], queryFn: () => financeApi.accounts() });
@@ -470,11 +472,28 @@ function exportSmmCsv(rows: any[], ym: string, managerOf: (financeProjectId: str
  *  итог таблицы не сходился с «Всего за месяц». Проверить: переплата или
  *  тариф изменился без записи. */
 function OverTariff({ row }: { row: any }) {
+  if (row.prepaid) return null;
   const over = (Number(row.monthPaid) || 0) - (Number(row.project?.tariff) || 0);
   if (!(Number(row.project?.tariff) > 0) || over <= 0.005) return null;
   return (
     <span className="mini nowrap" style={{ color: 'var(--amber)' }} title="За цикл пришло больше тарифа: проверьте тариф или переплату">
       +{money(over)} сверх тарифа
+    </span>
+  );
+}
+
+/** Пометка «оплачено вперёд» у строки SMM (17.12.2026): в первом месяце —
+ *  до какого месяца и скидка, в следующих — «заранее» и до какого месяца. */
+function PrepayTag({ row }: { row: any }) {
+  const g = row.prepaid;
+  if (!g) return null;
+  const last = g.cycleYm === g.toYm;
+  const text = g.isFirst
+    ? `вперёд ${untilLabel(g.toYm)}${Number(g.discount) > 0.005 ? ` · скидка ${money(Number(g.discount))}` : ''}`
+    : last ? 'последний оплаченный вперёд' : `оплачен заранее · ${untilLabel(g.toYm)}`;
+  return (
+    <span className="fin-prepay-tag" title={`Оплата вперёд ${prepayShort(g.fromYm, g.toYm)}: ${money(Number(g.total))}${Number(g.discount) > 0.005 ? `, скидка ${money(Number(g.discount))}` : ''}`}>
+      {text}
     </span>
   );
 }
@@ -549,8 +568,19 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
     }
   }
   // На компьютере — тоже с вопросом: это настоящие деньги на счёте.
+  // Оплата вперёд отменяется только целиком (17.12.2026): у всех её месяцев
+  // одна операция — так и спрашиваем.
+  const prepayAsk = (r: any) => finConfirm(
+    `Отменить оплату вперёд за ${prepayShort(r.prepaid.fromYm, r.prepaid.toYm)} целиком — ${money(Number(r.prepaid.total) || 0)}, «${r.project.name}»? Операция на счёте тоже отменится.`,
+    { danger: true, confirmLabel: 'Отменить всю оплату' },
+  );
   async function undoPartAsk(r: any, part: any) {
     await guardUndo([part], async () => {
+      if (r.prepaid) {
+        if (!(await prepayAsk(r))) return;
+        await undoPart(part);
+        return;
+      }
       if (!(await finConfirm(`Отменить оплату ${money(Number(part.amount) || 0)} — «${r.project.name}»?`, { danger: true, confirmLabel: 'Отменить оплату' }))) return;
       await undoPart(part);
     });
@@ -560,6 +590,11 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
     const parts = receivedParts(r);
     if (!parts.length) return;
     await guardUndo(parts, async () => {
+      if (r.prepaid) {
+        if (!(await prepayAsk(r))) return;
+        await undoPart(parts[0]);
+        return;
+      }
       if (!(await finConfirm(`Отменить оплату «${r.project.name}»?`, { danger: true, confirmLabel: 'Отменить оплату' }))) return;
       for (const p of parts) await undoPart(p);
     });
@@ -569,7 +604,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
   function markPaid(r: any) {
     const plan = [r.part1, r.part2].find((p: any) => p && p.status === 'expected')
       ?? (r.nextDue && r.nextDue.ym <= ym ? { plannedId: r.nextDue.plannedId, amount: r.nextDue.amount } : null);
-    if (plan) setReceive(plan);
+    if (plan) setReceive({ ...plan, row: r });
     else setPlanFor({ row: r, partNo: r.part1 ? 2 : 1 });
   }
 
@@ -682,6 +717,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                 {r.due && <span className="mini muted nowrap">след. {dayMon(r.due.date)}</span>}
               </div>
               <OverTariff row={r} />
+              <PrepayTag row={r} />
             </div>
           ))}
 
@@ -763,9 +799,10 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                       {got.length === 1 ? (
                         <>
                           <span className="fin-smm-chip ok"><FinIcon name="check" size={13} /> {money(got[0].amount)}</span>
-                          {r.paidAt && <span className="mini muted nowrap">{dayMonth(r.paidAt)}</span>}
-                          <button className="btn ghost sm" aria-label="Отменить оплату" title="Отменить оплату" disabled={isUndoing([got[0]])} onClick={() => undoPartAsk(r, got[0])}><FinIcon name="undo" size={15} /></button>
+                          {r.paidAt && <span className="mini muted nowrap">{r.prepaid && !r.prepaid.isFirst ? `заранее, ${dayMon(r.paidAt)}` : dayMonth(r.paidAt)}</span>}
+                          <button className="btn ghost sm" aria-label={r.prepaid ? 'Отменить оплату вперёд' : 'Отменить оплату'} title={r.prepaid ? 'Отменить оплату вперёд целиком' : 'Отменить оплату'} disabled={isUndoing([got[0]])} onClick={() => undoPartAsk(r, got[0])}><FinIcon name="undo" size={15} /></button>
                           <OverTariff row={r} />
+                          <PrepayTag row={r} />
                         </>
                       ) : (
                         <>
@@ -847,6 +884,10 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
   const accounts = useAccounts();
   const inv = useInvalidate();
   const project = row.project;
+  // Оплата вперёд на несколько месяцев (17.12.2026) — с месяца этого цикла.
+  const cycleYm: string = row.cycleYm || ym;
+  const prepayable = partNo === 1 && canPrepay(row);
+  const [prepay, setPrepay] = useState(false);
   const [amount, setAmount] = useState(String(partNo === 1 ? project.tariff : 0));
   const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState('');
@@ -876,7 +917,9 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>Оплата · {project.name} · часть {partNo}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>{prepay ? `Оплата вперёд · ${project.name}` : `Оплата · ${project.name} · часть ${partNo}`}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        {prepayable && <div className="fin-prepay-switch"><PrepayToggle monthName={monthNom(cycleYm)} on={prepay} onChange={setPrepay} /></div>}
+        {prepay ? <PrepayForm project={project} startYm={cycleYm} accounts={accounts} onClose={onClose} onSaved={inv} /> : <>
         <div className="modal-body">
           <div className="form-grid">
             <div className="field"><label>Сумма, сомони</label><input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
@@ -894,6 +937,7 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
           <button className="btn ghost" onClick={onClose}>Отмена</button>
           <button className="btn primary" disabled={busy || !(amt > 0) || !accountId || overLimit || futureDate} onClick={save}>Записать оплату</button>
         </div>
+        </>}
       </div>
     </div>
   );
@@ -903,6 +947,12 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
   useModalKeys(onClose);
   const accounts = useAccounts();
   const inv = useInvalidate();
+  // Оплата вперёд на несколько месяцев (17.12.2026): только SMM-строка, где
+  // за цикл ещё ничего не получено.
+  const row = part.row;
+  const cycleYm: string | null = row?.cycleYm ?? null;
+  const prepayable = !!row && !!cycleYm && canPrepay(row);
+  const [prepay, setPrepay] = useState(false);
   const [accountId, setAccountId] = useState('');
   const [date, setDate] = useState(todayISO());
   const [busy, setBusy] = useState(false);
@@ -928,7 +978,9 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
-        <div className="modal-head"><h3>Получено · {money(part.amount)}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>{prepay ? `Оплата вперёд · ${row.project.name}` : `Получено · ${money(part.amount)}`}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        {prepayable && <div className="fin-prepay-switch"><PrepayToggle monthName={monthNom(cycleYm!)} on={prepay} onChange={setPrepay} /></div>}
+        {prepay ? <PrepayForm project={row.project} startYm={cycleYm!} accounts={accounts} onClose={onClose} onSaved={inv} /> : <>
         <div className="modal-body">
           <div className="field"><label>На счёт</label>
             <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
@@ -941,6 +993,7 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
           <button className="btn ghost" onClick={onClose}>Отмена</button>
           <button className="btn primary" disabled={busy || futureDate || !!missing} onClick={confirmPay}>Подтвердить</button>
         </div>
+        </>}
       </div>
     </div>
   );
