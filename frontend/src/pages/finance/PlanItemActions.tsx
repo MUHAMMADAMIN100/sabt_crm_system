@@ -384,7 +384,7 @@ function DebtPayForm({ item, name, status, link, onEditPlan, onClose }: {
     <Box status={status}>
       <div className="pln-act-row">
         <AmountField label="Сколько отдаём" value={amount} onChange={setAmount}
-          error={over ? `Это больше, чем осталось отдать: ${money(remaining!)}.` : null} />
+          error={over ? `Это больше, чем осталось отдать: ${money(remaining!)}` : null} />
         <PaidDateField label="Когда отдали" value={date} onChange={setDate} />
       </div>
       <AccountField label="Со счёта" accounts={accounts} value={accountId} onChange={setAccountId} />
@@ -392,7 +392,7 @@ function DebtPayForm({ item, name, status, link, onEditPlan, onClose }: {
         <Hint>
           {money(amt)} уйдут расходом. {left != null && left <= 0.005
             ? 'Долг закроется.'
-            : `${left != null ? `Останется ${money(left)}. ` : ''}Отданное закроет ближайшие транши.`}
+            : `${left != null ? `Останется ${money(left)} ` : ''}Отданное закроет ближайшие транши.`}
         </Hint>
       )}
       <button className="btn primary" disabled={busy || !can}
@@ -483,7 +483,7 @@ function SubscriptionPayForm({ item, ym, name, edit, link, onClose }: {
     <Box status={paid > 0.005 ? `Оплачено частично · ${money(paid)}` : isLate(item) ? 'Срок прошёл' : 'Не оплачено'}>
       <div className="pln-act-row">
         <AmountField value={amount} onChange={setAmount}
-          error={over ? `Больше остатка за месяц: ${money(remaining)}.` : null} />
+          error={over ? `Больше остатка за месяц: ${money(remaining)}` : null} />
         <PaidDateField label="Дата списания" value={date} onChange={setDate} />
       </div>
       <AccountField label="Со счёта" accounts={accounts} value={accountId} onChange={setAccountId} />
@@ -601,7 +601,7 @@ function SmmPayPartForm({ row, ym, status, link, onClose }: { row: any; ym: stri
     <Box status={status}>
       <div className="pln-act-row">
         <AmountField value={amount} onChange={setAmount}
-          error={overLimit ? `Больше остатка за месяц. Доступно ещё ${money(Math.max(0, remaining))} из тарифа ${money(tariff)}.` : null} />
+          error={overLimit ? `Больше остатка за месяц. Доступно ещё ${money(Math.max(0, remaining))} из тарифа ${money(tariff)}` : null} />
         <PaidDateField label="Когда пришли деньги" value={date} onChange={setDate} />
       </div>
       <AccountField label="На счёт" accounts={accounts} value={accountId} onChange={setAccountId} />
@@ -732,7 +732,7 @@ function InstallmentEntryActions({ row, entry, openYm, link, onClose }: {
         <>
           <div className="pln-act-row">
             <AmountField label="Сумма" value={got} onChange={setGot}
-              error={gotOver ? `Больше остатка: осталось ${money(Number(row.remaining) || 0)}.` : null} />
+              error={gotOver ? `Больше остатка: осталось ${money(Number(row.remaining) || 0)}` : null} />
             <PaidDateField label="Когда" value={gotDate} onChange={setGotDate} />
           </div>
           <AccountField label="Куда пришли деньги" accounts={accounts} value={accountId} onChange={setAccountId}
@@ -753,7 +753,7 @@ function InstallmentEntryActions({ row, entry, openYm, link, onClose }: {
       {edit === 'amount' && (
         <div className="pln-act-sub">
           <AmountField label={separate ? 'Сумма за месяц' : `Удержать из зарплаты за ${month}`} value={newAmount} onChange={setNewAmount} />
-          <Hint>Больше обычного — рассрочка закроется раньше, меньше — срок сдвинется. Осталось {money(Number(row.remaining) || 0)}.</Hint>
+          <Hint>Больше обычного — рассрочка закроется раньше, меньше — срок сдвинется. Осталось {money(Number(row.remaining) || 0)}</Hint>
           <button className="btn" disabled={busy || !(na > 0)}
             onClick={() => na > 0 && run(() => financeApi.setInstallmentMonth(inst.id, { ym: entry.ym, amount: na }), 'Сумма месяца сохранена')}>
             Сохранить сумму
@@ -783,7 +783,16 @@ function InstallmentEntryActions({ row, entry, openYm, link, onClose }: {
       )}
       {payments.map((p) => (
         <button key={p.id} className="btn danger" disabled={busy}
-          onClick={() => run(() => financeApi.removeInstallmentPayment(inst.id, p.id), 'Получение отменено', {
+          onClick={() => run(async () => {
+            const res: any = await financeApi.removeInstallmentPayment(inst.id, p.id);
+            // QA 17.12.2026: доход на счёте не отменился — не молчим (failedTx).
+            // Бросаем ошибку, чтобы не было двух тостов («отменено» и «не отменился»):
+            // run покажет один красный и закроет окно (платёж уже снят — повтор не нужен).
+            if (Array.isArray(res?.failedTx) && res.failedTx.length) {
+              throw new Error('Получение отменено, но доход на счёте не отменился — проверьте журнал операций');
+            }
+          }, 'Получение отменено', {
+            closeOnError: true,
             confirm: { label: 'Отменить получение', text: `Отменить платёж ${formatDate(String(p.date).slice(0, 10))} целиком — ${money(Number(p.amount) || 0)}?${p.txId ? ' Доход на счёт тоже отменится.' : ''}` },
           })}>
           Отменить получение {money(Number(p.amount) || 0)}

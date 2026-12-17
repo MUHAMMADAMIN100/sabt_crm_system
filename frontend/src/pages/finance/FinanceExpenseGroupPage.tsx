@@ -337,7 +337,9 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
         <div className="card stat"><div className="label">Авансы (выдано)</div><div className="value">{money(cards.advances)}</div></div>
         <div className="card stat"><div className="label">Выплачено за месяц</div><div className="value pos">{money(cards.paid)}</div></div>
         <div className="card stat">
-          <div className="label">К выплате за месяц</div><div className="value neg">{money(cards.toPay)}</div>
+          <div className="label">К выплате за месяц</div>
+          {/* QA 17.12.2026: всё выплачено — «0 с.» красным выглядел как долг. */}
+          <div className={(Number(cards.toPay) || 0) > 0.005 ? 'value neg' : 'value'}>{money(cards.toPay)}</div>
           {/* «Выплачено» + «К выплате» — та же сумма, что на карточке
               «Зарплата» в «Расходе» следующего месяца (11.12.2026). */}
           {(cards.toPay ?? 0) > 0 && (cards.paid ?? 0) > 0 && (
@@ -578,7 +580,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
           {instTotals.received > 0 && <span className="mini muted nowrap">Рассрочка удержана <b className="pos">{money(instTotals.received)}</b></span>}
           {instTotals.missed > 0 && <span className="mini muted nowrap">Не списано <b style={{ color: 'var(--amber)' }}>{money(instTotals.missed)}</b></span>}
           <span className="mini muted nowrap">Выплачено <b className="pos">{money(cards.paid)}</b></span>
-          <span className="mini muted nowrap">К выплате <b className="neg">{money(cards.toPay)}</b></span>
+          <span className="mini muted nowrap">К выплате <b className={(Number(cards.toPay) || 0) > 0.005 ? 'neg' : undefined}>{money(cards.toPay)}</b></span>
         </div>
       )}
 
@@ -645,6 +647,16 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// QA 17.12.2026: месяц начисления — строго «ГГГГ-ММ». В Firefox и Safari на
+// компьютере поле месяца — простой текст: его легко стереть, и без месяца
+// сервер относил выплату к месяцу даты платежа (ноябрьская ЗП, выданная
+// 12 декабря, попадала в декабрь).
+const SALARY_YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** QA 17.12.2026: запись ещё не сохранена сервером (оптимистичная, id «tmp-…») —
+ *  удалять и править её нечем, пока не придёт настоящий id. */
+const isTmpEntry = (entry: any) => String(entry?.id ?? '').startsWith('tmp-');
 
 /** «Выдано на 100 с. больше, чем положено» — и что из этого ушло в рассрочку. */
 function overpaidText(e: any): string {
@@ -723,14 +735,18 @@ function HistoryEntry({ entry, deduction, cancelTitle, onCancel, readOnly, child
   entry: any; deduction?: boolean; cancelTitle?: string; onCancel?: () => void; readOnly?: boolean; children?: any;
 }) {
   const [open, setOpen] = useState(false);
+  // QA 17.12.2026: пока запись не сохранена (id «tmp-…»), ✕ недоступен —
+  // сервер такой записи ещё не знает.
+  const pending = isTmpEntry(entry);
   return (
     <div className={open ? 'fin-log-entry open' : 'fin-log-entry'}>
       <div className="fin-log-item" onClick={() => setOpen((o) => !o)}>
         <FinIcon name="chevronRight" size={13} className="chev" />
         <span className="d">{entryDateLabel(entry)}</span>
         <span className={deduction ? 'a red' : 'a'}>{money(entry.amount)}</span>
-        {!readOnly && <button type="button" className="x" title={cancelTitle}
-          onClick={(ev) => { ev.stopPropagation(); onCancel?.(); }}><FinIcon name="close" size={13} /></button>}
+        {!readOnly && <button type="button" className="x" title={pending ? 'Сохраняется…' : cancelTitle}
+          aria-label={pending ? 'Сохраняется…' : cancelTitle} disabled={pending}
+          onClick={(ev) => { ev.stopPropagation(); if (!pending) onCancel?.(); }}><FinIcon name="close" size={13} /></button>}
       </div>
       {open && <div className="fin-log-detail">{children}</div>}
     </div>
@@ -776,10 +792,13 @@ function ReadonlyField({ label, total, entries, deduction, kind, accounts }: {
 /** Поле комментария к записи удержания — сохраняется на blur/Enter. */
 function NoteInput({ entry, onSave }: { entry: any; onSave: (entry: any, note: string) => void }) {
   const [v, setV] = useState(entry.note || '');
+  // QA 17.12.2026: у несохранённой записи (id «tmp-…») комментарий не правим.
+  const pending = isTmpEntry(entry);
   return (
-    <input className="cin" placeholder="комментарий — за что" value={v}
+    <input className="cin" placeholder={pending ? 'сохраняется…' : 'комментарий — за что'} value={v}
+      disabled={pending}
       onChange={(e) => setV(e.target.value)}
-      onBlur={() => onSave(entry, v.trim())}
+      onBlur={() => { if (!pending) onSave(entry, v.trim()); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }} />
   );
 }
@@ -793,7 +812,14 @@ function IssueField({ label, kind, row, ym, total, entries, accounts, onIssue }:
 }) {
   const qc = useQueryClient();
   const [v, setV] = useState('');
-  const go = () => { const n = Math.max(0, parseAmount(v) || 0); if (n > 0) { onIssue(n); setV(''); } };
+  // QA 17.12.2026: непонятная или нулевая сумма раньше молча игнорировалась —
+  // кнопка «→» выглядела сломанной.
+  const go = () => {
+    const n = parseAmount(v);
+    if (!(n > 0)) { toast.error('Введите сумму'); return; }
+    onIssue(n);
+    setV('');
+  };
   const accName = (id: string) => accounts.find((a) => a.id === id)?.name || 'счёт';
   const listKey = kind === 'advance' ? 'advanceEntries' : 'bonusEntries';
 
@@ -842,24 +868,40 @@ function DeductionField({ row, ym, field, label, total, entries }: {
 }) {
   const qc = useQueryClient();
   const [v, setV] = useState('');
+  // QA 17.12.2026: пока запрос идёт, второй Enter не добавляет запись ещё раз
+  // (поле теперь очищается только после ответа сервера).
+  const addingRef = useRef(false);
+  const [adding, setAdding] = useState(false);
   const isBonus = field === 'bonus';
   const listKey = field === 'fine' ? 'fineEntries' : field === 'vacation' ? 'vacationEntries' : 'bonusEntries';
 
   const add = async () => {
-    const n = Math.max(0, parseAmount(v) || 0);
-    if (!(n > 0)) return;
-    setV('');
+    if (addingRef.current) return;
+    const raw = v;
+    const n = parseAmount(raw);
+    // QA 17.12.2026: раньше непонятная/нулевая сумма молча игнорировалась.
+    if (!(n > 0)) { toast.error('Введите сумму'); return; }
+    addingRef.current = true;
+    setAdding(true);
     const entry = { id: `tmp-${Date.now()}`, date: todayISO(), amount: n, note: null };
     patchSalaryRow(qc, ym, row.id, (r) => {
       r[listKey] = [...(r[listKey] || []), entry];
       r[field] = r2(r[listKey].reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0));
       return r;
     });
-    try { await financeApi.addEmployeeDeduction(row.id, { kind: field, ym, amount: n }); invalidateFinance(qc); }
-    catch (err) { toast.error(apiErr(err)); invalidateFinance(qc); }
+    try {
+      await financeApi.addEmployeeDeduction(row.id, { kind: field, ym, amount: n });
+      // QA 17.12.2026: поле очищаем только после успеха — при ошибке сумма
+      // остаётся, её не нужно набирать заново. Если за время запроса ввели
+      // другое — не трогаем.
+      setV((cur) => (cur === raw ? '' : cur));
+      invalidateFinance(qc);
+    } catch (err) { toast.error(apiErr(err)); invalidateFinance(qc); }
+    finally { addingRef.current = false; setAdding(false); }
   };
 
   const remove = async (entry: any) => {
+    if (isTmpEntry(entry)) return;
     // Крестик мелкий, а запись меняет «к выплате» человека (27.11.2026) —
     // удаляем только с подтверждением, как отмену аванса.
     if (!(await finConfirm(`Удалить ${isBonus ? 'бонус' : field === 'fine' ? 'штраф' : 'удержание'} ${money(Number(entry.amount) || 0)} — ${row.name}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
@@ -873,7 +915,7 @@ function DeductionField({ row, ym, field, label, total, entries }: {
   };
 
   const saveNote = async (entry: any, note: string) => {
-    if ((entry.note || '') === note) return;
+    if (isTmpEntry(entry) || (entry.note || '') === note) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r[listKey] = (r[listKey] || []).map((x: any) => x.id === entry.id ? { ...x, note } : x);
       return r;
@@ -889,7 +931,7 @@ function DeductionField({ row, ym, field, label, total, entries }: {
         <input inputMode="decimal" placeholder="—" value={v}
           onChange={(e) => setV(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
-        <button type="button" className="issue" title={isBonus ? 'Добавить бонус' : 'Добавить удержание'} onClick={add}><FinIcon name="arrowRight" size={15} /></button>
+        <button type="button" className="issue" title={isBonus ? 'Добавить бонус' : 'Добавить удержание'} disabled={adding} onClick={add}><FinIcon name="arrowRight" size={15} /></button>
       </div>
       {entries.length > 0 && (
         <div className="fin-log">
@@ -913,6 +955,7 @@ function VacationField({ row, ym, total, entries, hints = [] }: { row: any; ym: 
   const shown = hints.filter((h) => h.state === 'pending' || h.state === 'paid');
 
   const remove = async (entry: any) => {
+    if (isTmpEntry(entry)) return;
     if (!(await finConfirm(`Удалить удержание ${money(Number(entry.amount) || 0)} — ${row.name}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r.vacationEntries = (r.vacationEntries || []).filter((x: any) => x.id !== entry.id);
@@ -924,7 +967,7 @@ function VacationField({ row, ym, total, entries, hints = [] }: { row: any; ym: 
   };
 
   const saveNote = async (entry: any, note: string) => {
-    if ((entry.note || '') === note) return;
+    if (isTmpEntry(entry) || (entry.note || '') === note) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r.vacationEntries = (r.vacationEntries || []).map((x: any) => x.id === entry.id ? { ...x, note } : x);
       return r;
@@ -1046,24 +1089,36 @@ function VacationModal({ row, ym, onClose }: { row: any; ym: string; onClose: ()
   const [to, setTo] = useState(`${ym}-01`);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
   const amt = parseAmount(amount);
   const valid = amt > 0 && !!from && !!to && from <= to;
 
   const save = async () => {
-    if (!valid) return;
+    if (!valid || busy) return;
+    setBusy(true);
     const entry = { id: `tmp-${Date.now()}`, date: from, dateFrom: from, dateTo: to, amount: amt, note: note.trim() || null };
     patchSalaryRow(qc, ym, row.id, (r) => {
       r.vacationEntries = [...(r.vacationEntries || []), entry];
       r.vacation = r2(r.vacationEntries.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0));
       return r;
     });
-    onClose();
-    try { await financeApi.addEmployeeDeduction(row.id, { kind: 'vacation', ym, amount: amt, dateFrom: from, dateTo: to, note: note.trim() || undefined }); invalidateFinance(qc); }
-    catch (err) { toast.error(apiErr(err)); invalidateFinance(qc); }
+    // QA 17.12.2026: окно закрываем только после ответа сервера — раньше оно
+    // закрывалось сразу, и при ошибке введённые даты и сумма пропадали.
+    try {
+      await financeApi.addEmployeeDeduction(row.id, { kind: 'vacation', ym, amount: amt, dateFrom: from, dateTo: to, note: note.trim() || undefined });
+      invalidateFinance(qc);
+      onClose();
+    } catch (err) {
+      toast.error(apiErr(err));
+      invalidateFinance(qc);
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="overlay" onClick={onClose}>
+    // QA 17.12.2026: случайный тап мимо окна не теряет набранную сумму —
+    // с суммой окно закрывают «Отмена», ✕ или Escape.
+    <div className="overlay" onClick={() => { if (!amount.trim()) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
         <div className="modal-head"><h3>Период нерабочих · {row.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
@@ -1078,7 +1133,7 @@ function VacationModal({ row, ym, onClose }: { row: any; ym: string; onClose: ()
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={!valid} onClick={save}>Добавить</button>
+          <button className="btn primary" disabled={!valid || busy} onClick={save}>{busy ? 'Добавляю…' : 'Добавить'}</button>
         </div>
       </div>
     </div>
@@ -1105,16 +1160,17 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
   const title = kind === 'advance' ? 'Выдать аванс' : 'Выплатить бонус';
   const comment = kind === 'advance' ? 'Аванс' : 'Бонус';
   const amt = parseAmount(amount);
+  const ymOk = SALARY_YM_RE.test(salaryYm);
   // Аванс больше остатка — видно до выдачи, на сколько выходит лишнее.
   const over = kind === 'advance' && salaryYm === ym ? r2(amt - Math.max(0, Number(row.toPay) || 0)) : 0;
   async function save() {
-    if (!(amt > 0) || !accountId || busy) return;
+    if (!(amt > 0) || !accountId || !ymOk || busy) return;
     if (date > todayISO()) { toast.error(FUTURE_PAY_MSG); return; }
     setBusy(true);
     const salaryCat = categories.find((c: any) => c.key === 'salary');
     try {
       await financeApi.createOperation({
-        type: 'expense', amount: amt, date, accountId, salaryYm: salaryYm || undefined,
+        type: 'expense', amount: amt, date, accountId, salaryYm,
         // Заметка дописывается к маркеру типа — см. пояснение в SalaryPayModal.
         categoryId: salaryCat?.id, employeeId: row.id, comment: salaryComment(comment, note),
       });
@@ -1125,7 +1181,8 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
   }
 
   return (
-    <div className="overlay" onClick={onClose}>
+    // QA 17.12.2026: тап мимо окна не теряет набранную сумму (Отмена/✕/Escape закрывают).
+    <div className="overlay" onClick={() => { if (!amount.trim()) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
         <div className="modal-head"><h3>{title} · {row.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
@@ -1134,7 +1191,10 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
             <div className="field"><label>Дата выплаты</label><input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></div>
           </div>
           <div className="form-grid">
-            <div className="field"><label>Месяц начисления (за какой месяц)</label><input type="month" value={salaryYm} onChange={(e) => setSalaryYm(e.target.value)} /></div>
+            <div className="field"><label>Месяц начисления (за какой месяц)</label>
+              <input type="month" placeholder="ГГГГ-ММ" aria-invalid={!ymOk} value={salaryYm} onChange={(e) => setSalaryYm(e.target.value)} />
+              {!ymOk && <span className="mini neg">Укажите месяц зарплаты</span>}
+            </div>
             <div className="field"><label>Со счёта</label>
               <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                 {accounts.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -1148,11 +1208,11 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
             «Дата выплаты» — когда деньги ушли со счёта; «Месяц начисления» — за какой месяц.{' '}
             {kind === 'advance' ? 'Аванс уменьшит остаток финальной выплаты того же месяца.' : 'Бонус — сверх оклада.'}
           </p>
-          {over > 0 && <p className="mini neg" style={{ margin: 0 }}>Аванс больше остатка к выплате ({money(Math.max(0, Number(row.toPay) || 0))}) — лишнее {money(over)}.</p>}
+          {over > 0 && <p className="mini neg" style={{ margin: 0 }}>Аванс больше остатка к выплате ({money(Math.max(0, Number(row.toPay) || 0))}) — лишнее {money(over)}</p>}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={!(amt > 0) || !accountId || busy} onClick={save}>{title}</button>
+          <button className="btn primary" disabled={!(amt > 0) || !accountId || !ymOk || busy} onClick={save}>{title}</button>
         </div>
       </div>
     </div>
@@ -1176,33 +1236,37 @@ function SalaryPayModal({ row, ym, onClose }: { row: any; ym: string; onClose: (
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
 
   const amt = parseAmount(amount);
+  const ymOk = SALARY_YM_RE.test(salaryYm);
   // Больше «к выплате» за месяц таблицы (15.11.2026) — переплата молча уходила
   // сотруднику сверх начисленного; теперь переспрашиваем.
   const overpay = salaryYm === ym && amt > remaining + 0.005;
   async function save() {
-    if (!(amt > 0) || !accountId || busy) return;
+    if (!(amt > 0) || !accountId || !ymOk || busy) return;
     if (date > todayISO()) { toast.error(FUTURE_PAY_MSG); return; }
     if (overpay && !(await finConfirm(
-      `Сумма ${money(amt)} больше, чем «к выплате» (${money(remaining)}). Сверх начисленного уйдёт ${money(amt - remaining)}. Всё равно выплатить?`,
+      `Сумма ${money(amt)} больше, чем «к выплате» (${money(remaining)}). Сверх начисленного уйдёт ${money(amt - remaining)} Всё равно выплатить?`,
       { title: 'Выплата больше начисленного', confirmLabel: 'Выплатить', danger: true },
     ))) return;
     setBusy(true);
     const salaryCat = categories.find((c: any) => c.key === 'salary');
     try {
       await financeApi.createOperation({
-        type: 'expense', amount: amt, date, accountId, salaryYm: salaryYm || undefined,
+        type: 'expense', amount: amt, date, accountId, salaryYm,
         // Тип операции распознаётся по началу комментария («Зарплата»/«Аванс»/
         // «Бонус»), поэтому заметку ДОПИСЫВАЕМ, а не заменяем ею комментарий —
         // иначе выплата перестала бы считаться зарплатой.
         categoryId: salaryCat?.id, employeeId: row.id, comment: salaryComment('Зарплата', note),
       });
       invalidateFinance(qc);
+      // QA 17.12.2026: подтверждение, как у аванса, — иначе непонятно, прошла ли выплата.
+      toast.success(`Выплачено ${money(amt)} — ${row.name}`);
       onClose();
     } catch (e) { toast.error(apiErr(e)); setBusy(false); }
   }
 
   return (
-    <div className="overlay" onClick={onClose}>
+    // QA 17.12.2026: тап мимо окна не теряет набранную сумму (Отмена/✕/Escape закрывают).
+    <div className="overlay" onClick={() => { if (!amount.trim()) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
         <div className="modal-head"><h3>Выплата ЗП · {row.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
@@ -1211,7 +1275,10 @@ function SalaryPayModal({ row, ym, onClose }: { row: any; ym: string; onClose: (
             <div className="field"><label>Дата выплаты</label><input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></div>
           </div>
           <div className="form-grid">
-            <div className="field"><label>Месяц начисления (за какой месяц)</label><input type="month" value={salaryYm} onChange={(e) => setSalaryYm(e.target.value)} /></div>
+            <div className="field"><label>Месяц начисления (за какой месяц)</label>
+              <input type="month" placeholder="ГГГГ-ММ" aria-invalid={!ymOk} value={salaryYm} onChange={(e) => setSalaryYm(e.target.value)} />
+              {!ymOk && <span className="mini neg">Укажите месяц зарплаты</span>}
+            </div>
             <div className="field"><label>Со счёта</label>
               <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                 {accounts.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -1224,13 +1291,13 @@ function SalaryPayModal({ row, ym, onClose }: { row: any; ym: string; onClose: (
           <p className="mini muted" style={{ margin: 0 }}>
             «Дата выплаты» — когда деньги ушли (влияет на баланс счёта). «Месяц начисления» —
             за какой месяц зарплата (в этот месяц она попадёт в таблицу). Остаток к выплате: {money(remaining)}
-            {(Number(row.bonus) || 0) > 0 ? <> (оклад {money(row.salary)} + бонус {money(row.bonus)})</> : null}.
+            {(Number(row.bonus) || 0) > 0 ? <> (оклад {money(row.salary)} + бонус {money(row.bonus)})</> : null}
           </p>
-          {overpay && <p className="mini neg" style={{ margin: 0 }}>Сумма больше остатка к выплате на {money(amt - remaining)}.</p>}
+          {overpay && <p className="mini neg" style={{ margin: 0 }}>Сумма больше остатка к выплате на {money(amt - remaining)}</p>}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={busy || !(amt > 0) || !accountId} onClick={save}>Выплатить</button>
+          <button className="btn primary" disabled={busy || !(amt > 0) || !accountId || !ymOk} onClick={save}>Выплатить</button>
         </div>
       </div>
     </div>
@@ -1260,6 +1327,9 @@ function SubsList({ ym }: { ym: string }) {
   /** Отметить оплаченным без операции: денег по счетам не двигает. */
   async function markPaid(s: any) {
     if (busyId) return;
+    // QA 17.12.2026: иконка мелкая и стоит рядом с «оплатить» — случайный тап
+    // на телефоне отмечал подписку оплаченной без денег. Теперь переспрашиваем.
+    if (!(await finConfirm(`Отметить «${s.name}» оплаченной без списания денег?`, { confirmLabel: 'Отметить' }))) return;
     setBusyId(s.id);
     try {
       await financeApi.markSubPaid(s.id, { ym, date: todayISO() });
@@ -1339,7 +1409,7 @@ function SubsList({ ym }: { ym: string }) {
                               title="Выбрать сумму, дату и счёт" onClick={() => setPayFor(s)}>
                               <FinIcon name="check" size={14} /> {isPartial ? 'доплатить' : 'оплатить'}
                             </button>
-                            <button className="btn ghost sm" disabled={busyId === s.id} title="Отметить оплаченным без списания со счёта" onClick={() => markPaid(s)}><FinIcon name="checkCircle" size={15} /></button>
+                            <button className="btn ghost sm" disabled={busyId === s.id} aria-label="Отметить оплаченным без списания" title="Отметить оплаченным без списания" onClick={() => markPaid(s)}><FinIcon name="checkCircle" size={15} /></button>
                           </>}
                       <button className="btn ghost sm row-actions" title="Редактировать" onClick={() => setEditFor(s)}><FinIcon name="edit" size={15} /></button>
                     </span>
@@ -1453,7 +1523,7 @@ function SubscriptionPaymentModal({ sub, ym, onClose }: { sub: any; ym: string; 
       <div className="field"><label>Комментарий</label>
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="необязательно" />
       </div>
-      {amt > remaining + 0.005 && <p className="mini neg" style={{ margin: 0 }}>Сумма больше остатка {money(remaining)}.</p>}
+      {amt > remaining + 0.005 && <p className="mini neg" style={{ margin: 0 }}>Сумма больше остатка {money(remaining)}</p>}
       <p className="mini muted" style={{ margin: 0 }}>Дата списания определяет месяц фактического расхода и влияет на баланс выбранного счёта.</p>
     </FinModal>
   );

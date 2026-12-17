@@ -203,11 +203,15 @@ function AssetModal({ asset, knownCategories, onClose }: { asset?: any; knownCat
   const [note, setNote] = useState(asset?.note ?? '');
   const [busy, setBusy] = useState(false);
 
-  const priceNum = parseAmount(price) || 0;
+  // QA 17.12.2026: непонятная цена («к», «1234,567») раньше молча
+  // сохранялась как 0 с. Пустое поле — по-прежнему 0.
+  const priceParsed = String(price ?? '').trim() === '' ? 0 : parseAmount(price);
+  const priceBad = !Number.isFinite(priceParsed);
+  const priceNum = priceBad ? 0 : priceParsed;
   const lifeNum = Math.max(0, parseInt(serviceMonths, 10) || 0);
 
   async function save() {
-    if (!name.trim() || busy) return;
+    if (!name.trim() || priceBad || busy) return;
     setBusy(true);
     // При правке очищенное поле уходит как null — иначе сервер его пропускал,
     // и «Ответственный» у сданной техники оставался прежним (14.11.2026).
@@ -246,7 +250,10 @@ function AssetModal({ asset, knownCategories, onClose }: { asset?: any; knownCat
             <div className="field"><label>Дата приобретения</label><input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} /></div>
           </div>
           <div className="form-grid">
-            <div className="field"><label>Цена, сомони</label><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+            <div className="field"><label>Цена, сомони</label>
+              <input inputMode="decimal" aria-invalid={priceBad} value={price} onChange={(e) => setPrice(e.target.value)} />
+              {priceBad && <span className="mini neg">Не понял цену</span>}
+            </div>
             <div className="field">
               <label>Срок службы, месяцев</label>
               <input inputMode="numeric" value={serviceMonths} onChange={(e) => setServiceMonths(e.target.value)} placeholder="0 — не амортизировать" />
@@ -277,7 +284,7 @@ function AssetModal({ asset, knownCategories, onClose }: { asset?: any; knownCat
         <div className="modal-foot">
           {isEdit && <button className="btn danger" style={{ marginRight: 'auto' }} disabled={busy} onClick={remove}>Удалить</button>}
           <button className="btn ghost" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={!name.trim() || busy} onClick={save}>{isEdit ? 'Сохранить' : 'Добавить'}</button>
+          <button className="btn primary" disabled={!name.trim() || priceBad || busy} onClick={save}>{isEdit ? 'Сохранить' : 'Добавить'}</button>
         </div>
       </div>
     </div>

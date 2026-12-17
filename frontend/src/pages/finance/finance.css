@@ -337,6 +337,8 @@
   display: flex; justify-content: flex-end; gap: 10px; flex: none;
   background: var(--surface,#fff);
 }
+/* QA 17.12.2026: подсказка, почему главная кнопка окна неактивна. */
+.fin-root .modal-foot > .modal-foot-hint { align-self: center; margin-right: auto; }
 .fin-root .type-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .fin-root .type-tab { padding: 9px 6px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); font-weight: 600; font-size: 13px; text-align: center; color: var(--muted); }
 .fin-root .type-tab.active.t-income { background: var(--green); color: #fff; border-color: transparent; }
@@ -700,6 +702,7 @@
   .fin-root .btn { padding: 8px 12px; }
   .fin-root .modal-foot > .btn { flex: 1 1 auto; justify-content: center; }
   .fin-root .modal-foot > .danger:first-child { flex-basis: 100%; margin-right: 0 !important; }
+  .fin-root .modal-foot > .modal-foot-hint { flex-basis: 100%; margin-right: 0; text-align: center; }
 }
 
 /* ─── Мини-окно разбивки категории (BreakdownHover) ─────────────────

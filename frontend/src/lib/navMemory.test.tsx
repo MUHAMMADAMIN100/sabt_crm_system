@@ -202,3 +202,16 @@ describe('clearNavMemory — выход', () => {
     spy.mockRestore()
   })
 })
+
+// QA 17.12.2026: шаг истории без числового idx не должен ронять каркас CRM.
+describe('номер шага истории', () => {
+  it('целый idx ≥ 0 — как есть, иначе 0 (NaN, отрицательный, дробный, строка, нет)', () => {
+    const cases: Array<[unknown, number]> = [[3, 3], [0, 0], [NaN, 0], [-1, 0], [1.5, 0], ['2', 0], [undefined, 0]]
+    for (const [idx, want] of cases) {
+      window.history.replaceState(idx === undefined ? {} : { idx }, '', '/')
+      expect(nav.historyIdx()).toBe(want)
+    }
+    window.history.replaceState(null, '', '/')
+    expect(nav.historyIdx()).toBe(0)
+  })
+})

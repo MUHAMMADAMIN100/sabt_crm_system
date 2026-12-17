@@ -7,8 +7,15 @@ import { useSearchParams } from 'react-router-dom'
 const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const nf2 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
 
-export function money(n: number, withSign = false): string {
+/** QA 17.12.2026: «−0 с.» (money(-0.004)) — то, что до дирамов округляется в
+ *  ноль, показываем ровным нулём без знака. Остальные числа — как раньше. */
+const zeroIfTiny = (n: unknown): number => {
   const v = Number(n) || 0
+  return Math.round(Math.abs(v) * 100) === 0 ? 0 : v
+}
+
+export function money(n: number, withSign = false): string {
+  const v = zeroIfTiny(n)
   const sign = withSign && v > 0 ? '+' : ''
   const abs = Number.isInteger(v) ? nf.format(v) : nf2.format(v)
   // Пробел перед «с.» — неразрывный: с обычным «с.» отрывалось на новую строку
@@ -18,7 +25,7 @@ export function money(n: number, withSign = false): string {
 
 /** Число без «с.» — для плотных ячеек (календарь транзакций). */
 export function moneyBare(n: number): string {
-  const v = Number(n) || 0
+  const v = zeroIfTiny(n)
   return Number.isInteger(v) ? nf.format(v) : nf2.format(v)
 }
 
@@ -46,8 +53,13 @@ export const ymOf = (iso: string): string => (iso || '').slice(0, 7)
  *  знака после запятой, и угадывать «×1000 или ÷1000» с деньгами нельзя.
  *  Итог округляется до копеек (дирамов). */
 export function parseAmount(s: unknown): number {
-  const token = String(s ?? '').replace(/\s/g, '').match(/^[-+]?[\d.,]+/)
+  const compact = String(s ?? '').replace(/\s/g, '')
+  const token = compact.match(/^[-+]?[\d.,]+/)
   if (!token) return NaN
+  // QA 17.12.2026: после числа — только обозначение валюты («с.», «сом»,
+  // «сомони», «TJS»). Раньше «12abc» или «12к» молча читались как 12 с.
+  const rest = compact.slice(token[0].length)
+  if (rest && !/^(с|c|сом|сомони|смн|tjs)\.?$/i.test(rest)) return NaN
   const sign = token[0].startsWith('-') ? -1 : 1
   const t = token[0].replace(/^[-+]/, '').replace(/[.,]+$/, '')
   if (!/\d/.test(t)) return NaN
@@ -173,11 +185,32 @@ export const TYPE_LABEL: Record<string, string> = {
 /** Палитра из 8 цветов для счетов/категорий (модалки настроек). */
 export const COLOR_PALETTE = ['#20b965', '#5f7dff', '#ee980d', '#8385ff', '#e6535f', '#47aaa4', '#c45f9b', '#6970d8']
 
+/** QA 17.12.2026: тексты, когда сервер не ответил. Раньше показывали английское
+ *  «Network Error» / «Request failed with status code 502» — а 502 сервер
+ *  отдаёт ~2 минуты после каждой выкладки, и «Выплатить» могли нажать второй
+ *  раз: первый запрос мог уже пройти. Поэтому — «проверьте журнал». */
+export const API_ERR_OFFLINE = 'Нет связи с сервером. Проверьте журнал операций, прежде чем повторять'
+export const API_ERR_SERVER = 'Сервер не ответил (перезапуск?). Подождите минуту и проверьте журнал, прежде чем повторять'
+
 /** Человекочитаемый текст ошибки API — единый для всего раздела. */
 export function apiErr(e: any): string {
-  const m = e?.response?.data?.message
-  if (Array.isArray(m)) return m.join(', ')
-  return m || e?.message || 'Ошибка'
+  const res = e?.response
+  const raw = res?.data?.message
+  const m = Array.isArray(raw) ? raw.filter(Boolean).join(', ') : (typeof raw === 'string' ? raw.trim() : '')
+  const status = Number(res?.status) || 0
+  if (status >= 500) {
+    // Свой русский текст сервера оставляем; английский текст прокси
+    // («Application failed to respond») и Nest («Internal server error») — нет.
+    return m && /[а-яё]/i.test(m) ? m : API_ERR_SERVER
+  }
+  if (m) return m
+  // Запрос ушёл, ответа нет: обрыв связи или таймаут axios. Ошибки,
+  // брошенные самой страницей (new Error('Укажите сумму')), — как раньше.
+  if (!res && e?.code !== 'ERR_CANCELED'
+    && (e?.isAxiosError || e?.request || e?.code === 'ECONNABORTED' || e?.code === 'ERR_NETWORK' || e?.code === 'ETIMEDOUT')) {
+    return API_ERR_OFFLINE
+  }
+  return e?.message || 'Ошибка'
 }
 
 /** Скачать CSV (BOM + «;» — чтобы Excel с кириллицей открывал без танцев). */
@@ -188,11 +221,17 @@ export function downloadCsv(filename: string, rows: Array<Array<string | number 
   }
   const csv = '\uFEFF' + rows.map(r => r.map(esc).join(';')).join('\r\n')
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
+  a.href = url
   a.download = filename
+  // QA 17.12.2026: iOS Safari и Firefox не скачивают по ссылке вне документа,
+  // а ссылку, отозванную сразу после click(), — не успевают прочитать.
+  a.style.display = 'none'
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(a.href)
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /** Выбранный месяц хранится в адресе страницы (?ym=2026-08).

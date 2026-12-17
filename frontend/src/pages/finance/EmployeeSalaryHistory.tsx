@@ -154,7 +154,7 @@ function MonthPaymentHistory({ periods, rows }: { periods: PayrollPeriod[]; rows
               {crmEvents.length > 0 && (
                 <>
                   <p className="fin-legacy-payment-warning">
-                    В CRM отдельно записано {money(Number(period.legacyCrmPaid) || 0)}.
+                    В CRM отдельно записано {money(Number(period.legacyCrmPaid) || 0)}
                     Эти операции не прибавлены к архивной сумме автоматически.
                   </p>
                   <div className="fin-payment-events">
@@ -215,7 +215,8 @@ function MonthPaymentHistory({ periods, rows }: { periods: PayrollPeriod[]; rows
                 <b>{money(received)}</b>
               </span>
               <span className={overpaid ? 'overpaid' : settled ? 'settled' : 'remaining'}>
-                <small>{overpaid ? 'Переплата' : balance > 0.005 ? 'Остаток к выплате' : 'Задолженности нет'}</small>
+                {/* QA 17.12.2026: как в ведомости — «лишнее N с.» (решение владельца 01.12.2026), а не «Переплата». */}
+                <small>{overpaid ? 'Лишнее' : balance > 0.005 ? 'Остаток к выплате' : 'Задолженности нет'}</small>
                 <b>{money(Math.abs(balance))}</b>
               </span>
             </div>

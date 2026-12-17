@@ -107,7 +107,8 @@ export default function TxTable({ txns, onEdit, onDelete }: {
                 {(onEdit || onDelete) && (
                   <td className="num">
                     <span className="row-actions">
-                      {onEdit && <button className="btn ghost sm" onClick={() => onEdit(t)}><FinIcon name="edit" size={15} /></button>}
+                      {/* QA 17.12.2026: кнопка-значок без подписи — экранный диктор читал «кнопка». */}
+                      {onEdit && <button className="btn ghost sm" aria-label="Изменить операцию" title="Изменить операцию" onClick={() => onEdit(t)}><FinIcon name="edit" size={15} /></button>}
                       {onDelete && (
                         <button
                           className="btn ghost sm danger"

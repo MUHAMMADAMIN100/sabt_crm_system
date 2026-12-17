@@ -315,13 +315,14 @@ function DebtPayModal({ row, preset, onClose }: { row: FinDebtRow; preset?: numb
         <div className="field"><label>Дата</label><input type="date" max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} /></div>
       </div>
       {over ? (
-        <p className="mini neg" style={{ margin: 0 }}>Это больше, чем осталось отдать: {money(remaining)}.</p>
+        <p className="mini neg" style={{ margin: 0 }}>Это больше, чем осталось отдать: {money(remaining)}</p>
       ) : future ? (
         <p className="mini neg" style={{ margin: 0 }}>«Отдать» записывает то, что уже отдали. Будущий платёж добавьте траншем в «Изменить план».</p>
       ) : amt > 0 ? (
         <div className="fin-dbt-will">
           <b>{money(amt)}</b> уйдут расходом{accName ? ` с «${accName}»` : ''} {debtDay(date, true)}.{' '}
-          {left <= 0.005 ? <>Долг закроется и уйдёт в «Закрытые».</> : <>Останется <b>{money(left)}</b>{after ? <> — следующий транш {debtDay(after.date, true)}{Math.abs(after.amount - (row.tranches.find((t) => t.date === after!.date)?.amount ?? after.amount)) > 0.005 ? `, станет ${money(after.amount)}` : ''}.</> : '.'}</>}
+          {/* QA 17.12.2026: «с.» уже заканчивает фразу — без второй точки («2 488 с..»). */}
+          {left <= 0.005 ? <>Долг закроется и уйдёт в «Закрытые».</> : <>Останется <b>{money(left)}</b>{after ? <> — следующий транш {debtDay(after.date, true)}{Math.abs(after.amount - (row.tranches.find((t) => t.date === after!.date)?.amount ?? after.amount)) > 0.005 ? `, станет ${money(after.amount)}` : '.'}</> : ''}</>}
         </div>
       ) : null}
     </FinModal>

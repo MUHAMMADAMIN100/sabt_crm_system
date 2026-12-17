@@ -2,7 +2,7 @@
 // владельцем). Деньги на амортизацию и развитие: своя цифра на месяц, пустая
 // клетка — среднее по прошлым месяцам CRM. Цифры идут в «Расход» →
 // «3 месяца / 6 месяцев / 1 год», строка «Прочее».
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { financeApi } from '@/services/api.service';
@@ -58,17 +58,33 @@ function PlanCell({ ym, label, amount, avg }: { ym: string; label: string; amoun
 
   const own = amount != null;
   const id = `oth-plan-${ym}`;
+  // QA 17.12.2026: «вернуть среднее» при фокусе в поле: уход фокуса сначала
+  // сохранял вписанное число, затем кнопка — null: два запроса и два тоста.
+  // Нажатие кнопки фокус из поля не забирает; поле кнопка снимает сама, без
+  // сохранения. Tab на кнопку по-прежнему сохраняет вписанное.
+  const inputRef = useRef<HTMLInputElement>(null);
+  const skipBlur = useRef(false);
+  function resetToAvg() {
+    if (document.activeElement === inputRef.current) {
+      skipBlur.current = true;
+      inputRef.current?.blur();
+      skipBlur.current = false;
+    }
+    setDraft('');
+    save(null);
+  }
   return (
     <div className={`fin-oth-cell${own ? ' own' : ''}`}>
       <label htmlFor={id}>{label}{own && <span className="tag">ваш план</span>}</label>
-      <input id={id} inputMode="decimal" autoComplete="off" value={draft} placeholder={`≈ ${moneyBare(avg)}`} disabled={busy}
+      <input ref={inputRef} id={id} inputMode="decimal" autoComplete="off" value={draft} placeholder={`≈ ${moneyBare(avg)}`} disabled={busy}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => save(parseAmount(draft))}
+        onBlur={() => { if (!skipBlur.current) save(parseAmount(draft)); }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
           if (e.key === 'Escape') setDraft(shown);
         }} />
-      {own && <button type="button" className="rst" disabled={busy} onClick={() => { setDraft(''); save(null); }}>вернуть среднее</button>}
+      {own && <button type="button" className="rst" disabled={busy}
+        onMouseDown={(e) => e.preventDefault()} onClick={resetToAvg}>вернуть среднее</button>}
     </div>
   );
 }

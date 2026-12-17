@@ -24,6 +24,18 @@ const SALARY_PAY_DAY = 10;
 // Общий разбор суммы (15.11.2026): «1,234.56» раньше читалось как 1.234.
 const num = (s: string) => parseAmount(s) || 0;
 
+/** QA 17.12.2026: при удалении рассрочки или получения сервер возвращает
+ *  failedTx — связанные операции на счетах, которые отменить не удалось.
+ *  Молчать нельзя: деньги на счёте останутся, хотя запись исчезла. */
+function failedTxCount(res: any): number {
+  return Array.isArray(res?.failedTx) ? res.failedTx.length : 0;
+}
+function failedTxText(done: string, n: number): string {
+  const what = n === 1 ? 'операция на счёте не отменилась'
+    : pluralRu(n, 'операция не отменилась', 'операции не отменились', 'операций не отменились');
+  return `${done}, но ${what} — проверьте журнал операций`;
+}
+
 export type Entry = {
   ym: string; date: string; amount: number; paid: number; outstanding: number;
   status: 'done' | 'planned' | 'overdue' | 'waiting' | 'skip'; frozen: boolean; custom: boolean;
@@ -818,14 +830,18 @@ export function InstallmentFormModal({ row, openYm, onClose }: { row: any | null
   // Банку — столько же платежей, первый — ближайшее число банка, которое ещё впереди.
   const bankStart = dueDate('separate', currentYm(), bankDay) < todayISO() ? shiftYm(currentYm(), 1) : currentYm();
   const bankDates = Array.from({ length: Math.min(count, 120) }, (_, i) => dueDate('separate', shiftYm(bankStart, i), bankDay));
+  // QA 17.12.2026: стёртая «Дата покупки» уходила пустой строкой, и сервер
+  // отвечал 400 «purchase.date must match…». Без даты не сохраняем.
+  const needBuy = payKind === 'company' && !inst?.purchaseTxId;
+  const buyDateMissing = needBuy && !buyDate;
   const valid = !!employeeId && !!name.trim() && t > 0 && mo > 0 && b <= t
-    && (payKind !== 'company' || !!inst?.purchaseTxId || !!accountForBuy) && (!viaBank || !!bankName);
+    && (!needBuy || (!!accountForBuy && !buyDateMissing)) && (!viaBank || !!bankName);
 
   async function save() {
     if (!valid || busy) return;
     setBusy(true);
     try {
-      const purchase = payKind === 'company' && !inst?.purchaseTxId ? { accountId: accountForBuy, date: buyDate } : undefined;
+      const purchase = needBuy ? { accountId: accountForBuy, date: buyDate || undefined } : undefined;
       const body: any = {
         name: name.trim(), totalAmount: t, monthlyAmount: mo, paidBefore: b,
         method, note: note.trim(), purchase,
@@ -854,9 +870,11 @@ export function InstallmentFormModal({ row, openYm, onClose }: { row: any | null
     if (!ok) return;
     setBusy(true);
     try {
-      await financeApi.removeInstallment(inst.id);
+      const res: any = await financeApi.removeInstallment(inst.id);
       invalidateFinance(qc);
-      toast.success('Рассрочка удалена');
+      const failed = failedTxCount(res);
+      if (failed > 0) toast.error(failedTxText('Рассрочка удалена', failed), { duration: 8000 });
+      else toast.success('Рассрочка удалена');
       onClose();
     } catch (e) {
       toast.error(apiErr(e));
@@ -966,8 +984,9 @@ export function InstallmentFormModal({ row, openYm, onClose }: { row: any | null
                     {accounts.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                 </div>
-                <div className="field"><label>Дата покупки</label><input type="date" value={buyDate} onChange={(e) => setBuyDate(e.target.value)} /></div>
+                <div className="field"><label>Дата покупки</label><input type="date" aria-invalid={buyDateMissing} value={buyDate} onChange={(e) => setBuyDate(e.target.value)} /></div>
               </div>
+              {buyDateMissing && <p className="mini neg" style={{ margin: 0 }}>Укажите дату покупки</p>}
               <span className="mini">
                 {t > 0 ? <b>{money(t)}</b> : 'Стоимость'} уйдёт расходом со счёта {accounts.find((a: any) => a.id === accountForBuy)?.name ?? ''} {buyDate ? dayLabel(buyDate) : ''}.
                 {method === 'salary' ? ' Дальше сотрудник возвращает из зарплаты — к выплате меньше на сумму удержания.' : ' Дальше сотрудник возвращает частями.'}
@@ -1058,9 +1077,12 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
     if (busy) return;
     setBusy(true);
     try {
-      await fn();
+      const res: any = await fn();
       invalidateFinance(qc);
-      toast.success(done);
+      // QA 17.12.2026: отмена получения — если операция на счёте не отменилась, говорим об этом.
+      const failed = failedTxCount(res);
+      if (failed > 0) toast.error(failedTxText(done, failed), { duration: 8000 });
+      else toast.success(done);
       onClose();
     } catch (e) {
       toast.error(apiErr(e));

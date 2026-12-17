@@ -42,7 +42,7 @@ export default function BreakdownHover({
   const queryKey = ['fin-breakdown', ym, kind, id ?? 'none', txType ?? ''] as const;
   const queryFn = () => financeApi.breakdown({ ym, kind, id: id ?? 'none', txType });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey,
     queryFn,
     enabled: open,
@@ -156,7 +156,9 @@ export default function BreakdownHover({
           {sumNote && data && <div className="fin-brk-empty" style={{ fontSize: 12, paddingTop: 0 }}>{sumNote}</div>}
           <div className="fin-brk-pop-body">
             {isLoading && <div className="fin-brk-empty">Загрузка…</div>}
-            {!isLoading && items.length === 0 && <div className="fin-brk-empty">Нет операций за месяц</div>}
+            {/* QA 17.12.2026: при сбое загрузки было «Нет операций за месяц». */}
+            {!isLoading && isError && !data && <div className="fin-brk-empty">Не удалось загрузить</div>}
+            {!isLoading && !(isError && !data) && items.length === 0 && <div className="fin-brk-empty">Нет операций за месяц</div>}
             {items.map((it, i) => (
               <div className="fin-brk-pop-row" key={i}>
                 <span className="l">{it.label}</span>

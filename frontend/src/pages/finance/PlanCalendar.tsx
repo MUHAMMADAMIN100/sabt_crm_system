@@ -95,7 +95,9 @@ export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusCon
    *  только строкой «и ещё N с прошлых месяцев» под итогами. */
   lateOther?: any[];
   renderStatusControl?: (item: any, close: () => void) => any;
-  onMoveItem?: (item: any, dateISO: string) => void;
+  /** Сохранить перенос. Ошибка или `false` (QA 17.12.2026: отказались в
+   *  вопросе «перенести каждый месяц?») — строка возвращается на свой день. */
+  onMoveItem?: (item: any, dateISO: string) => void | boolean | Promise<void | boolean>;
   canMoveItem?: (item: any) => boolean;
 }) {
   const narrow = useNarrow(NARROW_MAX);
@@ -264,20 +266,22 @@ export default function PlanCalendar({ ym, txns, lateOther = [], renderStatusCon
     const it = txns.find((x: any) => x.id === dragId);
     setDragId(null); setOverIso(null);
     if (!it || !onMoveItem || effDate(it) === iso) return;
-    const movedId = it.id;
-    setMoveOverrides((o) => ({ ...o, [movedId]: iso }));
-    Promise.resolve(onMoveItem(it, iso)).catch(() => {
-      setMoveOverrides((o) => { const next = { ...o }; delete next[movedId]; return next; });
-    });
+    startMove(it, iso);
   };
 
   const moveTo = (t: any, iso: string) => {
     if (!onMoveItem || !iso || effDate(t) === iso) return;
-    setMoveOverrides((o) => ({ ...o, [t.id]: iso }));
-    Promise.resolve(onMoveItem(t, iso)).catch(() => {
-      setMoveOverrides((o) => { const next = { ...o }; delete next[t.id]; return next; });
-    });
+    startMove(t, iso);
   };
+
+  // Сразу рисуем на новом дне; ошибка или отказ — возвращаем назад.
+  function startMove(t: any, iso: string) {
+    if (!onMoveItem) return;
+    const movedId = t.id;
+    const revert = () => setMoveOverrides((o) => { const next = { ...o }; delete next[movedId]; return next; });
+    setMoveOverrides((o) => ({ ...o, [movedId]: iso }));
+    Promise.resolve(onMoveItem(t, iso)).then((ok) => { if (ok === false) revert(); }, revert);
+  }
 
   // ── Окна — общие для компьютера и телефона (11.12.2026). Окно дня
   //    остаётся под карточкой операции: закрыли карточку — снова день со

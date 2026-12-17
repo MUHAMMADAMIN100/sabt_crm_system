@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { financeApi } from '@/services/api.service';
 import { apiErr, currentYm, shiftYm, todayISO, useYmParam } from './finlib';
-import { FinLoadError, FinLoading, invalidateFinanceAll, keepMonth } from './FinKit';
+import { FinLoadError, FinLoading, finConfirm, invalidateFinanceAll, keepMonth } from './FinKit';
 import FinIcon from './FinIcon';
 import MonthNav from './MonthNav';
 import PlanCalendar from './PlanCalendar';
@@ -107,14 +107,23 @@ export default function FinancePlanningPage() {
     if (id.startsWith('inst-')) return !item.done && item.installmentMethod === 'separate'; // рассрочка «отдельно»
     return false;                                        // зарплата, прогноз — не двигаем
   };
-  async function movePlanItem(item: any, dateISO: string) {
+  async function movePlanItem(item: any, dateISO: string): Promise<boolean | void> {
     const id = String(item.id || '');
+    // QA 17.12.2026: у аренды и подписки день оплаты — один на все месяцы.
+    // Перетаскивание молча меняло его для КАЖДОГО будущего месяца — теперь
+    // спрашиваем; «Отмена» возвращает строку на прежний день (false).
+    const subDay = id.startsWith('sub-') ? (Number(dateISO.slice(8, 10)) || 1) : 0;
+    if (subDay && !(await finConfirm(
+      `Перенести оплату «${item.comment || 'аренды или подписки'}» на ${subDay}-е число каждого месяца?`,
+      { title: 'Перенос оплаты', confirmLabel: 'Перенести' },
+    ))) return false;
     try {
       if (id.startsWith('tx-')) await financeApi.updateTransaction(id.slice(3), { date: dateISO });
       else if (id.startsWith('pp-')) await financeApi.updatePlanned(id.slice(3), { dueDate: dateISO });
-      else if (id.startsWith('sub-')) await financeApi.updateSubscription(id.slice(4), { dueDay: Number(dateISO.slice(8, 10)) || 1 });
+      else if (subDay) await financeApi.updateSubscription(id.slice(4), { dueDay: subDay });
       else if (id.startsWith('inst-')) await financeApi.setInstallmentDue(item.installmentId, { ym: item.installmentYm, date: dateISO });
       else return;
+      if (subDay) toast.success(`День оплаты: ${subDay}-е`);
       invalidateFinanceAll(qc);
     } catch (e) { toast.error(apiErr(e)); throw e; }
   }

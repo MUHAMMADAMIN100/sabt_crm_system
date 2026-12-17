@@ -170,7 +170,22 @@ export default function FinanceSettingsPage() {
   const crmUserById = new Map<string, any>((crmUsersQ.data ?? []).map((u: any) => [u.id, u]));
   const subs = subsQ.data ?? [];
   const debts = debtsQ.data ?? [];
-  const referenceQueries = [accountsQ, balancesQ, categoriesQ, projectsQ, employeesQ, subsQ, debtsQ];
+  // QA 17.12.2026: раньше ошибка любого справочника заменяла всю страницу, и
+  // до «Резервных копий» было не добраться — как раз когда что-то сломалось.
+  // Теперь загрузка и ошибка — только во вкладке, которой нужны эти данные;
+  // «Резервные копии» от справочников не зависят.
+  type TabQuery = { isLoading: boolean; isError: boolean; refetch: () => Promise<unknown> };
+  const tabQueries: TabQuery[] =
+    activeTab === 'accounts' ? [accountsQ, balancesQ]
+      : activeTab === 'categories' ? [categoriesQ]
+        : activeTab === 'projects' ? [projectsQ]
+          : activeTab === 'employees' ? [employeesQ]
+            : activeTab === 'regular' ? [subsQ]
+              : activeTab === 'debts' ? [debtsQ]
+                : [];
+  const tabLoading = tabQueries.some((q) => q.isLoading);
+  const tabError = !tabLoading && tabQueries.some((q) => q.isError);
+  const tabReady = !tabLoading && !tabError;
 
   // Выгрузка, импорт, восстановление и сброс — только основатель, не через
   // «Войти как» (11.12.2026, сервер проверяет то же самое).
@@ -265,23 +280,6 @@ export default function FinanceSettingsPage() {
     }
   }
 
-  if (referenceQueries.some((q) => q.isLoading)) {
-    return (
-      <div className="fin-root">
-        <div className="page-head"><div><h1 className="flex"><FinIcon name="settings" size={22} /> Настройки</h1><p>Счета, справочники, резервные копии</p></div></div>
-        <FinLoading />
-      </div>
-    );
-  }
-  if (referenceQueries.some((q) => q.isError)) {
-    return (
-      <div className="fin-root">
-        <div className="page-head"><div><h1 className="flex"><FinIcon name="settings" size={22} /> Настройки</h1><p>Счета, справочники, резервные копии</p></div></div>
-        <FinLoadError onRetry={() => Promise.all(referenceQueries.map((q) => q.refetch()))} />
-      </div>
-    );
-  }
-
   return (
     <div className="fin-root">
       <div className="page-head"><div><h1 className="flex"><FinIcon name="settings" size={22} /> Настройки</h1><p>Счета, справочники, снимки данных</p></div></div>
@@ -293,7 +291,10 @@ export default function FinanceSettingsPage() {
         ))}
       </nav>
 
-      {activeTab === 'accounts' && <>
+      {tabLoading && <FinLoading />}
+      {tabError && <FinLoadError onRetry={() => { void Promise.all(tabQueries.map((q) => q.refetch())); }} />}
+
+      {tabReady && activeTab === 'accounts' && <>
       <div className="section-title">Счета и стартовые балансы</div>
       <div className="card">
         <p className="mini muted" style={{ marginTop: 0 }}>Стартовый баланс = сколько было на счёте на момент запуска. Текущий = старт + операции. Архивные счета скрыты из карточек и селектов.</p>
@@ -327,7 +328,7 @@ export default function FinanceSettingsPage() {
       </div>
       </>}
 
-      {activeTab === 'categories' &&
+      {tabReady && activeTab === 'categories' &&
       <Directory title="Категории" items={categories}
         head={['Название', 'Тип']}
         cols={(c: any) => [<span className="flex" key="n"><CatIcon icon={c.icon} color={c.color} size={24} /> {c.name}</span>, TYPE_LABEL[c.type] ?? c.type]}
@@ -337,7 +338,7 @@ export default function FinanceSettingsPage() {
         addLabel="Добавить категорию"
         onDel={async (c: any) => (await finConfirm(`Удалить категорию «${c.name}»?`, { danger: true, confirmLabel: 'Удалить' })) && del(() => financeApi.removeCategory(c.id))} />}
 
-      {activeTab === 'projects' &&
+      {tabReady && activeTab === 'projects' &&
       <Directory title="Проекты / клиенты" items={projects}
         head={['Название', 'Направление', 'Тариф', 'Статус']}
         // Лид и завершённый проект раньше подписывались «Активный» (27.11.2026).
@@ -347,7 +348,7 @@ export default function FinanceSettingsPage() {
         addLabel="Добавить проект"
         onDel={async (p: any) => (await finConfirm(`Переместить проект «${p.name}» в архив? Все операции и история оплат сохранятся.`, { confirmLabel: 'В архив' })) && del(() => financeApi.removeProject(p.id))} />}
 
-      {activeTab === 'employees' &&
+      {tabReady && activeTab === 'employees' &&
       <Directory title="Сотрудники" items={employees}
         head={['Имя', 'Роль', 'Оклад', 'Статус']}
         cols={(e: any) => [
@@ -366,7 +367,7 @@ export default function FinanceSettingsPage() {
         addLabel="Добавить сотрудника"
         onDel={async (e: any) => (await finConfirm(`Уволить сотрудника «${e.name}» сегодняшним числом? История зарплаты и операций сохранится.`, { confirmLabel: 'Уволить' })) && del(() => financeApi.removeEmployee(e.id))} />
       }
-      {activeTab === 'employees' && noPayroll.length > 0 && (
+      {tabReady && activeTab === 'employees' && noPayroll.length > 0 && (
         <div className="card" style={{ marginTop: 12 }}>
           <div style={{ fontWeight: 600, marginBottom: 6 }}>Не видят свою зарплату — {noPayroll.length}</div>
           <div className="mini muted" style={{ marginBottom: 6 }}>
@@ -382,7 +383,7 @@ export default function FinanceSettingsPage() {
         </div>
       )}
 
-      {activeTab === 'regular' &&
+      {tabReady && activeTab === 'regular' &&
       <Directory title="Аренда и подписки" items={subs}
         head={['Название', 'Тип', 'Сумма/мес', 'День оплаты']}
         cols={(s: any) => [s.name, s.kind === 'rent' ? 'Аренда' : 'Подписка', money(s.amount), s.dueDay ? `до ${s.dueDay}-го` : '—']}
@@ -391,7 +392,7 @@ export default function FinanceSettingsPage() {
         addLabel="Добавить регулярный расход"
         onDel={async (s: any) => (await finConfirm(`Удалить «${s.name}»?`, { danger: true, confirmLabel: 'Удалить' })) && del(() => financeApi.removeSubscription(s.id))} />}
 
-      {activeTab === 'debts' &&
+      {tabReady && activeTab === 'debts' &&
       // Только настоящие долги: кредиты и рассрочки банков — в «Рассрочках».
       <Directory title="Долги" items={debts.filter((d: any) => d.kind !== 'bank')}
         head={['Кому должны', 'Сумма', 'Осталось', 'Вернуть до']}
@@ -431,11 +432,18 @@ export default function FinanceSettingsPage() {
 
 function downloadJson(data: any, filename: string) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
+  // QA 17.12.2026: ссылка вне страницы и мгновенный revoke ломали скачивание
+  // в Safari на iPhone и в Firefox — ссылку кладём в документ, а адрес файла
+  // освобождаем через секунду, когда браузер уже начал загрузку.
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function StartBalanceEditor({ account, onSaved }: { account: any; onSaved: () => void }) {
@@ -492,7 +500,11 @@ function StartBalanceEditor({ account, onSaved }: { account: any; onSaved: () =>
  *  (перед ним система сохраняет снимок pre_restore). */
 function BackupsSection({ isOwner }: { isOwner: boolean }) {
   const qc = useQueryClient();
-  const { data: backups = [], isLoading } = useQuery<any[]>({ queryKey: ['finance', 'backups'], queryFn: () => financeApi.backups() });
+  const { data, isLoading, isError, isFetching, refetch } = useQuery<any[]>({ queryKey: ['finance', 'backups'], queryFn: () => financeApi.backups() });
+  const backups = data ?? [];
+  // Ошибка — только если списка нет совсем; при неудачном обновлении
+  // показываем уже загруженный список.
+  const listFailed = isError && !data;
   const [busy, setBusy] = useState(false);
 
   const KIND_LABEL: Record<string, string> = {
@@ -549,7 +561,16 @@ function BackupsSection({ isOwner }: { isOwner: boolean }) {
       <div className="section-title">Снимки данных</div>
       <div className="card">
         <p className="mini muted" style={{ marginTop: 0 }}>Автоснимок — каждый день в 02:00 (хранятся последние 30). Перед восстановлением текущее состояние сохраняется — операция обратима.</p>
-        {isLoading ? <div className="mini muted">Загрузка…</div> : backups.length === 0 ? (
+        {/* QA 17.12.2026: при ошибке загрузки раньше писали «Снимков пока нет» —
+            владелец мог решить, что копий нет вовсе. */}
+        {isLoading ? <div className="mini muted">Загрузка…</div> : listFailed ? (
+          <div className="flex" role="alert" style={{ gap: 10, flexWrap: 'wrap' }}>
+            <span className="mini neg">Не удалось загрузить список снимков</span>
+            <button type="button" className="btn sm" disabled={isFetching} onClick={() => { void refetch(); }}>
+              {isFetching ? 'Загружаю…' : 'Повторить'}
+            </button>
+          </div>
+        ) : backups.length === 0 ? (
           <div className="mini muted">Снимков пока нет — первый появится после 02:00 или по кнопке.</div>
         ) : (
           <div className="table-wrap" style={{ boxShadow: 'none', border: 'none' }}>

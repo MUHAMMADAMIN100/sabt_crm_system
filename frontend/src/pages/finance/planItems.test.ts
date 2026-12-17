@@ -160,6 +160,28 @@ describe('Планирование: аренда и подписки', () => {
     expect(total(items, 'expense')).toBe(6000);
   });
 
+  // QA 17.12.2026: дата оплаты — самая поздняя из операций, а не последней
+  // в списке (порядок задаёт сервер, обычно «свежие сверху»).
+  it('оплачена несколькими операциями — на дату самой поздней, в любом порядке', () => {
+    const full = buildMonthItems(base({
+      subscriptions: [rent],
+      txItems: [
+        { id: 'late', type: 'expense', subscriptionId: 's1', date: '2026-11-08', amount: 3000, status: 'completed' },
+        { id: 'early', type: 'expense', subscriptionId: 's1', date: '2026-11-03', amount: 3000, status: 'completed' },
+      ],
+    }));
+    expect(byId(full, 'sub-s1')).toMatchObject({ date: '2026-11-08', done: true });
+
+    const partial = buildMonthItems(base({
+      subscriptions: [rent],
+      txItems: [
+        { id: 'b', type: 'expense', subscriptionId: 's1', date: '2026-11-04', amount: 1000, status: 'completed' },
+        { id: 'a', type: 'expense', subscriptionId: 's1', date: '2026-11-02', amount: 1000, status: 'completed' },
+      ],
+    }));
+    expect(byId(partial, 'subpaid-s1')).toMatchObject({ date: '2026-11-04', amount: 2000, done: true });
+  });
+
   it('до начала и после окончания не показывается; без дня — день начала', () => {
     const sub = { id: 's2', name: 'Сервер', kind: 'subscription', amount: 300, active: true, dueDate: '2026-11-17', endDate: '2027-01-31' };
     expect(buildMonthItems(base({ calYm: '2026-10', subscriptions: [sub] }))).toHaveLength(0);

@@ -44,9 +44,13 @@ function persist() {
   }, 300)
 }
 
-const historyIdx = (): number => {
+// QA 17.12.2026: только целое ≥ 0. Шаг истории без числового idx (его может
+// записать расширение браузера или встроенный браузер мессенджера) давал NaN,
+// `mem.stack.length = NaN` бросал RangeError — и падал весь каркас CRM
+// («Обновить страницу»). Такой шаг считаем первым.
+export const historyIdx = (): number => {
   const idx = (window.history.state as any)?.idx
-  return typeof idx === 'number' ? idx : 0
+  return Number.isInteger(idx) && idx >= 0 ? idx : 0
 }
 
 /** Заголовок открытой страницы — им подписываем стрелку «‹» на следующей. */

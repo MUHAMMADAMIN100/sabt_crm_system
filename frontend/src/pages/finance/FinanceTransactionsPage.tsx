@@ -192,6 +192,17 @@ export default function FinanceTransactionsPage() {
   const txns: any[] = txQ.data?.items ?? [];
   const total: number = txQ.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // QA 17.12.2026: страница за концом журнала (отменили единственную операцию
+  // последней страницы, старая ссылка ?page=3) показывала «Нет операций» без
+  // листалки. Операции есть — переходим на последнюю страницу.
+  const pastEnd = view === 'table' && !!txQ.data && !txQ.isPlaceholderData && total > 0 && page > pages;
+  useEffect(() => {
+    if (pastEnd) setPage(pages);
+  }, [pastEnd, pages]);
+  const filtered = !!(dq || typeFilter || statusFilter);
+  function resetFilters() {
+    setQ(''); setDq(''); setTypeFilter(''); setStatusFilter(''); setPage(1);
+  }
 
   const matches = (t: any) => {
     if (typeFilter && t.type !== typeFilter) return false;
@@ -307,8 +318,19 @@ export default function FinanceTransactionsPage() {
         <FinLoading />
       ) : txQ.isError ? (
         <FinLoadError onRetry={() => txQ.refetch()} />
+      ) : txns.length === 0 && (pastEnd || txQ.isPlaceholderData) ? (
+        // Пустая страница-заглушка, пока грузится последняя: без мигания «Нет операций».
+        <FinLoading />
       ) : txns.length === 0 ? (
-        <div className="card empty"><div className="big"><FinIcon name="wallet" size={30} /></div>{dq || typeFilter || statusFilter ? 'Ничего не найдено по фильтру' : 'Нет операций — добавьте кнопками сверху'}</div>
+        filtered ? (
+          <div className="card empty">
+            <div className="big"><FinIcon name="wallet" size={30} /></div>
+            Ничего не нашлось
+            <div style={{ marginTop: 10 }}><button type="button" className="btn sm" onClick={resetFilters}>Сбросить фильтры</button></div>
+          </div>
+        ) : (
+          <div className="card empty"><div className="big"><FinIcon name="wallet" size={30} /></div>Нет операций — добавьте кнопками сверху</div>
+        )
       ) : (
         <>
           <div className="table-wrap fin-wide-table fin-mobile-cards fin-transactions-table">

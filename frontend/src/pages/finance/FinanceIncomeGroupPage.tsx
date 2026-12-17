@@ -1,7 +1,7 @@
 // Доход · направление (SMM / Development / Design). Порт fin-webrand/src/pages/IncomeGroup.tsx.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
 import { money, currentYm, shiftYm, todayISO, formatDate, monthLabel, ymOf, daysLabel, daysUntil, pluralRu, INCOME_GROUPS, apiErr, downloadCsv, useYmParam, withYm, parseAmount } from './finlib';
@@ -18,6 +18,19 @@ import { BackLink } from '@/lib/navMemory'
 function useAccounts(): any[] {
   const { data } = useQuery({ queryKey: ['finref', 'accounts'], queryFn: () => financeApi.accounts() });
   return ((data as any[]) || []).filter((a: any) => !a.archived);
+}
+
+// QA 17.12.2026: «В архив» срабатывал одним нажатием — без вопроса и без
+// отклика (строка просто исчезала). Теперь спрашиваем и подтверждаем тостом.
+async function archiveProjectAsk(qc: QueryClient, p: any) {
+  if (!(await finConfirm(`Убрать «${p.name}» в архив? Вернуть можно из «Архива проектов» внизу страницы.`, {
+    title: 'В архив', confirmLabel: 'В архив',
+  }))) return;
+  try {
+    await financeApi.updateProject(p.id, { archived: true });
+    toast.success(`«${p.name}» в архиве`);
+    invalidateFinanceAll(qc);
+  } catch (e) { toast.error(apiErr(e)); }
 }
 
 // Общий хелпер (15.11.2026): свой обновлял только ['finance'] — окна-разбивки
@@ -141,10 +154,10 @@ function MonthStats({ stats, ym }: { stats: any; ym: string }) {
 function RowActions({ onEdit, onPause, onArchive, onOps }: { onEdit: () => void; onPause?: () => void; onArchive: () => void; onOps?: () => void }) {
   return (
     <td className="num nowrap">
-      {onOps && <button className="btn ghost sm" title="Операции по проекту (доходы и расходы)" onClick={onOps}><FinIcon name="transactions" size={15} /></button>}
-      <button className="btn ghost sm" title="Редактировать" onClick={onEdit}><FinIcon name="edit" size={15} /></button>
-      {onPause && <button className="btn ghost sm" title="На паузу (клиент приостановил — деньги и напоминания замораживаются)" onClick={onPause}><FinIcon name="pause" size={15} /></button>}
-      <button className="btn ghost sm" title="В архив (больше не работаем)" onClick={onArchive}><FinIcon name="archive" size={15} /></button>
+      {onOps && <button className="btn ghost sm" aria-label="Операции по проекту" title="Операции по проекту (доходы и расходы)" onClick={onOps}><FinIcon name="transactions" size={15} /></button>}
+      <button className="btn ghost sm" aria-label="Редактировать" title="Редактировать" onClick={onEdit}><FinIcon name="edit" size={15} /></button>
+      {onPause && <button className="btn ghost sm" aria-label="На паузу" title="На паузу (клиент приостановил — деньги и напоминания замораживаются)" onClick={onPause}><FinIcon name="pause" size={15} /></button>}
+      <button className="btn ghost sm" aria-label="В архив" title="В архив (больше не работаем)" onClick={onArchive}><FinIcon name="archive" size={15} /></button>
     </td>
   );
 }
@@ -153,7 +166,7 @@ function RowActions({ onEdit, onPause, onArchive, onOps }: { onEdit: () => void;
  *  Расходы попадают сюда, если при добавлении указан этот проект. */
 function ProjectOperationsModal({ project, onClose }: { project: any; onClose: () => void }) {
   useModalKeys(onClose);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['finance', 'project-ops', project.id],
     queryFn: () => financeApi.transactions({ projectId: project.id, status: 'all', pageSize: 1000 }),
   });
@@ -163,14 +176,18 @@ function ProjectOperationsModal({ project, onClose }: { project: any; onClose: (
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
-        <div className="modal-head"><h3>Операции · {project.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>Операции · {project.name}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
-          <div className="proj-ops-summary">
-            <div><span className="mini muted">Доход</span><b className="pos">{money(incTotal)}</b></div>
-            <div><span className="mini muted">Расход</span><b className="neg">{money(expTotal)}</b></div>
-            <div><span className="mini muted">Итог</span><b className={incTotal - expTotal >= 0 ? 'pos' : 'neg'}>{money(incTotal - expTotal)}</b></div>
-          </div>
+          {/* QA 17.12.2026: при ошибке загрузки было «0 с.» и «Пока нет операций». */}
+          {!isLoading && !isError && (
+            <div className="proj-ops-summary">
+              <div><span className="mini muted">Доход</span><b className="pos">{money(incTotal)}</b></div>
+              <div><span className="mini muted">Расход</span><b className="neg">{money(expTotal)}</b></div>
+              <div><span className="mini muted">Итог</span><b className={incTotal - expTotal >= 0 ? 'pos' : 'neg'}>{money(incTotal - expTotal)}</b></div>
+            </div>
+          )}
           {isLoading ? <FinLoading />
+            : isError ? <FinLoadError onRetry={() => { void refetch(); }} text="Операции проекта не загрузились." />
             : items.length === 0 ? <div className="empty" style={{ padding: '20px 0' }}>Пока нет операций по проекту. Расходы появятся здесь, если при добавлении указать этот проект.</div>
             : (
             <div className="table-wrap" style={{ marginTop: 10 }}>
@@ -353,7 +370,7 @@ function PlanManageModal({ title, plan, onClose, onDelete }: {
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 470 }}>
-        <div className="modal-head"><h3>{title}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>{title}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="section-title" style={{ margin: 0 }}>План</div>
           <div className="form-grid">
@@ -497,7 +514,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
   const managerName = (id: string) => managers?.clients.find((c) => c.financeProjectId === id)?.manager?.name ?? null;
 
   async function archiveProject(p: any) {
-    try { await financeApi.updateProject(p.id, { archived: true }); invalidateFinanceAll(qc); } catch (e) { toast.error(apiErr(e)); }
+    await archiveProjectAsk(qc, p);
   }
   async function pauseProject(p: any) {
     try {
@@ -515,17 +532,37 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
     catch (e) { toast.error(apiErr(e)); }
     finally { inv(); }
   }
+  // QA 17.12.2026: пока идёт отмена (и пока открыт вопрос), второе нажатие на
+  // ту же оплату ничего не шлёт — раньше уходил второй запрос. Ref — чтобы
+  // двойной клик не проскочил до перерисовки; state — чтобы погасить кнопку.
+  const undoBusy = useRef(new Set<string>());
+  const [undoKeys, setUndoKeys] = useState<string[]>([]);
+  const isUndoing = (parts: any[]) => parts.some((p) => undoKeys.includes(String(p.plannedId)));
+  async function guardUndo(parts: any[], run: () => Promise<void>) {
+    const keys = parts.map((p) => String(p.plannedId));
+    if (!keys.length || keys.some((k) => undoBusy.current.has(k))) return;
+    keys.forEach((k) => undoBusy.current.add(k));
+    setUndoKeys([...undoBusy.current]);
+    try { await run(); } finally {
+      keys.forEach((k) => undoBusy.current.delete(k));
+      setUndoKeys([...undoBusy.current]);
+    }
+  }
   // На компьютере — тоже с вопросом: это настоящие деньги на счёте.
   async function undoPartAsk(r: any, part: any) {
-    if (!(await finConfirm(`Отменить оплату ${money(Number(part.amount) || 0)} — «${r.project.name}»?`, { danger: true, confirmLabel: 'Отменить оплату' }))) return;
-    await undoPart(part);
+    await guardUndo([part], async () => {
+      if (!(await finConfirm(`Отменить оплату ${money(Number(part.amount) || 0)} — «${r.project.name}»?`, { danger: true, confirmLabel: 'Отменить оплату' }))) return;
+      await undoPart(part);
+    });
   }
   // На телефоне отмена — по нажатию на «✓ дата», поэтому сначала спрашиваем.
   async function undoAsk(r: any) {
     const parts = receivedParts(r);
     if (!parts.length) return;
-    if (!(await finConfirm(`Отменить оплату «${r.project.name}»?`, { danger: true, confirmLabel: 'Отменить оплату' }))) return;
-    for (const p of parts) await undoPart(p);
+    await guardUndo(parts, async () => {
+      if (!(await finConfirm(`Отменить оплату «${r.project.name}»?`, { danger: true, confirmLabel: 'Отменить оплату' }))) return;
+      for (const p of parts) await undoPart(p);
+    });
   }
   /** «Отметить оплату»: есть ожидаемый план — подтверждаем его; плана нет —
    *  записываем оплату частью, как раньше делал «+». */
@@ -639,7 +676,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
               </button>
               <div className="line">
                 <SmmManagerCell financeProjectId={r.project.id} clientName={r.project.name} data={managers} narrow bordered />
-                <button type="button" className="fin-smm-chip ok push" title="Отменить оплату" onClick={() => undoAsk(r)}>
+                <button type="button" className="fin-smm-chip ok push" title="Отменить оплату" disabled={isUndoing(receivedParts(r))} onClick={() => undoAsk(r)}>
                   <FinIcon name="check" size={12} /> {r.paidAt ? dayMon(r.paidAt) : money(r.monthPaid ?? r.project.tariff)}
                 </button>
                 {r.due && <span className="mini muted nowrap">след. {dayMon(r.due.date)}</span>}
@@ -697,7 +734,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                       {got.map((p: any) => (
                         <span key={p.plannedId} className="flex">
                           <span className="fin-smm-chip ok"><FinIcon name="check" size={13} /> {money(p.amount)}</span>
-                          <button className="btn ghost sm" title="Отменить оплату" onClick={() => undoPartAsk(r, p)}><FinIcon name="undo" size={15} /></button>
+                          <button className="btn ghost sm" aria-label="Отменить оплату" title="Отменить оплату" disabled={isUndoing([p])} onClick={() => undoPartAsk(r, p)}><FinIcon name="undo" size={15} /></button>
                         </span>
                       ))}
                       {r.remaining > 0 && <span className="fin-smm-chip wait">{got.length > 0 ? 'остаток ' : ''}{money(r.remaining)}</span>}
@@ -727,7 +764,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                         <>
                           <span className="fin-smm-chip ok"><FinIcon name="check" size={13} /> {money(got[0].amount)}</span>
                           {r.paidAt && <span className="mini muted nowrap">{dayMonth(r.paidAt)}</span>}
-                          <button className="btn ghost sm" title="Отменить оплату" onClick={() => undoPartAsk(r, got[0])}><FinIcon name="undo" size={15} /></button>
+                          <button className="btn ghost sm" aria-label="Отменить оплату" title="Отменить оплату" disabled={isUndoing([got[0]])} onClick={() => undoPartAsk(r, got[0])}><FinIcon name="undo" size={15} /></button>
                           <OverTariff row={r} />
                         </>
                       ) : (
@@ -735,7 +772,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                           {got.map((p: any) => (
                             <span key={p.plannedId} className="flex">
                               <span className="fin-smm-chip ok"><FinIcon name="check" size={13} /> {money(p.amount)}</span>
-                              <button className="btn ghost sm" title="Отменить оплату" onClick={() => undoPartAsk(r, p)}><FinIcon name="undo" size={15} /></button>
+                              <button className="btn ghost sm" aria-label="Отменить оплату" title="Отменить оплату" disabled={isUndoing([p])} onClick={() => undoPartAsk(r, p)}><FinIcon name="undo" size={15} /></button>
                             </span>
                           ))}
                           {r.paidAt && <span className="mini muted nowrap">{dayMonth(r.paidAt)}</span>}
@@ -819,7 +856,9 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
 
   const scheduledMonth = (row.part1?.amount ?? 0) + (row.part2?.amount ?? 0);
   const remaining = project.tariff - scheduledMonth;
-  const overLimit = project.tariff > 0 && amt > remaining;
+  // QA 17.12.2026: без допуска копейки плавающей точки давали «больше
+  // остатка» на ровно оставшейся сумме.
+  const overLimit = project.tariff > 0 && amt > remaining + 0.005;
   // Будущей датой оплату не записываем — сервер отклонит (15.11.2026).
   const today = todayISO();
   const futureDate = !!date && date > today;
@@ -837,7 +876,7 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>Оплата · {project.name} · часть {partNo}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>Оплата · {project.name} · часть {partNo}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="form-grid">
             <div className="field"><label>Сумма, сомони</label><input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
@@ -848,8 +887,8 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
           </div>
           {futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
           {overLimit
-            ? <p className="mini neg">Больше остатка за месяц. Доступно ещё {money(Math.max(0, remaining))} из тарифа {money(project.tariff)}.</p>
-            : <p className="mini muted">Оплата этой части в указанную дату — создаётся доход. Остаток за месяц: {money(Math.max(0, remaining))}.</p>}
+            ? <p className="mini neg">Больше остатка за месяц. Доступно ещё {money(Math.max(0, remaining))} из тарифа {money(project.tariff)}</p>
+            : <p className="mini muted">Оплата этой части в указанную дату — создаётся доход. Остаток за месяц: {money(Math.max(0, remaining))}</p>}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>
@@ -872,8 +911,12 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
   const today = todayISO();
   const futureDate = !!date && date > today;
 
+  // QA 17.12.2026: без счёта «Подтвердить» молча ничего не делал, без даты —
+  // уходил пустой запрос. Кнопка гаснет, под полями — что не так.
+  const missing = !accountId ? 'Выберите счёт' : !date ? 'Укажите дату' : null;
+
   async function confirmPay() {
-    if (!accountId || futureDate || busy) return;
+    if (!accountId || !date || futureDate || busy) return;
     setBusy(true);
     try {
       await financeApi.receivePlanned(part.plannedId, { accountId, date });
@@ -885,17 +928,18 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
-        <div className="modal-head"><h3>Получено · {money(part.amount)}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>Получено · {money(part.amount)}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="field"><label>На счёт</label>
             <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           </div>
           <div className="field"><label>Дата</label><input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /></div>
           {futureDate && <p className="mini neg" style={{ margin: 0 }}>Дата оплаты не может быть позже сегодняшней.</p>}
+          {missing && <p className="mini neg" style={{ margin: 0 }}>{missing}</p>}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={busy || futureDate} onClick={confirmPay}>Подтвердить</button>
+          <button className="btn primary" disabled={busy || futureDate || !!missing} onClick={confirmPay}>Подтвердить</button>
         </div>
       </div>
     </div>
@@ -943,7 +987,7 @@ function MaintenanceSection({ data, direction, archived, onShift, ym }: { data: 
   const cm = currentYm();
 
   async function archiveProject(p: any) {
-    try { await financeApi.updateProject(p.id, { archived: true }); invalidateFinanceAll(qc); } catch (e) { toast.error(apiErr(e)); }
+    await archiveProjectAsk(qc, p);
   }
   async function pauseProject(p: any) {
     try {
@@ -1147,7 +1191,7 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
   const withStages = direction === 'development';
 
   async function archiveProject(p: any) {
-    try { await financeApi.updateProject(p.id, { archived: true }); invalidateFinanceAll(qc); } catch (e) { toast.error(apiErr(e)); }
+    await archiveProjectAsk(qc, p);
   }
   async function pauseProject(p: any) {
     try {
@@ -1206,7 +1250,7 @@ function MatrixSection({ rows, months, totals, direction, onShift }: { rows: any
                 <b className="fin-pp-name" title={p.name}>{p.name}</b>
                 <div className="fin-pp-actions">
                   <button className="btn ghost sm" title="Операции по проекту (доходы и расходы)" onClick={() => setOpsFor(p)}><FinIcon name="transactions" size={15} /></button>
-                  <button className="btn ghost sm" title="Редактировать" onClick={() => setEditProject(p)}><FinIcon name="edit" size={15} /></button>
+                  <button className="btn ghost sm" aria-label="Редактировать" title="Редактировать" onClick={() => setEditProject(p)}><FinIcon name="edit" size={15} /></button>
                   <button className="btn ghost sm" title="На паузу (клиент приостановил — деньги и напоминания замораживаются)" onClick={() => pauseProject(p)}><FinIcon name="pause" size={15} /></button>
                   <button className="btn ghost sm" title="В архив (больше не работаем)" onClick={() => archiveProject(p)}><FinIcon name="archive" size={15} /></button>
                 </div>
@@ -1311,7 +1355,7 @@ function StageModal({ row, stage, onClose }: { row: any; stage?: any; onClose: (
   }
   async function remove() {
     if (busy) return;
-    if (!(await finConfirm(`Удалить этап «${stage.name}»? Сумма проекта уменьшится на ${money(stage.amount)}.`, { danger: true, confirmLabel: 'Удалить этап' }))) return;
+    if (!(await finConfirm(`Удалить этап «${stage.name}»? Сумма проекта уменьшится на ${money(stage.amount)}`, { danger: true, confirmLabel: 'Удалить этап' }))) return;
     setBusy(true);
     try { await financeApi.removeProjectStage(project.id, stage.id); toast.success('Этап удалён'); inv(); onClose(); }
     catch (err) { toast.error(apiErr(err)); setBusy(false); }
@@ -1369,7 +1413,7 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
   const curStage = stages.find((s) => (s.id ?? '') === stage);
   const limit = curStage ? Number(curStage.amount) : Number(project.total ?? project.tariff);
   const remaining = curStage ? curStage.amount - curStage.scheduled : limit - (row.scheduledLife ?? 0);
-  const overLimit = limit > 0 && amt > remaining;
+  const overLimit = limit > 0 && amt > remaining + 0.005; // QA 17.12.2026: допуск копеек
   // Деньги, полученные будущей датой, сервер не примет; срок плана — может
   // быть любым (15.11.2026).
   const today = todayISO();
@@ -1445,7 +1489,7 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>{project.name} · {monthName}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>{project.name} · {monthName}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         {plan ? (
           <>
             <div className="modal-body">
@@ -1514,7 +1558,7 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
               {paidNow && futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
               {overLimit
                 ? <p className="mini neg">Больше остатка {curStage ? `этапа «${curStage.name}»` : 'по проекту'}. Доступно ещё {money(Math.max(0, remaining))} из {money(limit)}.{!curStage || curStage.id === null ? ' Если клиент платит за доработку — добавьте «Новый этап».' : ''}</p>
-                : <p className="mini muted">Без галочки — план на {monthName} со сроком {formatDate(date)}. С галочкой — деньги уже получены. Остаток: {money(Math.max(0, remaining))}.</p>}
+                : <p className="mini muted">Без галочки — план на {monthName} со сроком {formatDate(date)}. С галочкой — деньги уже получены. Остаток: {money(Math.max(0, remaining))}</p>}
             </div>
             <div className="modal-foot">
               <button className="btn ghost" onClick={onClose}>Отмена</button>
@@ -1541,7 +1585,7 @@ function DesignSection({ data, direction, archived, onShift, ym }: { data: any; 
   const narrow = useNarrow(720);
 
   async function archiveProject(p: any) {
-    try { await financeApi.updateProject(p.id, { archived: true }); invalidateFinanceAll(qc); } catch (e) { toast.error(apiErr(e)); }
+    await archiveProjectAsk(qc, p);
   }
 
   return (
@@ -1589,7 +1633,7 @@ function DesignSection({ data, direction, archived, onShift, ym }: { data: any; 
                   </td>
                   <td className="num nowrap">
                     <button className="btn ghost sm" title="Операции по проекту (доходы и расходы)" onClick={() => setOpsFor(r.project)}><FinIcon name="transactions" size={15} /></button>
-                    <button className="btn ghost sm" title="Редактировать" onClick={() => setWorkFor(r)}><FinIcon name="edit" size={15} /></button>
+                    <button className="btn ghost sm" aria-label="Редактировать" title="Редактировать" onClick={() => setWorkFor(r)}><FinIcon name="edit" size={15} /></button>
                     <button className="btn ghost sm" title="В архив (больше не работаем)" onClick={() => archiveProject(r.project)}><FinIcon name="archive" size={15} /></button>
                   </td>
                 </tr>
@@ -1664,7 +1708,7 @@ function WorkModal({ row, onClose }: { row?: any; onClose: () => void }) {
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>{work ? 'Работа' : 'Новая работа'}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>{work ? 'Работа' : 'Новая работа'}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="field"><label>Название</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Логотип, флаеры…" /></div>
           <div className="form-grid">
@@ -1701,7 +1745,9 @@ function RecordIncomeModal({ row, onClose }: { row: any; onClose: () => void }) 
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
   const amt = parseAmount(amount);
-  const overLimit = project.tariff > 0 && amt > remaining;
+  // QA 17.12.2026: без допуска копейки плавающей точки давали «больше
+  // остатка» на ровно оставшейся сумме.
+  const overLimit = project.tariff > 0 && amt > remaining + 0.005;
   // Будущей датой оплату не записываем — сервер отклонит (15.11.2026).
   const today = todayISO();
   const futureDate = !!date && date > today;
@@ -1719,7 +1765,7 @@ function RecordIncomeModal({ row, onClose }: { row: any; onClose: () => void }) 
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>Оплата · {project.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>Оплата · {project.name}</h3><button className="btn ghost sm" aria-label="Закрыть" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="form-grid">
             <div className="field"><label>Сумма, сомони</label><input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
@@ -1729,7 +1775,7 @@ function RecordIncomeModal({ row, onClose }: { row: any; onClose: () => void }) 
             <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           </div>
           {futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
-          {overLimit && <p className="mini neg">Больше остатка. Доступно ещё {money(remaining)} из {money(project.tariff)}.</p>}
+          {overLimit && <p className="mini neg">Больше остатка. Доступно ещё {money(remaining)} из {money(project.tariff)}</p>}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>

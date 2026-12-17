@@ -96,4 +96,69 @@ describe('transaction edit form', () => {
     expect(screen.getByRole('dialog', { name: 'Изменить операцию' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Отменить операцию' })).not.toBeInTheDocument();
   });
+
+  // QA 17.12.2026: стёртая дата уходила пустой строкой (сервер отвечал
+  // английской 400), а непонятная сумма просто гасила кнопку без объяснения.
+  it('requires a date before saving', () => {
+    wrap(<TransactionModal onClose={() => undefined} initial={{
+      id: 'tx-4', type: 'expense', amount: 300, date: '2026-11-20', status: 'completed',
+      categoryId: null, accountId: 'acc-1', comment: 'Такси',
+    }} />);
+    const date = screen.getByLabelText('Дата');
+    expect(screen.queryByText('Укажите дату')).not.toBeInTheDocument();
+
+    fireEvent.change(date, { target: { value: '' } });
+    expect(screen.getByText('Укажите дату')).toBeInTheDocument();
+    expect(date).toHaveAttribute('aria-invalid', 'true');
+    const save = screen.getByRole('button', { name: 'Сохранить' });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(mocks.updateTransaction).not.toHaveBeenCalled();
+  });
+
+  it('explains an amount it cannot read instead of only greying out the button', () => {
+    wrap(<TransactionModal onClose={() => undefined} initial={{
+      id: 'tx-5', type: 'expense', amount: 300, date: '2026-11-20', status: 'completed',
+      categoryId: null, accountId: 'acc-1', comment: 'Такси',
+    }} />);
+    const amount = screen.getByLabelText('Сумма, сомони');
+
+    fireEvent.change(amount, { target: { value: '1234,567' } });
+    expect(screen.getByText('Не понял сумму')).toBeInTheDocument();
+    expect(amount).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+
+    fireEvent.change(amount, { target: { value: '0' } });
+    expect(screen.getByText('Сумма должна быть больше нуля')).toBeInTheDocument();
+
+    fireEvent.change(amount, { target: { value: '350' } });
+    expect(screen.queryByText('Не понял сумму')).not.toBeInTheDocument();
+    expect(screen.queryByText('Сумма должна быть больше нуля')).not.toBeInTheDocument();
+  });
+
+  it('a new empty form shows no amount hint until something is typed', () => {
+    wrap(<TransactionModal onClose={() => undefined} initialType="expense" />);
+    expect(screen.queryByText('Не понял сумму')).not.toBeInTheDocument();
+    expect(screen.queryByText('Укажите дату')).not.toBeInTheDocument();
+  });
+
+  // QA 17.12.2026: у «Зарплаты» без сотрудника «Сохранить» гасла молча.
+  it('says why the save button is disabled for a salary payout without an employee', async () => {
+    wrap(<TransactionModal onClose={() => undefined} initial={{
+      id: 'tx-6', type: 'expense', amount: 1000, date: '2026-12-10', status: 'completed',
+      categoryId: 'cat-salary', accountId: 'acc-1', comment: 'Зарплата',
+    }} />);
+    expect(await screen.findByText('Выберите сотрудника')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+  });
+
+  it('shows no hint while the form can be saved', async () => {
+    wrap(<TransactionModal onClose={() => undefined} initial={{
+      id: 'tx-7', type: 'expense', amount: 250, date: '2026-11-20', status: 'completed',
+      categoryId: null, accountId: 'acc-1', comment: 'Такси',
+    }} />);
+    await waitFor(() => expect(mocks.categories).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled();
+    expect(document.querySelector('.modal-foot-hint')).toBeNull();
+  });
 });

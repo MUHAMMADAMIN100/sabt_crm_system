@@ -169,7 +169,8 @@ export default function FinanceOverviewPage() {
           icon="income" color="var(--green)" total={income}
           rows={incCats} ym={ym} txType="income" onClick={() => navigate(withYm('/finance/income', ym))}
           footerRows={[
-            { label: 'Прогноз на приходящий месяц', value: `≈ ${money(stats.forecastNextMonth || 0)}` },
+            // QA 17.12.2026: месяц словами («Прогноз на январь») вместо «приходящий».
+            { label: `Прогноз на ${monthName(shiftYm(ym, 1))}`, value: `≈ ${money(stats.forecastNextMonth || 0)}` },
             { label: 'Доход за всё время', value: money(stats.incomeAllTime || 0), cls: 'pos' },
           ]}
         />

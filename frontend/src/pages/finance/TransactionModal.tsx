@@ -1,7 +1,7 @@
 // Модалка «Новая операция» / «Изменить операцию» (порт fin-webrand/src/components/TransactionModal.tsx, ТЗ «Этап 2»).
 // initial — decorated-транзакция при редактировании; initialType — предвыбранный тип;
 // initialDate — предвыбранная дата (клик по дню в календаре транзакций).
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
@@ -73,10 +73,29 @@ export default function TransactionModal({ initial, initialType, initialDate, on
   const showProject = type === 'income' || (type === 'expense' && !salaryExpense && !debtExpense);
 
   const amt = parseAmount(amount);
-  const valid = amt > 0 && (!needFrom || accountFrom) && (!needTo || accountTo) &&
+  // QA 17.12.2026: стёртая дата уходила на сервер пустой строкой — в ответ
+  // приходила английская 400. Непонятная сумма просто гасила «Добавить» без
+  // объяснения — теперь подсказка под полем, как в карточке «Планирования».
+  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const amountError = !amount.trim() ? null
+    : Number.isNaN(amt) ? 'Не понял сумму'
+    : !(amt > 0) ? 'Сумма должна быть больше нуля'
+    : null;
+  const fieldId = useId();
+  const valid = amt > 0 && dateOk && (!needFrom || accountFrom) && (!needTo || accountTo) &&
     (!['transfer', 'saving'].includes(type) || accountFrom !== accountTo) &&
     (!salaryExpense || (!!employeeId && /^\d{4}-(0[1-9]|1[0-2])$/.test(salaryYm))) &&
     (!debtExpense || !!debtId);
+  // QA 17.12.2026: «Добавить» гасла молча (например, у «Зарплаты» не выбран
+  // сотрудник) — подсказываем, чего не хватает. Сумма и дата подсказаны под полями.
+  const missingHint = valid || !amount.trim() || amountError || !dateOk ? null
+    : needFrom && !accountFrom ? `Выберите, ${type === 'transfer' ? 'с какого счёта перевести' : 'с какого счёта списать'}`
+    : needTo && !accountTo ? `Выберите, ${type === 'transfer' ? 'на какой счёт перевести' : 'на какой счёт зачислить'}`
+    : ['transfer', 'saving'].includes(type) && accountFrom === accountTo ? 'Счета «откуда» и «куда» должны быть разными'
+    : salaryExpense && !employeeId ? 'Выберите сотрудника'
+    : salaryExpense ? 'Укажите, за какой месяц зарплата'
+    : debtExpense && !debtId ? 'Выберите долг'
+    : null;
   const dirty = initial
     ? type !== initial.type || date !== String(initial.date || '').slice(0, 10) || amount !== String(initial.amount)
       || categoryId !== (initial.categoryId ?? '') || accountFrom !== ((['transfer', 'saving'].includes(initial.type) ? initial.fromAccountId : initial.type === 'expense' ? initial.accountId : '') ?? '')
@@ -184,6 +203,7 @@ export default function TransactionModal({ initial, initialType, initialDate, on
         {initial && initial.status !== 'cancelled' && !isImportedArchive(initial) && (
           <button className="btn danger" style={{ marginRight: 'auto' }} disabled={busy} onClick={() => { void cancelOperation(); }}>Отменить операцию</button>
         )}
+        {missingHint && <span className="mini muted modal-foot-hint" role="status">{missingHint}</span>}
         <button className="btn ghost" onClick={() => { void requestClose(); }}>Отмена</button>
         <button className="btn primary" disabled={!valid || busy} onClick={save}>{initial ? 'Сохранить' : 'Добавить'}</button>
       </>}
@@ -199,13 +219,22 @@ export default function TransactionModal({ initial, initialType, initialDate, on
           </div>
 
           <div className="form-grid">
-            <div className="field"><label>Сумма, сомони</label>
-              <input autoFocus inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <div className="field"><label htmlFor={`${fieldId}-amount`}>Сумма, сомони</label>
+              <input id={`${fieldId}-amount`} autoFocus inputMode="decimal" placeholder="0" value={amount}
+                aria-invalid={amountError ? true : undefined} aria-describedby={amountError ? `${fieldId}-amount-err` : undefined}
+                style={amountError ? { borderColor: 'var(--red)' } : undefined}
+                onChange={(e) => setAmount(e.target.value)} />
+              {amountError && <span id={`${fieldId}-amount-err`} className="mini neg">{amountError}</span>}
             </div>
-            <div className="field"><label>Дата</label><input type="date" value={date} onChange={(e) => {
-              setDate(e.target.value);
-              if (!salaryYmTouched && e.target.value) setSalaryYm(salaryPeriodOf(e.target.value));
-            }} /></div>
+            <div className="field"><label htmlFor={`${fieldId}-date`}>Дата</label><input id={`${fieldId}-date`} type="date" value={date}
+              aria-invalid={dateOk ? undefined : true} aria-describedby={dateOk ? undefined : `${fieldId}-date-err`}
+              style={dateOk ? undefined : { borderColor: 'var(--red)' }}
+              onChange={(e) => {
+                setDate(e.target.value);
+                if (!salaryYmTouched && e.target.value) setSalaryYm(salaryPeriodOf(e.target.value));
+              }} />
+              {!dateOk && <span id={`${fieldId}-date-err`} className="mini neg">Укажите дату</span>}
+            </div>
           </div>
 
           {needCategory && (

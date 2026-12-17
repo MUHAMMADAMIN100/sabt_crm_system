@@ -147,7 +147,12 @@ export function buildMonthItems(src: PlanSources): any[] {
     // («каждый месяц в день начала»), и только потом 1-е.
     const startDay = s.dueDate ? Number(String(s.dueDate).slice(8, 10)) : 0;
     const day = Math.min(Number(s.dueDay) || startDay || 1, lastDay);
-    const lastPaid = subTx.length ? String(subTx[subTx.length - 1].date).slice(0, 10) : null;
+    // QA 17.12.2026: порядок операций задаёт сервер — берём самую позднюю
+    // дату, а не дату последней в списке.
+    const lastPaid = subTx.reduce<string | null>((max, t: any) => {
+      const d = String(t.date || '').slice(0, 10);
+      return d && (!max || d > max) ? d : max;
+    }, null);
     const paidDate = mark?.date ? String(mark.date).slice(0, 10) : lastPaid;
     const date = done && paidDate ? paidDate : `${calYm}-${pad(day)}`;
     if (s.endDate && !done && date > String(s.endDate).slice(0, 10)) continue; // позже окончания

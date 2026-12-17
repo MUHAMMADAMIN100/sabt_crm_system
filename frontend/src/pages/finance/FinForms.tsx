@@ -1,7 +1,7 @@
 // Общие формы справочников «Финансов»: Проект, Сотрудник, Аренда/подписка, Долг.
 // Раньше жили в двух расходящихся копиях (страницы направлений + Настройки).
 // Все формы: FinModal (Escape/фокус/aria), busy-guard от даблкликов, apiErr.
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { apiErr, todayISO, currentYm, monthLabel, money, INCOME_GROUPS, parseAmount } from './finlib';
@@ -9,7 +9,36 @@ import { FinModal, finConfirm, invalidateFinanceAll } from './FinKit';
 import type { FinProject, FinEmployee, FinSubscription, FinDebt } from './types';
 import { financeApi, usersApi } from '@/services/api.service';
 
-const num = (s: string) => parseAmount(s) || 0;
+// QA 17.12.2026: непонятная сумма («1234,567», «0.125», «-500») раньше молча
+// сохранялась нулём (`parseAmount(s) || 0`). Теперь: пусто — как раньше 0,
+// не разобрали или минус — поле красное, «Сохранить» недоступна.
+function amountOf(s: string): number | null {
+  if (!String(s ?? '').trim()) return 0;
+  const v = parseAmount(s);
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+const num = (s: string) => amountOf(s) ?? 0;
+const badAmount = (s: string) => amountOf(s) === null;
+const BAD_AMOUNT = 'Не понял сумму';
+const BAD_BORDER: CSSProperties = { borderColor: 'var(--red)' };
+
+/** Поле суммы: непонятное число — красная рамка и подсказка «Не понял сумму». */
+function AmountInput({ value, onChange, placeholder, ariaLabel, style, hint = true }: {
+  value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string;
+  style?: CSSProperties; hint?: boolean;
+}) {
+  const hintId = useId();
+  const bad = badAmount(value);
+  return (
+    <>
+      <input inputMode="decimal" value={value} placeholder={placeholder} aria-label={ariaLabel}
+        aria-invalid={bad || undefined} aria-describedby={bad && hint ? hintId : undefined}
+        style={bad ? { ...style, ...BAD_BORDER } : style}
+        onChange={(e) => onChange(e.target.value)} />
+      {bad && hint && <span id={hintId} className="mini neg">{BAD_AMOUNT}</span>}
+    </>
+  );
+}
 
 /** Кнопка «Удалить» в футере формы (только при редактировании). */
 function DeleteButton({ label, confirmText, busy, onDelete }: {
@@ -116,8 +145,9 @@ export function ProjectFormModal({ project, direction, onClose }: {
     };
   });
 
+  const tariffBad = badAmount(tariff);
   async function save() {
-    if (!name.trim() || busy) return;
+    if (!name.trim() || tariffBad || busy) return;
     setBusy(true);
     try {
       const recurring = dir === 'smm' || dir === 'maintenance';
@@ -149,7 +179,7 @@ export function ProjectFormModal({ project, direction, onClose }: {
     <FinModal title={isEdit ? 'Проект' : 'Новый проект'} onClose={onClose} width={460}
       footer={<>
         <button className="btn ghost" onClick={onClose}>Отмена</button>
-        <button className="btn primary" disabled={!name.trim() || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
+        <button className="btn primary" disabled={!name.trim() || tariffBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
       </>}>
       <div className="field"><label>Название</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="form-grid">
@@ -158,7 +188,7 @@ export function ProjectFormModal({ project, direction, onClose }: {
             {INCOME_GROUPS.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
           </select>
         </div>
-        <div className="field"><label>Тариф / сумма</label><input inputMode="decimal" value={tariff} onChange={(e) => setTariff(e.target.value)} /></div>
+        <div className="field"><label>Тариф / сумма</label><AmountInput ariaLabel="Тариф / сумма" value={tariff} onChange={setTariff} /></div>
       </div>
       {isEdit && dir === 'smm' && num(tariff) !== initialValues.tariff && num(tariff) > 0 && (
         <p className="mini muted" style={{ margin: '-4px 0 0' }}>
@@ -246,13 +276,15 @@ export function EmployeeFormModal({ employee, initial, categories = [], onClose 
       if (r.ym <= cur) return 'Планировать можно только будущие месяцы.';
       if (seen.has(r.ym)) return 'Месяц не должен повторяться.';
       seen.add(r.ym);
+      if (badAmount(r.amount)) return `${BAD_AMOUNT} в плане окладов.`;
       if (num(r.amount) <= 0) return 'Сумма должна быть больше нуля.';
     }
     return '';
   })();
 
+  const salaryBad = badAmount(salary);
   async function save() {
-    if (!name.trim() || busy) return;
+    if (!name.trim() || salaryBad || plannedIssue || busy) return;
     setBusy(true);
     try {
       // Аванс из формы убран: авансы теперь помесячные — правятся прямо в
@@ -308,7 +340,7 @@ export function EmployeeFormModal({ employee, initial, categories = [], onClose 
           <DeleteButton label="Уволить" confirmText={`Уволить сотрудника «${employee!.name}»? История зарплаты и операций сохранится.`} busy={busy} onDelete={remove} />
         )}
         <button className="btn ghost" onClick={onClose}>Отмена</button>
-        <button className="btn primary" disabled={!name.trim() || invalidEmploymentDates || !!plannedIssue || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
+        <button className="btn primary" disabled={!name.trim() || invalidEmploymentDates || !!plannedIssue || salaryBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
       </>}>
       <div className="field"><label>ФИО</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="form-grid">
@@ -329,7 +361,7 @@ export function EmployeeFormModal({ employee, initial, categories = [], onClose 
         <span className="mini muted">Сотрудник увидит свою зарплату в личном профиле.</span>
       </div>
       <div className="form-grid">
-        <div className="field"><label>ЗП / мес</label><input inputMode="decimal" value={salary} onChange={(e) => setSalary(e.target.value)} /></div>
+        <div className="field"><label>ЗП / мес</label><AmountInput ariaLabel="ЗП / мес" value={salary} onChange={setSalary} /></div>
         <div className="field"><label>Оклад действует с</label><input type="month" value={salaryEffectiveYm} onChange={(e) => setSalaryEffectiveYm(e.target.value)} /></div>
       </div>
       <div className="field">
@@ -342,8 +374,9 @@ export function EmployeeFormModal({ employee, initial, categories = [], onClose 
             <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="month" min={nextYm} value={r.ym} style={{ flex: 1 }}
                 onChange={(e) => setPlannedRows(rows => rows.map((x, idx) => idx === i ? { ...x, ym: e.target.value } : x))} />
-              <input inputMode="decimal" placeholder="Сумма" value={r.amount} style={{ width: 110 }}
-                onChange={(e) => setPlannedRows(rows => rows.map((x, idx) => idx === i ? { ...x, amount: e.target.value } : x))} />
+              {/* Подсказка — общей строкой под планом (plannedIssue). */}
+              <AmountInput placeholder="Сумма" ariaLabel={`Сумма оклада ${i + 1}`} value={r.amount} style={{ width: 110 }} hint={false}
+                onChange={(v) => setPlannedRows(rows => rows.map((x, idx) => idx === i ? { ...x, amount: v } : x))} />
               <button type="button" className="btn ghost" title="Удалить" style={{ padding: '4px 10px' }}
                 onClick={() => setPlannedRows(rows => rows.filter((_, idx) => idx !== i))}>🗑</button>
             </div>
@@ -407,8 +440,9 @@ export function SubFormModal({ sub, onClose }: { sub?: FinSubscription; onClose:
   const [endDate, setEndDate] = useState(sub?.endDate ? String(sub.endDate).slice(0, 10) : '');
   const [busy, setBusy] = useState(false);
 
+  const amountBad = badAmount(amount);
   async function save() {
-    if (!name.trim() || busy) return;
+    if (!name.trim() || amountBad || busy) return;
     setBusy(true);
     try {
       const p: any = {
@@ -447,7 +481,7 @@ export function SubFormModal({ sub, onClose }: { sub?: FinSubscription; onClose:
       footer={<>
         {isEdit && <DeleteButton confirmText={`Удалить «${sub!.name}»?`} busy={busy} onDelete={remove} />}
         <button className="btn ghost" onClick={onClose}>Отмена</button>
-        <button className="btn primary" disabled={!name.trim() || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
+        <button className="btn primary" disabled={!name.trim() || amountBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
       </>}>
       <div className="field"><label>Название</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="form-grid">
@@ -456,7 +490,7 @@ export function SubFormModal({ sub, onClose }: { sub?: FinSubscription; onClose:
             <option value="rent">Аренда</option><option value="subscription">Подписка</option>
           </select>
         </div>
-        <div className="field"><label>Сумма / мес</label><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+        <div className="field"><label>Сумма / мес</label><AmountInput ariaLabel="Сумма / мес" value={amount} onChange={setAmount} /></div>
       </div>
       <div className="form-grid">
         <div className="field">
@@ -524,7 +558,8 @@ export function DebtFormModal({ debt, onClose }: { debt?: FinDebt; onClose: () =
   const sumT = Math.round(parsed.reduce((s, r) => s + (r.ok ? r.amt : 0), 0) * 100) / 100;
   const overBy = Math.round((sumT - toSplit) * 100) / 100;
   const planBad = mode === 'plan' && (parsed.some((r) => !r.ok) || overBy > 0.005);
-  const can = !!name.trim() && total > 0 && before <= total && loaded && !planBad && !busy;
+  const can = !!name.trim() && total > 0 && before <= total && loaded && !planBad && !busy
+    && !badAmount(totalAmount) && !badAmount(paidBefore);
 
   function addRow() {
     const lastDate = rows.length ? rows[rows.length - 1].date : '';
@@ -578,12 +613,12 @@ export function DebtFormModal({ debt, onClose }: { debt?: FinDebt; onClose: () =
       </>}>
       <div className="form-grid">
         <div className="field"><label>Кому должны</label><input autoFocus={!isEdit} value={name} onChange={(e) => setName(e.target.value)} placeholder="Имя" /></div>
-        <div className="field"><label>Сумма долга</label><input inputMode="decimal" value={totalAmount} onChange={(e) => setTotalAmount(e.target.value)} /></div>
-        <div className="field"><label>Уже отдали раньше</label><input inputMode="decimal" value={paidBefore} onChange={(e) => setPaidBefore(e.target.value)} placeholder="0" /></div>
+        <div className="field"><label>Сумма долга</label><AmountInput ariaLabel="Сумма долга" value={totalAmount} onChange={setTotalAmount} /></div>
+        <div className="field"><label>Уже отдали раньше</label><AmountInput ariaLabel="Уже отдали раньше" value={paidBefore} onChange={setPaidBefore} placeholder="0" /></div>
         <div className="field"><label>Вернуть до <span className="muted" style={{ fontWeight: 400 }}>· необязательно</span></label><input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>
       </div>
       <div className="field"><label>За что <span className="muted" style={{ fontWeight: 400 }}>· необязательно</span></label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="на закупку оборудования" /></div>
-      {paid > 0 && <p className="mini muted" style={{ margin: 0 }}>Через «Отдать» уже отдали {money(paid)} — осталось {money(toSplit)}.</p>}
+      {paid > 0 && <p className="mini muted" style={{ margin: 0 }}>Через «Отдать» уже отдали {money(paid)} — осталось {money(toSplit)}</p>}
 
       <div className="field">
         <label>Как отдаём</label>
@@ -606,8 +641,9 @@ export function DebtFormModal({ debt, onClose }: { debt?: FinDebt; onClose: () =
               <div key={r.key} className={'fin-dbt-prow' + (late ? ' late' : '')}>
                 <span className="n">{i + 1}</span>
                 <input type="date" aria-label={`Дата транша ${i + 1}`} value={r.date} onChange={(e) => setRow(r.key, { date: e.target.value })} />
-                <input inputMode="decimal" aria-label={`Сумма транша ${i + 1}`} value={r.amount} onChange={(e) => setRow(r.key, { amount: e.target.value })} />
+                <AmountInput ariaLabel={`Сумма транша ${i + 1}`} value={r.amount} hint={false} onChange={(v) => setRow(r.key, { amount: v })} />
                 <button type="button" className="btn ghost sm" aria-label={`Убрать транш ${i + 1}`} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}>✕</button>
+                {badAmount(r.amount) && <span className="hint" style={{ color: 'var(--red)' }}>{BAD_AMOUNT}</span>}
                 {late && <span className="hint">позже срока «вернуть до»</span>}
               </div>
             );
