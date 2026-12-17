@@ -241,9 +241,10 @@ export class FinanceController {
     return this.service.forgiveLate(body || {}, req.user?.id);
   }
 
-  /** Отмена решения: штраф уходит из журнала, человек снова в списке. */
+  /** Отмена решения: штраф уходит из журнала, человек снова в списке.
+   *  Дата и сотрудник обязательны (QA 17.12.2026) — без них сервис отвечает 400. */
   @Delete('late-fines')
-  cancelLate(@Query('date') date: string, @Query('userId') userId: string) {
+  cancelLate(@Query('date') date?: string, @Query('userId') userId?: string) {
     return this.service.cancelLateDecision({ date, userId });
   }
 

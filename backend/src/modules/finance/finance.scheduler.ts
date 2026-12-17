@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, Repository } from 'typeorm';
@@ -23,6 +23,8 @@ import {
 } from './finance-calculations';
 import { payScope } from '../smm-control/smm-payments.logic';
 import { escapeHtml } from '../../common/html-escape';
+import { CrmFeedbackService } from '../crm-feedback/crm-feedback.service';
+import { reportFinanceCronFailure } from './cron-failure';
 
 const SMM_LINK = '/finance/income/smm';
 const SUBS_LINK = '/finance/expense/rent_subs';
@@ -85,6 +87,8 @@ export class FinanceScheduler {
     private telegram: TelegramService,
     // Последним и необязательным: тесты собирают планировщик по позициям.
     @InjectRepository(FinanceInstallment) private instRepo?: Repository<FinanceInstallment>,
+    // QA 17.12.2026: журнал ошибок CRM — сбой напоминаний виден основателю.
+    @Optional() private crmErrors?: CrmFeedbackService,
   ) {}
 
   /** Пользователи с доступом к разделу «Финансы». */
@@ -168,23 +172,37 @@ export class FinanceScheduler {
       const res = await this.runDueCheck();
       if (res.due > 0) this.logger.log(`finance reminders: due=${res.due}, notifications=${res.notified}`);
     } catch (e: any) {
-      this.logger.warn(`finance reminders failed: ${String(e?.message || e).slice(0, 160)}`);
+      // QA 17.12.2026: в журнал ошибок CRM, а не только в лог сервера.
+      await reportFinanceCronFailure(this.logger, this.crmErrors, 'reminders', 'напоминания в 09:00 не отправлены', e);
     }
   }
 
-  /** Проверка сроков (вызывается кроном и вручную из контроллера). */
-  async runDueCheck(): Promise<{ due: number; notified: number }> {
+  /** Проверка сроков (вызывается кроном и вручную из контроллера).
+   *  QA 17.12.2026: каждая проверка — в своём try/catch. Раньше сбой первой
+   *  (оплаты проектов) молча отменял остальные: подписки, зарплату, паузы и
+   *  рассрочки. Сбой — в журнал ошибок CRM; failed — какие проверки упали. */
+  async runDueCheck(): Promise<{ due: number; notified: number; failed: string[] }> {
     const today = todayISO();
     let due = 0, notified = 0;
-
-    const pp = await this.checkProjectPayments(today);
-    const subs = await this.checkSubscriptionsDue(today);
-    const salary = await this.checkSalaryDue(today);
-    const paused = await this.checkPausedRevisions(today);
-    const inst = await this.checkInstallmentsDue(today);
-    due = pp.due + subs.due + salary.due + paused.due + inst.due;
-    notified = pp.notified + subs.notified + salary.notified + paused.notified + inst.notified;
-    return { due, notified };
+    const failed: string[] = [];
+    const checks: Array<[string, string, () => Promise<{ due: number; notified: number }>]> = [
+      ['projects', 'оплаты проектов', () => this.checkProjectPayments(today)],
+      ['subscriptions', 'аренда и подписки', () => this.checkSubscriptionsDue(today)],
+      ['salary', 'зарплата', () => this.checkSalaryDue(today)],
+      ['paused', 'проекты на паузе', () => this.checkPausedRevisions(today)],
+      ['installments', 'рассрочки', () => this.checkInstallmentsDue(today)],
+    ];
+    for (const [key, label, run] of checks) {
+      try {
+        const res = await run();
+        due += res.due;
+        notified += res.notified;
+      } catch (e: any) {
+        failed.push(label);
+        await reportFinanceCronFailure(this.logger, this.crmErrors, `reminders/${key}`, `напоминания в 09:00 («${label}») не отправлены`, e);
+      }
+    }
+    return { due, notified, failed };
   }
 
   /** Ревизия пауз: каждые 14 дней с даты постановки напоминаем уточнить у

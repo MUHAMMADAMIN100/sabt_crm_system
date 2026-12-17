@@ -13,6 +13,7 @@ import { FinanceBackup } from './entities/finance-backup.entity';
 import { User } from '../users/user.entity';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TelegramModule } from '../telegram/telegram.module';
+import { CrmFeedbackModule } from '../crm-feedback/crm-feedback.module';
 import { FinanceService } from './finance.service';
 import { FinanceScheduler } from './finance.scheduler';
 import { FinanceController } from './finance.controller';
@@ -24,13 +25,16 @@ import { FinancePayrollPeriod } from './entities/finance-payroll-period.entity';
 import { LateFineDecision } from './entities/late-fine-decision.entity';
 import { FinanceInstallment } from './entities/finance-installment.entity';
 
+// QA 17.12.2026: CrmFeedbackModule — журнал ошибок CRM для сбоев кронов
+// финансов (автоснимок, напоминания, автоштраф). Кольца модулей нет: он
+// зависит только от NotificationsModule; APP_INTERCEPTOR Nest не дублирует.
 @Module({
   imports: [TypeOrmModule.forFeature([
     FinanceTransaction, FinanceAccount, FinanceCategory,
     FinanceProject, FinanceEmployee, FinanceSubscription, FinanceDebt,
     FinancePlannedPayment, FinanceAsset, FinanceBackup, FinanceActivity,
     FinanceForecastAdjustment, FinancePayrollPeriod, LateFineDecision, FinanceInstallment, User,
-  ]), NotificationsModule, TelegramModule],
+  ]), NotificationsModule, TelegramModule, CrmFeedbackModule],
   controllers: [FinanceController, MySalaryController],
   providers: [FinanceService, FinanceScheduler, FinanceActivityInterceptor],
   exports: [FinanceService],

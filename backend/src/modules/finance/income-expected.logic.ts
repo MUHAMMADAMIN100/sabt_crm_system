@@ -134,3 +134,32 @@ export function maintenanceNotCame(
   }
   return r2(sum);
 }
+
+/** Полученная плановая оплата проекта — для «Прогноза». */
+export interface ReceivedPlanLike { ym: string; status: string; amount: number; receivedTxId?: string | null }
+
+/**
+ * Цикл ym, оплаченный не деньгами месяца ym (QA 17.12.2026): полученные
+ * плановые оплаты с месяцем ym, чьи деньги пришли в другом месяце — клиент
+ * заплатил за январь ещё в декабре — или отмечены без операции (вне счёта).
+ * «Прогноз» считает регулярный доход месяца как «тариф − поступления с датой
+ * в ym», и такой цикл прогнозировался второй раз: январь ждал полный тариф,
+ * хотя деньги уже в декабре. Оплата, чья операция датирована ym, уже есть в
+ * поступлениях месяца — второй раз её не вычитаем; операция отменена или
+ * удалена (нет среди проведённых) — денег не было, тоже не в счёт.
+ * incomeTxDate — дата каждой проведённой операции дохода по id.
+ */
+export function receivedOutsideMonth(
+  plans: ReceivedPlanLike[], ym: string, incomeTxDate: Map<string, string>,
+): number {
+  let sum = 0;
+  for (const p of plans) {
+    if (p.ym !== ym || p.status !== 'received') continue;
+    if (p.receivedTxId) {
+      const date = incomeTxDate.get(p.receivedTxId);
+      if (!date || ymOf(date) === ym) continue;
+    }
+    sum += Number(p.amount) || 0;
+  }
+  return r2(sum);
+}

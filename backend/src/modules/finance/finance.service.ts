@@ -1,5 +1,5 @@
 import {
-  Injectable, OnModuleInit, Logger, NotFoundException, BadRequestException,
+  Injectable, OnModuleInit, Logger, NotFoundException, BadRequestException, Optional, ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -39,11 +39,15 @@ import {
   ReportBank, ReportInstallment, ReportSubscription, ReportAsset, ReportActivity,
 } from './finance-report';
 import { TelegramService } from '../telegram/telegram.service';
+import { CrmFeedbackService } from '../crm-feedback/crm-feedback.service';
+import { reportFinanceCronFailure } from './cron-failure';
 import { impersonationStore } from '../auth/impersonation';
 import { FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
-import { DirSums, INCOME_DIRS, journalMonths, maintenanceNotCame, matrixWindowStart, unpaidByMonth } from './income-expected.logic';
+import {
+  DirSums, INCOME_DIRS, journalMonths, maintenanceNotCame, matrixWindowStart, receivedOutsideMonth, unpaidByMonth,
+} from './income-expected.logic';
 import {
   datedExpenseLine, expenseMonthKind, expenseMonthTotal, ExpenseLines, otherExpenseLine,
   payrollTotals, PayrollTotals, payrollYmForExpense, salaryExpenseLine, salaryPayDate,
@@ -511,6 +515,31 @@ export const LINKED_INSTALLMENT_EDIT =
   'Эта оплата связана с рассрочкой. Чтобы изменить сумму, дату или тип, отмените её и проведите заново на странице «Рассрочки»';
 export const LINKED_BANK_EDIT =
   'Это платёж банку по графику. Чтобы изменить сумму, дату или тип, отмените его и проведите заново на странице «Рассрочки»';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Повтор только что записанной операции (QA 17.12.2026): двойной клик,
+ *  повтор сети или повтор после 502 во время выкладки. */
+export const DUPLICATE_OPERATION = 'Такая операция только что записана — проверьте журнал, прежде чем повторять';
+/** Сумма штрафа за опоздание не прочиталась из настроек смен (QA 17.12.2026). */
+export const FINE_SETTINGS_UNREADABLE = 'Не удалось прочитать сумму штрафа из настроек смен — штрафы не проведены';
+/** «Подпись» операции для антидубля createOperation (QA 17.12.2026): ключ
+ *  advisory-блокировки и параметры поиска такой же операции за минуту.
+ *  Комментарий и категория входят в подпись: аванс и бонус одной суммы
+ *  отличаются только комментарием — это две разные выплаты, не дубль. */
+function operationSignature(b: Partial<FinanceTransaction>): { key: string; params: unknown[] } {
+  const params: unknown[] = [
+    String(b.type), r2(b.amount), String(b.date ?? '').slice(0, 10),
+    b.accountId ?? null, b.employeeId ?? null, b.debtId ?? null, b.subscriptionId ?? null,
+    b.projectId ?? null, b.salaryYm ?? null, b.categoryId ?? null, String(b.comment ?? ''),
+  ];
+  return { key: `fin-op:${params.map(p => (p == null ? '' : String(p))).join('|')}`, params };
+}
+/** Историческая импортированная операция (Notion или «до CRM») — вручную её
+ *  не отменяют и не правят (как в removeTransaction / updateTransaction). */
+const isImportedTx = (t: { source?: string | null; externalId?: string | null; affectsBalance?: boolean | null }) =>
+  !!t.source || !!t.externalId || t.affectsBalance === false;
+/** Запись «Отпуск за свой счёт» одного отпуска в одном месяце (QA 17.12.2026):
+ *  id постоянный — повторное «Удержать» заменяет запись, а не дописывает. */
+export const vacationEntryId = (vacationId: string, ym: string) => `vac-${vacationId}-${ym}`;
 /** Дата транша: срок плановой оплаты, у старых без срока — 10-е её месяца. */
 const trancheDate = (p: { dueDate?: string | null; ym: string }) => (p.dueDate ? String(p.dueDate).slice(0, 10) : `${p.ym}-10`);
 /** «6 500 с.» — для сообщений об ошибках. */
@@ -567,6 +596,9 @@ export class FinanceService implements OnModuleInit {
     private telegram: TelegramService,
     // Последним и необязательным: старые тесты собирают сервис по позициям.
     @InjectRepository(FinanceInstallment) private instRepo?: Repository<FinanceInstallment>,
+    // QA 17.12.2026: журнал ошибок CRM — сбои кронов финансов видны основателю.
+    // Последним и необязательным: тесты собирают сервис по позициям.
+    @Optional() private crmErrors?: CrmFeedbackService,
   ) {}
 
   // ─── SCHEMA: таблицы/колонки создаём вручную (на проде synchronize off) ──
@@ -2360,12 +2392,16 @@ export class FinanceService implements OnModuleInit {
         // уже наступил или наступит в просматриваемом месяце.
         const openPlans = pPlans.filter(x => x.status === 'expected' && x.ym <= ym);
         const dueCounts = !!dueItem && !duePlanned && ymOf(dueItem.date) <= ym;
+        // QA 17.12.2026: срок без плана — тариф ЕГО цикла (месяц срока) по
+        // истории проекта, как «оплачено»/«не закрыт» этой же строки, а не
+        // сегодняшний: после смены тарифа долг за прошлый цикл — по старому.
+        const dueTariff = dueCounts ? tariffFor(p, ymOf(dueItem!.date)) : 0;
         const remaining = openPlans.length
           ? r2(openPlans.reduce((s, x) => s + Number(x.amount), 0))
-          : (dueCounts ? tariff : 0);
+          : dueTariff;
         const overdue = openPlans.length
           ? r2(openPlans.filter(x => x.dueDate && x.dueDate < today).reduce((s, x) => s + Number(x.amount), 0))
-          : (dueCounts && dueItem!.state === 'late' ? tariff : 0);
+          : (dueCounts && dueItem!.state === 'late' ? dueTariff : 0);
         return {
           project: { id: p.id, name: p.name, direction: p.direction, tariff, contractDate: p.contractDate, archived: p.archived, note: p.note, status: p.status, retentionMonths: p.retentionMonths ?? null },
           due: dueItem ? { date: dueItem.date, state: dueItem.state, planned: duePlanned } : null,
@@ -2466,7 +2502,6 @@ export class FinanceService implements OnModuleInit {
           .filter(t => t.projectId && ids.has(t.projectId))
           .map(t => ({ id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0 })), linked, today);
         for (const project of active) {
-          const tariff = r2(Number(project.tariff) || 0);
           const firstYm = project.contractDate ? ymOf(project.contractDate) : months[0];
           const dueDay = contractDay(project.contractDate) ?? 1;
           for (const month of months) {
@@ -2485,6 +2520,10 @@ export class FinanceService implements OnModuleInit {
               viewPlans.push(fromJournal);
               continue;
             }
+            // QA 17.12.2026: тариф своего месяца (история проекта), как «план»
+            // карточки «Обслуживание»: после смены тарифа прошлые месяцы — по
+            // старому, а не по сегодняшнему.
+            const tariff = tariffFor(project, month);
             if (tariff <= 0 || month < firstYm) continue;
             const virtual = this.ppRepo.create({
               projectId: project.id,
@@ -2532,7 +2571,8 @@ export class FinanceService implements OnModuleInit {
       const matrixClients = designAll.filter(p => p.multiMonth);
       const winStart = start || this.defaultStart(designAll, planned);
       const months = Array.from({ length: 6 }, (_, i) => shiftYm(winStart, i));
-      const allIncome = this.active(await this.txRepo.find({ where: { type: FinanceTxType.INCOME } as any }));
+      const incomeRaw = await this.txRepo.find({ where: { type: FinanceTxType.INCOME } as any });
+      const allIncome = this.active(incomeRaw);
       const clientPaid = (id: string) => r2(allIncome.filter(t => t.projectId === id).reduce((s, t) => s + Number(t.amount), 0));
 
       const simple = simpleClients.map(p => {
@@ -2550,13 +2590,15 @@ export class FinanceService implements OnModuleInit {
       const received = r2(allIncome
         .filter(t => t.date >= from && t.date <= to && this.directionOf(t, m) === 'design')
         .reduce((s, t) => s + Number(t.amount), 0));
-      const mIds = new Set(matrixClients.map(p => p.id));
-      const expectedMatrix = r2(planned.filter(x => x.projectId && mIds.has(x.projectId) && x.ym === ym && x.status === 'expected').reduce((s, x) => s + Number(x.amount), 0));
-      const expectedSimple = r2(simpleClients
-        .filter(p => p.contractDate && ymOf(p.contractDate) === ym)
-        .reduce((s, p) => s + Math.max(0, Number(p.tariff) - clientPaid(p.id)), 0));
+      // QA 17.12.2026: «ждём» — тем же расчётом, что карточка «Дизайн» на
+      // «Доходе», «Обзор» и график (календарь «Планирования», unpaidIncome),
+      // как у Development и «Обслуживания». Раньше страница считала своё:
+      // планы с месяцем ym (а не по сроку) плюс «тариф − оплачено» у разовых
+      // клиентов с договором в ym — и цифра на странице расходилась с карточкой.
+      const postedIncome = this.scopeIncomeTx(this.posted(incomeRaw), m, role);
+      const expected = this.unpaidIncome(m, planned, postedIncome, from, to, today, role, 'design').get(ym)?.design ?? 0;
       const total = r2(designAll.reduce((s, p) => s + Number(p.tariff), 0));
-      return { kind: 'design', months, simple, matrix, stats: { expected: r2(expectedMatrix + expectedSimple), received, total } };
+      return { kind: 'design', months, simple, matrix, stats: { expected, received, total } };
     }
 
     throw new BadRequestException('Неизвестное направление');
@@ -3091,7 +3133,9 @@ export class FinanceService implements OnModuleInit {
       .filter(t => t.projectId && ids.has(t.projectId))
       .map(t => ({ id: t.id, projectId: t.projectId!, date: String(t.date).slice(0, 10), amount: Number(t.amount) || 0 })), linked, today);
     return maintenanceNotCame(
-      sites.map(p => ({ id: p.id, tariff: Number(p.tariff) || 0, contractDate: p.contractDate ? String(p.contractDate).slice(0, 10) : null })),
+      // QA 17.12.2026: тариф месяца ym по истории проекта — как виртуальная
+      // ячейка таблицы и «план» карточки, а не сегодняшний.
+      sites.map(p => ({ id: p.id, tariff: tariffFor(p, ym), contractDate: p.contractDate ? String(p.contractDate).slice(0, 10) : null })),
       planned.map(pp => ({ projectId: pp.projectId ?? null, ym: pp.ym, status: pp.status, amount: Number(pp.amount) || 0 })),
       journal, ym);
   }
@@ -3491,6 +3535,10 @@ export class FinanceService implements OnModuleInit {
       : null;
     const txs = this.postedAsOf(postedTxs);
     const futureTxs = postedTxs.filter(t => t.date > todayISO());
+    // Дата проведённых поступлений по id — для оплаченных заранее циклов.
+    const incomeTxDate = new Map(postedTxs
+      .filter(t => t.type === FinanceTxType.INCOME)
+      .map(t => [t.id, String(t.date).slice(0, 10)] as [string, string]));
     const projectMap = new Map(projects.map(p => [p.id, p]));
     const employeeMap = new Map(employees.map(e => [e.id, e]));
     const subscriptionMap = new Map(subscriptions.map(s => [s.id, s]));
@@ -3603,7 +3651,16 @@ export class FinanceService implements OnModuleInit {
           t.type === FinanceTxType.INCOME
           && t.projectId === project.id
           && ymOf(t.date) === ym));
-        const remaining = Math.max(0, Number(project.tariff) - received);
+        // QA 17.12.2026: цикл ym, оплаченный заранее (план ym получен
+        // операцией прошлого месяца) или вне счёта, второй раз не ждём; сумма
+        // цикла — тариф месяца ym по истории проекта (оплаченные циклы — по
+        // старому тарифу), а не сегодняшний.
+        const paidElsewhere = receivedOutsideMonth(
+          plans.filter(pp => pp.projectId === project.id).map(pp => ({
+            ym: pp.ym, status: pp.status, amount: Number(pp.amount) || 0, receivedTxId: pp.receivedTxId ?? null,
+          })),
+          ym, incomeTxDate);
+        const remaining = Math.max(0, tariffFor(project, ym) - received - paidElsewhere);
         if (!explicit.has(project.id) && remaining > 0)
           incomeSources.push({ key: `recurring:${project.id}`, label: project.name, amount: r2(remaining * incomeFactor), kind: project.direction === 'maintenance' ? 'Обслуживание' : 'Регулярный доход' });
       }
@@ -3910,7 +3967,42 @@ export class FinanceService implements OnModuleInit {
       }
     }
     for (const accId of [base.accountId, base.fromAccountId, base.toAccountId]) await this.assertAccountUsable(accId);
-    const saved = await this.txRepo.save(this.txRepo.create(base));
+    // QA 17.12.2026: антидубль для операций, закрывающих обязательство
+    // (выплата ЗП, долг, подписка, оплата проекта). Двойной клик, повтор сети
+    // или повтор после 502 во время выкладки записывали выплату дважды.
+    // Проверка и запись — в одной транзакции под advisory-блокировкой по
+    // «подписи» операции: два одновременных запроса не проскочат проверку оба.
+    // Обычный расход без привязки не трогаем — две одинаковые поездки на такси
+    // за минуту бывают на самом деле.
+    const guarded = (type === FinanceTxType.EXPENSE || type === FinanceTxType.INCOME)
+      && !!(base.employeeId || base.debtId || base.subscriptionId || base.projectId);
+    const saved = guarded
+      ? await this.ds.transaction(async (em) => {
+          const sig = operationSignature(base);
+          await em.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [sig.key]);
+          const dup: Array<{ id: string }> = await em.query(
+            `SELECT id FROM finance_transactions
+              WHERE type = $1
+                AND COALESCE(status, 'completed') = 'completed'
+                AND amount = $2::numeric
+                AND date = $3::date
+                AND "accountId" IS NOT DISTINCT FROM $4::uuid
+                AND "employeeId" IS NOT DISTINCT FROM $5::uuid
+                AND "debtId" IS NOT DISTINCT FROM $6::uuid
+                AND "subscriptionId" IS NOT DISTINCT FROM $7::uuid
+                AND "projectId" IS NOT DISTINCT FROM $8::uuid
+                AND "salaryYm" IS NOT DISTINCT FROM $9::varchar
+                AND "categoryId" IS NOT DISTINCT FROM $10::uuid
+                AND COALESCE(comment, '') = $11
+                AND "createdAt" > now() - interval '60 seconds'
+              LIMIT 1`,
+            sig.params,
+          );
+          if (dup?.length) throw new BadRequestException(DUPLICATE_OPERATION);
+          const repo = em.getRepository(FinanceTransaction);
+          return repo.save(repo.create(base));
+        })
+      : await this.txRepo.save(this.txRepo.create(base));
     await this.syncSmmPartLink(saved.id);
     // Отдали долг через журнал — как «Отдать»: оплата видна в плане и
     // закрывает ближайшие транши.
@@ -4888,6 +4980,16 @@ export class FinanceService implements OnModuleInit {
       if (await dupQb.getOne()) throw new BadRequestException('Такая оплата только что проведена — проверьте журнал');
       // Счёт — как у обычной операции (11.12.2026): архивный скрыт из остатков.
       await this.assertAccountUsable(dto.accountId, em);
+      // QA 17.12.2026: оплата SMM-цикла закрывает ожидаемые планы своего
+      // месяца на свою сумму — как оплата из журнала (syncSmmPartLink →
+      // consumeSmmExpected). Сайт зовёт «Оплатить сразу», только когда
+      // ожидаемого плана в месяце нет, но по устаревшей странице (другая
+      // вкладка, авто-план остатка появился позже) рядом с полученной
+      // оставалась ожидаемая — двойное «ждём» и ложное «просрочено». Сверки
+      // цикла проекта идут по очереди (та же блокировка, что у сверки).
+      const isSmm = !!dto.projectId
+        && (await em.getRepository(FinanceProject).findOne({ where: { id: dto.projectId } }))?.direction === 'smm';
+      if (isSmm) await em.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [`fin-smm:${dto.projectId}`]);
 
       const tx = await this.buildLinkedTx(em, { projectId: dto.projectId ?? null, debtId: dto.debtId ?? null, amount }, dto.accountId, date, dto.comment);
       const pp = em.getRepository(FinancePlannedPayment).create({
@@ -4895,6 +4997,9 @@ export class FinanceService implements OnModuleInit {
         partNo: Number(dto.partNo) || 1, amount, status: 'received', receivedTxId: tx.id, auto: false, stageId,
       });
       const saved = await em.getRepository(FinancePlannedPayment).save(pp);
+      if (isSmm) {
+        await this.consumeSmmExpected(em.getRepository(FinancePlannedPayment), dto.projectId, dto.ym, Number(dto.partNo) || 1, amount);
+      }
       return { ...saved, amount: Number(saved.amount) };
     }).then(async (res) => {
       if (res.projectId) await this.ensureSmmFollowUps(res.projectId);
@@ -4930,7 +5035,7 @@ export class FinanceService implements OnModuleInit {
     if (dto.employeeId && dto.subscriptionId) throw new BadRequestException('Либо сотрудник, либо подписка');
     if (dto.employeeId) await this.assertPayrollPeriodOpen(dto.ym);
     const { from, to } = monthRange(dto.ym);
-    const removed = await this.ds.transaction(async (em) => {
+    const result = await this.ds.transaction(async (em) => {
       const repo = em.getRepository(FinanceTransaction);
       let txs: FinanceTransaction[];
       if (dto.employeeId) {
@@ -4952,16 +5057,26 @@ export class FinanceService implements OnModuleInit {
         txs = await repo.find({ where: { type: FinanceTxType.EXPENSE, date: Between(from, to), subscriptionId: dto.subscriptionId } as any });
         txs = txs.filter(isPostedFinanceTransaction);
       }
+      // QA 17.12.2026: историю, импортированную из Notion (source/externalId)
+      // и записи «до CRM» (affectsBalance = false), здесь не отменяем — то же
+      // правило, что у отмены одной операции (removeTransaction). Раньше
+      // «Отменить выплату» месяца снимала и их. Если отменять нечего, кроме
+      // истории, — говорим об этом прямо, а не молча «отменили 0».
+      const imported = txs.filter(isImportedTx).length;
+      txs = txs.filter(t => !isImportedTx(t));
+      if (!txs.length && imported) {
+        throw new BadRequestException('Операции этого месяца — импортированная история, отменить их здесь нельзя');
+      }
       if (txs.length) {
         await repo.createQueryBuilder().update()
           .set({ status: FinanceTxStatus.CANCELLED })
           .whereInIds(txs.map(t => t.id)).execute();
       }
-      return txs.length;
+      return { removed: txs.length, imported };
     });
     // Откат выплат ЗП за месяц — размораживаем снапшот.
     if (dto.employeeId) await this.refreshSalarySnapshot(dto.employeeId, dto.ym);
-    return { ok: true, removed };
+    return { ok: true, removed: result.removed, skippedImported: result.imported };
   }
 
   // ─── ГРАФИК ДОЛГОВ ───────────────────────────────────────────────
@@ -5386,17 +5501,21 @@ export class FinanceService implements OnModuleInit {
 
   /** Сумма штрафа за опоздание из настроек смен (15.11.2026). Настроенный 0
    *  — штраф выключен (раньше «0 || 100» превращал его в 100). Нет строки
-   *  настроек — 100, как default колонки. */
+   *  настроек — 100, как default колонки.
+   *  QA 17.12.2026: ошибка базы больше не превращается в 100 — раньше любой
+   *  сбой молча подменял настроенную сумму (и 0 = «штраф выключен») сотней.
+   *  Теперь — ошибка 503: штраф не проводится, сбой виден в журнале ошибок. */
   private async configuredFineAmount(): Promise<number> {
+    let rows: Array<{ fineAmount: string | number | null }>;
     try {
-      const rows: Array<{ fineAmount: string | number | null }> =
-        await this.ds.query(`SELECT "fineAmount" FROM shift_settings LIMIT 1`);
-      if (!rows?.length || rows[0].fineAmount == null) return 100;
-      const n = Number(rows[0].fineAmount);
-      return Number.isFinite(n) && n >= 0 ? r2(n) : 100;
-    } catch {
-      return 100;
+      rows = await this.ds.query(`SELECT "fineAmount" FROM shift_settings LIMIT 1`);
+    } catch (e: any) {
+      this.logger.error(`shift_settings.fineAmount не прочитан: ${String(e?.message || e).slice(0, 200)}`);
+      throw new ServiceUnavailableException(FINE_SETTINGS_UNREADABLE);
     }
+    if (!rows?.length || rows[0].fineAmount == null) return 100;
+    const n = Number(rows[0].fineAmount);
+    return Number.isFinite(n) && n >= 0 ? r2(n) : 100;
   }
 
   /** Оштрафовать выбранных за этот день. */
@@ -5485,6 +5604,16 @@ export class FinanceService implements OnModuleInit {
    *  узнавать о штрафе в день зарплаты — худшее, что может быть. */
   @Cron('5 * * * *', { timeZone: 'Asia/Dushanbe' })
   async autoFineLate() {
+    // QA 17.12.2026: сбой (например, настройки смен не прочитались) — штраф не
+    // проводим, ошибку пишем в журнал ошибок CRM, крон не роняем.
+    try {
+      await this.runAutoFineLate();
+    } catch (e: any) {
+      await reportFinanceCronFailure(this.logger, this.crmErrors, 'auto-fine-late', 'автоштраф за опоздание не проведён', e);
+    }
+  }
+
+  private async runAutoFineLate() {
     const cfg: Array<{ autoFine: boolean; fineAmount: string; runHour: number; noticeDaysBefore: number }> =
       await this.ds.query(`SELECT "autoFine", "fineAmount", "runHour", "noticeDaysBefore" FROM shift_settings LIMIT 1`);
     const st = cfg[0];
@@ -5513,13 +5642,20 @@ export class FinanceService implements OnModuleInit {
   }
 
   /** Отменить решение: штраф уходит из журнала, человек снова в списке. */
-  async cancelLateDecision(dto: { date: string; userId: string }) {
-    const row = await this.lateRepo.findOne({ where: { date: dto.date, userId: dto.userId } });
+  async cancelLateDecision(dto: { date?: string; userId?: string }) {
+    // QA 17.12.2026: без даты или сотрудника TypeORM выбрасывает undefined из
+    // условия, и findOne находил ЛЮБОЕ решение — отменялся чужой штраф.
+    const date = typeof dto?.date === 'string' ? dto.date : '';
+    const userId = typeof dto?.userId === 'string' ? dto.userId : '';
+    if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date) || !UUID_RE.test(userId)) {
+      throw new BadRequestException('Укажите дату и сотрудника');
+    }
+    const row = await this.lateRepo.findOne({ where: { date, userId } });
     if (!row) throw new BadRequestException('Решение не найдено');
     if (row.decision === 'fined' && row.employeeId && row.entryId) {
       // Закрытый месяц не трогаем: после выплаты зарплата зафиксирована
       // снапшотом, и удаление записи ничего бы не изменило.
-      await this.assertPayrollPeriodOpen(row.ym || dto.date.slice(0, 7));
+      await this.assertPayrollPeriodOpen(row.ym || date.slice(0, 7));
       await this.removeEmployeeDeduction(row.employeeId, row.entryId, { kind: 'fine', ym: row.ym || undefined });
     }
     await this.lateRepo.delete({ id: row.id });
@@ -5964,8 +6100,14 @@ export class FinanceService implements OnModuleInit {
         const instSnap = this.installmentSnapshot(capParts(plannedParts, Math.max(0, r2(owed - paid))));
         const map = { ...(e.salarySnapshots || {}) };
         map[ym] = {
+          // QA 17.12.2026: аванс — только выданный операциями, как в
+          // refreshSalarySnapshot и в строке ведомости. Раньше без
+          // аванс-операций сюда попадало старое поле advances[ym] (это не
+          // выплата), и recordedSalarySnapshotPaid прибавлял его к выплаченному
+          // как «аванс вне журнала» — в закрытом месяце появлялось
+          // несуществующее «выплачено»/«лишнее». Старые снимки не переписываем.
           salary, bonus,
-          advance: paidAdvance || advanceOf(e, ym), fine, vacation,
+          advance: paidAdvance, fine, vacation,
           ...(instSnap.installment ? instSnap : {}),
           ...plannedInstallmentSnap(sumParts(plannedParts), instSnap.installment),
           paid, paidAt: todayISO(), paidIncludesAdvance: true,
@@ -6557,11 +6699,16 @@ export class FinanceService implements OnModuleInit {
     if (dto.action === 'withhold') {
       const amount = dto.amount !== undefined ? r2(dto.amount) : hint.amount;
       if (!(amount > 0)) throw new BadRequestException('Сумма должна быть больше нуля');
+      // QA 17.12.2026: id записи постоянный для пары «отпуск + месяц». Раньше
+      // он был случайным, и двойной клик / повтор запроса (оба прочитали
+      // решения до записи) добавлял второе «Отпуск за свой счёт» — удержание
+      // вдвое. Теперь повтор под блокировкой строки сотрудника (mutateDeduction)
+      // заменяет запись, а не дописывает. Сумма та же, что и раньше.
       const entry: DeductionEntry = {
-        id: randomUUID(), date: hint.monthFrom, amount, note: 'Отпуск за свой счёт',
+        id: vacationEntryId(dto.vacationId, dto.ym), date: hint.monthFrom, amount, note: 'Отпуск за свой счёт',
         dateFrom: hint.monthFrom, dateTo: hint.monthUntil,
       };
-      await this.mutateDeduction(id, 'vacation', dto.ym, list => [...list.filter(x => x.id !== prev), entry]);
+      await this.mutateDeduction(id, 'vacation', dto.ym, list => [...list.filter(x => x.id !== prev && x.id !== entry.id), entry]);
       decision = { decision: 'withheld', from: hint.monthFrom, until: hint.monthUntil, entryId: entry.id, amount };
     } else {
       if (prev) await this.mutateDeduction(id, 'vacation', dto.ym, list => list.filter(x => x.id !== prev));
@@ -7105,18 +7252,28 @@ export class FinanceService implements OnModuleInit {
     const inst = await this.findInstallment(id);
     const txIds = [inst.purchaseTxId, ...(inst.payments || []).map(p => p.txId)].filter((x): x is string => !!x);
     await this.instRepo!.delete(id);
+    // QA 17.12.2026: что не удалось отменить — в ответ (failedTx), а не только
+    // в лог сервера. Раньше ответ был «ok», а операция оставалась на счёте;
+    // сайт по failedTx показывает предупреждение «проверьте журнал».
+    const failedTx: string[] = [];
     // Долг банку уходит вместе с рассрочкой; уже оплаченные платежи банку
     // остаются расходами на счетах.
     if (inst.debtId) {
       try { await this.removeDebt(inst.debtId); }
-      catch (e: any) { this.logger.warn(`installment debt ${inst.debtId} not removed: ${String(e?.message || e).slice(0, 120)}`); }
+      catch (e: any) {
+        this.logger.warn(`installment debt ${inst.debtId} not removed: ${String(e?.message || e).slice(0, 120)}`);
+        failedTx.push(`Долг банку ${inst.debtId}`);
+      }
     }
     let cancelled = 0;
     for (const txId of txIds) {
       try { await this.removeTransaction(txId); cancelled++; }
-      catch (e: any) { this.logger.warn(`installment tx ${txId} not cancelled: ${String(e?.message || e).slice(0, 120)}`); }
+      catch (e: any) {
+        this.logger.warn(`installment tx ${txId} not cancelled: ${String(e?.message || e).slice(0, 120)}`);
+        failedTx.push(txId);
+      }
     }
-    return { ok: true, cancelled };
+    return { ok: true, cancelled, failedTx };
   }
 
   /** Своя сумма на месяц: 0 — пропустить, null — как обычно. */
@@ -7242,11 +7399,17 @@ export class FinanceService implements OnModuleInit {
     inst.payments = (inst.payments || []).filter(p => p.id !== paymentId);
     if (!inst.payments.length) inst.payments = null;
     const saved = await this.instRepo!.save(inst);
+    // QA 17.12.2026: доход, который не удалось отменить, — в ответ (failedTx),
+    // а не только в лог: платёж из рассрочки ушёл, а деньги остались на счёте.
+    const failedTx: string[] = [];
     if (payment.txId) {
       try { await this.removeTransaction(payment.txId); }
-      catch (e: any) { this.logger.warn(`installment payment tx not cancelled: ${String(e?.message || e).slice(0, 120)}`); }
+      catch (e: any) {
+        this.logger.warn(`installment payment tx not cancelled: ${String(e?.message || e).slice(0, 120)}`);
+        failedTx.push(payment.txId);
+      }
     }
-    return this.installmentDto(saved);
+    return { ...this.installmentDto(saved), failedTx };
   }
 
   // Подписки/аренда
@@ -7738,7 +7901,12 @@ export class FinanceService implements OnModuleInit {
         project: proj?.name ?? 'Проект удалён',
         direction: proj?.direction ? DIR_LABEL[proj.direction] ?? proj.direction : null,
         manager: proj?.salesManagerId ? userName.get(proj.salesManagerId) ?? null : null,
-        tariff: proj ? r2(Number(proj.tariff) || 0) : null,
+        // QA 17.12.2026: у SMM и обслуживания — тариф цикла этой оплаты по
+        // истории проекта (оплаченные циклы — по старому), у разработки и
+        // дизайна тариф — сумма договора, как и была.
+        tariff: proj
+          ? (['smm', 'maintenance'].includes(proj.direction) ? tariffFor(proj, p.ym) : r2(Number(proj.tariff) || 0))
+          : null,
         projectStatus: PROJECT_STATUS[st] || st,
         earning: proj ? isEarning(proj) : false,
         ym: p.ym, partNo: Number(p.partNo) || 1, amount: r2(Number(p.amount) || 0),
@@ -8065,7 +8233,9 @@ export class FinanceService implements OnModuleInit {
     try {
       await this.createBackupSnapshot('auto');
     } catch (e: any) {
-      this.logger.warn(`finance auto-backup failed: ${String(e?.message || e).slice(0, 160)}`);
+      // QA 17.12.2026: не только в лог сервера (его владелец не видит), но и в
+      // журнал ошибок CRM с сообщением основателю.
+      await reportFinanceCronFailure(this.logger, this.crmErrors, 'auto-backup', 'автоснимок в 02:00 не создан', e);
     }
   }
 

@@ -50,6 +50,27 @@ describe('project-history: с какого месяца новый тариф', 
   it('оплат и планов нет — текущий месяц', () => {
     expect(tariffStartYm([], '2026-12')).toBe('2026-12');
   });
+
+  // QA 17.12.2026: забытый старый план не тянет новый тариф в оплаченные циклы.
+  it('старый неоплаченный план раньше последней оплаты не в счёт — первый открытый после неё', () => {
+    const plans = [
+      { ym: '2026-08', status: 'expected' },
+      { ym: '2026-09', status: 'received' }, { ym: '2026-10', status: 'received' },
+      { ym: '2026-11', status: 'expected' },
+    ];
+    expect(tariffStartYm(plans, '2026-12')).toBe('2026-11');
+  });
+
+  it('старый неоплаченный план и больше открытых нет — месяц после последней оплаты', () => {
+    const fromYm = tariffStartYm([
+      { ym: '2026-08', status: 'expected' }, { ym: '2026-10', status: 'received' },
+    ], '2026-12');
+    expect(fromYm).toBe('2026-11');
+    // Оплаченный октябрь остаётся по старому тарифу, ноябрь — уже по новому.
+    const p = { tariff: 3500, history: [entry([{ field: 'tariff', from: 5500, to: 3500, fromYm }])] };
+    expect(tariffFor(p, '2026-10')).toBe(5500);
+    expect(tariffFor(p, '2026-11')).toBe(3500);
+  });
 });
 
 describe('project-history: что поменялось', () => {
