@@ -53,4 +53,13 @@ export class SmmAutoPlanScheduler {
       }
     }
   }
+
+  /** Копии публикаций — раз в час (решение владельца 17.12.2026): статус
+   *  карточки меняют и места, которые копию сами не трогают; копия вышедшей
+   *  публикации должна закрыться в любом случае. См. copy-tasks.sql.ts. */
+  @Cron('17 * * * *', { timeZone: 'Asia/Dushanbe' })
+  async syncCopies() {
+    const n = await this.contentPlan.syncCopyTasks(null);
+    if (n) this.logger.log(`Копии публикаций закрыты: ${n}`);
+  }
 }

@@ -20,6 +20,7 @@ import { Project, ProjectStatus } from '../projects/project.entity';
 import { User, UserRole } from '../users/user.entity';
 import { AppGateway } from '../gateway/app.gateway';
 import { emitTasksChanged as sendTasksChanged, TasksChangedPayload } from '../gateway/tasks-changed';
+import { CANCEL_COPIES_SQL, CLOSE_PUBLISHED_COPIES_SQL, REOPEN_COPIES_SQL } from './copy-tasks.sql';
 import { hasGrant } from '../auth/permissions';
 import { RETIRED_ROLES } from '../auth/roles.helper';
 import {
@@ -122,6 +123,29 @@ export class ContentPlanService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`content_plan_items.publishedAt: ${e?.message || e}`);
     }
+    // Копии уже вышедших и отменённых публикаций закрываются при старте
+    // (17.12.2026); повторный запуск пустой — закрытые копии не трогает.
+    const closed = await this.syncCopyTasks(null);
+    if (closed) this.logger.log(`Копии публикаций закрыты: ${closed}`);
+  }
+
+  /** Копия публикации закрывается вместе с ней (решение владельца
+   *  17.12.2026) — см. copy-tasks.sql.ts. ids — карточки (null — все);
+   *  reopen — у этих карточек сейчас сменили статус: копию вернувшейся в
+   *  работу карточки снова открыть. Сбой не мешает основной правке. */
+  async syncCopyTasks(ids: string[] | null, reopen = false): Promise<number> {
+    if (ids && !ids.length) return 0;
+    // UPDATE через TypeORM (postgres) отдаёт [строки, сколько затронуто].
+    const affected = (r: any) => (Array.isArray(r) && typeof r[1] === 'number' ? r[1] : 0);
+    try {
+      const q = (sql: string) => this.repo.manager.query(sql, [ids]);
+      let n = affected(await q(CLOSE_PUBLISHED_COPIES_SQL)) + affected(await q(CANCEL_COPIES_SQL));
+      if (reopen && ids) n += affected(await q(REOPEN_COPIES_SQL));
+      return n;
+    } catch (e: any) {
+      this.logger.warn(`Копии публикаций не сверены: ${e?.message || e}`);
+      return 0;
+    }
   }
 
   /** Править SMM-контент проекта может руководство SMM или «свой»
@@ -187,6 +211,7 @@ export class ContentPlanService implements OnModuleInit {
           { kind: 'status', from: s.status, to: ContentPlanStatus.PUBLISHED, plannedDate: day, auto: 'edit-done' },
           actor ?? undefined);
       }
+      await this.syncCopyTasks(open.map(s => s.id));
       return open.length;
     } catch (e) {
       this.logger.warn(`Съёмка после монтажа не закрыта: ${(e as Error).message}`);
@@ -678,6 +703,7 @@ export class ContentPlanService implements OnModuleInit {
     if (!Object.keys(upd).length) return { id, status: item.status };
     Object.assign(upd, publishedAtPatch(upd.status, item.status));
     await this.repo.update(id, upd);
+    if (upd.status && upd.status !== item.status) await this.syncCopyTasks([id], true);
     // След в истории задачи (27.11.2026): перенос и отметку исполнителя из
     // «Моих задач» журнал не видел — в отличие от правок из умного календаря
     // (smartUpdateItem), и в «Истории» карточки их не было.
@@ -954,6 +980,10 @@ export class ContentPlanService implements OnModuleInit {
       saved.taskId = taskId;
       await this.repo.update(saved.id, { taskId });
     }
+    // Заведена сразу вышедшей или отменённой — копия закрывается (17.12.2026).
+    if (saved.status === ContentPlanStatus.PUBLISHED || saved.status === ContentPlanStatus.CANCELLED) {
+      await this.syncCopyTasks([saved.id]);
+    }
     await this.ensurePrepForItem(saved); // авто-съёмка под рилс (если рилс с датой)
     // Шлём всегда (08.11.2026): карточка без задачи тоже видна в умном
     // календаре у других. После ensurePrep — чтобы приехала и съёмка.
@@ -987,6 +1017,9 @@ export class ContentPlanService implements OnModuleInit {
         this.logger.warn(`Failed to auto-create task for plan item ${s.id}: ${(e as Error).message}`);
       }
     }));
+    await this.syncCopyTasks(saved
+      .filter(s => s.status === ContentPlanStatus.PUBLISHED || s.status === ContentPlanStatus.CANCELLED)
+      .map(s => s.id));
     // Шлём всегда: карточки без задач тоже видны в умном календаре.
     this.emitTasksChanged(saved[0]?.projectId, createdAny
       ? { actorId: createdById ?? null, kind: 'create' }
@@ -1019,6 +1052,9 @@ export class ContentPlanService implements OnModuleInit {
     } catch (e) {
       this.logger.warn(`Failed to sync task for plan item ${id}: ${(e as Error).message}`);
     }
+    // Копия — вслед за статусом карточки (17.12.2026). После syncTaskForItem:
+    // он мог завести копию заново.
+    if (after.status !== before.status) await this.syncCopyTasks([id], true);
     if (after.status === ContentPlanStatus.PUBLISHED && before.status !== ContentPlanStatus.PUBLISHED) {
       await this.closeShootAfterEdit(after, updatedById ? { id: updatedById } : null);
     }
@@ -1237,6 +1273,8 @@ export class ContentPlanService implements OnModuleInit {
     // Отметка публикации (15.11.2026) — см. publishedAtPatch.
     Object.assign(set, publishedAtPatch(set.status, before?.status));
     if (Object.keys(set).length) await this.repo.update(id, set);
+    // Копия — вслед за статусом карточки (17.12.2026).
+    if (set.status && set.status !== before?.status) await this.syncCopyTasks([id], true);
     // Авто-съёмка при переносе рилса: если съёмки нет (удалили) или она без даты (сняли) —
     // создаём/возвращаем на X−1. Если съёмка на дате — НЕ двигаем (остаётся на месте).
     const item = await this.repo.findOne({ where: { id } });
