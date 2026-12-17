@@ -298,22 +298,24 @@ export default function FinanceSettingsPage() {
       <div className="section-title">Счета и стартовые балансы</div>
       <div className="card">
         <p className="mini muted" style={{ marginTop: 0 }}>Стартовый баланс = сколько было на счёте на момент запуска. Текущий = старт + операции. Архивные счета скрыты из карточек и селектов.</p>
-        <div className="table-wrap fin-table-embedded">
+        {/* На телефоне таблица была шире экрана на 31 px — «В архив» обрезался
+            справа (проверка 18.12.2026). Там каждый счёт — две строки, см. finance.css. */}
+        <div className="table-wrap fin-table-embedded fin-accounts-table">
         <table>
           <thead><tr><th>Счёт</th><th className="num">Стартовый</th><th className="num">Текущий</th><th /></tr></thead>
           <tbody>
             {accounts.length === 0 && <tr><td colSpan={4} className="empty">Пусто</td></tr>}
             {accounts.map((a: any) => (
               <tr key={a.id} style={a.archived ? { opacity: .55 } : undefined}>
-                <td>
+                <td data-label="Счёт">
                   <AccountLabel name={a.name} color={a.color} compact />
                   {a.archived && <span className="mini muted" style={{ marginLeft: 8 }}>архивный</span>}
                 </td>
-                <td className="num">
+                <td className="num" data-label="Стартовый">
                   <StartBalanceEditor account={a} onSaved={invalidate} />
                 </td>
-                <td className="num"><b>{money(currentBalance(a.id))}</b></td>
-                <td className="num"><span className="row-actions">
+                <td className="num" data-label="Текущий"><b>{money(currentBalance(a.id))}</b></td>
+                <td className="num fin-acc-actions"><span className="row-actions">
                   <button className="btn ghost sm" aria-label={`Редактировать счёт «${a.name}»`} title={`Редактировать счёт «${a.name}»`} onClick={() => setModal(<AccountModal account={a} onClose={() => setModal(null)} />)}><FinIcon name="edit" size={15} /></button>
                   <button className="btn ghost sm" aria-label={`${a.archived ? 'Вернуть из архива' : 'Архивировать'} счёт «${a.name}»`} title={a.archived ? 'Вернуть из архива' : 'В архив'} onClick={() => toggleArchived(a)}>
                     <FinIcon name={a.archived ? 'undo' : 'archive'} size={15} />

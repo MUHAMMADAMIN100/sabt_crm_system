@@ -42,7 +42,7 @@ export function PrepayForm({ project, startYm, accounts, onClose, onSaved }: {
   const tariff = Number(project.tariff) || 0
   const [months, setMonths] = useState<number>(3)
   const [amount, setAmount] = useState(String(tariff * 3))
-  const [accountId, setAccountId] = useState('')
+  const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '')
   const [date, setDate] = useState(todayISO())
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id) }, [accounts, accountId])
@@ -63,7 +63,7 @@ export function PrepayForm({ project, startYm, accounts, onClose, onSaved }: {
 
   const problem = !(amt > 0) ? 'Не понял сумму'
     : calc.over ? `Больше полной цены ${money(calc.full)}`
-    : !accountId ? 'Выберите счёт'
+    : !accountId ? (accounts.length ? 'Выберите счёт' : 'Счета ещё не загрузились')
     : !date ? 'Укажите дату'
     : futureDate ? 'Дата оплаты не может быть позже сегодняшней'
     : null

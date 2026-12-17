@@ -22,6 +22,13 @@ function useAccounts(): any[] {
   return ((data as any[]) || []).filter((a: any) => !a.archived);
 }
 
+/** Пустой список счетов в окне оплаты (18.12.2026): пока грузится — «Загружаем
+ *  счета…», не загрузились или их нет — так и пишем, а не пустое поле. */
+function NoAccountsOption() {
+  const { isLoading, isError } = useQuery({ queryKey: ['finref', 'accounts'], queryFn: () => financeApi.accounts() });
+  return <option value="">{isLoading ? 'Загружаем счета…' : isError ? 'Счета не загрузились' : 'Нет счетов — добавьте в «Настройках»'}</option>;
+}
+
 // QA 17.12.2026: «В архив» срабатывал одним нажатием — без вопроса и без
 // отклика (строка просто исчезала). Теперь спрашиваем и подтверждаем тостом.
 async function archiveProjectAsk(qc: QueryClient, p: any) {
@@ -52,6 +59,10 @@ export default function FinanceIncomeGroupPage() {
   const smm = direction === 'smm';
   const narrow = useNarrow(720);
   const smmManagers = useSmmManagers(smm);
+  // Счета грузим вместе со страницей (проверка на телефоне 18.12.2026): окно
+  // «Отметить оплату» открывалось с пустым счётом и красным «Выберите счёт»,
+  // пока список счетов догружался.
+  useAccounts();
 
   const { data, isLoading, isError, refetch, isPlaceholderData } = useQuery({
     queryKey: ['finance', 'income-direction', direction, ym, start ?? ''],
@@ -306,7 +317,7 @@ function PlanManageModal({ title, plan, onClose, onDelete }: {
   // Пока сумму оплаты не трогали руками, она следует за суммой плана.
   const [payTouched, setPayTouched] = useState(false);
   const [date, setDate] = useState(todayISO());
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
 
@@ -385,7 +396,7 @@ function PlanManageModal({ title, plan, onClose, onDelete }: {
             <div className="field"><label>Дата оплаты</label><input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /></div>
           </div>
           <div className="field"><label>На счёт</label>
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.length ? accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : <NoAccountsOption />}</select>
           </div>
           {futureDate && <p className="mini neg" style={{ margin: 0 }}>Дата оплаты не может быть позже сегодняшней.</p>}
           {payAmt > 0 && planAmt > 0 && payAmt < planAmt - 0.005
@@ -890,7 +901,7 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
   const [prepay, setPrepay] = useState(false);
   const [amount, setAmount] = useState(String(partNo === 1 ? project.tariff : 0));
   const [date, setDate] = useState(todayISO());
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
   const amt = parseAmount(amount);
@@ -926,7 +937,7 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
             <div className="field"><label>Дата оплаты</label><input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /></div>
           </div>
           <div className="field"><label>На счёт</label>
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.length ? accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : <NoAccountsOption />}</select>
           </div>
           {futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
           {overLimit
@@ -953,7 +964,7 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
   const cycleYm: string | null = row?.cycleYm ?? null;
   const prepayable = !!row && !!cycleYm && canPrepay(row);
   const [prepay, setPrepay] = useState(false);
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '');
   const [date, setDate] = useState(todayISO());
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
@@ -963,7 +974,7 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
 
   // QA 17.12.2026: без счёта «Подтвердить» молча ничего не делал, без даты —
   // уходил пустой запрос. Кнопка гаснет, под полями — что не так.
-  const missing = !accountId ? 'Выберите счёт' : !date ? 'Укажите дату' : null;
+  const missing = !accountId ? (accounts.length ? 'Выберите счёт' : null) : !date ? 'Укажите дату' : null;
 
   async function confirmPay() {
     if (!accountId || !date || futureDate || busy) return;
@@ -983,7 +994,7 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
         {prepay ? <PrepayForm project={row.project} startYm={cycleYm!} accounts={accounts} onClose={onClose} onSaved={inv} /> : <>
         <div className="modal-body">
           <div className="field"><label>На счёт</label>
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.length ? accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : <NoAccountsOption />}</select>
           </div>
           <div className="field"><label>Дата</label><input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /></div>
           {futureDate && <p className="mini neg" style={{ margin: 0 }}>Дата оплаты не может быть позже сегодняшней.</p>}
@@ -991,7 +1002,7 @@ function ReceiveModal({ part, onClose }: { part: any; onClose: () => void }) {
         </div>
         <div className="modal-foot">
           <button className="btn ghost" onClick={onClose}>Отмена</button>
-          <button className="btn primary" disabled={busy || futureDate || !!missing} onClick={confirmPay}>Подтвердить</button>
+          <button className="btn primary" disabled={busy || futureDate || !!missing || !accountId} onClick={confirmPay}>Подтвердить</button>
         </div>
         </>}
       </div>
@@ -1455,7 +1466,7 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
   const [amount, setAmount] = useState(String(plan?.amount ?? ''));
   const [paidNow, setPaidNow] = useState(false);
   const [date, setDate] = useState(todayISO());
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
   const amt = parseAmount(amount);
@@ -1572,7 +1583,7 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
                   <p>Запланировано <b>{money(plan.amount)}</b>. Отметить как полученное?</p>
                   <div className="form-grid">
                     <div className="field"><label>Дата оплаты</label><input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /></div>
-                    <div className="field"><label>На счёт</label><select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+                    <div className="field"><label>На счёт</label><select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.length ? accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : <NoAccountsOption />}</select></div>
                   </div>
                   {futureDate && <p className="mini neg" style={{ margin: 0 }}>Дата оплаты не может быть позже сегодняшней.</p>}
                 </>
@@ -1606,7 +1617,7 @@ function CellModal({ row, ym, plan, stageId, onClose }: { row: any; ym?: string;
                 Уже получено (создать доход)
               </label>
               {paidNow && (
-                <div className="field"><label>На счёт</label><select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+                <div className="field"><label>На счёт</label><select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.length ? accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : <NoAccountsOption />}</select></div>
               )}
               {paidNow && futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
               {overLimit
@@ -1794,7 +1805,7 @@ function RecordIncomeModal({ row, onClose }: { row: any; onClose: () => void }) 
   const remaining = Math.max(0, project.tariff - (row.paidLife ?? 0));
   const [amount, setAmount] = useState(String(remaining || project.tariff));
   const [date, setDate] = useState(todayISO());
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!accountId && accounts.length) setAccountId(accounts[0].id); }, [accounts, accountId]);
   const amt = parseAmount(amount);
@@ -1825,7 +1836,7 @@ function RecordIncomeModal({ row, onClose }: { row: any; onClose: () => void }) 
             <div className="field"><label>Дата оплаты</label><input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /></div>
           </div>
           <div className="field"><label>На счёт</label>
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.length ? accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : <NoAccountsOption />}</select>
           </div>
           {futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
           {overLimit && <p className="mini neg">Больше остатка. Доступно ещё {money(remaining)} из {money(project.tariff)}</p>}

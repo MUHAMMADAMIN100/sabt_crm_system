@@ -364,23 +364,28 @@ export default function FeedbackButton({ variant = 'fab', className, label }: {
         title={fabLabel}
         data-hidden={!inline && hideFab ? 'true' : undefined}
         className={inline ? clsx('relative', className) : clsx(
-          // Телефон (16.12.2026): 40px вместо 48 — меньше закрывает. Зона нажатия — 48px
-          // невидимым краем (::before), не меньше 44px по Apple и WCAG 2.5.5 (аудит доступности 16.12.2026).
-          'fixed right-4 z-[35] flex h-10 w-10 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg lg:h-12 lg:w-12',
-          "before:absolute before:-inset-1 before:rounded-full before:content-[''] lg:before:content-none",
-          'transition-[background-color,transform,opacity] duration-200 motion-reduce:transition-none hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900 lg:right-6',
+          // Телефон (решение владельца 18.12.2026): язычок 24×52 у правого края вместо круглой
+          // кнопки 40px — та закрывала суммы в правом столбце, пока страницу не прокрутили.
+          // Язычок лежит в поле страницы (отступ 16px + поле карточки) и цифр не касается.
+          // Зона нажатия — 32×60 невидимым краем (::before): не меньше 24px по WCAG 2.5.8.
+          'fixed right-[env(safe-area-inset-right)] z-[35] flex h-[52px] w-6 flex-col items-center justify-center gap-1 rounded-l-xl bg-primary-600 text-white shadow-lg',
+          'lg:right-6 lg:h-12 lg:w-12 lg:flex-row lg:gap-0 lg:rounded-full',
+          "before:absolute before:-bottom-1 before:-left-2 before:-top-1 before:right-0 before:content-[''] lg:before:content-none",
+          'transition-[background-color,transform,opacity] duration-200 motion-reduce:transition-none hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-900',
           onDirect ? 'bottom-[calc(10rem+env(safe-area-inset-bottom))] lg:bottom-24' : 'bottom-[calc(6.25rem+env(safe-area-inset-bottom))] lg:bottom-6',
-          // Прячем только на телефоне; с фокусом клавиатуры кнопка видна всегда.
-          hideFab && 'pointer-events-none translate-y-40 opacity-0 focus-visible:pointer-events-auto focus-visible:translate-y-0 focus-visible:opacity-100 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100',
+          // Прячем только на телефоне — уезжает за правый край; с фокусом клавиатуры видна всегда.
+          hideFab && 'pointer-events-none translate-x-full opacity-0 focus-visible:pointer-events-auto focus-visible:translate-x-0 focus-visible:opacity-100 lg:pointer-events-auto lg:translate-x-0 lg:opacity-100',
         )}
       >
-        <MessageSquarePlus size={inline ? 20 : 22} aria-hidden="true" className={inline ? undefined : 'h-[18px] w-[18px] lg:h-[22px] lg:w-[22px]'} />
+        <MessageSquarePlus size={inline ? 20 : 22} aria-hidden="true" className={inline ? undefined : 'h-4 w-4 shrink-0 lg:h-[22px] lg:w-[22px]'} />
         {inline && label && <span aria-hidden="true">{label}</span>}
         {badge > 0 && (
-          <span aria-hidden="true" className={clsx('absolute -right-1 -top-1 rounded-full bg-red-600 text-center font-semibold text-white',
+          <span aria-hidden="true" className={clsx('rounded-full bg-red-600 text-center font-semibold text-white',
             // Красный на синем почти одной яркости (1,08:1) — тёмная обводка отделяет счётчик от кнопки;
             // на телефоне 11px вместо 10 — цифры читаются (аудит доступности 16.12.2026).
-            inline ? 'min-w-[20px] px-1.5 text-[11px] leading-5' : 'min-w-[18px] px-1 text-[11px] leading-[18px] ring-2 ring-surface-900 lg:min-w-[20px] lg:px-1.5 lg:leading-5')}>
+            // Телефон (18.12.2026): счётчик внутри язычка, под значком — не торчит на суммы.
+            inline ? 'absolute -right-1 -top-1 min-w-[20px] px-1.5 text-[11px] leading-5'
+              : 'static min-w-[18px] px-0.5 text-[11px] leading-4 ring-1 ring-surface-900 lg:absolute lg:-right-1 lg:-top-1 lg:min-w-[20px] lg:px-1.5 lg:leading-5 lg:ring-2')}>
             {badge > 99 ? '99+' : badge}
           </span>
         )}

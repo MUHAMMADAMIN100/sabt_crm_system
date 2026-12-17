@@ -38,11 +38,13 @@ function Detail({ label, value, sub, primary = false }: {
   </div>;
 }
 
-export default function TransactionDetailsPanel({ transaction: t, id, onClose, onEdit }: {
+export default function TransactionDetailsPanel({ transaction: t, id, onClose, onEdit, onCancel }: {
   transaction: FinTx;
   id: string;
   onClose: () => void;
   onEdit?: (t: FinTx) => void;
+  /** Кнопка «Отменить» в панели — для журнала на телефоне, где у строки нет меню «⋯» (18.12.2026). */
+  onCancel?: (t: FinTx) => void;
 }) {
   const status = statusOf(t);
   const kind = payoutKind(t);
@@ -58,6 +60,7 @@ export default function TransactionDetailsPanel({ transaction: t, id, onClose, o
     ? (t.employeeId ? (t.employeeName || 'Сотрудник не найден') : t.debtCounterparty || t.debtName || t.subscriptionName || t.counterparty)
     : to ? <AccountLabel name={to} compact /> : null;
   const canEdit = !!onEdit && !isImportedArchive(t) && t.status !== 'cancelled';
+  const canCancel = !!onCancel && !isImportedArchive(t) && t.status !== 'cancelled';
   const role = [t.employeeRole, t.employeeCategory].filter(Boolean).join(' · ');
   const direction = t.projectDirection ? (DIRECTION_LABEL[t.projectDirection] || t.projectDirection) : null;
   const contextLabel = t.employeeId ? 'Кому выплачено'
@@ -90,6 +93,7 @@ export default function TransactionDetailsPanel({ transaction: t, id, onClose, o
         </div>
         <div className="flex">
           {canEdit && <button className="btn primary sm" onClick={() => onEdit?.(t)}><FinIcon name="edit" size={14} /> Изменить</button>}
+          {canCancel && <button className="btn ghost sm danger" onClick={() => onCancel?.(t)}><FinIcon name="undo" size={14} /> Отменить</button>}
           <button className="btn ghost sm" onClick={onClose}><FinIcon name="chevronLeft" size={14} /> Свернуть</button>
         </div>
       </div>

@@ -294,7 +294,7 @@ export default function FinanceTransactionsPage() {
         </select>
         {view === 'table' && (
           <>
-            <span className="muted mini">{total} операций{[dq, typeFilter, statusFilter].filter(Boolean).length ? ` · фильтров: ${[dq, typeFilter, statusFilter].filter(Boolean).length}` : ''}</span>
+            <span className="muted mini fin-tx-count">{pluralRu(total, 'операция', 'операции', 'операций')}{[dq, typeFilter, statusFilter].filter(Boolean).length ? ` · фильтров: ${[dq, typeFilter, statusFilter].filter(Boolean).length}` : ''}</span>
             <button className="btn sm" onClick={exportCsv} title="Выгрузить текущий фильтр в CSV"><FinIcon name="download" size={14} /> CSV</button>
           </>
         )}
@@ -333,6 +333,10 @@ export default function FinanceTransactionsPage() {
         )
       ) : (
         <>
+          {narrow ? (
+            <TxMobileList txns={txns} remove={remove} expandedId={expandedTxId}
+              onToggle={toggleDetails} onClose={closeDetails} onEdit={editFromDetails} />
+          ) : (
           <div className="table-wrap fin-wide-table fin-mobile-cards fin-transactions-table">
             <table>
               <thead>
@@ -356,6 +360,7 @@ export default function FinanceTransactionsPage() {
               </tbody>
             </table>
           </div>
+          )}
           {pages > 1 && (
             <div className="flex" style={{ justifyContent: 'center', marginTop: 12, gap: 10 }}>
               <button className="btn sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>← Новее</button>
@@ -690,10 +695,7 @@ function TxRow({ t, remove, expanded, onToggle, onClose, onEdit }: {
   const toName = paired ? t.toAccountName : t.type === 'income' ? t.accountName : null;
 
   async function confirmRemove() {
-    if (await finConfirm(
-      `Отменить операцию «${t.comment || t.categoryName || TYPE_LABEL[t.type]}» на ${money(t.amount)}? Она останется в журнале, а балансы счетов пересчитаются.`,
-      { title: 'Отмена операции', danger: true, confirmLabel: 'Отменить операцию' },
-    )) remove(t.id);
+    if (await askCancelTx(t)) remove(t.id);
   }
 
   return (
@@ -733,6 +735,116 @@ function TxRow({ t, remove, expanded, onToggle, onClose, onEdit }: {
     {expanded && <tr className="fin-tx-details-row"><td colSpan={9}><TransactionDetailsPanel
       id={`finance-tx-details-${t.id}`} transaction={t} onClose={() => onClose(t.id)} onEdit={onEdit} /></td></tr>}
     </Fragment>
+  );
+}
+
+function askCancelTx(t: any): Promise<boolean> {
+  return finConfirm(
+    `Отменить операцию «${t.comment || t.categoryName || TYPE_LABEL[t.type]}» на ${money(t.amount)}? Она останется в журнале, а балансы счетов пересчитаются.`,
+    { title: 'Отмена операции', danger: true, confirmLabel: 'Отменить операцию' },
+  );
+}
+
+/** «18 декабря, чт»; год — только если не текущий. */
+function txDayLabel(iso: string): string {
+  const d = new Date(iso + 'T00:00:00');
+  if (isNaN(d.getTime())) return iso;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  const date = d.toLocaleDateString('ru-RU', sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' })
+    .replace(/\s*г\.?$/i, '');
+  return `${date}, ${d.toLocaleDateString('ru-RU', { weekday: 'short' })}`;
+}
+
+/** «ЗП за ноябрь» — месяц начисления; год, только если он не год выплаты. */
+function salaryMonthNote(t: any): string | null {
+  if (!t.employeeId) return null;
+  const ym = String(t.salaryYm || String(t.date || '').slice(0, 7));
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return null;
+  const name = new Date(y, m - 1, 1).toLocaleDateString('ru-RU', { month: 'long' });
+  return `ЗП за ${name}${String(t.date || '').slice(0, 4) === String(y) ? '' : ` ${y}`}`;
+}
+
+/** Журнал на телефоне — короткие строки по дням (решение владельца 18.12.2026):
+ *  карточка «Дата / Тип / Категория / … / Действия» занимала полэкрана,
+ *  и половина полей в ней была «—». В строке — значок, статья, кто и описание,
+ *  сумма и счёт. Нажатие раскрывает подробности под строкой, там же
+ *  «Изменить» и «Отменить». Широкий экран — прежняя таблица. */
+function TxMobileList({ txns, remove, expandedId, onToggle, onClose, onEdit }: {
+  txns: any[]; remove: (id: string) => void; expandedId: string | null;
+  onToggle: (t: any) => void; onClose: (id: string) => void; onEdit: (t: any) => void;
+}) {
+  const days: Array<{ date: string; items: any[] }> = [];
+  for (const t of txns) {
+    const date = String(t.date || '').slice(0, 10);
+    const last = days[days.length - 1];
+    if (last && last.date === date) last.items.push(t);
+    else days.push({ date, items: [t] });
+  }
+  return (
+    <div className="fin-txj-list">
+      {days.map((day) => (
+        <section key={day.date} className="fin-tx-mday-block" aria-label={txDayLabel(day.date)}>
+          <h3 className="fin-tx-mday">{txDayLabel(day.date)}</h3>
+          <div className="fin-tx-mgroup">
+            {day.items.map((t) => (
+              <TxMobileRow key={t.id} t={t} expanded={expandedId === t.id}
+                onToggle={onToggle} onClose={onClose} onEdit={onEdit}
+                onCancel={async (tx) => { if (await askCancelTx(tx)) { onClose(tx.id); remove(tx.id); } }} />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function TxMobileRow({ t, expanded, onToggle, onClose, onEdit, onCancel }: {
+  t: any; expanded: boolean;
+  onToggle: (t: any) => void; onClose: (id: string) => void; onEdit: (t: any) => void; onCancel: (t: any) => void;
+}) {
+  const imported = isImportedArchive(t);
+  const cancelled = t.status === 'cancelled';
+  const paired = t.type === 'transfer' || t.type === 'saving';
+  const title = t.type === 'transfer' ? 'Перевод' : t.type === 'saving' ? 'Накопления'
+    : (t.categoryName || t.category || 'Без категории');
+  const desc = String(t.comment || t.description || '').trim();
+  const who = t.employeeName || t.projectName || t.debtName || t.subscriptionName || t.counterparty || null;
+  // «Оплата проекта — Ердамчи»: клиент уже в описании — второй раз не пишем.
+  const sub = [who && !desc.toLowerCase().includes(String(who).toLowerCase()) ? who : null, desc || null, salaryMonthNote(t)]
+    .filter(Boolean).join(' · ');
+  const account = paired
+    ? [t.fromAccountName, t.toAccountName || (t.type === 'saving' ? t.accountName : null)].filter(Boolean).join(' → ')
+    : (t.accountName || t.fromAccountName || t.toAccountName || '');
+  const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
+  const cls = t.type === 'income' ? 'pos' : t.type === 'expense' ? 'neg' : '';
+  const detailsId = `finance-tx-details-${t.id}`;
+  return (
+    <div className={'fin-txj-row' + (expanded ? ' expanded' : '') + (cancelled ? ' cancelled' : '')}>
+      <button id={`finance-tx-row-${t.id}`} type="button" className="fin-tx-mrow"
+        aria-expanded={expanded} aria-controls={expanded ? detailsId : undefined}
+        title={imported ? IMPORTED_ARCHIVE_HINT : undefined}
+        onClick={() => onToggle(t)}>
+        {paired
+          ? <CatIcon icon={t.type === 'saving' ? 'piggy' : 'transactions'} color={t.type === 'saving' ? 'var(--violet)' : 'var(--accent)'} size={26} />
+          : <CatIcon icon={t.categoryIcon} color={t.categoryColor} size={26} />}
+        <span className="tx">
+          <b>{title}</b>
+          {(sub || cancelled || imported) && (
+            <span>
+              {cancelled && <em className="fin-txj-tag cancelled">Отменено</em>}
+              {imported && <em className="fin-txj-tag">Архив</em>}
+              {sub}
+            </span>
+          )}
+        </span>
+        <span className={'am ' + cls}>{sign}{money(t.amount)}{account && <small>{account}</small>}</span>
+      </button>
+      {expanded && (
+        <TransactionDetailsPanel id={detailsId} transaction={t} onClose={() => onClose(t.id)}
+          onEdit={imported ? undefined : onEdit} onCancel={imported ? undefined : onCancel} />
+      )}
+    </div>
   );
 }
 
