@@ -1,4 +1,5 @@
 import { contentOntime, runSource, tasksOntime } from './goal-sources';
+import { closedOnTimeSql, NOT_CONTENT_PLAN_COPY_SQL } from '../tasks/task-ontime.sql';
 
 /** Решение владельца 17.12.2026: в целях «публикации в срок» и «задачи в
  *  срок» сегодняшнее идёт в счёт, только когда сделано; несделанное ждёт
@@ -41,5 +42,17 @@ describe('цели «в срок»: сегодняшнее ждёт конца �
     await runSource(d as any, 'tasks_ontime', WIN, {}, { today: '2026-12-17' } as any);
     expect(d.calls[0].params[3]).toBe('2026-12-17');
     expect(d.calls[1].params[5]).toBe('2026-12-17');
+  });
+});
+
+/** Владелец 17.12.2026 («разберись с задачами в срок»): как в KPI — в срок
+ *  по дню срока, копии публикаций из контент-плана не считаются. */
+describe('цели «задачи в срок»: по дню, без копий плана', () => {
+  it('в срок — по дню срока, копии плана отсеяны', async () => {
+    const d = db();
+    await tasksOntime(d as any, WIN, {}, '2026-12-17');
+    expect(d.calls[0].sql).toContain(closedOnTimeSql('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")', 't.deadline'));
+    expect(d.calls[0].sql).not.toContain('<= t.deadline)');
+    expect(d.calls[0].sql).toContain(NOT_CONTENT_PLAN_COPY_SQL);
   });
 });

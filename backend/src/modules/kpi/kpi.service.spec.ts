@@ -1,4 +1,5 @@
 import { ACTIVE_DAYS_SQL, ADS_KPI_FROM, ADS_REPORT_SQL, CONTENT_ON_TIME_SQL, KpiService } from './kpi.service';
+import { closedOnTimeSql, NOT_CONTENT_PLAN_COPY_SQL } from '../tasks/task-ontime.sql';
 
 /** «Один KPI» (15.11.2026, SALES_SPEC §6): у менеджера продаж /kpi/user —
  *  те же 5 метрик и тот же общий процент, что /clients/kpi. */
@@ -161,5 +162,39 @@ describe('KpiService — пауза и реклама', () => {
     const k = await svc.computeUserKpi('s', '2026-12-01', '2026-12-31');
     expect(k!.items.map((i: any) => i.key)).toEqual(['content_on_time']);
     expect(k!.overallPercent).toBe(100);
+  });
+});
+
+/** Владелец 17.12.2026 («разберись с задачами в срок»): задачу без часа
+ *  закрывали вечером в день срока — шла «с опозданием»; копии публикаций из
+ *  контент-плана никто не закрывал — шли «не сдана». */
+describe('KpiService — задачи в срок по дню, без копий плана', () => {
+  it('расчёт: в срок — по дню срока, копии плана не считаются', async () => {
+    const svc = make({ id: 'd', role: 'developer', secondaryRole: null });
+    await svc.computeUserKpi('d', '2026-12-01', '2026-12-31');
+    const call = svc.taskRepo.manager.query.mock.calls.find((c: any[]) => String(c[0]).includes('WITH mine'));
+    expect(call).toBeDefined();
+    expect(String(call[0])).toContain(`WHEN ${closedOnTimeSql('closed_at', 'deadline')} THEN 1.0`);
+    expect(String(call[0])).not.toMatch(/WHEN closed_at <= deadline/);
+    expect(String(call[0])).toContain(NOT_CONTENT_PLAN_COPY_SQL);
+  });
+
+  it('подробности: «в срок» берётся из SQL (по дню), копии плана отсеяны', async () => {
+    const user = { id: 'd', role: 'developer', secondaryRole: null };
+    const svc = make(user);
+    svc.userRepo.findOne = jest.fn(async () => user);
+    svc.taskRepo.manager.query.mockImplementation(async (sql: string) =>
+      String(sql).includes('AS on_day')
+        ? [
+            // Срок 12:00, сдана в 20:00 того же дня — в срок.
+            { id: 't1', title: 'Отчёт', deadline: new Date('2026-12-10T07:00:00Z'), status: 'done', closed_at: new Date('2026-12-10T15:00:00Z'), on_day: true },
+            { id: 't2', title: 'Макет', deadline: new Date('2026-12-10T07:00:00Z'), status: 'done', closed_at: new Date('2026-12-11T05:00:00Z'), on_day: false },
+            { id: 't3', title: 'Сайт', deadline: new Date('2026-12-10T07:00:00Z'), status: 'new', closed_at: null, on_day: null },
+          ]
+        : []);
+    const rows = await svc.getMetricDetails('d', 'task_delivery', '2026-12-01', '2026-12-31');
+    expect(rows.map((r: any) => r.subtitle)).toEqual(['в срок', 'с опозданием', 'не сдана']);
+    const call = svc.taskRepo.manager.query.mock.calls.find((c: any[]) => String(c[0]).includes('AS on_day'));
+    expect(String(call[0])).toContain(NOT_CONTENT_PLAN_COPY_SQL);
   });
 });

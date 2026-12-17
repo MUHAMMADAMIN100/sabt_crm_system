@@ -64,7 +64,7 @@ export type AutoPlanRules = {
 const AUTO_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-const CONTENT_TYPE_LABEL: Record<string, string> = {
+export const CONTENT_TYPE_LABEL: Record<string, string> = {
   reel: 'Reel',
   story: 'История',
   post: 'Пост',

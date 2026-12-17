@@ -12,6 +12,7 @@ import { DEPT_NAME, departmentOfRole, isDeptKey, leadsOf, resolveLeaders } from 
 import { leadsMember } from '../goals/goals-access';
 import { contentOntime, tasksOntime, wonDeals } from '../goals/goal-sources';
 import { monthWindow } from '../goals/goals.logic';
+import { closedOnTimeSql, NOT_CONTENT_PLAN_COPY_SQL } from '../tasks/task-ontime.sql';
 import type { ChainKeyResult, DeptKey, KrLevel } from '../goals/goals.types';
 import { EmployeeGoal } from './employee-goal.entity';
 import {
@@ -170,17 +171,21 @@ export class ProfileStatsService {
 
   /** Всё, что сдавалось со сроком: задачи и (по направлению) карточки контент-плана.
    *  Срок сегодня (по Душанбе) — только сданное; несданное ждёт конца дня и
-   *  серию «в срок подряд» не рвёт (решение владельца 17.12.2026, как в KPI). */
+   *  серию «в срок подряд» не рвёт (решение владельца 17.12.2026, как в KPI).
+   *  Задача в срок — сдана не позже ДНЯ срока; копии публикаций из
+   *  контент-плана — не задачи (17.12.2026, как в KPI). */
   private async deliveries(userId: string, kind: WorkKind, today: string): Promise<Delivery[]> {
     const [tasks, content] = await Promise.all([
       this.q(
         `SELECT to_char((t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date, 'YYYY-MM-DD') AS due,
-                (t.status::text = 'done' AND COALESCE(t."completedAt", t."reviewedAt", t."updatedAt") <= t.deadline) AS "onTime"
+                (t.status::text = 'done'
+                 AND ${closedOnTimeSql('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")', 't.deadline')}) AS "onTime"
          FROM tasks t
          WHERE (t."assigneeId" = $1::uuid
                 OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta."taskId" = t.id AND ta."userId" = $1::uuid))
            AND t.status::text <> 'cancelled'
            AND t.deadline IS NOT NULL
+           AND ${NOT_CONTENT_PLAN_COPY_SQL}
            AND (t.status::text = 'done'
                 OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $2::date)`,
         [userId, today], 'deliveries tasks',

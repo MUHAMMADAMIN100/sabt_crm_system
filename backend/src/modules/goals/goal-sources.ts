@@ -11,6 +11,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
+import { closedOnTimeSql, NOT_CONTENT_PLAN_COPY_SQL } from '../tasks/task-ontime.sql';
 import type { Queryable } from './departments';
 import type { KrKind, KrUnit, SourceKey, SourceMeta, SourceParamKey } from './goals.types';
 import { DayWindow, addDays, fmtNum, plural, round1, shiftYm, monthEnd, monthStart, ymOf } from './goals.logic';
@@ -382,8 +383,10 @@ export async function contentOntime(db: Queryable, win: DayWindow, p: SourcePara
 /**
  * Задачи в срок: задачи с дедлайном в периоде, не отменённые, день срока
  * которых (по Душанбе) уже прошёл либо уже сданные — срок сегодня ждёт
- * конца дня (решение владельца 17.12.2026, как в KPI); в срок — сданы (done) не позже дедлайна (момент сдачи как в
- * profile-stats: completedAt → reviewedAt → updatedAt). department=dev —
+ * конца дня (решение владельца 17.12.2026, как в KPI); в срок — сданы (done)
+ * не позже ДНЯ срока (17.12.2026, как в KPI; момент сдачи как в
+ * profile-stats: completedAt → reviewedAt → updatedAt). Копии публикаций из
+ * контент-плана не считаются (17.12.2026, как в KPI). department=dev —
  * задачи dev-проектов, smm — SMM-проектов. userId — исполнитель (основной
  * или в очереди исполнителей).
  */
@@ -392,13 +395,14 @@ export async function tasksOntime(db: Queryable, win: DayWindow, p: SourceParams
   const r = await rows(db,
     `SELECT COUNT(*)::int AS total,
             COUNT(*) FILTER (WHERE t.status::text = 'done'
-              AND COALESCE(t."completedAt", t."reviewedAt", t."updatedAt") <= t.deadline)::int AS ontime
+              AND ${closedOnTimeSql('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")', 't.deadline')})::int AS ontime
        FROM tasks t
        LEFT JOIN projects p ON p.id = t."projectId"
       WHERE t.status::text <> 'cancelled'
         AND t.deadline IS NOT NULL
         AND t.deadline >= $1::timestamptz
         AND t.deadline <= $2::timestamptz
+        AND ${NOT_CONTENT_PLAN_COPY_SQL}
         AND (t.status::text = 'done'
              OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $6::date)
         AND ($3::text IS NULL

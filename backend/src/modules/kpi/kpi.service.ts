@@ -15,6 +15,7 @@ import { cachedResponse } from '../../common/response-cache';
 import { COLD_CALL_EVENTS_SINCE, currentVacationRange, dushanbeDay, expandRanges, salesPeriod, workingDays } from '../clients/sales-kpi.logic';
 import { KpiItem, salesActivityItem, salesKpiItems } from './kpi.logic';
 import { salesRoleOf } from '../../common/sales-segment';
+import { closedOnTimeSql, NOT_CONTENT_PLAN_COPY_SQL } from '../tasks/task-ontime.sql';
 
 /** Короткий кэш KPI (08.11.2026): расчёт — десяток агрегаций, а просят его
  *  панели, профиль и страница KPI одновременно. Ответ зависит только от
@@ -491,6 +492,11 @@ export class KpiService {
       //          ждёт конца дня — решение владельца 17.12.2026 (раньше шла
       //          в план с нулём, как только наступало время срока).
       // ЗАЧЁТ  — сдано вовремя 1.0, с опозданием 0.4, не сдано 0.
+      //          «Вовремя» — закрыта не позже ДНЯ срока по Душанбе (17.12.2026:
+      //          раньше — не позже часа срока, а у задач без часа он
+      //          подставлен сам: 12:00 в «Моих задачах», 18:00 в форме).
+      // Служебные копии публикаций из контент-плана не считаются (17.12.2026):
+      // их никто не закрывает, а публикация уже идёт в «Публикации в срок».
       // Задачи БЕЗ дедлайна не участвуют вовсе: соблюдать нечего, а иначе
       // показатель накручивался бы бессрочными задачами.
       // Исполнителем считается и основной (assigneeId), и любой из
@@ -511,6 +517,7 @@ export class KpiService {
              AND t.status::text <> 'cancelled'
              AND t.deadline IS NOT NULL
              AND t.deadline BETWEEN $2 AND $3
+             AND ${NOT_CONTENT_PLAN_COPY_SQL}
              AND (t.status::text = 'done'
                   OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $4::date)
              -- Несданная задача со сроком в день отсутствия в план не идёт.
@@ -522,7 +529,7 @@ export class KpiService {
                 COUNT(*)::int AS planned,
                 ROUND(SUM(
                   CASE WHEN status <> 'done' THEN 0
-                       WHEN closed_at <= deadline THEN 1.0
+                       WHEN ${closedOnTimeSql('closed_at', 'deadline')} THEN 1.0
                        ELSE 0.4 END
                 ), 2)::float AS earned
          FROM mine GROUP BY uid`,
@@ -1088,13 +1095,17 @@ export class KpiService {
       case 'task_delivery': {
         const rows: any[] = await this.taskRepo.manager.query(
           `SELECT t.id, t.title, t.deadline, t.status::text AS status,
-                  COALESCE(t."completedAt", t."reviewedAt", t."updatedAt") AS closed_at
+                  COALESCE(t."completedAt", t."reviewedAt", t."updatedAt") AS closed_at,
+                  -- «Вовремя» — по дню срока, как в расчёте KPI (17.12.2026).
+                  ${closedOnTimeSql('COALESCE(t."completedAt", t."reviewedAt", t."updatedAt")', 't.deadline')} AS on_day
            FROM tasks t
            WHERE (t."assigneeId" = $1::uuid
                   OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta."taskId" = t.id AND ta."userId" = $1::uuid))
              AND t.status::text <> 'cancelled'
              AND t.deadline IS NOT NULL
              AND t.deadline BETWEEN $2 AND $3
+             -- Копии публикаций из контент-плана — не задачи (17.12.2026).
+             AND ${NOT_CONTENT_PLAN_COPY_SQL}
              -- Срок сегодня — только сданные (17.12.2026), как в расчёте KPI.
              AND (t.status::text = 'done'
                   OR (t.deadline AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dushanbe')::date < $4::date)
@@ -1105,7 +1116,7 @@ export class KpiService {
         ).catch(() => []);
         return rows.map(t => {
           const done = t.status === 'done';
-          const onTime = done && new Date(t.closed_at) <= new Date(t.deadline);
+          const onTime = done && t.on_day === true;
           return {
             id: t.id,
             title: t.title,
