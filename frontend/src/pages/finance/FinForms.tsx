@@ -369,7 +369,9 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
             <div className="field">
               <label htmlFor={payDayId}>Дальше — каждый месяц</label>
               <select id={payDayId} value={payDay} onChange={(e) => setPayDay(e.target.value)}>
-                <option value="">{byContractDay ? `в день договора — ${contractDay}-го` : 'от даты прошлой оплаты'}</option>
+                {/* 18.12.2026: короткие подписи — длинные обрезались в узком списке
+                    («в день договора — 1…»). */}
+                <option value="">{byContractDay ? `${contractDay}-го (договор)` : 'от прошлой оплаты'}</option>
                 {PAY_DAYS.map((d) => <option key={d} value={String(d)}>{d}-го числа</option>)}
               </select>
             </div>

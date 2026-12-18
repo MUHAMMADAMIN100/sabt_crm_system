@@ -180,9 +180,9 @@ describe('форма проекта SMM: первый неполный меся�
     await user.type(screen.getByLabelText('Тариф / сумма'), '8300')
     fireEvent.change(screen.getByLabelText('Дата контракта'), { target: { value: '2026-12-14' } })
     // Без новых полей — как раньше.
-    expect(screen.getByRole('option', { name: 'от даты прошлой оплаты' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'от прошлой оплаты' })).toBeInTheDocument()
     await user.click(firstCheckbox()!)
-    expect(screen.getByRole('option', { name: 'в день договора — 14-го' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '14-го (договор)' })).toBeInTheDocument()
     expect(screen.getByText(/С января — 8\s300\sс\. в месяц, 14-го числа \(день договора\)/)).toBeInTheDocument()
   })
 
@@ -288,9 +288,9 @@ describe('правка проекта SMM: только изменённые п�
     expect(mocks.toast).not.toHaveBeenCalled()
   })
 
-  it('без дня оплаты у проекта с суммой первого месяца — «в день договора — 14-го»', () => {
+  it('без дня оплаты у проекта с суммой первого месяца — «14-го (договор)»', () => {
     wrap(<ProjectFormModal direction="smm" project={almusi({ payDay: null }) as any} onClose={() => undefined} />)
     expect((screen.getByLabelText('Дальше — каждый месяц') as HTMLSelectElement).value).toBe('')
-    expect(screen.getByRole('option', { name: 'в день договора — 14-го' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '14-го (договор)' })).toBeInTheDocument()
   })
 })
