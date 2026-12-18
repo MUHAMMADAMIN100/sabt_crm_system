@@ -17,7 +17,8 @@ import { BadRequestException } from '@nestjs/common';
 import { projectChanges, tariffFor } from './project-history.logic';
 import {
   FIRST_PERIOD_ERRORS, cycleDueDate, cycleTariff, dueDateForMonth, firstCycleYm, firstDueOf, firstPeriodError,
-  firstPeriodFields, firstPeriodRange, hasFirstPeriodRules, isCalendarCycles, isStrictDay, monthlyDueDay, nextCycleYm,
+  firstPeriodFields, firstPeriodRange, FirstPeriodLike, hasFirstPeriodRules, isCalendarCycles, isStrictDay, monthlyDueDay,
+  nextCycleYm,
 } from './smm-first-period.logic';
 import { FinClient, FinPlan, calendarDueCycle, calendarPays, paymentItems } from '../smm-control/smm-payments.logic';
 
@@ -557,7 +558,7 @@ describe('Первый неполный месяц — строка таблиц
 // в январе.
 const MIRROR_YMS = ['2026-12', '2027-01', '2027-02', '2027-03'];
 const ERR_NO_CONTRACT = 'Укажите дату контракта: без неё «Ждём оплату», сумма первого месяца и день оплаты не действуют';
-const MIRROR_CASES: Array<[string, Record<string, any>, Record<string, any>]> = [
+const MIRROR_CASES: Array<[string, FirstPeriodLike, Record<string, any>]> = [
   ['Алмоси: 4 150, ждём 20.12, дальше 1-го', { tariff: 8300, contractDate: '2026-12-14', firstDueDate: '2026-12-20', firstPeriodAmount: 4150, payDay: 1 },
     { firstCycleYm: '2026-12', firstDueOf: '2026-12-20', rules: true, calendar: true, dueDay: 1, error: null, next: '2027-01', amounts: [4150, 8300, 8300, 8300], dues: ['2026-12-20', '2027-01-01', '2027-02-01', '2027-03-01'] }],
   ['Алмоси: ждём 05.01, без дня оплаты', { tariff: 8300, contractDate: '2026-12-14', firstDueDate: '2027-01-05', firstPeriodAmount: 4150, payDay: null },
@@ -574,9 +575,9 @@ const MIRROR_CASES: Array<[string, Record<string, any>, Record<string, any>]> = 
     { firstCycleYm: '2026-12', firstDueOf: '2027-01-05', rules: true, calendar: true, dueDay: 14, error: null, next: '2027-01', amounts: [8300, 8300, 8300, 8300], dues: ['2027-01-05', '2027-01-14', '2027-02-14', '2027-03-14'] }],
   ['старый без полей', { tariff: 8300, contractDate: '2026-12-14', firstDueDate: null, firstPeriodAmount: null, payDay: null },
     { firstCycleYm: '2026-12', firstDueOf: '2026-12-14', rules: false, calendar: false, dueDay: null, error: null, next: '2027-02', amounts: [8300, 8300, 8300, 8300], dues: ['2026-12-05', '2027-01-05', '2027-02-05', '2027-03-05'] }],
-  ['старый, тариф сменился', { tariff: 9000, contractDate: '2026-12-14', firstDueDate: null, firstPeriodAmount: 0, payDay: '', history: [{ changes: [{ field: 'tariff', from: 8300, to: 9000, fromYm: '2027-02' }] }] },
+  ['старый, тариф сменился', { tariff: 9000, contractDate: '2026-12-14', firstDueDate: null, firstPeriodAmount: 0, payDay: '', history: [{ at: '2026-12-20T00:00:00.000Z', by: null, byName: null, changes: [{ field: 'tariff', from: 8300, to: 9000, fromYm: '2027-02' }] }] },
     { firstCycleYm: '2026-12', firstDueOf: '2026-12-14', rules: false, calendar: false, dueDay: null, error: null, next: '2027-02', amounts: [8300, 8300, 9000, 9000], dues: ['2026-12-05', '2027-01-05', '2027-02-05', '2027-03-05'] }],
-  ['сумма первого месяца и смена тарифа', { tariff: 9000, contractDate: '2026-12-14', firstDueDate: null, firstPeriodAmount: 4150, payDay: 10, history: [{ changes: [{ field: 'tariff', from: 8300, to: 9000, fromYm: '2027-02' }] }] },
+  ['сумма первого месяца и смена тарифа', { tariff: 9000, contractDate: '2026-12-14', firstDueDate: null, firstPeriodAmount: 4150, payDay: 10, history: [{ at: '2026-12-20T00:00:00.000Z', by: null, byName: null, changes: [{ field: 'tariff', from: 8300, to: 9000, fromYm: '2027-02' }] }] },
     { firstCycleYm: '2026-12', firstDueOf: '2026-12-14', rules: true, calendar: true, dueDay: 10, error: null, next: '2027-01', amounts: [4150, 8300, 9000, 9000], dues: ['2026-12-14', '2027-01-10', '2027-02-10', '2027-03-10'] }],
   ['строки из базы', { tariff: '8300.00', contractDate: '2026-12-14', firstDueDate: '2026-12-20', firstPeriodAmount: '4150.00', payDay: '1' },
     { firstCycleYm: '2026-12', firstDueOf: '2026-12-20', rules: true, calendar: true, dueDay: 1, error: null, next: '2027-01', amounts: [4150, 8300, 8300, 8300], dues: ['2026-12-20', '2027-01-01', '2027-02-01', '2027-03-01'] }],
