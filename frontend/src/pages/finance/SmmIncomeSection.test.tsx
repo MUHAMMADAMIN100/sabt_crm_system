@@ -174,6 +174,29 @@ describe('«Доход → SMM»: менеджер, срок и оплата', (
     await waitFor(() => expect(mocks.setSmmManager).toHaveBeenCalledWith('pB', 'm2'));
   });
 
+  // Решение владельца 18.12.2026: «у менеджеров не обязательно полное имя:
+  // только имя и фамилию». Полное имя остаётся в подсказке.
+  it('у менеджера — имя и фамилия без отчества, полное имя — в подсказке', async () => {
+    const user = userEvent.setup();
+    const full = 'Рохила Шоева Сирожиддиновна';
+    const rohila = { id: 'm3', name: full, avatar: null };
+    mocks.financeManagers.mockResolvedValue({
+      ...MANAGERS,
+      clients: MANAGERS.clients.map((c) => (c.financeProjectId === 'A' ? { ...c, manager: rohila } : c)),
+      managers: [...MANAGERS.managers, rohila],
+    });
+    renderPage();
+    const name = await screen.findByText('Рохила Шоева');
+    expect(screen.queryByText(full)).not.toBeInTheDocument();
+    const trigger = name.closest('button')!;
+    expect(trigger).toHaveAttribute('title', `${full} · проект в CRM: Остиум`);
+
+    await user.click(trigger);
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: /Рохила Шоева/ })).toBeInTheDocument();
+    expect(within(menu).queryByText(full)).not.toBeInTheDocument();
+  });
+
   it('клиента, которого нет в CRM, связывают с проектом здесь же', async () => {
     const user = userEvent.setup();
     renderPage();

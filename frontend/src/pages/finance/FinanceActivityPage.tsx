@@ -6,6 +6,7 @@ import { financeApi } from '@/services/api.service';
 import { FinLoading, FinLoadError } from './FinKit';
 import FinIcon from './FinIcon';
 import { money, formatDate, monthLabel } from './finlib';
+import { firstLastName } from '@/lib/name';
 import './finance.css';
 
 const PAGE = 50;
@@ -275,7 +276,8 @@ export default function FinanceActivityPage() {
                       onKeyDown={event => onRowKeyDown(event, r.id)}
                     >
                       <td data-label="Когда" className="muted nowrap">{fmtWhen(r.createdAt)}</td>
-                      <td data-label="Кто"><b>{r.userName || 'Система'}</b></td>
+                      {/* В таблице — имя без отчества (18.12.2026); полное — в подсказке и в раскрытой строке. */}
+                      <td data-label="Кто"><b title={r.userName || undefined}>{firstLastName(r.userName) || 'Система'}</b></td>
                       <td data-label="Действие"><span className={`fin-activity-action ${eventTone(r.action || '')}`}>{r.action}</span></td>
                       <td data-label="Кратко" className="mini muted fin-activity-details">
                         {changeSet.rows.length > 0 ? <>

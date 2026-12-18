@@ -14,4 +14,14 @@ describe('projectChangeText', () => {
     expect(projectChangeText({ field: 'created', from: null, to: 0 })).toBe('Проект добавлен');
     expect(projectChangeText({ field: 'contractDate', from: '2026-10-29', to: '2026-11-01' })).toBe('Дата контракта: 29.10.2026 → 01.11.2026');
   });
+
+  // SMM: первый неполный месяц и день, когда ждём деньги (18.12.2026).
+  it('первый неполный месяц, первая оплата и день оплаты', () => {
+    expect(projectChangeText({ field: 'firstPeriodAmount', from: null, to: 4150 })).toMatch(/^Первый неполный месяц: 4\s150\sс\.$/);
+    expect(projectChangeText({ field: 'firstPeriodAmount', from: 4150, to: null })).toBe('Первый неполный месяц убран');
+    expect(projectChangeText({ field: 'firstDueDate', from: null, to: '2026-12-20' })).toMatch(/^Ждём первую оплату: 20 дек/);
+    expect(projectChangeText({ field: 'firstDueDate', from: '2026-12-20', to: null })).toBe('Ждём первую оплату: в день договора');
+    expect(projectChangeText({ field: 'payDay', from: null, to: 1 })).toBe('Дальше ждём оплату: 1-го числа');
+    expect(projectChangeText({ field: 'payDay', from: 1, to: null })).toBe('Дальше ждём оплату: от даты прошлой оплаты');
+  });
 });

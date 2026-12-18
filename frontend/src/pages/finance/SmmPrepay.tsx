@@ -11,13 +11,18 @@ import {
   PREPAY_DISCOUNTS, PREPAY_MONTH_CHOICES, amountWithDiscount, pctLabel, prepayCalc, prepayEndYm,
   prepayPeriod, prepayShort,
 } from './smmPrepay'
+import { isFirstPeriodCycle } from './smmFirstPeriod'
 
 /** Можно ли платить вперёд с этой строки SMM: тариф есть, за цикл ещё ничего
- *  не получено (остаток частичной оплаты закрывают обычной оплатой). */
+ *  не получено (остаток частичной оплаты закрывают обычной оплатой).
+ *  18.12.2026: не с первого неполного месяца — оплата вперёд считает каждый
+ *  месяц по полному тарифу; первый месяц оплачивают отдельно, вперёд — со
+ *  следующего. */
 export function canPrepay(row: any): boolean {
   const got = Array.isArray(row?.receivedParts)
     ? row.receivedParts
     : [row?.part1, row?.part2].filter((p: any) => p && p.status === 'received')
+  if (row?.project && isFirstPeriodCycle(row.project, row.cycleYm)) return false
   return Number(row?.project?.tariff) > 0 && got.length === 0
 }
 

@@ -16,6 +16,7 @@ import { money, moneyBare, monthLabel, shiftYm, todayISO, currentYm, apiErr, plu
 import { FinLoading, FinLoadError, FinModal, finConfirm, invalidateFinance } from './FinKit';
 import FinIcon from './FinIcon';
 import { AccountMark } from './AccountIdentity';
+import { firstLastName } from '@/lib/name';
 
 export const INSTALLMENT_COLOR = '#47aaa4';
 /** День выплаты зарплаты — в этот день удерживается рассрочка «из зарплаты». */
@@ -76,8 +77,8 @@ const monthName = (ym: string) => MONTHS_NOM[Number(ym.slice(5, 7)) - 1] ?? ym;
 /** «а», «а и б», «а, б и в». */
 const listRu = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} и ${xs[xs.length - 1]}`);
 
-/** «Зарипова Умрона» — фамилия и имя для заголовков окон. */
-const shortName = (name?: string | null) => String(name || '').split(/\s+/).slice(0, 2).join(' ');
+// «Зарипова Умрона» — фамилия и имя для заголовков окон: общая firstLastName
+// из lib/name (18.12.2026; раньше здесь была своя копия «первые два слова»).
 
 const lastDayOf = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
 
@@ -629,7 +630,8 @@ function InstallmentBlock({ row, openYm, bank, onEdit, onEntry, onPay, onBankPay
   return (
     <section className={`fin-inst-emp${open ? ' open' : ''}${lateClass ? ' late' : ''}${closed ? ' closed' : ''}`} aria-label={`${name} — ${inst.name}`}>
       <div className="fin-inst-row">
-        <WhoCell mark={<span className="fin-inst-av" aria-hidden="true">{initials(name)}</span>} title={name}
+        {/* Имя без отчества (18.12.2026), полное — в aria-label карточки. */}
+        <WhoCell mark={<span className="fin-inst-av" aria-hidden="true">{initials(name)}</span>} title={firstLastName(name) || name}
           item={inst.name} sub={`${money(inst.totalAmount)}${how ? ` · ${how}` : ''}`} onEdit={onEdit} />
 
         <div className="fin-inst-cell ours">
@@ -691,7 +693,7 @@ function InstallmentBlock({ row, openYm, bank, onEdit, onEntry, onPay, onBankPay
 
       {open && (
         <div className="fin-inst-row fin-inst-schedrow" aria-label="График платежей">
-          <div className="fin-inst-who2 sub"><div className="tx"><b>График платежей</b><span className="sb">{shortName(name)} · {inst.name}</span></div></div>
+          <div className="fin-inst-who2 sub"><div className="tx"><b>График платежей</b><span className="sb">{firstLastName(name)} · {inst.name}</span></div></div>
           <div className="fin-inst-cell ours">
             <span className="cap">{CAP_OURS}</span>
             {plan.length > 0 || Number(inst.paidBefore) > 0 ? (
@@ -1146,7 +1148,7 @@ function InstallmentEntryModal({ row, entry, openYm, onPay, onClose }: {
   const coveredBy = (p: any) => plan.filter((x) => x.paymentIds?.includes(p.id));
 
   return (
-    <FinModal title={`${shortName(row.employee?.name) || 'Рассрочка'} · ${separate ? dayLabel(entry.date) : `ЗП за ${month}`}`} onClose={onClose} width={620}
+    <FinModal title={`${firstLastName(row.employee?.name) || 'Рассрочка'} · ${separate ? dayLabel(entry.date) : `ЗП за ${month}`}`} onClose={onClose} width={620}
       footer={<button className="btn ghost" onClick={onClose}>{isOpen || entry.status === 'skip' ? 'Отмена' : 'Закрыть'}</button>}>
       <div className={`fin-inst-state ${badge.cls}`}>
         <span className={`fin-inst-badge ${badge.cls}`}>{badge.text}</span>
@@ -1330,7 +1332,7 @@ function InstallmentPaymentModal({ row, amount: suggestedRaw, ym, onClose }: {
   }
 
   return (
-    <FinModal title={`Получено · ${shortName(row.employee?.name)}`} onClose={onClose} width={620}
+    <FinModal title={`Получено · ${firstLastName(row.employee?.name)}`} onClose={onClose} width={620}
       footer={<>
         <button className="btn ghost" onClick={onClose}>Отмена</button>
         <button className="btn primary" disabled={busy || !(a > 0) || over || future || !accountId} onClick={save}>{busy ? 'Записываю…' : 'Записать платёж'}</button>

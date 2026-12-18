@@ -8,6 +8,10 @@
  *  чтобы «просрочено» у менеджера и у владельца значило одно и то же. */
 
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
+// Чистая логика без базы и без сервисов — кольца модулей не создаёт.
+import {
+  cycleDueDate, cycleTariff, firstCycleYm, hasFirstPeriodRules, payDayOf,
+} from '../finance/smm-first-period.logic';
 
 export type PayState = 'late' | 'today' | 'wait' | 'paid';
 
@@ -21,6 +25,12 @@ export interface FinClient {
   cycleAnchor: string | null;
   archived: boolean;
   status: string | null;
+  /** SMM, первый неполный месяц и день оплаты (решение владельца 18.12.2026,
+   *  finance/smm-first-period.logic): «Ждём первую оплату», сумма первого
+   *  месяца, «дальше N-го числа». Нет или null — правила прежние. */
+  firstDueDate?: string | null;
+  firstPeriodAmount?: number | null;
+  payDay?: number | null;
 }
 
 /** Плановая оплата (finance_planned_payments) с датой получения. */
@@ -332,10 +342,68 @@ export function paymentItems(client: FinClient, plans: FinPlan[], today: string,
   }
 
   if (!expected.length) {
-    const f = calendarDue(client, mine, today);
-    if (f) items.push(f);
+    const f = calendarDueCycle(client, mine, today);
+    if (f) items.push(f.item);
   }
   return items.sort(byUrgency);
+}
+
+/** Срок по дню договора для SMM-клиента без ожидаемых планов и цикл (месяц),
+ *  за который он. Без полей первого периода — прежнее правило (calendarDue),
+ *  цикл — месяц срока. С ними (18.12.2026) — по циклам: первый (месяц
+ *  договора) со сроком «Ждём первую оплату», дальше N-е число каждого месяца
+ *  или, без дня оплаты, прежний день якоря. */
+export function calendarDueCycle(client: FinClient, plans: FinPlan[], today: string): { item: PayItem; ym: string } | null {
+  if (client.direction !== 'smm') return null;
+  const mine = plans.filter(x => x.projectId === client.id);
+  if (hasFirstPeriodRules(client) && firstCycleYm(client)) return ruledCalendarDue(client, mine, today);
+  const item = calendarDue(client, mine, today);
+  return item ? { item, ym: ymOf(item.date) } : null;
+}
+
+/** Срок SMM-клиента с первым неполным месяцем / днём оплаты (решение
+ *  владельца 18.12.2026). Правило выбора то же, что у calendarDue: последний
+ *  наступивший срок, если за его цикл ничего не пришло, иначе ближайший
+ *  будущий, если его цикл не закрыт. Покрытие — по деньгам цикла против его
+ *  суммы (cycleTariff: в первом цикле — сумма первого месяца). Без дня оплаты
+ *  после первого цикла срок по-прежнему катится от последней полной оплаты. */
+function ruledCalendarDue(client: FinClient, mine: FinPlan[], today: string): { item: PayItem; ym: string } | null {
+  const tariff = Number(client.tariff) || 0;
+  const first = firstCycleYm(client);
+  if (tariff <= 0 || !first) return null;
+  const pd = payDayOf(client);
+  const anchorDay = dayOf(client.cycleAnchor || client.contractDate);
+  const received = (ym: string) => mine
+    .filter(x => x.ym === ym && x.status === 'received')
+    .reduce((s, x) => s + (Number(x.amount) || 0) + (Number(x.discount) || 0), 0);
+  const todayYm = ymOf(today);
+  const lastYm = todayYm >= first ? shiftYm(todayYm, 1) : first;
+  const cycles: Array<{ ym: string; due: string }> = [];
+  for (let ym = first; ym <= lastYm && cycles.length < 240; ym = shiftYm(ym, 1)) {
+    const due = cycleDueDate(client, ym, anchorDay);
+    if (due) cycles.push({ ym, due });
+  }
+  // Первый цикл и календарные месяцы (день оплаты) закрываются только
+  // деньгами своего цикла; без дня оплаты — прежнее правило: срок не позже
+  // последней полной оплаты покрыт ею.
+  const open = (c: { ym: string; due: string }) =>
+    c.ym === first || pd != null || !(client.cycleAnchor && c.due <= client.cycleAnchor);
+  const byDue = [...cycles].sort((a, b) => a.due.localeCompare(b.due) || a.ym.localeCompare(b.ym));
+  const past = byDue.filter(c => c.due <= today).pop();
+  if (past && open(past) && received(past.ym) <= 0) {
+    return {
+      ym: past.ym,
+      item: { key: `due:${client.id}:${past.due}`, date: past.due, dueDate: past.due, partNo: 1, state: past.due < today ? 'late' : 'today', paidAt: null },
+    };
+  }
+  const next = byDue.find(c => c.due > today);
+  if (next && open(next) && received(next.ym) < cycleTariff(client, next.ym) - 0.005) {
+    return {
+      ym: next.ym,
+      item: { key: `due:${client.id}:${next.due}`, date: next.due, dueDate: next.due, partNo: 1, state: 'wait', paidAt: null },
+    };
+  }
+  return null;
 }
 
 /** Срок по дню договора для SMM-клиента без ожидаемых планов: неоплаченный
@@ -461,6 +529,11 @@ export function calendarPays(
   }
 
   const tariff = Number(client.tariff) || 0;
+  // SMM с первым неполным месяцем / днём оплаты (решение владельца
+  // 18.12.2026): прогноз по циклам — у первого (месяц договора) сумма первого
+  // месяца и срок «Ждём первую оплату» (бывает в следующем месяце), дальше —
+  // тариф на N-е число. Без этих полей всё ниже — как раньше.
+  const rules = client.direction === 'smm' && hasFirstPeriodRules(client) && !!firstCycleYm(client);
   if (earning && tariff > 0 && (client.direction === 'smm' || client.direction === 'maintenance')) {
     const curYm = ymOf(today);
     const startYm = client.contractDate ? ymOf(client.contractDate) : curYm;
@@ -469,15 +542,23 @@ export function calendarPays(
     // за ноябрь, пришедшие 3 декабря (операция привязана к плану ноября), не
     // закрывают декабрь — раньше прогноз декабря пропадал. У SMM закрывают:
     // цикл сдвигается на день оплаты, следующий срок — через месяц.
-    const coverTx = client.direction === 'maintenance' ? myTx.filter(t => !linked.has(t.id)) : myTx;
-    const covered = new Set<string>([...mine.map(planYm), ...coverTx.map(t => ymOf(t.date))]);
+    // По новым правилам SMM (18.12.2026) так же: план закрывает свой цикл
+    // (месяц плана), а не месяц своего срока или прихода денег.
+    const coverTx = client.direction === 'maintenance' || rules ? myTx.filter(t => !linked.has(t.id)) : myTx;
+    const covered = new Set<string>([...mine.map(x => (rules ? x.ym : planYm(x))), ...coverTx.map(t => ymOf(t.date))]);
     // Текущий месяц считаем всегда: его прошедший срок — это «Просрочено».
     const months = new Set([curYm, ...monthsBetween(ymOf(from), ymOf(to))]);
+    const first = rules ? firstCycleYm(client) : null;
+    if (first) months.add(first);
     for (const ym of [...months].sort()) {
-      if (ym < curYm || ym < startYm || ym > horizon || covered.has(ym)) continue;
-      const date = contractDay(client, ym);
+      if (ym < startYm || ym > horizon || covered.has(ym)) continue;
+      const date = rules ? (cycleDueDate(client, ym, dayOf(client.contractDate)) ?? contractDay(client, ym)) : contractDay(client, ym);
+      // Прошлые месяцы не прогнозируем; по новым правилам — по месяцу срока:
+      // первый цикл со сроком в текущем месяце ещё ждём.
+      if ((rules ? ymOf(date) : ym) < curYm) continue;
       const state = stateOf(date);
-      if (inWindow(date) || state === 'late') out.push({ key: `fc:${client.id}:${ym}`, clientId: client.id, date, ym, amount: tariff, partNo: 1, state, source: 'forecast' });
+      const amount = rules ? cycleTariff(client, ym) : tariff;
+      if (inWindow(date) || state === 'late') out.push({ key: `fc:${client.id}:${ym}`, clientId: client.id, date, ym, amount, partNo: 1, state, source: 'forecast' });
     }
   }
 
@@ -490,7 +571,11 @@ export function calendarPays(
     const due = paymentItems(client, mine, today).find(it => it.state !== 'paid');
     const open = mine.some(x => x.status === 'expected' && x.ym <= curYm);
     if (due && !due.key.startsWith('plan:') && !open && due.date < today && ymOf(due.date) !== curYm) {
-      out.push({ key: `due:${client.id}:${due.date}`, clientId: client.id, date: due.date, ym: ymOf(due.date), amount: tariff, partNo: 1, state: 'late', source: 'forecast' });
+      // 18.12.2026: по новым правилам — цикл срока и его сумма (первый
+      // неполный месяц — его сумма); иначе месяц срока и тариф, как раньше.
+      const dueYm = rules ? (calendarDueCycle(client, mine, today)?.ym ?? ymOf(due.date)) : ymOf(due.date);
+      const amount = rules ? cycleTariff(client, dueYm) : tariff;
+      out.push({ key: `due:${client.id}:${due.date}`, clientId: client.id, date: due.date, ym: dueYm, amount, partNo: 1, state: 'late', source: 'forecast' });
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.partNo - b.partNo || a.key.localeCompare(b.key));

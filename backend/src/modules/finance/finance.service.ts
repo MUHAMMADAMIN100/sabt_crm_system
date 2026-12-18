@@ -42,8 +42,14 @@ import { TelegramService } from '../telegram/telegram.service';
 import { CrmFeedbackService } from '../crm-feedback/crm-feedback.service';
 import { reportFinanceCronFailure } from './cron-failure';
 import { impersonationStore } from '../auth/impersonation';
-import { FinPlan, FinTx, paymentItems as smmPaymentItems } from '../smm-control/smm-payments.logic';
+import {
+  FinClient, FinPlan, FinTx, calendarDueCycle as smmCalendarDueCycle, paymentItems as smmPaymentItems,
+} from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
+import {
+  cycleDueDate, cycleTariff, firstCycleYm, firstDueOf, firstPeriodAmountOf, firstPeriodFields,
+  hasFirstPeriodRules, nextCycleYm, normFirstDueDate, normFirstPeriodAmount, normPayDay, payDayOf,
+} from './smm-first-period.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
 import {
   checkPrepay, coverOf, prepayGroupOf, prepayHistoryText, prepayMonths, splitPrepay,
@@ -643,6 +649,11 @@ export class FinanceService implements OnModuleInit {
     // Новые колонки справочников (расширенная финансовая модель).
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "contractDate" date`);
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "cycleAnchor" date`);
+    // SMM: первый неполный месяц и день оплаты (решение владельца 18.12.2026,
+    // smm-first-period.logic). То же делает миграция SmmFirstPeriod; NULL — как раньше.
+    await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "firstDueDate" date`);
+    await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "firstPeriodAmount" numeric(15,2)`);
+    await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "payDay" smallint`);
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "archived" boolean NOT NULL DEFAULT false`);
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "multiMonth" boolean NOT NULL DEFAULT false`);
     await run(`ALTER TABLE finance_projects ADD COLUMN IF NOT EXISTS "status" varchar(16) DEFAULT 'active'`);
@@ -2305,7 +2316,9 @@ export class FinanceService implements OnModuleInit {
         : unpaid?.[dir] ?? 0;
       const paused = m.projects.filter(p => p.direction === dir && !p.archived && p.status === 'paused');
       const plan = (hideDevPlan && dir === 'development') ? 0
-        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + tariffFor(p, ym), 0))
+        // 18.12.2026: в первом неполном месяце SMM — его сумма (cycleTariff;
+        // без полей первого периода — ровно tariffFor, как раньше).
+        : MONTHLY_DIRS.has(dir) ? r2(projs.reduce((s, p) => s + cycleTariff(p, ym), 0))
         : r2(forMonth
           .filter(p => p.status === 'expected' || (p.status === 'received' && p.receivedTxId))
           .reduce((s, p) => s + Number(p.amount), 0));
@@ -2349,7 +2362,7 @@ export class FinanceService implements OnModuleInit {
           if (prevYm) {
             const prev = pPlans.filter(x => x.ym === prevYm);
             const prevPaid = r2(prev.filter(x => x.status === 'received').reduce((s, x) => s + coverOf(x), 0));
-            const unclosed = tariff > 0 && prevPaid < tariffFor(p, prevYm) - 0.005;
+            const unclosed = tariff > 0 && prevPaid < cycleTariff(p, prevYm) - 0.005;
             const closedThisYm = !!p.cycleAnchor && ymOf(p.cycleAnchor) === ym;
             if (unclosed || closedThisYm) cyclePlans = prev;
           }
@@ -2383,18 +2396,19 @@ export class FinanceService implements OnModuleInit {
         // (smm-payments.logic): владелец и менеджер видят одно и то же
         // «просрочено». Клиент без ожидаемого плана получает срок по дню
         // договора — раньше такая строка показывала только значок.
-        const dueItem = smmPaymentItems(
-          {
-            id: p.id, name: p.name, direction: p.direction, tariff,
-            contractDate: p.contractDate, cycleAnchor: p.cycleAnchor,
-            archived: !!p.archived, status: p.status,
-          },
-          pPlans.map(x => ({
-            id: x.id, projectId: p.id, ym: x.ym, partNo: x.partNo, status: x.status,
-            dueDate: x.dueDate ?? null, amount: Number(x.amount), discount: Number(x.discount) || 0, paidAt: null,
-          })),
-          today,
-        ).find(it => it.state !== 'paid') ?? null;
+        // 18.12.2026: и поля первого неполного месяца / дня оплаты — срок по
+        // ним (smm-first-period.logic); пустые — правила прежние.
+        const dueClient: FinClient = {
+          id: p.id, name: p.name, direction: p.direction, tariff,
+          contractDate: p.contractDate, cycleAnchor: p.cycleAnchor,
+          archived: !!p.archived, status: p.status,
+          ...firstPeriodFields(p),
+        };
+        const duePlans: FinPlan[] = pPlans.map(x => ({
+          id: x.id, projectId: p.id, ym: x.ym, partNo: x.partNo, status: x.status,
+          dueDate: x.dueDate ?? null, amount: Number(x.amount), discount: Number(x.discount) || 0, paidAt: null,
+        }));
+        const dueItem = smmPaymentItems(dueClient, duePlans, today).find(it => it.state !== 'paid') ?? null;
         const duePlanned = !!dueItem && dueItem.key.startsWith('plan:');
         // «Осталось получить» по строке: ожидаемые планы этого и прошлых
         // месяцев; если плана нет вовсе — тариф, когда срок по дню договора
@@ -2404,7 +2418,15 @@ export class FinanceService implements OnModuleInit {
         // QA 17.12.2026: срок без плана — тариф ЕГО цикла (месяц срока) по
         // истории проекта, как «оплачено»/«не закрыт» этой же строки, а не
         // сегодняшний: после смены тарифа долг за прошлый цикл — по старому.
-        const dueTariff = dueCounts ? tariffFor(p, ymOf(dueItem!.date)) : 0;
+        // 18.12.2026: цикл срока — по новым правилам (первый цикл бывает со
+        // сроком в следующем месяце), его сумма — cycleTariff (первый неполный
+        // месяц важнее истории тарифа). Без новых полей — месяц срока и
+        // tariffFor, как раньше.
+        const dueYm = !dueCounts ? null
+          : hasFirstPeriodRules(p)
+            ? (smmCalendarDueCycle(dueClient, duePlans, today)?.ym ?? ymOf(dueItem!.date))
+            : ymOf(dueItem!.date);
+        const dueTariff = dueYm ? cycleTariff(p, dueYm) : 0;
         const remaining = openPlans.length
           ? r2(openPlans.reduce((s, x) => s + Number(x.amount), 0))
           : dueTariff;
@@ -2412,7 +2434,11 @@ export class FinanceService implements OnModuleInit {
           ? r2(openPlans.filter(x => x.dueDate && x.dueDate < today).reduce((s, x) => s + Number(x.amount), 0))
           : (dueCounts && dueItem!.state === 'late' ? dueTariff : 0);
         return {
-          project: { id: p.id, name: p.name, direction: p.direction, tariff, contractDate: p.contractDate, archived: p.archived, note: p.note, status: p.status, retentionMonths: p.retentionMonths ?? null },
+          project: {
+            id: p.id, name: p.name, direction: p.direction, tariff, contractDate: p.contractDate, archived: p.archived, note: p.note, status: p.status, retentionMonths: p.retentionMonths ?? null,
+            // Первый неполный месяц и день оплаты (18.12.2026) — для формы и окна оплаты.
+            ...firstPeriodFields(p),
+          },
           due: dueItem ? { date: dueItem.date, state: dueItem.state, planned: duePlanned } : null,
           remaining, overdue,
           // Полученные части отображаемого цикла — для «✓ сумма» с отменой.
@@ -2428,7 +2454,7 @@ export class FinanceService implements OnModuleInit {
           part1: partOf(1), part2: partOf(2), paidLife, monthPaid: cyclePaid,
           nextDue: nextPlan ? { plannedId: nextPlan.id, ym: nextPlan.ym, amount: Number(nextPlan.amount), dueDate: nextPlan.dueDate ?? null } : null,
           // «Оплачено» — про отображаемый цикл (не пожизненно).
-          fullyPaid: tariff > 0 && cycleCover >= tariffFor(p, cyclePlans[0]?.ym ?? ym) - 0.005,
+          fullyPaid: tariff > 0 && cycleCover >= cycleTariff(p, cyclePlans[0]?.ym ?? ym) - 0.005,
           alert: this.smmAlert(p, pPlans, today),
           // Оплата вперёд, которой закрыт отображаемый цикл (17.12.2026): за
           // какие месяцы, сколько пришло и какая скидка; isFirst — месяц, с
@@ -2643,6 +2669,11 @@ export class FinanceService implements OnModuleInit {
    *  оплаты, иначе контракта), спроецированный в ym. В месяце самого якоря —
    *  его точная дата. */
   private smmCycleDate(p: FinanceProject, ym: string): string | null {
+    // 18.12.2026: «дальше ждём оплату N-го числа» — после первого цикла дата
+    // цикла — это число в месяце ym (месяцы календарные).
+    const pd = payDayOf(p);
+    const first = firstCycleYm(p);
+    if (pd != null && first && ym > first) return cycleDueDate(p, ym, null);
     const anchor = smmAnchor(p);
     const day = contractDay(anchor);
     if (!anchor || day === null) return anchor ?? null;
@@ -2668,6 +2699,25 @@ export class FinanceService implements OnModuleInit {
     }
     if (pPlans.some(x => x.status === 'expected' && x.dueDate)) return null; // срок ещё впереди
 
+    // 18.12.2026: с первым неполным месяцем / днём оплаты календарный срок —
+    // тот же, что у строки и у менеджеров (smm-payments.logic): просрочен
+    // или сегодня и ничего не пришло — «получить оплату».
+    if (hasFirstPeriodRules(p) && firstCycleYm(p)) {
+      const due = smmCalendarDueCycle(
+        {
+          id: p.id, name: p.name, direction: p.direction, tariff: Number(p.tariff) || 0,
+          contractDate: p.contractDate, cycleAnchor: p.cycleAnchor, archived: !!p.archived, status: p.status,
+          ...firstPeriodFields(p),
+        },
+        pPlans.map(x => ({
+          id: x.id, projectId: p.id, ym: x.ym, partNo: x.partNo, status: x.status,
+          dueDate: x.dueDate ?? null, amount: Number(x.amount), discount: Number(x.discount) || 0, paidAt: null,
+        })),
+        today,
+      );
+      return due && due.item.state !== 'wait' ? 'pay' : null;
+    }
+
     // Фолбэк: календарный срок по дню якоря в текущем/прошлом месяце.
     const todayYm = ymOf(today);
     let due = dueDateForMonth(todayYm, day);
@@ -2677,7 +2727,7 @@ export class FinanceService implements OnModuleInit {
     // До начала контракта долгов нет.
     if (!p.cycleAnchor && p.contractDate && due < p.contractDate) return null;
     const recv = pPlans.filter(x => x.ym === ymOf(due) && x.status === 'received').reduce((s, x) => s + coverOf(x), 0);
-    if (recv >= tariffFor(p, ymOf(due)) - 0.005) return null;
+    if (recv >= cycleTariff(p, ymOf(due)) - 0.005) return null;
     if (recv <= 0) return 'pay';
     const daysIn = Math.floor((new Date(today).getTime() - new Date(due).getTime()) / 86400000);
     return daysIn >= 24 ? 'rest' : null;
@@ -3196,6 +3246,9 @@ export class FinanceService implements OnModuleInit {
         contractDate: p.contractDate ? String(p.contractDate).slice(0, 10) : null,
         cycleAnchor: p.cycleAnchor ? String(p.cycleAnchor).slice(0, 10) : null,
         archived: !!p.archived, status: p.status ?? null, retentionMonths: p.retentionMonths ?? null,
+        // Первый неполный месяц и день оплаты SMM (18.12.2026): прогноз
+        // календаря по ним; пустые — как раньше.
+        ...firstPeriodFields(p),
       }));
     return unpaidByMonth(clients, plans, txs, from, to, today);
   }
@@ -3696,7 +3749,8 @@ export class FinanceService implements OnModuleInit {
             ym: pp.ym, status: pp.status, amount: coverOf(pp), receivedTxId: pp.receivedTxId ?? null,
           })),
           ym, incomeTxDate);
-        const remaining = Math.max(0, tariffFor(project, ym) - received - paidElsewhere);
+        // 18.12.2026: первый неполный месяц SMM — его сумма (cycleTariff).
+        const remaining = Math.max(0, cycleTariff(project, ym) - received - paidElsewhere);
         if (!explicit.has(project.id) && remaining > 0)
           incomeSources.push({ key: `recurring:${project.id}`, label: project.name, amount: r2(remaining * incomeFactor), kind: project.direction === 'maintenance' ? 'Обслуживание' : 'Регулярный доход' });
       }
@@ -4543,10 +4597,10 @@ export class FinanceService implements OnModuleInit {
     const cycleReceived = r2(cycleParts.reduce((s, x) => s + coverOf(x), 0));
     const monthPlans = plans.filter(x => x.ym === lastYm);
     // Тариф этого цикла (02.12.2026): после смены тарифа закрытые циклы
-    // считаются по старому.
-    const cycleTariff = tariffFor(p, lastYm);
+    // считаются по старому. 18.12.2026: в первом неполном месяце — его сумма.
+    const dueThisCycle = cycleTariff(p, lastYm);
 
-    if (cycleReceived < cycleTariff - 0.005) {
+    if (cycleReceived < dueThisCycle - 0.005) {
       // Срок остатка отсчитывается именно от ПЕРВОЙ фактической оплаты
       // цикла, а не от последующей доплаты или даты запуска сервера.
       const datedParts: Array<{ part: FinancePlannedPayment; date: string }> = [];
@@ -4566,7 +4620,7 @@ export class FinanceService implements OnModuleInit {
       // Пауза после первой оплаты сдвигает и срок остатка (15.11.2026): тот
       // же сдвиг, что сделал возврат с паузы, — сверка его больше не теряет.
       const dueDate = addDays(addDays(baseDate, PART2_DUE_DAYS), pauseShiftAfter(state, baseDate));
-      const remainder = r2(cycleTariff - cycleReceived);
+      const remainder = r2(dueThisCycle - cycleReceived);
 
       // Если до частичной оплаты уже был план полной первой части, он не
       // должен блокировать остаток: превращаем его в часть 2 и уменьшаем.
@@ -4597,6 +4651,15 @@ export class FinanceService implements OnModuleInit {
       return null;
     }
 
+    // Первый неполный месяц покрыт (18.12.2026): авто-остаток этого цикла,
+    // созданный по прежнему правилу (заплатили половину тарифа — система
+    // ждала вторую половину), больше не нужен. Ручные планы не трогаем.
+    // Только у проектов с суммой первого месяца — у остальных как раньше.
+    if (firstPeriodAmountOf(p) != null && lastYm === firstCycleYm(p)) {
+      const staleRest = monthPlans.filter(x => x.status === 'expected' && x.auto && x.partNo === 2);
+      if (staleRest.length) await ppRepo.delete(staleRest.map(x => x.id));
+    }
+
     // Цикл покрыт. Якорь = дата платежа, закрывшего последний цикл:
     // просрочка сдвигает следующий срок, отмена оплаты откатывает якорь
     // (recomputeSmmAnchor детерминированно выводит его из оплат).
@@ -4614,13 +4677,18 @@ export class FinanceService implements OnModuleInit {
     // Следующий цикл — через месяц от max(последний покрытый цикл, месяц
     // якоря): досрочная оплата, датированная предыдущим месяцем, не должна
     // коллизировать с только что оплаченным планом (иначе цепочка авто-
-    // планирования молча обрывалась).
+    // планирования молча обрывалась). 18.12.2026: с «днём оплаты» месяцы
+    // календарные — следующий месяц после покрытого, срок — N-е число
+    // (nextCycleYm, cycleDueDate); без него — прежнее правило.
     const anchorYm = anchor ? ymOf(anchor) : lastYm;
-    const baseYm = anchorYm > lastYm ? anchorYm : lastYm;
-    const nextYm = shiftYm(baseYm, 1);
+    const nextYm = nextCycleYm(p, lastYm, anchorYm);
+    const pd = payDayOf(p);
     // Месяц плана — это цикл; пауза после закрывшей цикл оплаты сдвигает
     // только срок (15.11.2026) — ровно как при возврате с паузы.
-    const nextDue = addDays(dueDateForMonth(nextYm, day), pauseShiftAfter(state, coverDate));
+    const nextDue = addDays(
+      pd != null ? dueDateForMonth(nextYm, pd) : dueDateForMonth(nextYm, day),
+      pauseShiftAfter(state, coverDate),
+    );
     const existingNext = plans.find(x => x.ym === nextYm);
     if (existingNext) {
       // Авто-план — подтягиваем срок под новый якорь. Ручной (правленный
@@ -4635,7 +4703,7 @@ export class FinanceService implements OnModuleInit {
     // «Цикл оплачен» повторно (15.11.2026).
     if ((state.dismissed || []).some(d => d?.kind === 'next' && d.ym === nextYm)) return null;
     const next = await ppRepo.save(ppRepo.create({
-      projectId, ym: nextYm, partNo: 1, amount: tariffFor(p, nextYm),
+      projectId, ym: nextYm, partNo: 1, amount: cycleTariff(p, nextYm),
       status: 'expected', dueDate: nextDue, auto: true,
     }));
     return { p, next };
@@ -4668,7 +4736,7 @@ export class FinanceService implements OnModuleInit {
         byYm.get(x.ym)!.push(x);
       }
       const coveredYms = [...byYm.keys()]
-        .filter(ym => byYm.get(ym)!.reduce((s, x) => s + coverOf(x), 0) >= tariffFor(p, ym) - 0.005)
+        .filter(ym => byYm.get(ym)!.reduce((s, x) => s + coverOf(x), 0) >= cycleTariff(p, ym) - 0.005)
         .sort();
       const lastYm = coveredYms[coveredYms.length - 1];
       if (lastYm) {
@@ -4682,7 +4750,7 @@ export class FinanceService implements OnModuleInit {
         let acc = 0;
         for (const part of parts) {
           acc += part.amount;
-          if (acc >= tariffFor(p, lastYm) - 0.005) { coverDate = part.date; break; }
+          if (acc >= cycleTariff(p, lastYm) - 0.005) { coverDate = part.date; break; }
         }
       }
     }
@@ -4717,7 +4785,7 @@ export class FinanceService implements OnModuleInit {
       for (const x of plans.filter(y => y.status === 'received')) {
         sums.set(x.ym, (sums.get(x.ym) ?? 0) + coverOf(x));
       }
-      const coveredYms = [...sums.entries()].filter(([ym, s]) => s >= tariffFor(p, ym) - 0.005).map(([ym]) => ym).sort();
+      const coveredYms = [...sums.entries()].filter(([ym, s]) => s >= cycleTariff(p, ym) - 0.005).map(([ym]) => ym).sort();
       const lastCovered = coveredYms[coveredYms.length - 1] ?? null;
       // Авто-план уместен в месяце имеющихся оплат (остаток, часть 2) или в
       // месяце следующего цикла. Авто-expected в любом другом месяце — сирота.
@@ -5097,7 +5165,8 @@ export class FinanceService implements OnModuleInit {
       if (p.archived || ['done', 'archived'].includes(p.status || '')) {
         throw new BadRequestException('Проект в архиве — сначала верните его в работу');
       }
-      const months = prepayMonths(startYm, Number(dto.months)).map(ym => ({ ym, tariff: tariffFor(p, ym) }));
+      // 18.12.2026: первый неполный месяц — по его сумме (cycleTariff).
+      const months = prepayMonths(startYm, Number(dto.months)).map(ym => ({ ym, tariff: cycleTariff(p, ym) }));
       const check = checkPrepay(amount, months);
       if (!check.ok) throw new BadRequestException(check.error);
       await this.assertAccountUsable(dto.accountId, em);
@@ -5160,7 +5229,7 @@ export class FinanceService implements OnModuleInit {
     await em.getRepository(FinanceTransaction).update(txId, { status: FinanceTxStatus.CANCELLED });
     const [first, ...rest] = group;
     if (rest.length) await ppRepo.delete(rest.map(x => x.id));
-    first.amount = p ? tariffFor(p, first.ym) : coverOf(first);
+    first.amount = p ? cycleTariff(p, first.ym) : coverOf(first);
     first.discount = 0;
     first.prepay = false;
     first.status = 'expected';
@@ -5190,7 +5259,7 @@ export class FinanceService implements OnModuleInit {
     const p = await this.projRepo.findOne({ where: { id: projectId } });
     if (!p) return;
     const sorted = [...group].sort((a, b) => a.ym.localeCompare(b.ym));
-    const split = splitPrepay(Number(tx.amount), sorted.map(x => ({ ym: x.ym, tariff: tariffFor(p, x.ym) })));
+    const split = splitPrepay(Number(tx.amount), sorted.map(x => ({ ym: x.ym, tariff: cycleTariff(p, x.ym) })));
     for (const [i, row] of split.entries()) {
       await this.ppRepo.update(sorted[i].id, { amount: row.amount, discount: row.discount });
     }
@@ -5412,25 +5481,117 @@ export class FinanceService implements OnModuleInit {
     if (archived) status = 'archived';
     const position = await this.projRepo.count();
     const tariff = Number(dto.tariff) || 0;
-    return this.projRepo.save(this.projRepo.create({
+    // SMM: первый неполный месяц и день оплаты (решение владельца 18.12.2026).
+    // У других направлений этих правил нет — поля не храним.
+    const first = direction === 'smm'
+      ? { firstDueDate: normFirstDueDate(dto.firstDueDate), firstPeriodAmount: normFirstPeriodAmount(dto.firstPeriodAmount), payDay: normPayDay(dto.payDay) }
+      : { firstDueDate: null, firstPeriodAmount: null, payDay: null };
+    const firstChanges = (['firstDueDate', 'firstPeriodAmount', 'payDay'] as const)
+      .filter(f => first[f] != null)
+      .map(f => ({ field: f, from: null, to: first[f] }));
+    const saved = await this.projRepo.save(this.projRepo.create({
       name: dto.name.trim(), direction, tariff, note: dto.note ?? null,
       contractDate: dto.contractDate ?? null, archived, multiMonth: !!dto.multiMonth,
       retentionMonths: normRetentionMonths(dto.retentionMonths),
       status, pausedAt: status === 'paused' ? todayISO() : null, position,
-      // Первая запись истории — «проект добавлен» с тарифом (02.12.2026).
+      ...first,
+      // Первая запись истории — «проект добавлен» с тарифом (02.12.2026);
+      // с 18.12.2026 — и первый неполный месяц / день оплаты, если заданы.
       history: [{
         at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null,
-        changes: [{ field: 'created', from: null, to: r2(tariff) }],
+        changes: [{ field: 'created', from: null, to: r2(tariff) }, ...firstChanges],
       }],
     }));
+    // Ждём первую оплату в свой день и на свою сумму — ожидаемый план первого
+    // цикла (18.12.2026).
+    if (saved?.direction === 'smm' && (first.firstDueDate || first.firstPeriodAmount)) {
+      await this.syncSmmFirstPeriodPlan(saved, null);
+    }
+    return saved;
+  }
+
+  /** План первого цикла SMM под «Ждём первую оплату» и сумму первого
+   *  неполного месяца (решение владельца 18.12.2026). prev — поля до правки
+   *  (null — проект только что создан).
+   *
+   *  • В первом цикле (месяц даты контракта) уже есть полученные оплаты —
+   *    планы не трогаем, покрытие пересчитает сверка цикла по сумме первого
+   *    месяца (вызывающий зовёт ensureSmmFollowUps). Возвращает 'received'.
+   *  • Ожидаемого плана первого цикла нет, а поля заданы — создаём план части 1
+   *    на cycleTariff со сроком firstDueOf (не авто: это договорённость
+   *    владельца, сверка его срок не перепишет).
+   *  • Есть один ожидаемый план части 1 — меняем только то, что поменяли в
+   *    карточке: сумму — на сумму первого месяца, срок — на «Ждём первую
+   *    оплату». Поле убрали — возвращаем тариф / дату договора, только если
+   *    план стоял на прежнем значении этого поля (его ставила эта логика):
+   *    ручную договорённость на другую сумму или срок не трогаем.
+   *    Несколько ожидаемых планов — договорённость сложнее, не трогаем. */
+  private async syncSmmFirstPeriodPlan(
+    p: FinanceProject,
+    prev: { firstDueDate: string | null; firstPeriodAmount: number | null; contractDate: string | null } | null,
+  ): Promise<'received' | 'synced' | 'skipped'> {
+    if (p.direction !== 'smm' || !firstCycleYm(p)) return 'skipped';
+    // Ревью 18.12.2026: двойное «Сохранить» не должно создать два плана
+    // первого месяца — та же очередь по проекту, что у сверки цикла
+    // (advisory-lock 'fin-smm:<id>' в транзакции).
+    if (typeof (this.ds as any)?.transaction !== 'function') return this.syncSmmFirstPeriodPlanIn(this.ppRepo, p, prev);
+    return this.ds.transaction(async (em) => {
+      await em.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [`fin-smm:${p.id}`]);
+      return this.syncSmmFirstPeriodPlanIn(em.getRepository(FinancePlannedPayment), p, prev);
+    });
+  }
+
+  private async syncSmmFirstPeriodPlanIn(
+    ppRepo: Repository<FinancePlannedPayment>,
+    p: FinanceProject,
+    prev: { firstDueDate: string | null; firstPeriodAmount: number | null; contractDate: string | null } | null,
+  ): Promise<'received' | 'synced' | 'skipped'> {
+    const ym = firstCycleYm(p);
+    if (p.direction !== 'smm' || !ym) return 'skipped';
+    const plans = ((await ppRepo.find({ where: { projectId: p.id } })) || []).filter(x => x.ym === ym);
+    if (plans.some(x => x.status === 'received')) return 'received';
+    const now = firstPeriodFields(p);
+    const want = cycleTariff(p, ym);
+    const nowDue = firstDueOf(p);
+    const open = plans.filter(x => x.status === 'expected');
+    if (!open.length) {
+      if ((!now.firstDueDate && now.firstPeriodAmount == null) || want <= 0) return 'skipped';
+      await ppRepo.save(ppRepo.create({
+        projectId: p.id, ym, partNo: 1, amount: want, status: 'expected', dueDate: nowDue, auto: false,
+      }));
+      return 'synced';
+    }
+    const single = open.length === 1 && open[0].partNo === 1 ? open[0] : null;
+    if (!single) return 'skipped';
+    let changed = false;
+    if (!prev || prev.firstPeriodAmount !== now.firstPeriodAmount) {
+      const was = r2(Number(single.amount) || 0);
+      const ours = now.firstPeriodAmount != null
+        || (prev?.firstPeriodAmount != null && Math.abs(was - prev.firstPeriodAmount) < 0.005);
+      if (ours && want > 0 && Math.abs(was - want) >= 0.005) { single.amount = want; changed = true; }
+    }
+    const prevDue = prev ? (prev.firstDueDate ?? prev.contractDate) : null;
+    if (!prev || prevDue !== nowDue) {
+      const was = single.dueDate ? String(single.dueDate).slice(0, 10) : null;
+      const ours = !!now.firstDueDate || (prevDue != null && was === prevDue);
+      if (ours && nowDue && was !== nowDue) { single.dueDate = nowDue; changed = true; }
+    }
+    if (!changed) return 'skipped';
+    await ppRepo.save(single);
+    return 'synced';
   }
   /** actor — кто меняет: запись в историю проекта (02.12.2026). */
   async updateProject(id: string, dto: any, actor?: { id?: string | null; name?: string | null } | null) {
     const p = await this.projRepo.findOne({ where: { id } });
     if (!p) throw new NotFoundException('Проект не найден');
+    // Первый неполный месяц и день оплаты SMM (18.12.2026) — в чистом виде:
+    // «4150.00» из базы и 4150 из формы не отличие.
+    const firstBefore = firstPeriodFields(p);
+    const contractBefore = p.contractDate ? String(p.contractDate).slice(0, 10) : null;
     const before = {
       name: p.name, direction: p.direction, tariff: p.tariff, contractDate: p.contractDate, status: p.status,
       archived: p.archived, retentionMonths: p.retentionMonths, multiMonth: p.multiMonth, note: p.note,
+      ...firstBefore,
     };
     const oldTariff = r2(Number(p.tariff) || 0);
     if (dto.name !== undefined) p.name = String(dto.name).trim();
@@ -5453,6 +5614,21 @@ export class FinanceService implements OnModuleInit {
     }
     if (dto.multiMonth !== undefined) p.multiMonth = !!dto.multiMonth;
     if (dto.retentionMonths !== undefined) p.retentionMonths = normRetentionMonths(dto.retentionMonths);
+    // SMM: «Ждём первую оплату», сумма первого неполного месяца, день оплаты
+    // (решение владельца 18.12.2026). null — очистить (правила прежние).
+    if (dto.firstDueDate !== undefined) p.firstDueDate = normFirstDueDate(dto.firstDueDate);
+    if (dto.firstPeriodAmount !== undefined) p.firstPeriodAmount = normFirstPeriodAmount(dto.firstPeriodAmount);
+    if (dto.payDay !== undefined) p.payDay = normPayDay(dto.payDay);
+    // У других направлений этих правил нет (проект перевели из SMM) — поля чистим.
+    if (p.direction !== 'smm' && hasFirstPeriodRules(p)) {
+      p.firstDueDate = null;
+      p.firstPeriodAmount = null;
+      p.payDay = null;
+    }
+    const firstAfter = firstPeriodFields(p);
+    const firstChanged = firstAfter.firstDueDate !== firstBefore.firstDueDate
+      || firstAfter.firstPeriodAmount !== firstBefore.firstPeriodAmount;
+    const payDayChanged = firstAfter.payDay !== firstBefore.payDay;
     const validStatus = dto.status !== undefined
       && ['lead', 'active', 'paused', 'done', 'archived'].includes(dto.status);
     let nextStatus = validStatus ? dto.status : p.status;
@@ -5499,13 +5675,24 @@ export class FinanceService implements OnModuleInit {
     }
     const saved = await this.projRepo.save(p);
     if (saved.direction === 'smm') await this.syncSmmPlansToTariff(saved, tariffChanged ? oldTariff : null, plans);
+    // Первый неполный месяц / «Ждём первую оплату» поменяли (или дату
+    // договора при заданных полях) — план первого цикла под них (18.12.2026).
+    // Уже есть оплата первого цикла — пересчитать покрытие сверкой.
+    let followUps = contractChanged;
+    if (saved.direction === 'smm' && (firstChanged
+      || (contractChanged && (firstAfter.firstDueDate || firstAfter.firstPeriodAmount != null)))) {
+      const prev = { ...firstBefore, contractDate: contractBefore };
+      if ((await this.syncSmmFirstPeriodPlan(saved, prev)) === 'received') followUps = true;
+    }
+    // День оплаты поменяли — срок авто-плана следующего цикла под него.
+    if (payDayChanged) followUps = true;
     if (contractChanged && saved.direction === 'smm') {
       // Правка даты договора авторитетна и после сверки (15.11.2026): оплаты
       // до сегодняшнего дня больше не задают день цикла (recomputeSmmAnchor),
       // а авто-план следующего цикла сразу встаёт на новый день.
       await this.setSmmContractFrom(saved.id, todayISO());
-      await this.ensureSmmFollowUps(saved.id);
     }
+    if (followUps && saved.direction === 'smm') await this.ensureSmmFollowUps(saved.id);
     return saved;
   }
 
@@ -5525,9 +5712,13 @@ export class FinanceService implements OnModuleInit {
   ): Promise<number> {
     const plans = known ?? ((await this.ppRepo.find({ where: { projectId: p.id } })) || []);
     const paid = new Set(plans.filter(x => x.status === 'received').map(x => x.ym));
+    // Решение владельца 18.12.2026: план первого неполного месяца стоит на его
+    // сумме — под новый тариф его не подгоняем.
+    const keepYm = firstPeriodAmountOf(p) != null ? firstCycleYm(p) : null;
     const fix: FinancePlannedPayment[] = [];
     for (const x of plans) {
       if (x.status !== 'expected' || paid.has(x.ym) || x.partNo !== 1) continue;
+      if (keepYm && x.ym === keepYm) continue;
       if (plans.filter(y => y.ym === x.ym).length !== 1) continue;
       const want = tariffFor(p, x.ym);
       const cur = r2(Number(x.amount) || 0);
@@ -8095,7 +8286,7 @@ export class FinanceService implements OnModuleInit {
         // истории проекта (оплаченные циклы — по старому), у разработки и
         // дизайна тариф — сумма договора, как и была.
         tariff: proj
-          ? (['smm', 'maintenance'].includes(proj.direction) ? tariffFor(proj, p.ym) : r2(Number(proj.tariff) || 0))
+          ? (['smm', 'maintenance'].includes(proj.direction) ? cycleTariff(proj, p.ym) : r2(Number(proj.tariff) || 0))
           : null,
         projectStatus: PROJECT_STATUS[st] || st,
         earning: proj ? isEarning(proj) : false,

@@ -6,6 +6,7 @@ import FinIcon, { CatIcon } from './FinIcon';
 import { finConfirm } from './FinKit';
 import type { FinTx } from './types';
 import { AccountLabel } from './AccountIdentity';
+import { firstLastName } from '@/lib/name';
 
 export default function TxTable({ txns, onEdit, onDelete }: {
   txns: FinTx[];
@@ -40,7 +41,9 @@ export default function TxTable({ txns, onEdit, onDelete }: {
     if (isNaN(d.getTime())) return iso;
     return `${d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}, ${d.toLocaleDateString('ru-RU', { weekday: 'short' })}`;
   };
-  const who = (t: any) => t.projectName ?? t.employeeName ?? t.debtName ?? null;
+  // Сотрудник — имя без отчества (18.12.2026).
+  const emp = (t: any) => (t.employeeName ? firstLastName(t.employeeName) : t.employeeName);
+  const who = (t: any) => t.projectName ?? emp(t) ?? t.debtName ?? null;
   const shortAccount = (t: any) => (t.type === 'transfer' || t.type === 'saving')
     ? [t.fromAccountName, t.toAccountName].filter(Boolean).join(' → ')
     : (t.accountName ?? t.fromAccountName ?? t.toAccountName ?? '');
@@ -102,7 +105,7 @@ export default function TxTable({ txns, onEdit, onDelete }: {
                   </div>
                 </td>
                 <td className="muted">{accountCell(t)}</td>
-                <td className="muted">{t.projectName ?? t.employeeName ?? t.debtName ?? '—'}</td>
+                <td className="muted">{t.projectName ?? emp(t) ?? t.debtName ?? '—'}</td>
                 <td className={'num ' + sg.cls} style={{ fontWeight: 600 }}>{sg.s} {money(t.amount).replace('+', '')}</td>
                 {(onEdit || onDelete) && (
                   <td className="num">

@@ -14,8 +14,10 @@ import useNarrow from '@/hooks/useNarrow';
 import SmmManagerCell, { useSmmManagers } from './SmmManagerCell';
 import { splitSmmRows, overdueRows, dueTone, dayMonth, dayMon } from './smmIncome';
 import { BackLink } from '@/lib/navMemory'
+import { firstLastName } from '@/lib/name';
 import { PrepayForm, PrepayToggle, canPrepay } from './SmmPrepay';
 import { monthNom, prepayShort, untilLabel } from './smmPrepay';
+import { cycleTariff, firstPeriodRange, firstPeriodShort, isFirstPeriodCycle } from './smmFirstPeriod';
 
 function useAccounts(): any[] {
   const { data } = useQuery({ queryKey: ['finref', 'accounts'], queryFn: () => financeApi.accounts() });
@@ -484,13 +486,26 @@ function exportSmmCsv(rows: any[], ym: string, managerOf: (financeProjectId: str
  *  тариф изменился без записи. */
 function OverTariff({ row }: { row: any }) {
   if (row.prepaid) return null;
-  const over = (Number(row.monthPaid) || 0) - (Number(row.project?.tariff) || 0);
-  if (!(Number(row.project?.tariff) > 0) || over <= 0.005) return null;
+  // Первый неполный месяц (18.12.2026): сравниваем с суммой за него, а не с
+  // полным тарифом — иначе 4 150 из 8 300 выглядели бы недоплатой.
+  const due = row.project ? cycleTariff(row.project, row.cycleYm || '') : 0;
+  const over = (Number(row.monthPaid) || 0) - due;
+  if (!(Number(row.project?.tariff) > 0) || !(due > 0) || over <= 0.005) return null;
   return (
     <span className="mini nowrap" style={{ color: 'var(--amber)' }} title="За цикл пришло больше тарифа: проверьте тариф или переплату">
       +{money(over)} сверх тарифа
     </span>
   );
+}
+
+/** Первый неполный месяц под тарифом строки (18.12.2026): «14–31 дек. —
+ *  4 150 с.» — тариф 8 300, а ждём 4 150. */
+function FirstPeriodNote({ row }: { row: any }) {
+  const p = row?.project;
+  if (!p || !isFirstPeriodCycle(p, row.cycleYm)) return null;
+  const range = firstPeriodRange(p);
+  if (!range) return null;
+  return <span className="mini fin-first-note">{firstPeriodShort(range)} — {money(cycleTariff(p, row.cycleYm))}</span>;
 }
 
 /** Пометка «оплачено вперёд» у строки SMM (17.12.2026): в первом месяце —
@@ -541,7 +556,8 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
   // сумме 34 000, как «Всего за месяц» сверху. Тарифы — мелко, если другие.
   const footTotal = receivedSum + remainingSum;
   const tariffDiffers = totals?.tariff != null && Math.abs((Number(totals.tariff) || 0) - footTotal) > 0.005;
-  const managerName = (id: string) => managers?.clients.find((c) => c.financeProjectId === id)?.manager?.name ?? null;
+  // Плашка просрочки: «менеджер Рохила Шоева» — без отчества (18.12.2026).
+  const managerName = (id: string) => firstLastName(managers?.clients.find((c) => c.financeProjectId === id)?.manager?.name) || null;
 
   async function archiveProject(p: any) {
     await archiveProjectAsk(qc, p);
@@ -694,6 +710,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                   <span className="num">{money(r.project.tariff)}</span>
                 </button>
                 {r.project.note && <span className="fin-smm-note">{r.project.note}</span>}
+                <FirstPeriodNote row={r} />
                 <div className="line">
                   <SmmManagerCell financeProjectId={r.project.id} clientName={r.project.name} data={managers} narrow bordered />
                   <button type="button" className={'fin-smm-due right ' + (tone || '')} disabled={!r.nextDue} onClick={() => r.nextDue && setRestFor(r)}>
@@ -774,7 +791,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                     {r.project.note && <div className="fin-smm-note">{r.project.note}</div>}
                   </td>
                   <td><SmmManagerCell financeProjectId={r.project.id} clientName={r.project.name} data={managers} /></td>
-                  <td className="num">{money(r.project.tariff)}</td>
+                  <td className="num">{money(r.project.tariff)}<FirstPeriodNote row={r} /></td>
                   <td>{dueCell(r)}</td>
                   <td>
                     <div className="fin-smm-pay">
@@ -803,7 +820,7 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
                     {r.project.note && <div className="fin-smm-note">{r.project.note}</div>}
                   </td>
                   <td><SmmManagerCell financeProjectId={r.project.id} clientName={r.project.name} data={managers} /></td>
-                  <td className="num">{money(r.project.tariff)}</td>
+                  <td className="num">{money(r.project.tariff)}<FirstPeriodNote row={r} /></td>
                   <td>{nextCell(r)}</td>
                   <td>
                     <div className="fin-smm-pay">
@@ -877,7 +894,8 @@ function SmmSection({ data, ym }: { data: any; ym: string }) {
           }}
         />
       )}
-      {editProject && <ProjectFormModal direction="smm" project={editProject} onClose={() => setEditProject(null)} />}
+      {editProject && <ProjectFormModal direction="smm" project={editProject} onClose={() => setEditProject(null)}
+        paidLife={rows.find((r) => r.project.id === editProject.id)?.paidLife} />}
       {opsFor && <ProjectOperationsModal project={opsFor} onClose={() => setOpsFor(null)} />}
     </>
   );
@@ -899,7 +917,10 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
   const cycleYm: string = row.cycleYm || ym;
   const prepayable = partNo === 1 && canPrepay(row);
   const [prepay, setPrepay] = useState(false);
-  const [amount, setAmount] = useState(String(partNo === 1 ? project.tariff : 0));
+  // Сколько ждём за цикл (18.12.2026): в первом неполном месяце — его сумма.
+  const cycleDue = cycleTariff(project, cycleYm);
+  const firstPeriod = isFirstPeriodCycle(project, cycleYm);
+  const [amount, setAmount] = useState(String(partNo === 1 ? cycleDue : 0));
   const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState<string>(() => accounts[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
@@ -907,10 +928,10 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
   const amt = parseAmount(amount);
 
   const scheduledMonth = (row.part1?.amount ?? 0) + (row.part2?.amount ?? 0);
-  const remaining = project.tariff - scheduledMonth;
+  const remaining = cycleDue - scheduledMonth;
   // QA 17.12.2026: без допуска копейки плавающей точки давали «больше
   // остатка» на ровно оставшейся сумме.
-  const overLimit = project.tariff > 0 && amt > remaining + 0.005;
+  const overLimit = cycleDue > 0 && amt > remaining + 0.005;
   // Будущей датой оплату не записываем — сервер отклонит (15.11.2026).
   const today = todayISO();
   const futureDate = !!date && date > today;
@@ -941,7 +962,7 @@ function PayPartModal({ row, partNo, ym, onClose }: { row: any; partNo: 1 | 2; y
           </div>
           {futureDate && <p className="mini neg">Дата оплаты не может быть позже сегодняшней.</p>}
           {overLimit
-            ? <p className="mini neg">Больше остатка за месяц. Доступно ещё {money(Math.max(0, remaining))} из тарифа {money(project.tariff)}</p>
+            ? <p className="mini neg">Больше остатка за месяц. Доступно ещё {money(Math.max(0, remaining))} из {firstPeriod ? 'суммы за первый месяц' : 'тарифа'} {money(cycleDue)}</p>
             : <p className="mini muted">Оплата этой части в указанную дату — создаётся доход. Остаток за месяц: {money(Math.max(0, remaining))}</p>}
         </div>
         <div className="modal-foot">

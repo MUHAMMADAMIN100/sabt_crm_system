@@ -8,6 +8,7 @@ import {
   CalPay, FinClient, FinPlan, FinTx, OwnerProject, PayItem, calendarPays, cardPays, isEarning, mayOwn,
   monthPayState, ownedPays, payScope, resolveFinanceLinks, resolveProjectClient, toPayItem, withManagerChange,
 } from './smm-payments.logic';
+import { firstPeriodFields } from '../finance/smm-first-period.logic';
 
 /** Кто видит сроки оплат всех проектов и связывает проект с клиентом
  *  «Финансов». Суммы — отдельно, по праву finance.manage (15.11.2026):
@@ -134,14 +135,20 @@ export class SmmPaymentsService {
               to_char("contractDate", 'YYYY-MM-DD') AS "contractDate",
               to_char("cycleAnchor", 'YYYY-MM-DD') AS "cycleAnchor",
               COALESCE(archived, false) AS archived, status,
-              "retentionMonths", "salesManagerId", "salesManagerHistory"
-         FROM finance_projects`,
+              "retentionMonths", "salesManagerId", "salesManagerHistory",
+              -- Первый неполный месяц и день оплаты SMM (18.12.2026). Через
+              -- to_jsonb: на схеме без этих колонок запрос не падает.
+              to_jsonb(fp)->>'firstDueDate' AS "firstDueDate",
+              to_jsonb(fp)->>'firstPeriodAmount' AS "firstPeriodAmount",
+              to_jsonb(fp)->>'payDay' AS "payDay"
+         FROM finance_projects fp`,
     ).catch((e: any) => { this.logger.warn(`finance clients query failed: ${e?.message || e}`); return []; });
     return rows.map(r => ({
       ...r, tariff: Number(r.tariff) || 0, archived: !!r.archived,
       retentionMonths: r.retentionMonths == null ? null : Number(r.retentionMonths),
       salesManagerId: r.salesManagerId || null,
       salesManagerHistory: r.salesManagerHistory ?? null,
+      ...firstPeriodFields(r),
     }));
   }
 

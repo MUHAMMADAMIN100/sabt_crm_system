@@ -13,6 +13,7 @@ import FinIcon from './FinIcon';
 import { apiErr } from './finlib';
 import { projectsApi, smmPaymentsApi, type FinanceManagers, type FinancePerson } from '@/services/api.service';
 import { useAuthStore } from '@/store/auth.store';
+import { firstLastName } from '@/lib/name';
 
 const KEY = ['finance', 'smm-managers'] as const;
 /** Кому сервер отдаёт менеджеров. Остальным запрос не шлём: он вернул бы
@@ -164,6 +165,8 @@ export default function SmmManagerCell({ financeProjectId, clientName, data, nar
   }
 
   // Подсказка у имени: у SMM — с каким проектом CRM связан клиент.
+  // В ячейке и в списке — имя и фамилия без отчества (решение владельца
+  // 18.12.2026), полное имя — здесь, в подсказке.
   const hint = row.manager ? (row.project ? `${row.manager.name} · проект в CRM: ${row.project.name}` : row.manager.name) : '';
   let trigger;
   if (!row.project && !row.direct) {
@@ -180,7 +183,7 @@ export default function SmmManagerCell({ financeProjectId, clientName, data, nar
         className={'fin-mgr' + (bordered ? ' bordered' : '') + (menu ? ' open' : '')}
         title={hint} onClick={() => open('manager')}>
         <Avatar person={row.manager} size={24} />
-        <span className="name">{row.manager.name}</span>
+        <span className="name">{firstLastName(row.manager.name)}</span>
         {/* В наборе значков «Финансов» стрелки вниз нет — поворачиваем правую. */}
         <FinIcon name="chevronRight" size={12} className="chev" style={{ transform: 'rotate(90deg)' }} />
       </button>
@@ -189,7 +192,7 @@ export default function SmmManagerCell({ financeProjectId, clientName, data, nar
     trigger = (
       <span className={'fin-mgr static' + (bordered ? ' bordered' : '')} title={hint}>
         <Avatar person={row.manager} size={24} />
-        <span className="name">{row.manager.name}</span>
+        <span className="name">{firstLastName(row.manager.name)}</span>
       </span>
     );
   }
@@ -214,7 +217,7 @@ export default function SmmManagerCell({ financeProjectId, clientName, data, nar
                   <button key={m.id} type="button" role="menuitem" className="mgr-item"
                     onClick={() => (row.manager?.id === m.id ? setMenu(null) : assign(m))}>
                     <Avatar person={m} size={26} />
-                    <span className="name">{m.name}</span>
+                    <span className="name">{firstLastName(m.name)}</span>
                     {row.manager?.id === m.id && <FinIcon name="check" size={15} style={{ color: 'var(--green)' }} />}
                   </button>
                 ))}

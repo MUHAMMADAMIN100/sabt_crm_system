@@ -12,6 +12,7 @@ import { ProjectFormModal, EmployeeFormModal, SubFormModal, DebtFormModal } from
 import { financeApi, usersApi } from '@/services/api.service';
 import { useAuthStore } from '@/store/auth.store';
 import { canSeeCeo } from '@/lib/permissions';
+import { firstLastName } from '@/lib/name';
 import { AccountLabel } from './AccountIdentity';
 
 const SETTINGS_TABS = [
@@ -71,10 +72,14 @@ function PayrollLinkRow({ user, free, taken, userById, onCreate }: {
       : guess ? 'Похожая строка выбрана — проверьте и нажмите «Привязать».'
         : 'Похожей по имени строки нет — выберите вручную или заведите новую.';
 
+  // Аккаунты CRM в тексте — имя и фамилия без отчества (18.12.2026); строку
+  // ведомости показываем как есть: по ней и сверяют.
+  const who = firstLastName(user.name) || user.name;
+
   async function relink(row: any) {
     const owner = userById.get(row.userId);
     const ok = await finConfirm(
-      `Строка «${row.name}» сейчас привязана к аккаунту «${owner?.name || 'другой аккаунт'}». Привязать её к «${user.name}»? У прежнего аккаунта зарплата в профиле пропадёт.`,
+      `Строка «${row.name}» сейчас привязана к аккаунту «${firstLastName(owner?.name) || 'другой аккаунт'}». Привязать её к «${who}»? У прежнего аккаунта зарплата в профиле пропадёт.`,
       { title: 'Перепривязать строку', confirmLabel: 'Перепривязать' },
     );
     if (!ok) return;
@@ -82,7 +87,7 @@ function PayrollLinkRow({ user, free, taken, userById, onCreate }: {
     try {
       await financeApi.updateEmployee(row.id, { userId: user.id });
       invalidateFinanceAll(qc);
-      toast.success(`${user.name} — зарплата привязана`);
+      toast.success(`${who} — зарплата привязана`);
     } catch (e) {
       toast.error(apiErr(e));
       setBusy(false);
@@ -96,7 +101,7 @@ function PayrollLinkRow({ user, free, taken, userById, onCreate }: {
       await financeApi.updateEmployee(pick, { userId: user.id });
       invalidateFinanceAll(qc);
       qc.invalidateQueries({ queryKey: ['users'] });
-      toast.success(`${user.name} — зарплата привязана`);
+      toast.success(`${who} — зарплата привязана`);
     } catch (e) {
       toast.error(apiErr(e));
       setBusy(false);
@@ -105,7 +110,7 @@ function PayrollLinkRow({ user, free, taken, userById, onCreate }: {
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid var(--border)' }}>
-      <span style={{ padding: '4px 9px', borderRadius: 7, background: 'rgba(148,163,184,0.14)', fontWeight: 600, fontSize: 13 }}>{user.name}</span>
+      <span style={{ padding: '4px 9px', borderRadius: 7, background: 'rgba(148,163,184,0.14)', fontWeight: 600, fontSize: 13 }} title={user.name}>{who}</span>
       {free.length > 0 && (
         <select aria-label={`Строка ведомости для ${user.name}`} value={pick} onChange={(e) => setPick(e.target.value)}
           style={{ minWidth: 220, maxWidth: 340, flex: '1 1 220px' }}>
@@ -125,7 +130,7 @@ function PayrollLinkRow({ user, free, taken, userById, onCreate }: {
         return (
           <span key={row.id} style={{ flexBasis: '100%', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="mini" style={{ color: 'var(--amber)' }}>
-              Похожая строка «{row.name}» привязана к аккаунту «{owner?.name || 'другой аккаунт'}»{owner?.isActive === false ? ' — он отключён' : ''}
+              Похожая строка «{row.name}» привязана к аккаунту «{firstLastName(owner?.name) || 'другой аккаунт'}»{owner?.isActive === false ? ' — он отключён' : ''}
             </span>
             <button className="btn sm" disabled={busy} onClick={() => relink(row)}>Перепривязать</button>
           </span>

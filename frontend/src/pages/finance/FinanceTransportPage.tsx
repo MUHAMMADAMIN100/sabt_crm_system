@@ -13,6 +13,7 @@ import FinIcon from './FinIcon'
 import MonthNav from './MonthNav'
 import { FinLoading, FinLoadError, invalidateFinance } from './FinKit'
 import { financeApi, transportApi } from '@/services/api.service'
+import { firstLastName } from '@/lib/name'
 
 const API = import.meta.env.VITE_API_URL || ''
 const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
@@ -135,7 +136,8 @@ export default function FinanceTransportPage() {
                   <span className="flex items-center gap-2.5 min-w-[190px] flex-1">
                     <span className="w-8 h-8 rounded-[10px] bg-surface-200 dark:bg-surface-700 flex items-center justify-center text-[11px] font-bold shrink-0">{initials(r.employeeName)}</span>
                     <span className="min-w-0">
-                      <b className="block text-[13.5px] truncate">{r.employeeName}</b>
+                      {/* Имя без отчества (18.12.2026), полное — в подсказке. */}
+                      <b className="block text-[13.5px] truncate" title={r.employeeName}>{firstLastName(r.employeeName)}</b>
                       <span className="block mini muted">{ROLE[r.employeeRole || ''] || 'сотрудник'}</span>
                     </span>
                   </span>
@@ -160,7 +162,7 @@ export default function FinanceTransportPage() {
                     <select aria-label="Счёт" value={accountId} onChange={e => setAccountId(e.target.value)} style={{ width: 200 }}>
                       {accounts.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>
-                    <span className="mini muted">запишется расход «Транспорт» · {r.employeeName} · {r.projectName || 'проект'}</span>
+                    <span className="mini muted">запишется расход «Транспорт» · {firstLastName(r.employeeName)} · {r.projectName || 'проект'}</span>
                     <span className="flex gap-1.5 ml-auto">
                       <button type="button" className="btn primary sm" disabled={busy} onClick={() => pay(r)}>{busy ? 'Оплачиваю…' : 'Подтвердить оплату'}</button>
                       <button type="button" className="btn ghost sm" onClick={() => setOpen(null)}>Отмена</button>
@@ -186,7 +188,7 @@ export default function FinanceTransportPage() {
               <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}><b>Решённые за месяц</b></div>
               {data.done.map(r => (
                 <div key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1.5" style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
-                  <b className="min-w-[170px] text-[13.5px]">{r.employeeName}</b>
+                  <b className="min-w-[170px] text-[13.5px]" title={r.employeeName}>{firstLastName(r.employeeName)}</b>
                   <span className="min-w-[120px] text-[13px]">{r.projectName || '—'}</span>
                   <span className="min-w-[60px] text-[13px] muted">{dayText(r.date)}</span>
                   <span className="flex-1 min-w-[160px] text-[13px] muted">{r.note || ''}</span>

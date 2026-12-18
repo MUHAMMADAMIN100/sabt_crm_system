@@ -48,4 +48,19 @@ export class CreateProjectDto {
    *  null — «бессрочно». */
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(60)
   retentionMonths?: number | null;
+
+  /** SMM, «Ждём первую оплату» (решение владельца 18.12.2026): когда ждём
+   *  деньги за первый цикл. null — очистить (срок по дате контракта). */
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsISO8601()
+  firstDueDate?: string | null;
+
+  /** SMM, сумма за первый неполный месяц (18.12.2026). null или 0 — полный
+   *  тариф. */
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0)
+  firstPeriodAmount?: number | null;
+
+  /** SMM, «дальше ждём оплату N-го числа каждого месяца» (18.12.2026), 1..31.
+   *  null — как раньше: от даты прошлой оплаты. */
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(31)
+  payDay?: number | null;
 }

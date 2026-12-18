@@ -36,6 +36,27 @@ export class FinanceProject {
   @Column({ type: 'date', nullable: true })
   cycleAnchor: string | null;
 
+  /** SMM, «Ждём первую оплату» (решение владельца 18.12.2026): договор
+   *  подписан в один день, а деньги за первый цикл (месяц даты контракта) ждём
+   *  в другой. NULL — срок по дате контракта, как раньше. */
+  @Column({ type: 'date', nullable: true })
+  firstDueDate: string | null;
+
+  /** SMM, сумма за первый неполный месяц (18.12.2026): договор 14 декабря —
+   *  за 14–31 декабря платят половину, с января — тариф. NULL/0 — полный
+   *  тариф. Правила — smm-first-period.logic (cycleTariff). */
+  @Column({
+    type: 'decimal', precision: 15, scale: 2, nullable: true,
+    transformer: { to: (v: unknown) => v, from: (v: unknown) => (v == null ? null : Number(v)) },
+  })
+  firstPeriodAmount: number | null;
+
+  /** SMM, «Дальше ждём оплату N-го числа каждого месяца» (18.12.2026): 1..31.
+   *  Циклы после первого — календарные месяцы. NULL — как раньше: срок
+   *  катится от даты оплаты, закрывшей прошлый цикл. */
+  @Column({ type: 'smallint', nullable: true })
+  payDay: number | null;
+
   /** Архивный проект — больше не работаем; уходит из активных таблиц. */
   @Column({ type: 'boolean', default: false })
   archived: boolean;

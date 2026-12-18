@@ -17,6 +17,7 @@ import { DebtsList } from './DebtsBoard';
 import { OtherPlanBlock, useOtherPlan, avgBasis } from './OtherPlanBlock';
 import './finance.css';
 import { BackLink } from '@/lib/navMemory'
+import { firstLastName } from '@/lib/name';
 
 const SALARY_ROW_CONTROL_SELECTOR = [
   'button',
@@ -34,11 +35,8 @@ function isSalaryRowControl(target: EventTarget | null) {
   return target instanceof Element && target.closest(SALARY_ROW_CONTROL_SELECTOR) !== null;
 }
 
-/** ФИО в ведомости — только фамилия и имя (первые два слова); отчество убираем. */
-function shortName(name?: string) {
-  const parts = String(name ?? '').trim().split(/\s+/).filter(Boolean);
-  return parts.length ? parts.slice(0, 2).join(' ') : (name ?? '');
-}
+// ФИО в ведомости — только фамилия и имя, без отчества: общая firstLastName
+// из lib/name (18.12.2026; раньше здесь была своя копия «первые два слова»).
 
 export default function FinanceExpenseGroupPage() {
   const { kind } = useParams<{ kind: string }>();
@@ -306,7 +304,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
   // его было нечем. Деньги и операции здесь не меняются.
   async function unlockEmployeeMonth(e: any) {
     if (e.frozen) {
-      if (!(await finConfirm(`Открыть ${monthLabel(ym, true)} для правок — ${e.name}? Операции и деньги на счетах не изменятся. После этого можно отменить аванс, изменить бонус, штраф или рассрочку.`, { confirmLabel: 'Открыть' }))) return;
+      if (!(await finConfirm(`Открыть ${monthLabel(ym, true)} для правок — ${firstLastName(e.name)}? Операции и деньги на счетах не изменятся. После этого можно отменить аванс, изменить бонус, штраф или рассрочку.`, { confirmLabel: 'Открыть' }))) return;
       try {
         await financeApi.unlockEmployeeMonth(e.id, ym);
         invalidateFinance(qc);
@@ -472,7 +470,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                         onKeyDown={(event) => toggleEmployeeHistoryFromKeyboard(event, e.id)}
                       >
                         <td data-label="" className="fin-name-cell">
-                          <b className="fin-employee-name" title={e.name}>{shortName(e.name)}</b>
+                          <b className="fin-employee-name" title={e.name}>{firstLastName(e.name)}</b>
                           {vacHints.length > 0 && <span className="fin-vac-chip">{vacationChip(vacHints[vacHints.length - 1])}</span>}
                         </td>
                         <td data-label="Должность" className="muted fin-role-cell">{e.role ?? '—'}</td>
@@ -615,7 +613,7 @@ function SalaryList({ ym, onYmChange }: { ym: string; onYmChange?: (ym: string) 
                       onKeyDown={(event) => toggleEmployeeHistoryFromKeyboard(event, e.id)}
                     >
                       <td>
-                        <b className="fin-employee-name" title={e.name}>{shortName(e.name)}</b>
+                        <b className="fin-employee-name" title={e.name}>{firstLastName(e.name)}</b>
                       </td>
                       <td className="muted">{e.role ?? '—'}</td>
                       <td className="muted nowrap">{e.hireDate ? formatDate(e.hireDate) : '—'}</td>
@@ -904,7 +902,7 @@ function DeductionField({ row, ym, field, label, total, entries }: {
     if (isTmpEntry(entry)) return;
     // Крестик мелкий, а запись меняет «к выплате» человека (27.11.2026) —
     // удаляем только с подтверждением, как отмену аванса.
-    if (!(await finConfirm(`Удалить ${isBonus ? 'бонус' : field === 'fine' ? 'штраф' : 'удержание'} ${money(Number(entry.amount) || 0)} — ${row.name}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
+    if (!(await finConfirm(`Удалить ${isBonus ? 'бонус' : field === 'fine' ? 'штраф' : 'удержание'} ${money(Number(entry.amount) || 0)} — ${firstLastName(row.name)}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r[listKey] = (r[listKey] || []).filter((x: any) => x.id !== entry.id);
       r[field] = r2((r[listKey] || []).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0));
@@ -956,7 +954,7 @@ function VacationField({ row, ym, total, entries, hints = [] }: { row: any; ym: 
 
   const remove = async (entry: any) => {
     if (isTmpEntry(entry)) return;
-    if (!(await finConfirm(`Удалить удержание ${money(Number(entry.amount) || 0)} — ${row.name}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
+    if (!(await finConfirm(`Удалить удержание ${money(Number(entry.amount) || 0)} — ${firstLastName(row.name)}?`, { danger: true, confirmLabel: 'Удалить' }))) return;
     patchSalaryRow(qc, ym, row.id, (r) => {
       r.vacationEntries = (r.vacationEntries || []).filter((x: any) => x.id !== entry.id);
       r.vacation = r2((r.vacationEntries || []).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0));
@@ -1120,7 +1118,7 @@ function VacationModal({ row, ym, onClose }: { row: any; ym: string; onClose: ()
     // с суммой окно закрывают «Отмена», ✕ или Escape.
     <div className="overlay" onClick={() => { if (!amount.trim()) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
-        <div className="modal-head"><h3>Период нерабочих · {row.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>Период нерабочих · {firstLastName(row.name)}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="form-grid">
             <div className="field"><label>Дата от</label><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
@@ -1184,7 +1182,7 @@ function PayoutModal({ row, kind, ym, defaultAmount, onClose }: { row: any; kind
     // QA 17.12.2026: тап мимо окна не теряет набранную сумму (Отмена/✕/Escape закрывают).
     <div className="overlay" onClick={() => { if (!amount.trim()) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>{title} · {row.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>{title} · {firstLastName(row.name)}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="form-grid">
             <div className="field"><label>Сумма, сомони</label><input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
@@ -1259,7 +1257,7 @@ function SalaryPayModal({ row, ym, onClose }: { row: any; ym: string; onClose: (
       });
       invalidateFinance(qc);
       // QA 17.12.2026: подтверждение, как у аванса, — иначе непонятно, прошла ли выплата.
-      toast.success(`Выплачено ${money(amt)} — ${row.name}`);
+      toast.success(`Выплачено ${money(amt)} — ${firstLastName(row.name)}`);
       onClose();
     } catch (e) { toast.error(apiErr(e)); setBusy(false); }
   }
@@ -1268,7 +1266,7 @@ function SalaryPayModal({ row, ym, onClose }: { row: any; ym: string; onClose: (
     // QA 17.12.2026: тап мимо окна не теряет набранную сумму (Отмена/✕/Escape закрывают).
     <div className="overlay" onClick={() => { if (!amount.trim()) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-        <div className="modal-head"><h3>Выплата ЗП · {row.name}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
+        <div className="modal-head"><h3>Выплата ЗП · {firstLastName(row.name)}</h3><button className="btn ghost sm" onClick={onClose}><FinIcon name="close" size={16} /></button></div>
         <div className="modal-body">
           <div className="form-grid">
             <div className="field"><label>Сумма, сомони</label><input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>

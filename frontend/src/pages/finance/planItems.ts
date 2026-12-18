@@ -3,6 +3,8 @@
 // календаря менеджера на сервере (smm-payments.logic → calendarPays): меняя
 // одно, меняйте и другое.
 import { formatDate, money, monthLabel, pluralRu, shiftYm } from './finlib';
+import { firstLastName } from '@/lib/name';
+import { forecastCyclesIn, hasFirstPeriodRules, isFirstPeriodCycle } from './smmFirstPeriod';
 
 // Проект «зарабатывает» — как на бэкенде (isEarningFinanceProject): не архивный
 // и статус не в [lead, paused, done, archived]. Плановые доходы проектов на
@@ -187,7 +189,8 @@ export function buildMonthItems(src: PlanSources): any[] {
     if (!d) continue;
     const cur = salByDay.get(d) || { sum: 0, rows: [] };
     cur.sum += Number(t.amount) || 0;
-    cur.rows.push({ label: t.employeeName || t.comment || 'Выплата', value: money(Number(t.amount) || 0) });
+    // Имя без отчества (18.12.2026).
+    cur.rows.push({ label: firstLastName(t.employeeName) || t.comment || 'Выплата', value: money(Number(t.amount) || 0) });
     salByDay.set(d, cur);
   }
   for (const [d, v] of salByDay) {
@@ -265,12 +268,35 @@ export function buildMonthItems(src: PlanSources): any[] {
     for (const proj of projById.values()) {
       if (proj.direction !== 'smm' && proj.direction !== 'maintenance') continue;
       if (!isEarningProject(proj) || !(Number(proj.tariff) > 0)) continue;
-      if (coveredProjIds.has(proj.id)) continue;
       const startYm = proj.contractDate ? String(proj.contractDate).slice(0, 7) : curYm;
-      if (calYm < startYm) continue; // проект ещё не начался
       // Горизонт: срок вперёд от текущего месяца; «бессрочно» (null) = 12 мес.
       const horizonN = proj.retentionMonths != null ? Number(proj.retentionMonths) : 12;
       if (calYm > shiftYm(curYm, horizonN)) continue; // за пределом срока
+      // SMM с первым неполным месяцем или своим днём оплаты (18.12.2026):
+      // первый цикл — сумма за неполный месяц на «Ждём оплату» (бывает и в
+      // следующем месяце), дальше — тариф каждого месяца на payDay. Цикл
+      // закрывает свой план (план любого статуса с тем же месяцем) или
+      // поступление без плана в месяце срока. Без этих полей — как раньше.
+      if (proj.direction === 'smm' && hasFirstPeriodRules(proj)) {
+        for (const c of forecastCyclesIn(proj, calYm, startYm)) {
+          const hasPlan = src.planned.some((p: any) => p.projectId === proj.id && p.ym === c.ym);
+          const paidTx = src.txItems.some((t: any) => t.status !== 'cancelled' && t.type === 'income'
+            && t.projectId === proj.id && !planTxIds.has(t.id) && String(t.date || '').slice(0, 7) === calYm);
+          if (hasPlan || paidTx || !(c.amount > 0)) continue;
+          const first = isFirstPeriodCycle(proj, c.ym);
+          items.push({ id: `fc-${proj.id}-${c.ym}`, date: c.date, projectId: proj.id,
+            amount: c.amount, type: 'income', status: 'completed', done: false, comment: proj.name,
+            direction: proj.direction,
+            details: detailList([
+              { label: 'Направление', value: DIR_LABEL[proj.direction] || proj.direction },
+              first ? { label: 'Первый месяц', value: `неполный · ${money(c.amount)}` } : null,
+              { label: 'Прогноз', value: proj.retentionMonths ? `на ${proj.retentionMonths} мес. вперёд` : 'бессрочно (12 мес.)' },
+            ]) });
+        }
+        continue;
+      }
+      if (coveredProjIds.has(proj.id)) continue;
+      if (calYm < startYm) continue; // проект ещё не начался
       const cday = proj.contractDate ? Math.min(Number(String(proj.contractDate).slice(8, 10)) || 1, lastDay) : 1;
       items.push({ id: `fc-${proj.id}-${calYm}`, date: `${calYm}-${pad(cday)}`,
         amount: Number(proj.tariff), type: 'income', status: 'completed', done: false, comment: proj.name,
@@ -297,7 +323,7 @@ export function buildMonthItems(src: PlanSources): any[] {
       // «Просрочено» — не словом в строке (11.12.2026), а янтарной точкой:
       // календарь смотрит на overdue (просроченный «платит отдельно»
       // переносится на сегодня, и по дате срок уже не виден).
-      comment: `Рассрочка · ${x.employeeName}`, overdue: late && !paidOff,
+      comment: `Рассрочка · ${firstLastName(x.employeeName) || x.employeeName}`, overdue: late && !paidOff,
       installmentId: x.installmentId, installmentYm: x.ym, installmentMethod: x.method,
       installmentReceived: x.received !== false,
       details: detailList([

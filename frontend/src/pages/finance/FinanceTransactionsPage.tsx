@@ -18,6 +18,7 @@ import { financeApi } from '@/services/api.service';
 import { AccountLabel } from './AccountIdentity';
 import BalanceCurve from './BalanceCurve';
 import useNarrow from '@/hooks/useNarrow';
+import { firstLastName } from '@/lib/name';
 
 const TYPES = ['income', 'expense', 'transfer', 'saving'];
 const PAGE_SIZE = 50;
@@ -809,7 +810,8 @@ function TxMobileRow({ t, expanded, onToggle, onClose, onEdit, onCancel }: {
   const title = t.type === 'transfer' ? 'Перевод' : t.type === 'saving' ? 'Накопления'
     : (t.categoryName || t.category || 'Без категории');
   const desc = String(t.comment || t.description || '').trim();
-  const who = t.employeeName || t.projectName || t.debtName || t.subscriptionName || t.counterparty || null;
+  // Сотрудник — имя без отчества (18.12.2026); полное — в раскрытой строке.
+  const who = firstLastName(t.employeeName) || t.projectName || t.debtName || t.subscriptionName || t.counterparty || null;
   // «Оплата проекта — Ердамчи»: клиент уже в описании — второй раз не пишем.
   const sub = [who && !desc.toLowerCase().includes(String(who).toLowerCase()) ? who : null, desc || null, salaryMonthNote(t)]
     .filter(Boolean).join(' · ');

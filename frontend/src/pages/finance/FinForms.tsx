@@ -4,12 +4,14 @@
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { apiErr, todayISO, currentYm, monthLabel, money, INCOME_GROUPS, parseAmount } from './finlib';
+import { apiErr, todayISO, currentYm, monthLabel, money, INCOME_GROUPS, parseAmount, shiftYm } from './finlib';
 import { FinModal, finConfirm, invalidateFinanceAll } from './FinKit';
 import type { FinProject, FinEmployee, FinSubscription, FinDebt } from './types';
 import { financeApi, smmPaymentsApi, usersApi } from '@/services/api.service';
 import { useSmmManagers } from './SmmManagerCell';
+import { firstLastName } from '@/lib/name';
 import { exactSmmProject, freeSmmProjects, suggestFor } from './smmSuggest';
+import { firstPeriodLabel, firstPeriodRange, monthGen, payDayOf } from './smmFirstPeriod';
 
 // QA 17.12.2026: непонятная сумма («1234,567», «0.125», «-500») раньше молча
 // сохранялась нулём (`parseAmount(s) || 0`). Теперь: пусто — как раньше 0,
@@ -25,16 +27,21 @@ const BAD_AMOUNT = 'Не понял сумму';
 const BAD_BORDER: CSSProperties = { borderColor: 'var(--red)' };
 
 /** Поле суммы: непонятное число — красная рамка и подсказка «Не понял сумму». */
-function AmountInput({ value, onChange, placeholder, ariaLabel, style, hint = true }: {
+function AmountInput({ id, value, onChange, placeholder, ariaLabel, style, hint = true, describedBy }: {
   value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string;
   style?: CSSProperties; hint?: boolean;
+  /** id поля — для видимой подписи <label htmlFor> (18.12.2026). */
+  id?: string;
+  /** Подсказки под полем (id через пробел) — читаются вместе с полем. */
+  describedBy?: string;
 }) {
   const hintId = useId();
   const bad = badAmount(value);
+  const described = [describedBy, bad && hint ? hintId : null].filter(Boolean).join(' ');
   return (
     <>
-      <input inputMode="decimal" value={value} placeholder={placeholder} aria-label={ariaLabel}
-        aria-invalid={bad || undefined} aria-describedby={bad && hint ? hintId : undefined}
+      <input id={id} inputMode="decimal" value={value} placeholder={placeholder} aria-label={ariaLabel}
+        aria-invalid={bad || undefined} aria-describedby={described || undefined}
         style={bad ? { ...style, ...BAD_BORDER } : style}
         onChange={(e) => onChange(e.target.value)} />
       {bad && hint && <span id={hintId} className="mini neg">{BAD_AMOUNT}</span>}
@@ -66,6 +73,11 @@ function historyAt(iso: string): string {
 }
 
 const ddmmyyyy = (v: any) => (v ? String(v).slice(0, 10).split('-').reverse().join('.') : '—');
+/** «20 дек.» — дата без года для истории проекта (18.12.2026). */
+const dayShort = (v: any) => {
+  const d = new Date(`${String(v ?? '').slice(0, 10)}T00:00:00`);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+};
 
 /** Одна правка карточки проекта человеческим языком. */
 export function projectChangeText(c: { field: string; from: any; to: any; fromYm?: string | null }): string {
@@ -89,6 +101,10 @@ export function projectChangeText(c: { field: string; from: any; to: any; fromYm
     // Оплата SMM вперёд на несколько месяцев (17.12.2026).
     case 'prepaid': return `Оплата вперёд: ${c.to ?? ''}`;
     case 'prepaidCancelled': return `Оплата вперёд отменена: ${c.from ?? ''}`;
+    // SMM: первый неполный месяц и день, когда ждём деньги (18.12.2026).
+    case 'firstPeriodAmount': return Number(c.to) > 0 ? `Первый неполный месяц: ${money(Number(c.to))}` : 'Первый неполный месяц убран';
+    case 'firstDueDate': return c.to ? `Ждём первую оплату: ${dayShort(c.to)}` : 'Ждём первую оплату: в день договора';
+    case 'payDay': return Number(c.to) > 0 ? `Дальше ждём оплату: ${Number(c.to)}-го числа` : 'Дальше ждём оплату: от даты прошлой оплаты';
     default: return c.field;
   }
 }
@@ -110,7 +126,8 @@ function ProjectHistory({ projectId }: { projectId: string }) {
           <ul>
             {items.map((h, i) => (
               <li key={`${h.at}-${i}`}>
-                <span className="mini muted">{historyAt(h.at)}{h.byName ? ` · ${h.byName}` : ''}</span>
+                {/* Кто изменил — имя и фамилия без отчества (18.12.2026). */}
+                <span className="mini muted">{historyAt(h.at)}{h.byName ? ` · ${firstLastName(h.byName)}` : ''}</span>
                 {(h.changes || []).map((c: any, j: number) => <span key={j}>{projectChangeText(c)}</span>)}
               </li>
             ))}
@@ -120,9 +137,16 @@ function ProjectHistory({ projectId }: { projectId: string }) {
   );
 }
 
+/** Дни для «Дальше — каждый месяц». */
+const PAY_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+
 /** Проект/клиент. direction без возможности смены — со страниц направлений. */
-export function ProjectFormModal({ project, direction, onClose }: {
-  project?: FinProject; direction?: string; onClose: () => void;
+export function ProjectFormModal({ project, direction, paidLife, onClose }: {
+  project?: FinProject; direction?: string;
+  /** Сколько клиент уже заплатил (строка «Доход → SMM»): есть оплаты —
+   *  «Ждём оплату» не показываем (18.12.2026). */
+  paidLife?: number;
+  onClose: () => void;
 }) {
   const qc = useQueryClient();
   const isEdit = !!project;
@@ -145,6 +169,29 @@ export function ProjectFormModal({ project, direction, onClose }: {
   const shownSmm = suggestFor(freeSmm, name);
   const linkTo = exactSmmProject(freeSmm, name);
   const suggestLabelId = useId();
+  // SMM: первый неполный месяц и день, когда ждём деньги (решение владельца
+  // 18.12.2026: «договор заключён в один день, а деньги получим в другой»).
+  // Пустые поля — как раньше: срок по дню договора, сумма — тариф.
+  const initFirstDue = project?.firstDueDate ? String(project.firstDueDate).slice(0, 10) : '';
+  const initFirstAmount = Number(project?.firstPeriodAmount) > 0 ? Number(project!.firstPeriodAmount) : null;
+  const initPayDay = project ? payDayOf(project) : null;
+  const [firstDue, setFirstDue] = useState(initFirstDue);
+  const [payDay, setPayDay] = useState(initPayDay != null ? String(initPayDay) : '');
+  const [firstOn, setFirstOn] = useState(initFirstAmount !== null);
+  const [firstAmount, setFirstAmount] = useState(initFirstAmount !== null ? String(initFirstAmount) : '');
+  // Клиент уже платил — первая оплата позади, «Ждём оплату» не нужна.
+  const hasPaid = !!project?.cycleAnchor || (Number(paidLife) || 0) > 0;
+  const range = dir === 'smm' ? firstPeriodRange({ tariff: num(tariff), contractDate }) : null;
+  const firstUsed = firstOn && !!range;
+  const firstAmountEmpty = firstUsed && !(num(firstAmount) > 0) && !badAmount(firstAmount);
+  const firstAmountBad = firstUsed && (badAmount(firstAmount) || !(num(firstAmount) > 0));
+  const contractId = useId();
+  const firstDueId = useId();
+  const firstDueHintId = useId();
+  const payDayId = useId();
+  const firstAmountId = useId();
+  const firstNextId = useId();
+  const firstErrId = useId();
   // Значения, с которыми форма открылась, — в том же виде, что уйдут на сервер.
   const [initialValues] = useState<Record<string, unknown>>(() => {
     const d = project?.direction ?? direction ?? 'smm';
@@ -155,12 +202,17 @@ export function ProjectFormModal({ project, direction, onClose }: {
       multiMonth: d === 'design' ? !!project?.multiMonth : false,
       retentionMonths: (d === 'smm' || d === 'maintenance') ? (rm === '' ? null : Number(rm)) : null,
       status: project?.status ?? 'active',
+      // Дата первой оплаты, совпавшая с датой договора, — то же, что пусто (как в save):
+      // иначе правка одного названия слала бы firstDueDate: null (ревью 18.12.2026).
+      firstDueDate: initFirstDue && initFirstDue !== String(project?.contractDate ?? '').slice(0, 10) ? initFirstDue : null,
+      firstPeriodAmount: initFirstAmount,
+      payDay: initPayDay,
     };
   });
 
   const tariffBad = badAmount(tariff);
   async function save() {
-    if (!name.trim() || tariffBad || busy) return;
+    if (!name.trim() || tariffBad || firstAmountBad || busy) return;
     setBusy(true);
     try {
       const recurring = dir === 'smm' || dir === 'maintenance';
@@ -171,6 +223,16 @@ export function ProjectFormModal({ project, direction, onClose }: {
         retentionMonths: recurring ? (retentionMonths === '' ? null : Number(retentionMonths)) : null,
         status,
       };
+      if (dir === 'smm') {
+        // «Ждём оплату» = дата договора — то же, что пусто: не шлём дату.
+        // Клиент уже платил — поле скрыто, значение не трогаем.
+        p.firstDueDate = hasPaid ? initialValues.firstDueDate
+          : (firstDue && firstDue !== contractDate ? firstDue : null);
+        p.firstPeriodAmount = firstUsed ? num(firstAmount) : null;
+        p.payDay = payDay === '' ? null : Number(payDay);
+        // Новый проект без этих настроек — без лишних полей в запросе.
+        if (!isEdit) for (const k of ['firstDueDate', 'firstPeriodAmount', 'payDay']) if (p[k] == null) delete p[k];
+      }
       if (isEdit) {
         // Правка — только изменённые поля (14.11.2026). Строки таблиц «Дохода»
         // открывают форму с неполным проектом (без срока и статуса): раньше
@@ -200,7 +262,7 @@ export function ProjectFormModal({ project, direction, onClose }: {
     <FinModal title={isEdit ? 'Проект' : 'Новый проект'} onClose={onClose} width={460}
       footer={<>
         <button className="btn ghost" onClick={onClose}>Отмена</button>
-        <button className="btn primary" disabled={!name.trim() || tariffBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
+        <button className="btn primary" disabled={!name.trim() || tariffBad || firstAmountBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
       </>}>
       <div className="field"><label>Название</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
       {shownSmm.length > 0 && (
@@ -227,7 +289,7 @@ export function ProjectFormModal({ project, direction, onClose }: {
         </p>
       )}
       <div className="form-grid">
-        <div className="field"><label>Дата контракта</label><input type="date" value={contractDate} onChange={(e) => setContractDate(e.target.value)} /></div>
+        <div className="field"><label htmlFor={contractId}>Дата контракта</label><input id={contractId} type="date" value={contractDate} onChange={(e) => setContractDate(e.target.value)} /></div>
         <div className="field"><label>Статус</label>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="lead">Лид</option><option value="active">Активный</option>
@@ -236,6 +298,61 @@ export function ProjectFormModal({ project, direction, onClose }: {
           </select>
         </div>
       </div>
+      {dir === 'smm' && (
+        <>
+          <div className="form-grid">
+            {!hasPaid && (
+              <div className="field">
+                <label htmlFor={firstDueId}>Ждём оплату</label>
+                {/* Пусто — день договора: поле показывает его, пока не выбрали другой. */}
+                <input id={firstDueId} type="date" value={firstDue || contractDate} aria-describedby={firstDueHintId}
+                  onChange={(e) => setFirstDue(e.target.value)} />
+                <span id={firstDueHintId} className="mini muted">Дата договора и день, когда ждём деньги, могут отличаться</span>
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor={payDayId}>Дальше — каждый месяц</label>
+              <select id={payDayId} value={payDay} onChange={(e) => setPayDay(e.target.value)}>
+                <option value="">от даты прошлой оплаты</option>
+                {PAY_DAYS.map((d) => <option key={d} value={String(d)}>{d}-го числа</option>)}
+              </select>
+            </div>
+          </div>
+          {range && (
+            <div className="fin-first-period">
+              <label className="flex fin-first-check">
+                <input type="checkbox" checked={firstOn}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setFirstOn(on);
+                    // По умолчанию — половина тарифа.
+                    if (on && !firstAmount.trim() && range.half > 0) setFirstAmount(String(range.half));
+                  }} />
+                Первый месяц неполный
+              </label>
+              {firstOn && (
+                <div className="field">
+                  <label htmlFor={firstAmountId}>За {firstPeriodLabel(range)}</label>
+                  <AmountInput id={firstAmountId} value={firstAmount} onChange={setFirstAmount} describedBy={firstAmountEmpty ? `${firstErrId} ${firstNextId}` : firstNextId} />
+                  {firstAmountEmpty && <span id={firstErrId} className="mini neg">Укажите сумму за {firstPeriodLabel(range)}</span>}
+                  {range.half > 0 && (
+                    <div className="fin-first-opts">
+                      <button type="button" className="fin-inst-link" aria-pressed={num(firstAmount) === range.half}
+                        onClick={() => setFirstAmount(String(range.half))}>половина — {money(range.half)}</button>
+                      <button type="button" className="fin-inst-link" aria-pressed={num(firstAmount) === range.prorata}
+                        onClick={() => setFirstAmount(String(range.prorata))}>по дням ({range.days} из {range.monthDays}) — {money(range.prorata)}</button>
+                    </div>
+                  )}
+                  <span id={firstNextId} className="mini muted">
+                    С {monthGen(shiftYm(range.from.slice(0, 7), 1))} — {money(num(tariff))} в месяц
+                    {payDay ? `, ${payDay}-го числа` : '. Укажите выше, какого числа ждёте'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
       {(dir === 'smm' || dir === 'maintenance') && (
         <div className="field"><label>Ориентировочно работаем</label>
           <select value={retentionMonths} onChange={(e) => setRetentionMonths(e.target.value)}>

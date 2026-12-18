@@ -30,7 +30,10 @@ export interface ProjectLike {
 
 /** Поля карточки, которые пишем в историю, в порядке показа. */
 export const PROJECT_HISTORY_FIELDS = [
-  'name', 'direction', 'tariff', 'contractDate', 'status', 'archived', 'retentionMonths', 'multiMonth', 'note',
+  'name', 'direction', 'tariff', 'contractDate',
+  // SMM: первый неполный месяц и день оплаты (18.12.2026, smm-first-period.logic).
+  'firstDueDate', 'firstPeriodAmount', 'payDay',
+  'status', 'archived', 'retentionMonths', 'multiMonth', 'note',
 ] as const;
 
 const r2 = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
@@ -80,9 +83,12 @@ export function tariffStartYm(
 const norm = (field: string, v: any): string | number | boolean | null => {
   if (v === undefined || v === null || v === '') return null;
   if (field === 'tariff') return r2(v);
-  if (field === 'retentionMonths') return Number(v);
+  // Решение владельца 18.12.2026: 0 у суммы первого месяца — «полный тариф»,
+  // то же, что пусто.
+  if (field === 'firstPeriodAmount') return r2(v) > 0 ? r2(v) : null;
+  if (field === 'retentionMonths' || field === 'payDay') return Number(v);
   if (field === 'archived' || field === 'multiMonth') return !!v;
-  if (field === 'contractDate') return String(v).slice(0, 10);
+  if (field === 'contractDate' || field === 'firstDueDate') return String(v).slice(0, 10);
   return String(v);
 };
 

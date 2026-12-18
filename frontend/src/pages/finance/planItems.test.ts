@@ -433,3 +433,45 @@ describe('Планирование: оплата SMM вперёд (17.12.2026)',
     }
   });
 });
+
+describe('Планирование: SMM — первый неполный месяц и день оплаты (18.12.2026)', () => {
+  // Almusi: договор 14 декабря, тариф 8 300 с.; за 14–31 декабря — 4 150,
+  // первую оплату ждём 20 декабря, дальше — 1-го числа каждого месяца.
+  const TODAY_DEC = '2026-12-18';
+  const almusi = (over: any = {}) => smm({
+    id: 'p-alm', name: 'РЕСТОРАН АЛМОСИ', tariff: 8300, contractDate: '2026-12-14',
+    firstPeriodAmount: 4150, firstDueDate: '2026-12-20', payDay: 1, ...over,
+  });
+  const month = (calYm: string, over: Partial<PlanSources> = {}) =>
+    buildMonthItems(base({ calYm, today: TODAY_DEC, projects: [almusi()], ...over }));
+
+  it('прогноз декабря — 4 150 на 20-е, января — 8 300 на 1-е', () => {
+    expect(byId(month('2026-12'), 'fc-p-alm-2026-12')).toMatchObject({ date: '2026-12-20', amount: 4150, done: false, direction: 'smm' });
+    expect(byId(month('2027-01'), 'fc-p-alm-2027-01')).toMatchObject({ date: '2027-01-01', amount: 8300 });
+    expect(byId(month('2027-02'), 'fc-p-alm-2027-02')).toMatchObject({ date: '2027-02-01', amount: 8300 });
+    expect(total(month('2026-12'), 'income')).toBe(4150);
+  });
+
+  it('план первого месяца его закрывает, январь остаётся прогнозом', () => {
+    const planned = [{ id: 'pl', projectId: 'p-alm', ym: '2026-12', partNo: 1, dueDate: '2026-12-20', status: 'expected', amount: 4150 }];
+    const dec = month('2026-12', { planned });
+    expect(byId(dec, 'fc-p-alm-2026-12')).toBeUndefined();
+    expect(byId(dec, 'pp-pl')).toMatchObject({ amount: 4150, date: '2026-12-20' });
+    expect(byId(month('2027-01', { planned }), 'fc-p-alm-2027-01')).toMatchObject({ amount: 8300 });
+  });
+
+  it('первую оплату ждём 5 января — в декабре прогноза нет, в январе две оплаты', () => {
+    const projects = [almusi({ firstDueDate: '2027-01-05', payDay: 10 })];
+    expect(month('2026-12', { projects }).filter((x) => String(x.id).startsWith('fc-'))).toHaveLength(0);
+    const jan = month('2027-01', { projects });
+    expect(byId(jan, 'fc-p-alm-2026-12')).toMatchObject({ date: '2027-01-05', amount: 4150 });
+    expect(byId(jan, 'fc-p-alm-2027-01')).toMatchObject({ date: '2027-01-10', amount: 8300 });
+  });
+
+  it('проект без новых полей — как раньше: тариф на день договора', () => {
+    const items = month('2027-01', { projects: [almusi({ firstPeriodAmount: null, firstDueDate: null, payDay: null })] });
+    expect(byId(items, 'fc-p-alm-2027-01')).toMatchObject({ date: '2027-01-14', amount: 8300 });
+    expect(byId(month('2026-12', { projects: [almusi({ firstPeriodAmount: null, firstDueDate: null, payDay: null })] }), 'fc-p-alm-2026-12'))
+      .toMatchObject({ date: '2026-12-14', amount: 8300 });
+  });
+});

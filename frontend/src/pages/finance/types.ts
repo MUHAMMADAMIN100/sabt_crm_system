@@ -35,6 +35,14 @@ export interface FinProject {
   retentionMonths?: number | null;
   status?: 'lead' | 'active' | 'done' | 'archived' | string;
   note?: string | null;
+  // SMM: первый неполный месяц и день, когда ждём деньги (18.12.2026).
+  // Все три пусты — суммы и сроки как раньше.
+  /** «Ждём первую оплату» ('YYYY-MM-DD'); пусто — день договора. */
+  firstDueDate?: string | null;
+  /** Сумма за первый неполный месяц (месяц договора); пусто — полный тариф. */
+  firstPeriodAmount?: number | null;
+  /** «Дальше ждём оплату N-го числа каждого месяца» (1..31); пусто — от даты прошлой оплаты. */
+  payDay?: number | null;
 }
 
 export interface FinEmployee {

@@ -119,5 +119,9 @@ describe('переключатель и доступность оплаты вп
     expect(canPrepay({ project: { tariff: 5500 }, receivedParts: [{ plannedId: 'p1', amount: 2000 }] })).toBe(false)
     expect(canPrepay({ project: { tariff: 0 }, receivedParts: [] })).toBe(false)
     expect(canPrepay({ project: { tariff: 5500 }, part1: { status: 'received' } })).toBe(false)
+    // Первый неполный месяц (18.12.2026) — вперёд только со следующего месяца.
+    const almusi = { tariff: 8300, contractDate: '2026-12-14', firstPeriodAmount: 4150 }
+    expect(canPrepay({ project: almusi, cycleYm: '2026-12', receivedParts: [] })).toBe(false)
+    expect(canPrepay({ project: almusi, cycleYm: '2027-01', receivedParts: [] })).toBe(true)
   })
 })

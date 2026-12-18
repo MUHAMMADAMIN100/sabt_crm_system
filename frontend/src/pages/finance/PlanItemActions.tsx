@@ -29,6 +29,7 @@ import { finConfirm, invalidateFinance, invalidateFinanceAll } from './FinKit';
 import { isImportedArchive } from './ImportedArchiveBadge';
 import { awaitingMark, entryEditable, type Entry } from './InstallmentsSection';
 import { planItemKind } from './planItemData';
+import { cycleTariff, isFirstPeriodCycle } from './smmFirstPeriod';
 
 /** Форма с родной страницы, которую страница «Планирования» открывает сама
  *  поверх календаря: правка операции, позиции аренды/подписки, плана долга. */
@@ -588,7 +589,11 @@ function SmmPayPartForm({ row, ym, status, link, onClose }: { row: any; ym: stri
   const [accountId, setAccountId] = useAccount(accounts, true);
   const { busy, run } = useRunner(onClose);
   const project = row.project;
-  const tariff = Number(project.tariff) || 0;
+  // Сколько ждём за цикл строки (18.12.2026): в первом неполном месяце — его
+  // сумма, а не полный тариф.
+  const cycleYm: string = row.cycleYm || ym;
+  const firstPeriod = isFirstPeriodCycle(project, cycleYm);
+  const tariff = cycleTariff(project, cycleYm);
   const partNo: 1 | 2 = row.part1 ? 2 : 1;
   const scheduled = (Number(row.part1?.amount) || 0) + (Number(row.part2?.amount) || 0);
   const remaining = r2(tariff - scheduled);
@@ -601,7 +606,7 @@ function SmmPayPartForm({ row, ym, status, link, onClose }: { row: any; ym: stri
     <Box status={status}>
       <div className="pln-act-row">
         <AmountField value={amount} onChange={setAmount}
-          error={overLimit ? `Больше остатка за месяц. Доступно ещё ${money(Math.max(0, remaining))} из тарифа ${money(tariff)}` : null} />
+          error={overLimit ? `Больше остатка за месяц. Доступно ещё ${money(Math.max(0, remaining))} из ${firstPeriod ? 'суммы за первый месяц' : 'тарифа'} ${money(tariff)}` : null} />
         <PaidDateField label="Когда пришли деньги" value={date} onChange={setDate} />
       </div>
       <AccountField label="На счёт" accounts={accounts} value={accountId} onChange={setAccountId} />
