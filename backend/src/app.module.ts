@@ -55,6 +55,7 @@ import { GoalsModule } from './modules/goals/goals.module';
 import { CastingModule } from './modules/casting/casting.module';
 import { CeoModule } from './modules/ceo/ceo.module';
 import { CrmFeedbackModule } from './modules/crm-feedback/crm-feedback.module';
+import { SchemesModule } from './modules/schemes/schemes.module';
 import { GameModule } from './modules/game/game.module';
 import { DbIndexesService } from './common/db-indexes.service';
 
@@ -156,6 +157,8 @@ import { DbIndexesService } from './common/db-indexes.service';
     GameModule,
     // Журнал ошибок CRM и отзывы сотрудников (03.12.2026).
     CrmFeedbackModule,
+    // «Схемы бизнеса» — доска основателя с живыми цифрами (18.12.2026, docs/SCHEMES_SPEC.md).
+    SchemesModule,
   ],
 })
 export class AppModule {}

@@ -640,6 +640,8 @@ export function canAccessRoute(
   // «Кабинет CEO» (28.11.2026) — только основная роль founder; «Войти как»
   // страница отсекает сама (здесь известна только роль).
   if (route === '/ceo' || route.startsWith('/ceo/')) return canSeeCeo({ role })
+  // «Схемы бизнеса» (18.12.2026, docs/SCHEMES_SPEC.md) — как «Кабинет CEO»: деньги всех проектов.
+  if (route === '/schemes' || route.startsWith('/schemes/')) return canSeeCeo({ role })
   // «Игра» (04.12.2026): вход /game (ведёт основателя на /game/world, остальных на /game/me),
   // главный город /game/city, свой город и правила — всем; экраны основателя
   // (его город, команда, итоги недели, карта бизнесов) — только основателю.

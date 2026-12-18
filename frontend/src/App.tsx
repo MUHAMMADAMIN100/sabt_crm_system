@@ -73,6 +73,8 @@ const CompassDepartmentPage = lazy(() => import('@/pages/compass/DepartmentPage'
 // «Кабинет CEO» (28.11.2026, docs/CEO_SPEC.md): неделя, динамика, настройки —
 // только основателю (canSeeCeo; «Войти как» страница отсекает сама).
 const CeoPage           = lazy(() => import('@/pages/ceo/CeoPage'))
+// «Схемы бизнеса» (18.12.2026, docs/SCHEMES_SPEC.md) — только основателю
+const SchemesPage       = lazy(() => import('@/pages/schemes/SchemesPage'))
 // «Игра» (04.12.2026, docs/GAME_SPEC.md) — городок-стратегия поверх CRM; страницы ленивые.
 const GameCityPage      = lazy(() => import('@/pages/game/GameCityPage'))
 const GameMyTownPage    = lazy(() => import('@/pages/game/MyTownPage'))
@@ -302,6 +304,7 @@ export default function App() {
           <Route path="compass" element={<RoleGuard><CompassPage /></RoleGuard>} />
           <Route path="compass/:dept" element={<RoleGuard><CompassDepartmentPage /></RoleGuard>} />
           <Route path="ceo" element={<RoleGuard><CeoPage /></RoleGuard>} />
+          <Route path="schemes" element={<RoleGuard><SchemesPage /></RoleGuard>} />
           <Route path="crm-feedback" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />
           <Route path="crm-errors" element={<RoleGuard><CrmFeedbackPage /></RoleGuard>} />
           <Route path="casting" element={<RoleGuard><CastingPage /></RoleGuard>} />

@@ -43,7 +43,7 @@ import { CrmFeedbackService } from '../crm-feedback/crm-feedback.service';
 import { reportFinanceCronFailure } from './cron-failure';
 import { impersonationStore } from '../auth/impersonation';
 import {
-  FinClient, FinPlan, FinTx, calendarDueCycle as smmCalendarDueCycle, paymentItems as smmPaymentItems,
+  calendarPays, FinClient, FinPlan, FinTx, calendarDueCycle as smmCalendarDueCycle, paymentItems as smmPaymentItems,
 } from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import {
@@ -563,6 +563,26 @@ const subLiveIn = (s: { dueDate?: string | null; endDate?: string | null }, ym: 
 };
 /** Дата планового платежа банку: его срок, у старых — 1-е число месяца. */
 const bankPpDate = (p: { dueDate?: string | null; ym: string }) => (p.dueDate ? String(p.dueDate).slice(0, 10) : `${p.ym}-01`);
+
+/** Деньги месяца для «Схем бизнеса» (18.12.2026) — см. FinanceService.schemesMoney. */
+export interface FinanceSchemesMoney {
+  ym: string;
+  /** «Доход за месяц» «Обзора». */
+  income: number;
+  /** «Расход по операциям» «Обзора». */
+  expense: number;
+  /** Карточки «Дохода» по направлениям (smm, development, design, maintenance). */
+  dirs: Array<{
+    direction: string; received: number; expected: number; plan: number;
+    projectCount: number; pausedCount: number; pausedTariff: number;
+  }>;
+  /** «Просрочено» календаря «Планирования»: каждая не пришедшая в срок оплата. */
+  late: Array<{ projectId: string; name: string; direction: string; date: string; amount: number }>;
+  /** Сколько разных клиентов заплатили в месяце, по направлению. */
+  payers: Record<string, number>;
+  /** SMM: платили в прошлом месяце (prev) и из них остались (kept). */
+  smmRenewal: { prev: number; kept: number };
+}
 
 interface FinMaps {
   accounts: FinanceAccount[];
@@ -3229,6 +3249,16 @@ export class FinanceService implements OnModuleInit {
     m: FinMaps, planned: FinancePlannedPayment[], postedTx: FinanceTransaction[],
     from: string, to: string, today: string, role?: string, onlyDir?: string,
   ): Map<string, DirSums> {
+    const { clients, plans, txs } = this.calendarInputs(m, planned, postedTx, role, onlyDir);
+    return unpaidByMonth(clients, plans, txs, from, to, today);
+  }
+
+  /** Клиенты, плановые оплаты и поступления в виде, который ждёт календарь
+   *  «Планирования» (calendarPays). 18.12.2026: вынесено из unpaidIncome без
+   *  изменений — тем же видом пользуется «Просрочено» в schemesMoney. */
+  private calendarInputs(
+    m: FinMaps, planned: FinancePlannedPayment[], postedTx: FinanceTransaction[], role?: string, onlyDir?: string,
+  ) {
     const plans: FinPlan[] = planned.filter(p => p.projectId).map(p => ({
       id: p.id, projectId: p.projectId!, ym: p.ym, partNo: Number(p.partNo) || 1, status: p.status,
       dueDate: p.dueDate ? String(p.dueDate).slice(0, 10) : null, amount: Number(p.amount) || 0,
@@ -3250,7 +3280,90 @@ export class FinanceService implements OnModuleInit {
         // календаря по ним; пустые — как раньше.
         ...firstPeriodFields(p),
       }));
-    return unpaidByMonth(clients, plans, txs, from, to, today);
+    return { clients, plans, txs };
+  }
+
+  // ─── «Схемы бизнеса» (18.12.2026, docs/SCHEMES_SPEC.md §3.2) ──────────
+  /**
+   * Деньги месяца ym для доски основателя — теми же расчётами, что экраны
+   * «Финансов», своих правил нет. Только чтение. Одна загрузка: справочники,
+   * операции окна (прошлый месяц ym, сам ym и текущий месяц) и плановые оплаты.
+   *  - income / expense — «Доход за месяц» и «Расход по операциям» «Обзора»:
+   *    проведённые на сегодня операции с датой в месяце;
+   *  - dirs — карточки «Дохода» (incomeDirectionsFrom): получено, ждём, план,
+   *    клиентов в работе и на паузе, тарифы клиентов на паузе;
+   *  - late — «Просрочено» календаря «Планирования» (calendarPays): ещё не
+   *    пришедшие оплаты действующих клиентов со сроком раньше сегодня и не
+   *    позже конца ym (у прошлого месяца — его долги, которые так и не пришли);
+   *  - payers — сколько разных клиентов заплатили в ym по направлению (как
+   *    «Оплатили» в «Игре»);
+   *  - smmRenewal — SMM-клиенты, плативших в прошлом месяце, и сколько из них
+   *    осталось: заплатили в ym или по-прежнему в работе (как «Удержание
+   *    SMM-клиентов» в «Компасе»).
+   * Текущий месяц в окне нужен всегда: его оплаты закрывают прогноз
+   * «Планирования», без них «Просрочено» показало бы лишнее.
+   */
+  async schemesMoney(ym: string): Promise<FinanceSchemesMoney> {
+    if (!YM_RE.test(String(ym || ''))) throw new BadRequestException('Месяц — в виде ГГГГ-ММ');
+    const { from, to } = monthRange(ym);
+    const today = todayISO();
+    const cur = currentYm();
+    const prevYm = shiftYm(ym, -1);
+    const winFrom = [monthRange(prevYm).from, monthRange(shiftYm(cur, -1)).from].sort()[0];
+    const winTo = [to, monthRange(cur).to].sort()[1];
+    const [m, txRaw, plannedRaw] = await Promise.all([
+      this.maps(),
+      this.txRepo.find({ where: { date: Between(winFrom, winTo) } as any }),
+      this.ppRepo.find(),
+    ]);
+
+    // Как overview: проведённые на сегодня, операции месяца — по дате.
+    const allTx = this.scopeIncomeTx(this.active(txRaw), m);
+    const monthTx = allTx.filter(t => t.date >= from && t.date <= to);
+    const monthIncome = monthTx.filter(t => t.type === FinanceTxType.INCOME);
+    const income = this.sum(monthIncome);
+    const expense = this.sum(monthTx.filter(t => t.type === FinanceTxType.EXPENSE));
+
+    // Карточки «Дохода» — тот же расчёт, что incomeDirections и «Обзор».
+    const dirs = this.incomeDirectionsFrom(ym, m, plannedRaw, txRaw).map(d => ({
+      direction: d.direction as string, received: d.received, expected: d.expected, plan: d.plan,
+      projectCount: d.projectCount, pausedCount: d.pausedCount, pausedTariff: d.pausedTariff,
+    }));
+
+    // «Просрочено» — календарь «Планирования» на тех же входных данных, что «ждём».
+    const planned = this.scopePlanned(plannedRaw, m);
+    const postedTx = this.scopeIncomeTx(this.posted(txRaw), m);
+    const { clients, plans, txs } = this.calendarInputs(m, planned, postedTx);
+    const late: FinanceSchemesMoney['late'] = [];
+    for (const c of clients) {
+      for (const it of calendarPays(c, plans, txs, from, to, today)) {
+        if (it.state !== 'late' || it.date > to) continue;
+        late.push({ projectId: c.id, name: c.name, direction: c.direction, date: it.date, amount: r2(it.amount) });
+      }
+    }
+
+    // Кто заплатил в месяце — разные клиенты по направлению.
+    const payerSets = new Map<string, Set<string>>();
+    for (const t of monthIncome) {
+      const dir = t.projectId ? this.directionOf(t, m) : null;
+      if (!dir) continue;
+      const set = payerSets.get(dir) ?? new Set<string>();
+      set.add(t.projectId!);
+      payerSets.set(dir, set);
+    }
+    const payers: Record<string, number> = {};
+    for (const dir of INCOME_DIRS) payers[dir] = payerSets.get(dir)?.size ?? 0;
+
+    // Продление SMM: платили в прошлом месяце → заплатили в ym или ещё в работе.
+    const prev = monthRange(prevYm);
+    const prevPayers = new Set(allTx
+      .filter(t => t.type === FinanceTxType.INCOME && t.projectId && t.date >= prev.from && t.date <= prev.to
+        && m.proj.get(t.projectId)?.direction === 'smm')
+      .map(t => t.projectId as string));
+    const paidNow = new Set(monthIncome.filter(t => t.projectId).map(t => t.projectId as string));
+    const kept = [...prevPayers].filter(id => paidNow.has(id) || isEarning(m.proj.get(id) ?? { archived: true })).length;
+
+    return { ym, income, expense, dirs, late, payers, smmRenewal: { prev: prevPayers.size, kept } };
   }
 
   /** Первый месяц CRM с операциями (с июня 2026 — до него архив Notion). */

@@ -9,7 +9,7 @@ import {
   LayoutDashboard, Wallet, Megaphone, StickyNote, ClipboardCheck, Calendar,
   Archive, Users, ShieldCheck, Contact, Tag, Shield, Sparkles, Code2, UserCheck,
   FileText, User as UserIcon, MessageCircle, Bell, FolderOpen, TrendingUp, Sun, Compass, Clapperboard, Gauge, Castle,
-  MessageSquarePlus,
+  MessageSquarePlus, Workflow,
 } from 'lucide-react'
 import { useDirectUnread } from '@/hooks/useDirectUnread'
 import { notificationsApi, tasksApi } from '@/services/api.service'
@@ -110,6 +110,8 @@ export function useNavItems(): NavItem[] {
     { to: '/game',            icon: Castle,          label: 'Игра',              permission: 'dashboard' },
     // «Кабинет CEO» (28.11.2026) — личный кабинет основателя: неделя, индексы.
     { to: '/ceo',             icon: Gauge,           label: 'Кабинет CEO',       permission: 'dashboard' },
+    // «Схемы бизнеса» (18.12.2026) — все проекты и направления на одной доске: только основателю.
+    { to: '/schemes',         icon: Workflow,        label: 'Схемы бизнеса',     permission: 'dashboard' },
     // «Заявки о CRM» (03.12.2026) — что пишут сотрудники и ошибки сайта.
     { to: '/crm-feedback',    icon: MessageSquarePlus, label: 'Заявки о CRM',    permission: 'dashboard' },
     // «Кастинг» (17.11.2026) — актёры, блогеры и модели для съёмок: руководство,
@@ -146,6 +148,7 @@ export function useNavItems(): NavItem[] {
     if (item.to === '/compass') return true
     if (item.to === '/game') return true
     if (item.to === '/ceo') return canSeeCeo(user)
+    if (item.to === '/schemes') return canSeeCeo(user)
     if (item.to === '/crm-feedback') return canSeeCeo(user)
     if (item.to === '/casting') return canSeeCasting(role, secondaryRole)
     if (item.to === '/my-notes') return canSeeProjectStories(user?.isStoryMaker) && userCan(user, 'notes.use')
