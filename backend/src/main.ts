@@ -254,6 +254,15 @@ async function bootstrap() {
     return crmFeedbackJson(req, res, next);
   });
 
+  // «Схемы бизнеса» (18.12.2026, docs/SCHEMES_SPEC.md §3): доска сохраняется
+  // целиком — до 1 МБ, только PUT /api/schemes/board; остальные адреса схем
+  // и все другие — прежние 100 КБ. Схема та же, что у импорта выше.
+  const schemesBoardJson = json({ limit: '1mb' });
+  app.use('/api/schemes/board', function schemesBoardBodyParser(req: any, res: any, next: (err?: any) => void) {
+    if (req.method !== 'PUT') return next();
+    return schemesBoardJson(req, res, next);
+  });
+
   app.useGlobalFilters(new ThrottlerExceptionFilter(), new UploadExceptionFilter());
   app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
   app.useGlobalPipes(
