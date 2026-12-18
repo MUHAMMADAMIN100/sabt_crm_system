@@ -189,7 +189,7 @@ describe('«Доход → SMM»: менеджер, срок и оплата', (
     const name = await screen.findByText('Рохила Шоева');
     expect(screen.queryByText(full)).not.toBeInTheDocument();
     const trigger = name.closest('button')!;
-    expect(trigger).toHaveAttribute('title', `${full} · проект в CRM: Остиум`);
+    expect(trigger).toHaveAttribute('title', 'Рохила Шоева · проект в CRM: Остиум');
 
     await user.click(trigger);
     const menu = await screen.findByRole('menu');

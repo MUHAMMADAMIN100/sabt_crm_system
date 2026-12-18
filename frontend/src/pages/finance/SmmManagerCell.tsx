@@ -167,7 +167,9 @@ export default function SmmManagerCell({ financeProjectId, clientName, data, nar
   // Подсказка у имени: у SMM — с каким проектом CRM связан клиент.
   // В ячейке и в списке — имя и фамилия без отчества (решение владельца
   // 18.12.2026), полное имя — здесь, в подсказке.
-  const hint = row.manager ? (row.project ? `${row.manager.name} · проект в CRM: ${row.project.name}` : row.manager.name) : '';
+  // 18.12.2026: и в подсказке «Имя Фамилия» без отчества — как в строке (решение владельца).
+  const mgrName = row.manager ? firstLastName(row.manager.name) : '';
+  const hint = row.manager ? (row.project ? `${mgrName} · проект в CRM: ${row.project.name}` : mgrName) : '';
   let trigger;
   if (!row.project && !row.direct) {
     trigger = data.canLink
