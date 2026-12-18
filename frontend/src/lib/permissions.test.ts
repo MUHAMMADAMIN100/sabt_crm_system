@@ -326,6 +326,21 @@ describe('раздел «Кабинет CEO» (/ceo)', () => {
   })
 })
 
+// «Схемы бизнеса» (18.12.2026, docs/SCHEMES_SPEC.md §1): как «Кабинет CEO» — только основная роль founder.
+describe('раздел «Схемы бизнеса» (/schemes)', () => {
+  it('основатель открывает /schemes', () => {
+    expect(canAccessRoute('founder', '/schemes')).toBe(true)
+  })
+
+  it.each(['admin', 'smm_director', 'dev_director', 'pm_dev', 'sales_manager_dev', 'employee'] as UserRole[])('роль «%s» — /schemes закрыт', (role) => {
+    expect(canAccessRoute(role, '/schemes')).toBe(false)
+  })
+
+  it('вторая роль founder не открывает', () => {
+    expect(canAccessRoute('admin', '/schemes', 'founder')).toBe(false)
+  })
+})
+
 // 28.11.2026: загрузка файлов у «Сотрудника» — как на сервере (files.upload у всех ролей).
 describe('«Сотрудник» и загрузка файлов', () => {
   const employee = { role: 'employee' as UserRole, secondaryRole: null }

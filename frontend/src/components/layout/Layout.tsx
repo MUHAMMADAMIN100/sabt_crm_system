@@ -82,6 +82,10 @@ export default function Layout() {
   const directParams = new URLSearchParams(location.search)
   const directTab = directParams.get('tab')
   const directChatOpen = directRoute && directParams.has('c') && directTab !== 'analytics' && directTab !== 'speed'
+  // «Схемы бизнеса» (18.12.2026) — доска на всё место под страницу, как «Директ»: без полей и прокрутки;
+  // на телефоне снизу место под нижнее меню (52px + max(10px, safe-area) — как в BottomNav).
+  const schemesRoute = location.pathname === '/schemes'
+  const fullRoute = directRoute || schemesRoute
 
   // Свой fetchMe здесь не нужен (15.11.2026): PrivateRoute не рендерит
   // Layout, пока /auth/me не вернул user, — прежний эффект не срабатывал.
@@ -111,7 +115,7 @@ export default function Layout() {
   return (
     // app-shell — якорь для эффектов на весь интерфейс (например, встряска
     // при «печати успеха» в index.css). Фон у всех один — цвет темы.
-    <div className={clsx('app-shell flex h-screen bg-surface-100 dark:bg-surface-900 overflow-hidden', directRoute && 'direct-shell')}>
+    <div className={clsx('app-shell flex h-screen bg-surface-100 dark:bg-surface-900 overflow-hidden', directRoute && 'direct-shell', schemesRoute && 'schemes-shell')}>
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
@@ -136,8 +140,9 @@ export default function Layout() {
         {!directChatOpen && <BottomNav />}
         <main ref={mainRef} className={clsx(
           'flex-1',
-          directRoute
-            ? clsx('min-h-0 overflow-hidden', !directChatOpen && 'pb-24 lg:pb-0')
+          fullRoute
+            ? clsx('min-h-0 overflow-hidden',
+                directRoute ? !directChatOpen && 'pb-24 lg:pb-0' : 'pb-[calc(52px+max(10px,env(safe-area-inset-bottom)))] lg:pb-0')
             // Снизу на компьютере 96px (16.12.2026): круглая кнопка заявок
             // (48px, отступ 24px) не прячется при прокрутке и закрывала
             // последнюю строку справа — переключатель «Telegram-канал» у проекта.
@@ -150,7 +155,7 @@ export default function Layout() {
             className={clsx(
               // При «Назад» страница встаёт сразу, без проявления: возврат
               // не должен выглядеть как новая загрузка.
-              directRoute ? 'h-full' : clsx('max-w-screen-2xl mx-auto', navType !== 'POP' && 'animate-page-in'),
+              fullRoute ? 'h-full' : clsx('max-w-screen-2xl mx-auto', navType !== 'POP' && 'animate-page-in'),
               financeRoute && 'finance-workspace-inner w-full min-w-0',
             )}
           >

@@ -1,0 +1,587 @@
+/* «Схемы бизнеса» (18.12.2026, docs/SCHEMES_SPEC.md) — стили прототипа
+   ~/sabtcrm/reports/skhemy-biznesa-prototip-2026-12-18.html, перенесённые как есть.
+   Владелец 18.12.2026: «Прототип мне полностью понравился». Всё — внутри .schemes-root (его ставит mountSchemes),
+   переменные — на корне, анимации — с приставкой sch-, шрифт — как в CRM. Правки для CRM — в конце файла. */
+  .schemes-root{
+    --canvas:#0f1115; --dot:#252a33; --rail:#14171c; --panel:#191c23; --raised:#20242d; --line:#2c313c; --line2:#3a4150;
+    --text:#eceef2; --muted:#a3aab6; --dim:#969daa; --field:#6a7385;
+    --ok:#4cc38a; --warn:#e8a94e; --bad:#f07a7a; --blue:#7c9cf7;
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  .schemes-root *{box-sizing:border-box}
+  .schemes-root{height:100%}
+  .schemes-root{background:var(--canvas);color:var(--text);font:14.5px/1.45 'IBM Plex Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden;position:relative;height:100%}
+  .schemes-root button,.schemes-root input,.schemes-root select,.schemes-root textarea{font:inherit;color:inherit}
+  .schemes-root button{cursor:pointer}
+  .schemes-root .num{font-variant-numeric:tabular-nums}
+  .schemes-root :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .schemes-root .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .schemes-root .grow{flex:1}
+
+  /* ── Каркас CRM ── */
+
+
+  .schemes-root .work{position:relative;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+  .schemes-root .top{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:rgba(15,17,21,.9);position:relative;z-index:8;flex-wrap:wrap}
+  .schemes-root .top h1{margin:0;font-size:18px;font-weight:600;white-space:nowrap}
+  .schemes-root .month{display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:2px;font-weight:600;font-size:14px}
+  .schemes-root .month span{padding:0 8px;white-space:nowrap}
+  .schemes-root .month button{background:none;border:0;width:32px;height:32px;border-radius:8px;color:var(--muted)}
+  .schemes-root .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;border-radius:10px;padding:0 14px;font-size:14px;font-weight:600;border:1px solid var(--line2);background:var(--panel);color:var(--text);white-space:nowrap}
+  .schemes-root .btn[hidden]{display:none}
+  .schemes-root .btn.primary{background:var(--blue);border-color:var(--blue);color:#0d1430}
+  .schemes-root .btn[aria-pressed="true"]{background:rgba(124,156,247,.18);border-color:var(--blue)}
+  .schemes-root .btn.ghost{border-color:transparent;background:none;color:var(--muted)}
+  /* 18.12.2026: «Показать суммы» — открыто видно издалека (жёлтая), чтобы не забыть закрыть */
+  .schemes-root .sumsbtn svg{width:17px;height:17px;flex:none}
+  .schemes-root .sumsbtn.on{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+  .schemes-root.sums-off .sum-in:not(:focus){-webkit-text-security:disc}   /* поле суммы в окне — точками, пока не нажали в него */
+
+  /* ── Доска ── */
+  .schemes-root .board{position:relative;flex:1;overflow:clip;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;
+    background-color:var(--canvas);
+    background-image:radial-gradient(circle at 1px 1px,var(--dot) 1.2px,transparent 1.3px);
+    background-size:var(--gs,22px) var(--gs,22px);background-position:var(--gx,0) var(--gy,0)}
+  .schemes-root .board.panning{cursor:grabbing}
+  .schemes-root .board:focus-visible{outline:2px solid var(--blue);outline-offset:-3px}
+  .schemes-root .world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+  .schemes-root .wires{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+  .schemes-root .wires .hit{pointer-events:stroke;cursor:pointer;stroke-width:calc(24px / var(--k,1))}
+  .schemes-root .lks{position:absolute;left:0;top:0}
+  .schemes-root .lk{position:absolute;width:calc(12px / var(--k,1));height:calc(12px / var(--k,1));transform:translate(-50%,-50%);border-radius:50%;border:calc(1.5px / var(--k,1)) solid var(--field);background:var(--panel);padding:0;cursor:pointer}
+  .schemes-root .lk[aria-pressed="true"]{background:var(--blue);border-color:var(--blue)}
+  .schemes-root .wires .hl{opacity:0;transition:opacity .12s}
+  .schemes-root .wires .hl.selw{opacity:1}
+  .schemes-root .wire-base{fill:none;stroke-linecap:round}
+  .schemes-root .wire-flow{fill:none;stroke-linecap:round;stroke-dasharray:1 14;opacity:.9}
+  @media (prefers-reduced-motion:no-preference){ .schemes-root .wire-flow{animation:sch-flow 1.1s linear infinite} }
+  @keyframes sch-flow{to{stroke-dashoffset:-15}}
+  .schemes-root .wire-label rect{fill:var(--canvas);stroke:var(--line2)}
+  .schemes-root .wire-label text{font:600 12px 'IBM Plex Sans',system-ui,sans-serif;fill:var(--muted);dominant-baseline:central;text-anchor:middle}
+  .schemes-root .wire-label.money text{fill:var(--ok)}
+  /* Линии и кружки связей (18.12.2026): кружок маленький и тихий — виден у выбранной связи, при наведении на линию и с клавиатуры */
+  .schemes-root .wires .hl.hov{opacity:1}
+  .schemes-root .wire-label.side text{font-size:11.5px}
+  .schemes-root .lk{width:calc(12px / var(--k,1));height:calc(12px / var(--k,1));border:0;background:none;display:grid;place-items:center}
+  .schemes-root .lk::before{content:"";width:calc(12px / var(--k,1));height:calc(12px / var(--k,1));box-sizing:border-box;border-radius:50%;border:calc(2px / var(--k,1)) solid var(--blue);background:var(--canvas)}
+  .schemes-root .lk[aria-pressed="true"]{background:none}
+  .schemes-root .lk[aria-pressed="true"]::before{background:var(--blue)}
+  .schemes-root .lk:focus-visible{outline-width:calc(2px / var(--k,1));outline-offset:calc(2px / var(--k,1))}
+  @media (pointer:fine){ .schemes-root .lk{opacity:0} .schemes-root .lk:hover,.schemes-root .lk:focus-visible,.schemes-root .lk.near,.schemes-root .lk[aria-pressed="true"]{opacity:1} }
+  @media (pointer:fine) and (prefers-reduced-motion:no-preference){ .schemes-root .lk{transition:opacity .12s} }
+
+  /* Рамки (группы) */
+  .schemes-root .section{position:absolute;border-radius:22px;border:1.5px solid color-mix(in srgb,var(--s) 38%,transparent);background:color-mix(in srgb,var(--s) 6%,transparent);pointer-events:none}
+  .schemes-root .section.gsel{border-color:var(--blue);border-style:dashed}
+  .schemes-root .section .st-title{position:absolute;left:10px;top:-34px;padding:4px 12px;border-radius:9px;border:0;background:color-mix(in srgb,var(--s) 22%,var(--canvas));color:var(--text);font-size:13px;font-weight:600;white-space:nowrap;line-height:1.45}
+  .schemes-root .section .st-title small{color:var(--muted);font-weight:500;margin-left:6px;font-size:13px}
+  .schemes-root .section button.st-title{pointer-events:auto;cursor:pointer;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--s) 50%,transparent)}
+
+  /* Карточки */
+  .schemes-root .node{position:absolute;display:block;isolation:isolate;text-align:left;border:1px solid var(--line2);background:var(--panel);border-radius:18px;padding:14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35);color:var(--text);-webkit-user-select:none;user-select:none;touch-action:none;transition:box-shadow .15s,border-color .15s}
+  .schemes-root .node.fill-tint{background:color-mix(in srgb,var(--c) 15%,var(--panel));border-color:color-mix(in srgb,var(--c) 60%,transparent)}
+  .schemes-root .node.shape-square{border-radius:5px}
+  .schemes-root .node.dragging{cursor:grabbing;box-shadow:0 22px 50px rgba(0,0,0,.55);z-index:5;transition:none}
+  .schemes-root .node.node.sel{box-shadow:0 0 0 4px var(--canvas),0 0 0 6px var(--blue),0 14px 36px rgba(0,0,0,.5)}
+  .schemes-root .node.linking{outline:2px solid var(--ok);outline-offset:4px}
+  .schemes-root .node .h{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+  .schemes-root .node .h i.dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
+  .schemes-root .node .h .t{margin-left:auto}
+  .schemes-root .tone{font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;white-space:nowrap}
+  .schemes-root .tone.ok{background:rgba(76,195,138,.14);color:#5ccd97}
+  .schemes-root .tone.warn{background:rgba(232,169,78,.14);color:var(--warn)}
+  .schemes-root .tone.bad{background:rgba(240,122,122,.14);color:#f59a9a}
+  .schemes-root .tone.idle{background:rgba(125,133,147,.16);color:#b4bac4}
+  .schemes-root .node .lab{display:block;font-size:12.5px;color:var(--muted);margin-top:10px}
+  .schemes-root .node .big{display:block;font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.01em;margin-top:2px;white-space:nowrap}
+  .schemes-root .node .big small{font-size:14px;font-weight:500;color:var(--dim);margin-left:4px;letter-spacing:0}
+  .schemes-root .node .bar{display:block;height:6px;border-radius:6px;background:#2d323d;margin:10px 0 0;overflow:hidden}
+  .schemes-root .node .bar i{display:block;height:100%;border-radius:6px;background:var(--c)}
+  .schemes-root .node .subs{display:flex;gap:14px;margin-top:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+  .schemes-root .node .subs b{color:var(--text);font-weight:600}
+  .schemes-root .node.biz{width:262px}
+  .schemes-root .node.biz .go{display:block;margin-top:12px;font-size:12.5px;color:var(--dim)}
+  /* Компактные формы бизнеса: только главное */
+  .schemes-root .node.biz.shape-pill{width:262px;border-radius:999px;padding:12px 24px}
+  .schemes-root .node.biz.shape-pill .big{font-size:24px;margin-top:4px}
+  .schemes-root .node.biz.shape-pill .tone{font-size:11.5px;padding:2px 8px}
+  .schemes-root .node.biz.shape-circle{width:224px;height:224px;border-radius:50%;padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px}
+  .schemes-root .node.biz.shape-circle .h{justify-content:center}
+  .schemes-root .node.biz.shape-circle .big{font-size:26px}
+  .schemes-root .node.biz.shape-circle .big small{display:block;margin:2px 0 0;font-size:13px}
+  .schemes-root .node.total{width:330px;background:linear-gradient(180deg,#1e222b,#191c23);border-color:#454d5e}
+  .schemes-root .node.total.fill-tint{background:color-mix(in srgb,var(--c) 15%,var(--panel));border-color:color-mix(in srgb,var(--c) 60%,transparent)}
+  .schemes-root .node.total .rows{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+  .schemes-root .node.total .rows span{display:block;font-size:12px;color:var(--muted)}
+  .schemes-root .node.total .rows b{display:block;font-size:18px;font-weight:700;white-space:nowrap}
+  .schemes-root .node.total .rows b.pos{color:var(--ok)}
+  .schemes-root.sums-off .node.total .rows b.pos{color:inherit}   /* 18.12.2026: суммы скрыты — по цвету не видно, в плюсе ли месяц */
+  .schemes-root .node.total .priv{display:block;margin-top:10px;font-size:12px;color:var(--dim)}
+  /* Свои фигуры */
+  .schemes-root .node.fig{width:190px;min-height:84px;display:flex;align-items:center;justify-content:center;text-align:center;border-color:var(--c);padding:14px 18px;font-weight:600;font-size:15px}
+  .schemes-root .node.fig.shape-pill{border-radius:999px;padding:14px 26px}
+  .schemes-root .node.fig.shape-circle{width:150px;height:150px;min-height:0;border-radius:50%}
+  /* 18.12.2026 (владелец: «добавь больше фигур, треугольник…»): у ромба, треугольника, шестиугольника, параллелограмма,
+     стрелки, цилиндра и звезды рамки нет — контур рисует svg, текст стоит в широкой части фигуры */
+  .schemes-root .node.fig.svgsh{background:none;border:0;box-shadow:none}
+  .schemes-root .node.fig.svgsh.sel{box-shadow:0 0 0 4px var(--canvas),0 0 0 6px var(--blue);border-radius:8px}   /* 18.12.2026 (a11y п. 11): выбор виден и при фокусе */
+  .schemes-root .node.fig.shape-diamond{width:210px;height:140px;padding:24px 44px}
+  .schemes-root .node.fig.shape-triangle{width:220px;height:170px;padding:85px 56px 10px}
+  .schemes-root .node.fig.shape-hexagon{width:220px;height:124px;padding:18px 44px}
+  .schemes-root .node.fig.shape-parallelogram{width:220px;min-height:90px;padding:16px 50px}
+  .schemes-root .node.fig.shape-arrow{width:240px;height:110px;padding:16px 78px 16px 22px}
+  .schemes-root .node.fig.shape-cylinder{width:180px;height:150px;padding:38px 18px 16px}
+  .schemes-root .node.fig.shape-star{width:220px;height:210px;padding:80px 62px 46px;font-size:13px}
+  .schemes-root .node.fig .dia{position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:visible;filter:drop-shadow(0 10px 22px rgba(0,0,0,.35))}
+  .schemes-root .node.fig .dia .shp{fill:var(--panel);stroke:var(--c);stroke-width:1.5px;stroke-linejoin:round}
+  .schemes-root .node.fig .dia .shp[fill="none"]{fill:none}
+  .schemes-root .node.fig.fill-tint .dia .shp:not([fill="none"]){fill:color-mix(in srgb,var(--c) 15%,var(--panel))}
+  .schemes-root .node .txt{display:block;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;min-width:1ch}
+  .schemes-root .node .txt[contenteditable="true"],.schemes-root .node .txt[contenteditable="plaintext-only"]{-webkit-user-select:text;user-select:text;cursor:text;box-shadow:0 0 0 2px var(--blue);border-radius:4px}
+  /* Заметки */
+  .schemes-root .node.note{width:200px;min-height:120px;border-radius:4px;border:0;background:var(--c);color:#1c1f25;font-size:14.5px;line-height:1.4;box-shadow:0 12px 26px rgba(0,0,0,.4)}
+
+  /* Плавающие элементы */
+  .schemes-root .zoom{position:absolute;right:16px;bottom:calc(16px + var(--lift,0px));display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px;z-index:4;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .schemes-root .zoom button{width:36px;height:36px;border:0;background:none;border-radius:9px;color:var(--muted);font-size:18px;display:grid;place-items:center}
+  .schemes-root .zoom output{min-width:48px;text-align:center;font-size:13px;color:var(--muted)}
+  .schemes-root .zoom svg{width:18px;height:18px}
+  /* 18.12.2026: карта доски — справа внизу над масштабом; плашка «К схемам» — у края экрана, когда схем на экране нет */
+  .schemes-root .mmap{position:absolute;right:16px;bottom:calc(72px + var(--lift,0px));z-index:4;display:flex;flex-direction:column;align-items:stretch;width:218px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .schemes-root .mmap[hidden]{display:none}
+  .schemes-root .mmap canvas{display:block;width:210px;height:128px;border-radius:9px;background:var(--canvas);cursor:pointer;touch-action:none}
+  .schemes-root .mmap.off{width:auto}
+  .schemes-root .mmap.off canvas{display:none}
+  .schemes-root .mm-h{display:flex;align-items:center;gap:8px;min-height:32px;border:0;background:none;border-radius:9px;padding:0 8px 0 9px;color:var(--muted);font-size:12.5px;font-weight:500;white-space:nowrap}
+  .schemes-root .mm-h svg{width:15px;height:15px;flex:none}
+  .schemes-root .mm-h .mm-c{margin-left:auto;transition:transform .15s}
+  .schemes-root .mm-h[aria-expanded="false"] .mm-c{transform:rotate(180deg)}
+  .schemes-root .far{position:absolute;left:0;top:0;z-index:4;display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 16px 0 12px;border-radius:999px;border:1px solid var(--blue);background:#1f2638;color:var(--text);font-size:14px;font-weight:600;white-space:nowrap;box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}
+  .schemes-root .far.on{opacity:1;visibility:visible;transition:opacity .2s}
+  .schemes-root .far svg{width:18px;height:18px;flex:none;color:var(--blue);transform:rotate(var(--a,0deg))}
+  @media (pointer:coarse){ .schemes-root .mm-h,.schemes-root .far{min-height:44px} .schemes-root .mmap{bottom:calc(80px + var(--lift,0px))} }
+  @media (hover:hover){ .schemes-root .mm-h:hover{background:var(--raised);color:var(--text)} .schemes-root .far:hover{background:#28314a} }
+  @media (prefers-reduced-motion:reduce){ .schemes-root .far,.schemes-root .far.on,.schemes-root .mm-h .mm-c{transition:none} }
+  @media (max-width:760px){ .schemes-root .mmap{display:none} }
+  .schemes-root .hint{position:absolute;left:16px;bottom:16px;z-index:4;display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px;font-size:13px;color:var(--muted);box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:calc(100% - 240px)}
+  .schemes-root .hint[hidden]{display:none}
+  .schemes-root .hint b{color:var(--text);font-weight:600}
+  .schemes-root .hint button{border:0;background:none;width:30px;height:30px;border-radius:8px;color:var(--dim);font-size:16px;flex:none}
+  .schemes-root .hint{max-width:calc(100% - 290px)}                     /* 18.12.2026: у масштаба появилась «Домой» — подсказка не заходит под него */
+  .schemes-root .tools{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);z-index:5;display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--line2);border-radius:14px;padding:5px;box-shadow:0 12px 34px rgba(0,0,0,.5);overflow-x:auto}
+  .schemes-root .tools[hidden]{display:none}
+  .schemes-root .tools .btn{min-height:38px;border-color:transparent;background:none;flex:none}
+  .schemes-root .tools .btn[aria-pressed="true"]{background:rgba(76,195,138,.16);border-color:rgba(76,195,138,.6);color:var(--ok)}
+  .schemes-root .tools .div{width:1px;height:24px;background:var(--line2);margin:0 4px;flex:none}
+  .schemes-root .tools .btn.primary{background:var(--blue);color:#0d1430}
+  .schemes-root .mode-line{position:absolute;left:50%;top:12px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);z-index:5;pointer-events:none;background:rgba(20,40,30,.92);border:1px solid rgba(76,195,138,.5);color:var(--ok);border-radius:10px;padding:6px 14px;font-size:13.5px;font-weight:500;text-align:center}
+  .schemes-root .mode-line[hidden]{display:none}
+
+  /* Панель оформления над выбранным (как в FigJam) */
+  .schemes-root .fmt{position:absolute;left:0;top:0;z-index:6;display:flex;align-items:center;gap:2px;padding:5px;background:#1f2430;border:1px solid var(--line2);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.55);width:max-content;max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none;cursor:default}
+  .schemes-root .fmt[hidden]{display:none}
+  .schemes-root .fmt .grp{display:flex;align-items:center;gap:2px;flex:none}
+  .schemes-root .fmt .sep{width:1px;height:24px;background:var(--line2);margin:0 5px;flex:none}
+  .schemes-root .fmt .sw{width:32px;height:32px;border-radius:50%;border:2px solid transparent;background:none;padding:0;display:grid;place-items:center;flex:none}
+  .schemes-root .fmt .sw::before{content:"";width:20px;height:20px;border-radius:50%;background:var(--s);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+  .schemes-root .fmt .sw[aria-pressed="true"]{border-color:var(--text)}
+  .schemes-root .fmt .fb{min-width:34px;height:34px;border-radius:9px;border:1px solid transparent;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;font-size:13px;font-weight:500;white-space:nowrap;flex:none}
+  .schemes-root .fmt .fb[aria-pressed="true"]{background:rgba(124,156,247,.18);border-color:var(--blue);color:var(--text)}
+  .schemes-root .fmt .fb svg{width:18px;height:18px}
+  .schemes-root .fmt .fb.del{color:#f3a0a0}
+  .schemes-root .fmt input{background:var(--canvas);border:1px solid var(--field);border-radius:9px;height:34px;padding:0 10px;width:170px;font-size:13.5px}
+  .schemes-root .fmt.dock{left:8px;right:8px;top:auto;bottom:116px;width:auto;max-width:none;padding-right:28px;scroll-padding-inline-end:28px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
+  @media (pointer:coarse){ .schemes-root .fmt .sw,.schemes-root .fmt .fb{min-width:44px;height:44px} .schemes-root .fmt .sw{width:44px} .schemes-root .fmt input{height:44px}
+    .schemes-root .month button,.schemes-root .zoom button,.schemes-root .x,.schemes-root .hint button{min-width:44px;min-height:44px} .schemes-root .seg button,.schemes-root .bizbar button,.schemes-root .btn,.schemes-root .tools .btn,.schemes-root .toast button{min-height:44px}
+    .schemes-root .wires .hit{stroke-width:calc(44px / var(--k,1))} .schemes-root .lk{width:calc(32px / var(--k,1));height:calc(32px / var(--k,1))} }
+
+  /* ── 18.12.2026: удобство режима правки (критика дизайна v5, доступность v5) ── */
+  /* Направляющие при перетаскивании — тонкие линии на совпавших краях и серединах */
+  .schemes-root .guides{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:7}
+  .schemes-root .guides i{position:absolute;display:block;background:#f472b6}
+  .schemes-root .guides i.v{width:calc(1px / var(--k,1));transform:translateX(-50%)}
+  .schemes-root .guides i.h{height:calc(1px / var(--k,1));transform:translateY(-50%)}
+  /* Кружки связей: с мышью видны при фокусе, выборе и наведении (линия и так нажимается); на касании — всегда, 32 px */
+  @media (pointer:fine){ .schemes-root .lk{opacity:0;transition:opacity .12s} .schemes-root .lk:focus-visible,.schemes-root .lk[aria-pressed="true"]{opacity:1;border-color:var(--blue)} }
+  @media (hover:hover) and (pointer:fine){ .schemes-root .lk:hover{opacity:1} }
+  /* Панель оформления: подпись схемы, степпер расстояния, один кружок цвета, связи */
+  .schemes-root .fmt label.fsel[hidden]{display:none}
+  .schemes-root .fmt .flab.ttl{font-size:12.5px;color:var(--text);font-weight:600;padding:0 8px 0 6px;white-space:nowrap;flex:none}
+  .schemes-root .fmt .stp{display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:9px;flex:none;margin-left:4px}
+  .schemes-root .fmt .stp .fb{color:var(--text);font-size:16px}
+  .schemes-root .fmt .stp .fb:first-child{border-radius:8px 0 0 8px}
+  .schemes-root .fmt .stp .fb:last-child{border-radius:0 8px 8px 0;border-left-color:var(--line2)}
+  .schemes-root .fmt .sw.cur{border-color:var(--line2)}
+  .schemes-root .fmt .fb.lnk .ell{display:block;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+  /* Режим правки виден по доске; рамка фокуса (белый пунктир) не похожа на рамку выбора (синее кольцо) */
+  .schemes-root .work.editing .board{--dot:#353c4a;box-shadow:inset 0 0 0 2px rgba(124,156,247,.3)}
+  .schemes-root .node.in-sel{outline:1.5px dashed color-mix(in srgb,var(--blue) 70%,transparent);outline-offset:5px}
+  /* 18.12.2026: что меняет панель — один блок или всю схему (раньше первый блок молча выбирал всю схему) */
+  .schemes-root .fmt .scope{border:1px solid var(--line2);border-radius:10px;padding:1px}
+  .schemes-root .fmt .scope .fb{height:32px}
+  .schemes-root .fmt .scope .fb[aria-pressed="true"]{background:rgba(124,156,247,.2);border-color:var(--blue)}   /* 18.12.2026 (a11y п. 5): нажатая видна рамкой, 5,9:1 */
+  @media (pointer:coarse){ .schemes-root .fmt .scope .fb{height:44px} }   /* (a11y п. 6) */
+  .schemes-root .figmenu{position:fixed;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,104px));max-width:calc(100vw - 16px);box-sizing:border-box;gap:2px;padding:6px;background:#1f2430;border:1px solid var(--line2);border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.55)}
+  .schemes-root .figmenu[hidden]{display:none}
+  .schemes-root .figmenu button{display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 2px 7px;border:1px solid transparent;background:none;border-radius:10px;color:var(--muted);font-size:11.5px;line-height:1.15;text-align:center;overflow-wrap:anywhere}
+  .schemes-root .figmenu button:hover,.schemes-root .figmenu button:focus-visible{background:rgba(124,156,247,.14);color:var(--text)}
+  .schemes-root .figmenu button svg{width:24px;height:24px}
+  @media (pointer:coarse){ .schemes-root .figmenu{grid-template-columns:repeat(4,minmax(0,92px))} .schemes-root .figmenu button{min-height:64px} }
+  .schemes-root .work.editing .node:focus-visible{outline:2px dashed var(--text);outline-offset:8px}
+  .schemes-root .work.editing .node.linking{outline:2px solid var(--ok);outline-offset:4px}
+  .schemes-root .work.editing .node.biz .go{visibility:hidden}
+  .schemes-root .work.has-subs .hint{display:none}
+  .schemes-root .tools .tgrp{display:flex;align-items:center;gap:4px;flex:none}
+  .schemes-root .work .node .tog{pointer-events:auto}                  /* кружок «+ / −» нажимается — нажатие уходит в карточку */
+  /* Блоки схемы: иерархия, мелкий текст не меньше 12,5 px, отступы, один радиус 10 внутри */
+  .schemes-root .rsum b{font-size:16px}
+  .schemes-root .node.blk .kin{font-size:20px}
+  .schemes-root .node.biz.shape-pill .tone,.schemes-root .node.blk .kstep .nm small,.schemes-root .node.blk .klh,.schemes-root .node.blk .klr small,.schemes-root .node.blk .kli small{font-size:12.5px}
+  .schemes-root .wire-label text{font-size:13px}
+  .schemes-root .work .node.blk .seg .sg[aria-pressed="true"],.schemes-root .work .node.blk .seg .sg[data-pressed="true"]{box-shadow:inset 0 0 0 1.5px var(--c)}
+  .schemes-root .node.blk .kstep{padding:8px 14px}
+  .schemes-root .node.blk .kdet{padding:0 14px 12px}
+  .schemes-root .node.blk .mrow,.schemes-root .node.blk .note-box,.schemes-root .node.blk .task{border-radius:10px}
+  .schemes-root .work .node.blk .mrows .kdet{border-radius:0 0 10px 10px}
+  .schemes-root .node.blk .kstep .track i.zero{border:0;height:2px;width:28px;min-width:28px;border-radius:2px;background:var(--field)}
+
+  /* ── Окно бизнеса поверх схемы: вырастает из карточки, уходит в неё ── */
+  .schemes-root .dlg{position:fixed;inset:auto;left:var(--dl,24px);top:var(--dt,24px);width:var(--dw,900px);height:var(--dh,600px);max-width:none;max-height:none;margin:0;padding:0;border:1px solid var(--line2);border-radius:20px;background:var(--panel);color:var(--text);box-shadow:0 30px 90px rgba(0,0,0,.65);overflow:hidden;overscroll-behavior:contain;transform-origin:var(--ox,50%) var(--oy,50%);
+    opacity:0;transition-property:opacity,transform,display,overlay;transition-duration:.2s;transition-timing-function:ease-in;transition-behavior:allow-discrete}
+  .schemes-root .dlg[open]{display:flex;flex-direction:column;opacity:1;transition-duration:.34s;transition-timing-function:var(--ease)}
+  @starting-style{ .schemes-root .dlg[open]{opacity:0} }
+  @media (prefers-reduced-motion:no-preference){
+    .schemes-root .dlg{transform:scale(.4)}
+    .schemes-root .dlg[open]{transform:none}
+    @starting-style{ .schemes-root .dlg[open]{transform:scale(.4)} }
+  }
+  .schemes-root .dlg::backdrop{background:rgb(8 10 14 / 0);transition-property:background-color,display,overlay;transition-duration:.2s;transition-behavior:allow-discrete}
+  .schemes-root .dlg[open]::backdrop{background:rgb(8 10 14 / .58);transition-duration:.34s}
+  @starting-style{ .schemes-root .dlg[open]::backdrop{background:rgb(8 10 14 / 0)} }
+  @media (prefers-reduced-motion:reduce){ .schemes-root .dlg,.schemes-root .dlg[open],.schemes-root .dlg::backdrop,.schemes-root .dlg[open]::backdrop{transition-duration:.12s} }
+  .schemes-root .dlg-in{display:flex;flex-direction:column;flex:1;min-height:0;overscroll-behavior:contain}
+  .schemes-root .dlg.compact{border-radius:18px}
+  .schemes-root .dlg-top{display:flex;align-items:center;gap:8px;padding:12px 12px 0 16px}
+  .schemes-root .bizbar{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none;padding:2px}
+  .schemes-root .bizbar button{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--muted);font-size:13.5px;font-weight:500;white-space:nowrap;flex:none}
+  .schemes-root .bizbar button i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+  .schemes-root .bizbar button[aria-current="true"]{background:var(--raised);color:var(--text);border-color:var(--c);font-weight:600}
+  .schemes-root .x{border:0;background:none;width:40px;height:40px;border-radius:10px;color:var(--muted);font-size:22px;flex:none}
+  .schemes-root .dlg-title{display:flex;align-items:center;gap:10px 14px;padding:12px 20px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .schemes-root .dlg-title h2{margin:0;font-size:21px;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;min-width:0}
+  .schemes-root .dlg-title h2 i{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none}
+  .schemes-root .dlg-title h2 small{font-size:14px;color:var(--muted);font-weight:500;white-space:nowrap}
+  .schemes-root .dlg-title h2:focus{outline:none}
+  .schemes-root .seg{display:flex;gap:2px;background:var(--canvas);border:1px solid var(--line);border-radius:10px;padding:2px}
+  .schemes-root .seg button{border:0;background:none;border-radius:8px;padding:6px 12px;font-size:13.5px;color:var(--muted);font-weight:500;min-height:32px;white-space:nowrap}
+  .schemes-root .seg button[aria-pressed="true"]{background:var(--raised);color:var(--text);font-weight:600;box-shadow:inset 0 0 0 1.5px var(--blue)}
+  .schemes-root .dlg-body{flex:1;overflow:auto;overscroll-behavior:contain;padding:18px 20px 28px}
+  .schemes-root .sh-in{animation:sch-shin .3s var(--ease)}
+  @keyframes sch-shin{from{opacity:0;transform:translateY(8px)}}
+
+  .schemes-root .cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}
+  .schemes-root .card{background:var(--canvas);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+  .schemes-root .card h3{margin:0 0 2px;font-size:14.5px;font-weight:600}
+  .schemes-root .note-box{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid rgba(232,169,78,.4);background:rgba(232,169,78,.08);border-radius:12px;padding:10px 12px;font-size:13.5px;margin-bottom:12px}
+  .schemes-root .note-box b{color:var(--warn)}
+  .schemes-root .note-box.info{border-color:var(--line2);background:var(--panel);color:var(--muted)}
+  .schemes-root .note-box .btn{min-height:32px;padding:0 12px;font-size:13px;margin-left:auto}
+
+  /* Воронка */
+  .schemes-root .funnel{display:flex;flex-direction:column}
+  .schemes-root .fstep{display:grid;grid-template-columns:92px minmax(0,1fr) 64px;align-items:center;gap:12px;border:0;background:none;border-radius:12px;padding:6px 8px;text-align:left;width:100%;min-height:44px;color:var(--text)}
+  .schemes-root .fstep .nm{font-size:13.5px;color:var(--muted)}
+  .schemes-root .fstep .track{display:flex;justify-content:center;align-items:center;height:30px}
+  .schemes-root .fstep .track i{display:block;height:100%;width:var(--w);min-width:6px;border-radius:9px;background:linear-gradient(90deg,color-mix(in srgb,var(--c) 65%,#000),var(--c),color-mix(in srgb,var(--c) 65%,#000));transform-origin:center}
+  .schemes-root .fstep .track i.zero{background:none;border:1.5px dashed var(--line2);width:34px;min-width:34px}
+  .schemes-root .fstep .n{font-size:20px;font-weight:700;text-align:right;white-space:nowrap}
+  .schemes-root .fstep[aria-expanded="true"]{background:var(--raised);box-shadow:inset 0 0 0 1.5px var(--c)}
+  .schemes-root .fstep[aria-expanded="true"] .nm{color:var(--text);font-weight:600}
+  .schemes-root .fconv{display:grid;grid-template-columns:92px minmax(0,1fr) 64px;gap:12px;padding:0 8px;font-size:12.5px;color:var(--dim);min-height:22px;align-items:center}
+  .schemes-root .fconv span{text-align:center}
+  .schemes-root .fconv.drop span{color:var(--warn);font-weight:600}
+  .schemes-root .gstep{grid-template-columns:132px minmax(0,1fr) auto}
+  .schemes-root .gstep .track{justify-content:flex-start;height:12px;background:#2d323d;border-radius:8px;overflow:hidden}
+  .schemes-root .gstep .track i{width:var(--w);min-width:0;background:var(--c);border-radius:8px;transform-origin:left}
+  .schemes-root .gstep .n{font-size:16px}
+  .schemes-root .gstep .n small{font-size:13px;color:var(--dim);font-weight:500}
+  @media (prefers-reduced-motion:no-preference){ .schemes-root .grow-in .fstep .track i{animation:sch-grow .6s var(--ease) both;animation-delay:calc(var(--i) * 55ms + .15s)} }
+  @keyframes sch-grow{from{transform:scaleX(0);opacity:.3}}
+  .schemes-root .ftotal{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+  .schemes-root .ftotal b{color:var(--text);font-size:15px}
+  .schemes-root .ftotal b.g{color:var(--ok)}
+
+  /* Деньги */
+  .schemes-root .in{font-size:30px;font-weight:700;line-height:1.1;color:var(--ok);white-space:nowrap}
+  .schemes-root .in small{font-size:14px;color:var(--dim);font-weight:500;margin-left:6px}
+  .schemes-root .pbar{height:7px;border-radius:7px;background:#2d323d;overflow:hidden;margin:10px 0 16px}
+  .schemes-root .pbar i{display:block;height:100%;border-radius:7px;background:var(--ok);transform-origin:left}
+  @media (prefers-reduced-motion:no-preference){ .schemes-root .grow-in .pbar i{animation:sch-growl .7s var(--ease) both .2s} }
+  @keyframes sch-growl{from{transform:scaleX(0)}}
+  .schemes-root .mrows{display:flex;flex-direction:column;gap:6px}
+  .schemes-root .mrow{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:2px 10px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:9px 12px;width:100%;min-height:44px;color:var(--text)}
+  .schemes-root .mrow i{grid-row:1 / span 2;width:8px;height:8px;border-radius:50%;background:var(--warn)}
+  .schemes-root .mrow.bad i{background:var(--bad)}
+  .schemes-root .mrow b{font-weight:600;font-size:14px}
+  .schemes-root .mrow .v{font-weight:700;font-size:14.5px;text-align:right;white-space:nowrap}
+  .schemes-root .mrow.bad .v{color:var(--bad)} .schemes-root .mrow.warn .v{color:var(--warn)}
+  .schemes-root .mrow .s{grid-column:2 / span 2;font-size:12.5px;color:var(--muted)}
+  .schemes-root .mrow[aria-expanded="true"]{border-color:var(--blue);background:var(--raised)}
+
+  /* Подробности */
+  .schemes-root .detail:empty{display:none}
+  .schemes-root .detail{margin-top:16px}
+  .schemes-root .dh{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;margin-bottom:12px}
+  .schemes-root .dh h3{font-size:16px;margin:0}
+  .schemes-root .dh span{font-size:13px;color:var(--muted)}
+  .schemes-root .dgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .schemes-root .tbl{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .schemes-root .tbl .tr{display:grid;grid-template-columns:minmax(0,1fr) repeat(var(--n,2),auto);gap:12px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13.5px;align-items:center}
+  .schemes-root .tbl .tr:last-child{border-bottom:0}
+  .schemes-root .tbl .th{font-size:12px;color:var(--dim);background:var(--panel)}
+  .schemes-root .tbl .tr span:not(:first-child){text-align:right;white-space:nowrap}
+  .schemes-root .tbl .empty{padding:10px 12px;font-size:13px;color:var(--muted)}
+  .schemes-root .list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .schemes-root .li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 12px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .schemes-root .li:last-child{border-bottom:0}
+  .schemes-root .li b{font-weight:600}
+  .schemes-root .li .m{font-size:12.5px;color:var(--muted);grid-column:1}
+  .schemes-root .li .v{grid-row:1 / span 2;grid-column:2;font-weight:700;white-space:nowrap}
+  .schemes-root .li .btn{grid-row:1 / span 2;grid-column:3;min-height:36px;padding:0 12px;font-size:13px}
+  .schemes-root .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+
+  .schemes-root .task{margin-top:12px;border:1px solid rgba(124,156,247,.45);background:rgba(124,156,247,.06);border-radius:14px;padding:12px;display:grid;grid-template-columns:200px minmax(0,1fr);gap:10px 12px}
+  .schemes-root .task[hidden]{display:none}
+  .schemes-root .fld{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted);min-width:0}
+  .schemes-root .fld select,.schemes-root .fld textarea{width:100%;min-width:0}
+  .schemes-root .fld[hidden]{display:none}
+  .schemes-root .fld select,.schemes-root .fld input,.schemes-root .fld textarea{background:var(--canvas);border:1px solid var(--field);border-radius:10px;padding:9px 10px;font-size:14px;color:var(--text);min-height:42px}
+  .schemes-root .fld textarea{resize:vertical;min-height:44px}
+  .schemes-root .chips{display:flex;gap:6px;flex-wrap:wrap;border:0;padding:0;margin:0;align-items:center}
+  .schemes-root .chips legend{font-size:12.5px;color:var(--muted);margin-bottom:5px;padding:0;float:left;width:100%}
+  .schemes-root .chips label{position:relative}
+  .schemes-root .chips input{position:absolute;opacity:0;inset:0;margin:0}
+  .schemes-root .chips span{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line2);font-size:13.5px;color:var(--muted)}
+  .schemes-root .chips input:checked + span{background:rgba(124,156,247,.18);border-color:var(--blue);color:var(--text);font-weight:600}
+  .schemes-root .chips input:focus-visible + span{outline:2px solid var(--blue);outline-offset:2px}
+  .schemes-root .task .row{display:flex;gap:8px;justify-content:flex-end;align-items:flex-end}
+  .schemes-root .edit-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;max-width:720px}
+  .schemes-root .edit-form .acts{grid-column:1 / -1}
+
+  .schemes-root .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);z-index:20;display:flex;align-items:center;gap:12px;background:#232a37;border:1px solid var(--line2);border-radius:12px;padding:9px 10px 9px 14px;box-shadow:0 16px 40px rgba(0,0,0,.5);font-size:14px}
+  .schemes-root .toast[hidden]{display:none}
+  .schemes-root .toast .ok{color:var(--ok);font-weight:700}
+  .schemes-root .toast button{border:0;background:none;color:var(--blue);font-weight:600;padding:6px 8px;border-radius:7px}
+  .schemes-root.editing > .toast{bottom:76px}
+  .schemes-root.editing.lifted > .toast{left:var(--toastCx,50%);max-width:var(--toastMax,calc(100vw - 32px))}   /* 18.12.2026 (тест 51б) */
+
+  /* ── Схема бизнеса на доске: каждый блок — элемент доски (решение владельца 18.12.2026) ── */
+  .schemes-root .node{z-index:1}
+  .schemes-root .node.blk{width:262px;border-radius:14px;padding:12px 14px;font-size:14px;border-color:color-mix(in srgb,var(--c) 35%,var(--line2));box-shadow:0 2px 8px rgba(0,0,0,.25);cursor:default}
+  .schemes-root .node.blk.wide{width:330px}
+  .schemes-root .node.blk.k-head{border-top:3px solid var(--c)}
+  .schemes-root .node.blk.k-step,.schemes-root .node.blk.k-metric,.schemes-root .node.blk.k-res{padding:0}
+  .schemes-root .node.blk.open{border-color:var(--c)}
+  .schemes-root .node.blk.shape-square{border-radius:4px}
+  .schemes-root .node.blk.shape-square .kstep,.schemes-root .node.blk.shape-square .rbtn{border-radius:3px}
+  .schemes-root .node.blk.fill-tint{background:color-mix(in srgb,var(--c) 13%,var(--panel));border-color:color-mix(in srgb,var(--c) 60%,transparent)}
+  .schemes-root .work.editing .node.blk{cursor:grab}
+  .schemes-root .node.blk .txt{display:inline}
+  .schemes-root .node.blk .nm .txt{display:block}
+  .schemes-root .node.blk .task textarea,.schemes-root .node.blk .task select{-webkit-user-select:text;user-select:text}
+  .schemes-root .kh{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .schemes-root .kh-t{margin:0;font-size:14.5px;font-weight:600;flex:1;line-height:1.3}
+  .schemes-root .kx{width:30px;height:30px;border-radius:8px;border:1px solid var(--line2);background:var(--raised);color:var(--text);font-size:18px;line-height:1;display:grid;place-items:center;flex:none;padding:0}
+  .schemes-root .ksub{margin:10px 0 6px;font-size:12.5px;color:var(--muted)}
+  .schemes-root .ksub.own{margin:10px 0 0;color:var(--dim)}
+  .schemes-root .node.blk .seg .sg{flex:1;border:0;background:none;border-radius:8px;padding:6px 8px;font-size:13.5px;color:var(--muted);font-weight:500;min-height:32px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
+  .schemes-root .node.blk .seg .sg[aria-pressed="true"],.schemes-root .node.blk .seg .sg[data-pressed="true"]{background:var(--raised);color:var(--text);font-weight:600;box-shadow:inset 0 0 0 1.5px var(--blue)}
+  .schemes-root .note-box.sm{font-size:12.5px;padding:8px 10px;margin:8px 0 0}
+  .schemes-root .btn.sm{min-height:32px;padding:0 11px;font-size:13px}
+  .schemes-root .kstep{display:grid;grid-template-columns:70px minmax(0,1fr) 44px 10px;align-items:center;gap:8px;width:100%;min-height:46px;padding:8px 12px;border:0;background:none;border-radius:14px;color:var(--text);text-align:left}
+  .schemes-root .kstep .nm{font-size:13px;color:var(--muted);min-width:0}
+  .schemes-root .kstep .nm small{display:block;font-size:11.5px;color:var(--dim);font-weight:400;margin-top:1px}
+  .schemes-root .kstep[aria-expanded="true"] .nm{color:var(--text);font-weight:600}
+  .schemes-root .kstep .track{display:flex;justify-content:center;align-items:center;height:22px}
+  .schemes-root .kstep .track i{display:block;height:100%;width:var(--w);min-width:6px;border-radius:7px;background:linear-gradient(90deg,color-mix(in srgb,var(--c) 65%,#000),var(--c),color-mix(in srgb,var(--c) 65%,#000))}
+  .schemes-root .kstep .track i.zero{background:none;border:1.5px dashed var(--field);width:28px;min-width:28px}
+  .schemes-root .kstep .n{font-size:17px;font-weight:700;text-align:right;white-space:nowrap}
+  .schemes-root .kstep .n small{font-size:12px;color:var(--dim);font-weight:500}
+  /* Узкое место — в самом блоке-шаге: рамка и метка второй строкой внутри блока, не на линии и не на стрелке (18.12.2026) */
+  .schemes-root .node.blk.k-step:has(small.drop){border-color:color-mix(in srgb,var(--warn) 70%,transparent)}
+  .schemes-root .kstep small.drop{grid-column:1 / -1;justify-self:start;margin-top:-4px;padding:0 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 18%,var(--panel));color:var(--warn);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap}
+  .schemes-root .kstep.met{grid-template-columns:minmax(0,1fr) auto 10px;min-height:52px}
+  .schemes-root .kstep.met .nm{font-size:13.5px;color:var(--text)}
+  .schemes-root .mbar{display:block;height:6px;margin:-2px 14px 12px;border-radius:6px;background:#2d323d;overflow:hidden}
+  .schemes-root .mbar i{display:block;height:100%;border-radius:6px;background:var(--c)}
+  .schemes-root .chev{display:block;width:10px;text-align:right}
+  .schemes-root .chev::before{content:"";display:block;width:6px;height:6px;margin-left:auto;border-right:1.5px solid var(--dim);border-bottom:1.5px solid var(--dim);transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+  .schemes-root [aria-expanded="true"] > .chev::before{transform:translateY(2px) rotate(-135deg);border-color:var(--text)}
+  .schemes-root .node.biz .go::after{content:"";display:inline-block;width:5px;height:5px;margin-left:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-3px) rotate(45deg)}
+  .schemes-root .node.biz[aria-expanded="true"] .go::after{transform:translateY(0) rotate(-135deg)}
+  .schemes-root .kdet{padding:0 12px 12px;border-top:1px solid var(--line)}
+  .schemes-root .kl{margin-top:8px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .schemes-root .klh,.schemes-root .klr{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:6px 10px;font-size:13px}
+  .schemes-root .klh{background:var(--canvas);font-size:11.5px;color:var(--dim)}
+  .schemes-root .klr{border-top:1px solid var(--line)}
+  .schemes-root .klr span:first-child{min-width:0}
+  .schemes-root .klr small{display:block;font-size:11.5px;color:var(--dim)}
+  .schemes-root .klr .num{white-space:nowrap;font-weight:600}
+  .schemes-root .klr.empty{color:var(--muted)}
+  .schemes-root .kacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .schemes-root .rsum{display:flex;flex-wrap:wrap;gap:4px 12px;padding:12px 14px 4px;font-size:12.5px;color:var(--muted)}
+  .schemes-root .rsum .kt{flex-basis:100%;margin-bottom:2px}
+  .schemes-root .rsum b{color:var(--text)}
+  .schemes-root .rsum b.g{color:var(--ok)}
+  .schemes-root .rbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:40px;padding:4px 14px 8px;border:0;background:none;color:var(--muted);font-size:12.5px;text-align:left;border-radius:0 0 14px 14px}
+  .schemes-root .rbtn[aria-expanded="true"]{color:var(--text);font-weight:600}
+  .schemes-root .kt{margin:0;font-size:14.5px;font-weight:600}
+  .schemes-root .kt small{font-size:12px;color:var(--dim);font-weight:500;margin-left:4px}
+  .schemes-root .kin{font-size:24px;font-weight:700;color:var(--ok);white-space:nowrap;line-height:1.2}
+  .schemes-root .kin small{font-size:12.5px;color:var(--dim);font-weight:500;margin-left:5px}
+  .schemes-root .node.blk .pbar{margin:8px 0 4px}
+  .schemes-root .node.blk .mrows .kdet{border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;margin-top:-7px;padding-top:6px}
+  .schemes-root .klist{display:flex;flex-direction:column;margin-top:6px}
+  .schemes-root .kli{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line)}
+  .schemes-root .kli b{display:block;font-weight:600}
+  .schemes-root .kli small{display:block;font-size:11.5px;color:var(--dim)}
+  .schemes-root .kli .v{font-weight:700;white-space:nowrap}
+  .schemes-root .kli .btn{grid-column:1 / -1;justify-self:start}
+  .schemes-root .node.blk .task{grid-template-columns:minmax(0,1fr);padding:10px;margin-top:10px}
+  .schemes-root .node.blk .task .row{justify-content:flex-start;flex-wrap:wrap}
+  .schemes-root .node.blk .fld textarea{min-height:66px}
+  /* Карточка: «+» / «−» снизу — открыта ли схема */
+  .schemes-root .node .tog{position:absolute;left:50%;bottom:-13px;transform:translateX(-50%);width:26px;height:26px;border-radius:50%;background:var(--raised);border:1.5px solid var(--c);color:var(--text);display:grid;place-items:center;font-size:16px;font-weight:600;line-height:1;z-index:2;pointer-events:none}
+  .schemes-root .node.total .tog{top:-13px;bottom:auto}
+  .schemes-root .node[aria-expanded="true"] .tog{background:var(--c);color:#10131a}
+  .schemes-root .work.editing .node .tog{display:none}
+  /* Появление и уход блоков схемы */
+  @media (prefers-reduced-motion:no-preference){
+    .schemes-root .node.b-in{animation:sch-kin .36s var(--ease) both;animation-delay:calc(var(--d, 0) * 35ms)}
+    .schemes-root .node.b-in[data-of="total"]{animation-name:sch-kinUp}
+    .schemes-root .node.b-out{opacity:0;transform:translateY(-8px);transition:opacity .18s ease-in,transform .18s ease-in}
+  }
+  .schemes-root .node.b-out{pointer-events:none;visibility:hidden}
+  @media (prefers-reduced-motion:no-preference){ .schemes-root .node.b-out{visibility:visible} }
+  @keyframes sch-kin{from{opacity:0;transform:translateY(-12px)}}
+  @keyframes sch-kinUp{from{opacity:0;transform:translateY(12px)}}
+  /* Доля на связи к узкому месту — цветом предупреждения */
+  .schemes-root .wire-label.drop text{fill:var(--warn)}
+  .schemes-root .wire-label.drop rect{stroke:rgba(232,169,78,.6)}
+  /* Выбор «что показывает блок» и план в панели оформления */
+  .schemes-root .fmt label.fsel{display:flex;align-items:center;gap:6px;flex:none}
+  .schemes-root .fmt select{background:var(--canvas);border:1px solid var(--field);border-radius:9px;height:34px;padding:0 8px;font-size:13px;max-width:230px}
+  .schemes-root .fmt input[type="number"]{width:86px}
+  .schemes-root .fmt .flab{font-size:12px;color:var(--dim);padding-left:4px}
+  .schemes-root .tools .tctx{font-size:12.5px;color:var(--muted);padding:0 2px 0 6px;white-space:nowrap;flex:none}
+  @media (pointer:coarse){ .schemes-root .kx{width:44px;height:44px} .schemes-root .btn.sm{min-height:44px} .schemes-root .kstep{min-height:48px} .schemes-root .rbtn{min-height:44px} .schemes-root .chips span{min-height:44px} .schemes-root .fld select{min-height:44px} .schemes-root .node.blk .seg .sg{min-height:44px} .schemes-root .fmt select{height:44px} }
+
+  /* Наведение — только с мышью (на телефоне не «залипает») */
+  @media (hover:hover){
+    .schemes-root .month button:hover{background:var(--raised);color:var(--text)}
+    .schemes-root .btn:hover{background:var(--raised)}
+    .schemes-root .btn.primary:hover{background:#93aefa}
+    .schemes-root .btn.ghost:hover{color:var(--text);background:var(--raised)}
+    .schemes-root .node:hover{box-shadow:0 14px 36px rgba(0,0,0,.5)}
+    .schemes-root .node.biz:hover,.schemes-root .node.total:hover{border-color:#525b6e}
+    .schemes-root .node.biz.fill-tint:hover{border-color:var(--c)}
+    .schemes-root .node.biz:hover .go{color:var(--blue)}
+    .schemes-root .wires .hit:hover + .hl{opacity:1}
+    .schemes-root .zoom button:hover,.schemes-root .hint button:hover{background:var(--raised);color:var(--text)}
+    .schemes-root .seg button:hover{color:var(--text)}
+    .schemes-root .x:hover{background:var(--raised);color:var(--text)}
+    .schemes-root .bizbar button:hover{color:var(--text);border-color:var(--line2)}
+    .schemes-root .fstep:hover,.schemes-root .mrow:hover,.schemes-root .kstep:hover{background:var(--raised)}
+    .schemes-root .kx:hover{border-color:var(--c)}
+    .schemes-root .node.blk:hover{box-shadow:0 4px 14px rgba(0,0,0,.35)}
+    .schemes-root .node.blk .seg .sg:hover{color:var(--text)}
+    .schemes-root .rbtn:hover{color:var(--text)}
+    .schemes-root .node.biz:hover .tog,.schemes-root .node.total:hover .tog{border-color:var(--text)}
+    .schemes-root .fmt .fb:hover{background:var(--raised);color:var(--text)}
+    .schemes-root .fmt .sw:hover{border-color:#6a7385}
+    .schemes-root .toast button:hover{background:rgba(124,156,247,.14)}
+  }
+  @media (prefers-reduced-motion:reduce){ .schemes-root .sh-in{animation:none} .schemes-root .node{transition:none} }
+  /* ── 18.12.2026: проект → направления. У проекта — полоса цвета сверху, внизу «Направления · N»: свернуть и показать ── */
+  .schemes-root .node.biz.proj{border-top:3px solid var(--c);cursor:pointer}
+  .schemes-root .work.editing .node.biz.proj{cursor:grab}
+  .schemes-root .node .subs:empty{display:none}
+  .schemes-root .node.proj .dirs{display:flex;align-items:center;gap:8px;width:calc(100% + 32px);min-height:40px;margin:12px -16px -14px;padding:0 16px;border:0;border-top:1px solid var(--line);border-radius:0 0 17px 17px;background:none;color:var(--muted);font-size:13px;font-weight:600;line-height:1.2;text-align:left;cursor:pointer}
+  .schemes-root .node.proj .dirs::after{content:"";width:6px;height:6px;margin-left:auto;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+  .schemes-root .node.proj .dirs.shut::after{transform:rotate(-45deg)}
+  .schemes-root .node.proj .dirs.none{color:var(--dim);font-weight:500;cursor:inherit}
+  .schemes-root .node.proj .dirs.none::after,.schemes-root .work.editing .node.proj .dirs::after{display:none}
+  .schemes-root .work.editing .node.proj .dirs{cursor:inherit}
+  .schemes-root .node.proj.shape-square .dirs{border-radius:0 0 4px 4px}
+  .schemes-root .node.proj.shape-pill .dirs,.schemes-root .node.proj.shape-circle .dirs{width:auto;margin:8px auto 0;min-height:32px;padding:0 12px;border:1px solid var(--line2);border-radius:999px}
+  .schemes-root .node.proj .dirs:focus-visible{outline-offset:-3px}
+  @media (pointer:coarse){ .schemes-root .node.proj .dirs{min-height:44px} }
+  @media (hover:hover){ .schemes-root .node.proj:hover .dirs:not(.none){color:var(--text)} .schemes-root .work:not(.editing) .node.proj .dirs:not(.none):hover{background:var(--raised)} }
+  @media (prefers-reduced-motion:reduce){ .schemes-root .node.proj .dirs::after{transition:none} }
+
+  @media (max-width:900px){
+    .schemes-root .cols{grid-template-columns:1fr}
+    .schemes-root .dgrid{grid-template-columns:1fr}
+  }
+  @media (max-width:760px){
+    .schemes-root .top{padding:10px 12px;gap:8px}
+    .schemes-root .top h1{flex:1 1 auto}
+    .schemes-root .top .grow{display:none}
+    .schemes-root .top #editBtn{order:1} .schemes-root .top #sumsBtn{order:2}   /* телефон: «Править доску» и «Показать суммы» — второй строкой */
+    .schemes-root .hint{display:none}
+    .schemes-root .zoom{bottom:12px;right:12px}
+    .schemes-root .tools{bottom:64px}
+    .schemes-root.editing > .toast{bottom:172px}
+    .schemes-root .dlg{left:0;top:0;width:100%;height:100dvh;max-height:100dvh;border:0;border-radius:0}
+    .schemes-root .dlg-top{padding:max(10px,env(safe-area-inset-top)) 8px 0 12px}
+    .schemes-root .dlg-title{padding:10px 14px 12px}
+    .schemes-root .dlg-title h2{font-size:18px;flex:1}
+    .schemes-root .dlg-title .seg{flex-basis:100%}
+    .schemes-root .seg button{flex:1}
+    .schemes-root .dlg-body{padding:14px 12px max(28px,env(safe-area-inset-bottom))}
+    .schemes-root .card{padding:12px}
+    .schemes-root .fstep{grid-template-columns:76px minmax(0,1fr) 50px;gap:8px;padding:6px 4px}
+    .schemes-root .gstep{grid-template-columns:108px minmax(0,1fr) auto}
+    .schemes-root .fconv{grid-template-columns:1fr;padding:0 4px}
+    .schemes-root .fconv span:first-child,.schemes-root .fconv span:last-child{display:none}
+    .schemes-root .task{grid-template-columns:minmax(0,1fr)}
+    .schemes-root .li{grid-template-columns:minmax(0,1fr) auto}
+    .schemes-root .li .btn{grid-column:1 / -1;grid-row:auto;justify-self:start;margin-top:6px}
+    .schemes-root .edit-form{grid-template-columns:1fr}
+  }
+
+
+/* ── CRM (18.12.2026): доска внутри сайта ── */
+/* «Схемы» на всю высоту: страница без прокрутки, на телефоне — над нижним меню (Layout.tsx, schemesRoute) */
+.app-shell.schemes-shell{height:calc(100dvh - env(safe-area-inset-top,0px))}
+.schemes-root .work{height:100%}
+/* Tailwind обнуляет жирность заголовков — у прототипа она по умолчанию */
+.schemes-root .dlg-title h2,.schemes-root .dh h3{font-weight:700}
+/* Общий .dragging сайта (index.css) делает элемент полупрозрачным и меньше — у карточки при перетаскивании так не надо */
+.schemes-root .node.dragging{opacity:1;transform:none}
+/* Рамка фокуса — цвета доски (сайт красит .btn:focus-visible своим цветом) */
+.schemes-root .btn:focus-visible{outline-color:var(--blue)}
+/* Грузим другой месяц */
+.schemes-root.loading-month .board{opacity:.6;transition:opacity .2s}
+/* Режим проверки (localStorage 'schemes-debug' = '1') */
+.schemes-root .dbg{font-size:12.5px;font-weight:600;color:var(--warn);border:1px dashed var(--warn);border-radius:8px;padding:3px 8px;white-space:nowrap}
+.schemes-root .dbg[hidden]{display:none}
+
+/* Кнопка «Сообщить о проблеме» (FeedbackButton) не закрывает масштаб, карту и панель правки:
+   компьютер — круг 48px у правого нижнего угла (масштаб и карта левее на --fab-r);
+   телефон и планшет (<993px) — язычок 24px у правого края (масштаб, карта и панель правки отступают от края),
+   а нижнее меню CRM (--nav-h) — под доской: тост выше него */
+.schemes-root{--fab-r:64px;--nav-h:0px}
+@media (max-width:992px){ .schemes-root{--fab-r:28px;--nav-h:calc(52px + max(10px,env(safe-area-inset-bottom,0px)))} }
+.schemes-root .zoom,.schemes-root .mmap{right:calc(16px + var(--fab-r))}
+.schemes-root .hint{max-width:calc(100% - 290px - var(--fab-r))}
+.schemes-root .toast{bottom:calc(24px + var(--nav-h))}
+.schemes-root.editing > .toast{bottom:calc(76px + var(--nav-h))}
+@media (max-width:992px){
+  .schemes-root .tools{max-width:calc(100% - 24px - 2 * var(--fab-r))}
+  .schemes-root .toast{max-width:calc(100vw - 64px)}
+}
+@media (max-width:760px){
+  .schemes-root .zoom{right:calc(12px + var(--fab-r))}
+  .schemes-root.editing > .toast{bottom:calc(172px + var(--nav-h))}
+}
