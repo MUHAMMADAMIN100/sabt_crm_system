@@ -1,6 +1,9 @@
-import { IsBoolean, IsEnum, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import {
+  IsBoolean, IsEnum, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min,
+} from 'class-validator';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { FIRST_PERIOD_ERRORS } from '../smm-first-period.logic';
 
 export enum FinanceProjectDirection {
   SMM = 'smm',
@@ -32,7 +35,9 @@ export class CreateProjectDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000)
   note?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsISO8601()
+  /** Ревью 18.12.2026: несуществующий день («2026-02-30») — отказ 400, а не
+   *  ошибка базы 500. */
+  @ApiPropertyOptional() @IsOptional() @IsISO8601({ strict: true }, { message: 'Не понял дату контракта' })
   contractDate?: string;
 
   @ApiPropertyOptional() @IsOptional() @IsBoolean()
@@ -50,17 +55,37 @@ export class CreateProjectDto {
   retentionMonths?: number | null;
 
   /** SMM, «Ждём первую оплату» (решение владельца 18.12.2026): когда ждём
-   *  деньги за первый цикл. null — очистить (срок по дате контракта). */
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsISO8601()
+   *  деньги за первый цикл. null — очистить (срок по дате контракта).
+   *  Ревью 18.12.2026: только дата ГГГГ-ММ-ДД — с временем отказ (обрезка
+   *  времени сдвинула бы день относительно Душанбе), «2026-12», «20261220» и
+   *  неделя — тоже отказ, а не молча пусто. "" — null. */
+  @ApiPropertyOptional({ nullable: true })
+  @Transform(({ value }) => (value === '' ? null : value))
+  @IsOptional()
+  @IsISO8601({ strict: true }, { message: FIRST_PERIOD_ERRORS.badDueDate })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: FIRST_PERIOD_ERRORS.badDueDate })
   firstDueDate?: string | null;
 
   /** SMM, сумма за первый неполный месяц (18.12.2026). null или 0 — полный
-   *  тариф. */
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0)
+   *  тариф. Строка из формы — числом, "" — null (ревью 18.12.2026). */
+  @ApiPropertyOptional({ nullable: true })
+  @Transform(({ value }) => toNumberOrNull(value))
+  @IsOptional() @IsNumber({}, { message: 'Сумма за первый месяц — числом' }) @Min(0)
   firstPeriodAmount?: number | null;
 
   /** SMM, «дальше ждём оплату N-го числа каждого месяца» (18.12.2026), 1..31.
-   *  null — как раньше: от даты прошлой оплаты. */
-  @ApiPropertyOptional({ nullable: true }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(31)
+   *  null — как раньше: от даты прошлой оплаты. Только целое число (строка
+   *  цифр из формы — числом); 1.5, 0, 32 — отказ. */
+  @ApiPropertyOptional({ nullable: true })
+  @Transform(({ value }) => toNumberOrNull(value))
+  @IsOptional() @IsInt({ message: 'День оплаты — целое число от 1 до 31' }) @Min(1) @Max(31)
   payDay?: number | null;
+}
+
+/** Число из тела запроса (ревью 18.12.2026): "" и null — null, строка с
+ *  числом — число, остальное — как есть (его отклонит проверка). */
+function toNumberOrNull(value: unknown): unknown {
+  if (value === '' || value === null) return null;
+  if (typeof value === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(value)) return Number(value);
+  return value;
 }

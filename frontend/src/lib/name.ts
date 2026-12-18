@@ -23,31 +23,27 @@ const PATRONYMIC_PARTICLE = /^(угли|оглы|огли|кызы|кизи|ugli
  * Имя без отчества (решение владельца 18.12.2026: «у менеджеров не обязательно
  * полное имя: только имя и фамилию»). Порядок слов в базе бывает разный —
  * «Имя Фамилия Отчество» и «Фамилия Имя Отчество», — поэтому слова не
- * переставляем: убираем отчество и оставляем первые два слова.
+ * переставляем. Ревью 18.12.2026: убираем ТОЛЬКО последнее слово, если это
+ * отчество (или «имя отца + угли/оглы/кызы» в конце), иначе оставляем все
+ * слова — раньше брались первые два и фамилия терялась:
  *   «Рохила Шоева Сирожиддиновна» → «Рохила Шоева»
  *   «Шоев Сироджиддин Хабибуллоевич» → «Шоев Сироджиддин»
+ *   «Рашидов Анвар Акмал угли» → «Рашидов Анвар»
+ *   «Мухаммад Амин Бобоев» → как есть (было «Мухаммад Амин»);
+ *   «Самад Рустам Мирзозода» → как есть: «-зода» — фамилия, не отчество;
  *   «Сабрина Облокулова» → как есть; «Самад» → «Самад»; пусто → ''.
  * Два слова и меньше не трогаем: «Иван Богданович» может быть и фамилией.
- * Первое слово отчеством не считаем никогда.
  */
 export function firstLastName(full?: string | null): string {
   const parts = String(full ?? '').trim().split(/\s+/).filter(Boolean)
   if (parts.length <= 2) return parts.join(' ')
   const key = (w: string) => w.toLowerCase().replace(/ё/g, 'е').replace(/[’ʻʼ`]/g, "'")
-  const drop = new Set<number>()
-  parts.forEach((w, i) => {
-    if (i === 0) return
-    const k = key(w)
-    if (PATRONYMIC_PARTICLE.test(k)) {
-      drop.add(i)
-      if (i - 1 > 0) drop.add(i - 1)
-    } else if (k.length > 4 && PATRONYMIC_END.test(k)) {
-      drop.add(i)
-    }
-  })
-  const kept = parts.filter((_, i) => !drop.has(i))
-  // Почти всё похоже на отчество (странная запись) — просто первые два слова.
-  return (kept.length >= 2 ? kept : parts).slice(0, 2).join(' ')
+  const last = key(parts[parts.length - 1])
+  // «… Акмал угли»: частица и имя отца перед ней; остаться должно хотя бы
+  // два слова (имя и фамилия), иначе не трогаем.
+  if (PATRONYMIC_PARTICLE.test(last)) return (parts.length >= 4 ? parts.slice(0, -2) : parts).join(' ')
+  if (last.length > 4 && PATRONYMIC_END.test(last)) return parts.slice(0, -1).join(' ')
+  return parts.join(' ')
 }
 
 /** Return "Вы" when the name belongs to the current user, otherwise shortened. */

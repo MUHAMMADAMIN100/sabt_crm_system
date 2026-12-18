@@ -468,6 +468,28 @@ describe('Планирование: SMM — первый неполный мес
     expect(byId(jan, 'fc-p-alm-2027-01')).toMatchObject({ date: '2027-01-10', amount: 8300 });
   });
 
+  it('без дня оплаты: декабрь оплачен 5 января — январь 8 300 на 14-е (день договора) не пропадает', () => {
+    // Ревью 18.12.2026: раньше январь терялся — у 5 клиентов Алмоси 41 500.
+    const projects = [almusi({ firstDueDate: '2027-01-05', payDay: null })];
+    const planned = [{ id: 'pl', projectId: 'p-alm', ym: '2026-12', partNo: 1, dueDate: '2027-01-05', status: 'received', amount: 4150 }];
+    const jan = month('2027-01', { projects, planned });
+    expect(byId(jan, 'fc-p-alm-2026-12')).toBeUndefined();
+    expect(byId(jan, 'fc-p-alm-2027-01')).toMatchObject({ date: '2027-01-14', amount: 8300 });
+    expect(byId(month('2027-02', { projects, planned }), 'fc-p-alm-2027-02')).toMatchObject({ date: '2027-02-14', amount: 8300 });
+  });
+
+  it('договор 31-го: в феврале — 28-е, в марте снова 31-е', () => {
+    const projects = [almusi({ contractDate: '2026-12-31', firstPeriodAmount: 270, firstDueDate: null, payDay: null })];
+    expect(byId(month('2027-02', { projects }), 'fc-p-alm-2027-02')).toMatchObject({ date: '2027-02-28', amount: 8300 });
+    expect(byId(month('2027-03', { projects }), 'fc-p-alm-2027-03')).toMatchObject({ date: '2027-03-31', amount: 8300 });
+  });
+
+  it('план более позднего месяца уже стоит — более ранний цикл не прогнозируем (как сервер)', () => {
+    const planned = [{ id: 'pf', projectId: 'p-alm', ym: '2027-02', partNo: 1, dueDate: '2027-02-01', status: 'expected', amount: 8300 }];
+    expect(byId(month('2027-01', { planned }), 'fc-p-alm-2027-01')).toBeUndefined();
+    expect(byId(month('2027-03', { planned }), 'fc-p-alm-2027-03')).toMatchObject({ date: '2027-03-01', amount: 8300 });
+  });
+
   it('проект без новых полей — как раньше: тариф на день договора', () => {
     const items = month('2027-01', { projects: [almusi({ firstPeriodAmount: null, firstDueDate: null, payDay: null })] });
     expect(byId(items, 'fc-p-alm-2027-01')).toMatchObject({ date: '2027-01-14', amount: 8300 });

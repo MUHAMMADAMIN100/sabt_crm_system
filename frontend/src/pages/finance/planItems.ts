@@ -4,7 +4,7 @@
 // одно, меняйте и другое.
 import { formatDate, money, monthLabel, pluralRu, shiftYm } from './finlib';
 import { firstLastName } from '@/lib/name';
-import { forecastCyclesIn, hasFirstPeriodRules, isFirstPeriodCycle } from './smmFirstPeriod';
+import { firstCycleYm, forecastCyclesIn, hasFirstPeriodRules, isFirstPeriodCycle } from './smmFirstPeriod';
 
 // Проект «зарабатывает» — как на бэкенде (isEarningFinanceProject): не архивный
 // и статус не в [lead, paused, done, archived]. Плановые доходы проектов на
@@ -277,9 +277,14 @@ export function buildMonthItems(src: PlanSources): any[] {
       // следующем месяце), дальше — тариф каждого месяца на payDay. Цикл
       // закрывает свой план (план любого статуса с тем же месяцем) или
       // поступление без плана в месяце срока. Без этих полей — как раньше.
-      if (proj.direction === 'smm' && hasFirstPeriodRules(proj)) {
+      // Без даты договора правил нет (как calendarPays на сервере: там прогноз
+      // тогда на 1-е число) — прогноз по-старому (ревью 18.12.2026).
+      if (proj.direction === 'smm' && hasFirstPeriodRules(proj) && firstCycleYm(proj)) {
         for (const c of forecastCyclesIn(proj, calYm, startYm)) {
-          const hasPlan = src.planned.some((p: any) => p.projectId === proj.id && p.ym === c.ym);
+          // Цикл закрыт своим планом; цикл раньше уже стоящего плана — пробел
+          // истории (клиент платил от даты оплаты, потом задали день оплаты):
+          // его не прогнозируем, как и сервер (18.12.2026).
+          const hasPlan = src.planned.some((p: any) => p.projectId === proj.id && String(p.ym) >= c.ym);
           const paidTx = src.txItems.some((t: any) => t.status !== 'cancelled' && t.type === 'income'
             && t.projectId === proj.id && !planTxIds.has(t.id) && String(t.date || '').slice(0, 7) === calYm);
           if (hasPlan || paidTx || !(c.amount > 0)) continue;

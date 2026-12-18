@@ -11,7 +11,7 @@ import { financeApi, smmPaymentsApi, usersApi } from '@/services/api.service';
 import { useSmmManagers } from './SmmManagerCell';
 import { firstLastName } from '@/lib/name';
 import { exactSmmProject, freeSmmProjects, suggestFor } from './smmSuggest';
-import { firstPeriodLabel, firstPeriodRange, monthGen, payDayOf } from './smmFirstPeriod';
+import { FIRST_PERIOD_ERRORS, firstPeriodLabel, firstPeriodRange, monthGen, payDayOf } from './smmFirstPeriod';
 
 // QA 17.12.2026: непонятная сумма («1234,567», «0.125», «-500») раньше молча
 // сохранялась нулём (`parseAmount(s) || 0`). Теперь: пусто — как раньше 0,
@@ -27,13 +27,16 @@ const BAD_AMOUNT = 'Не понял сумму';
 const BAD_BORDER: CSSProperties = { borderColor: 'var(--red)' };
 
 /** Поле суммы: непонятное число — красная рамка и подсказка «Не понял сумму». */
-function AmountInput({ id, value, onChange, placeholder, ariaLabel, style, hint = true, describedBy }: {
+function AmountInput({ id, value, onChange, placeholder, ariaLabel, style, hint = true, describedBy, invalid }: {
   value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string;
   style?: CSSProperties; hint?: boolean;
   /** id поля — для видимой подписи <label htmlFor> (18.12.2026). */
   id?: string;
   /** Подсказки под полем (id через пробел) — читаются вместе с полем. */
   describedBy?: string;
+  /** Сумма понятна, но не подходит (больше тарифа, 18.12.2026) — красная
+   *  рамка; текст ошибки — в describedBy. */
+  invalid?: boolean;
 }) {
   const hintId = useId();
   const bad = badAmount(value);
@@ -41,8 +44,8 @@ function AmountInput({ id, value, onChange, placeholder, ariaLabel, style, hint 
   return (
     <>
       <input id={id} inputMode="decimal" value={value} placeholder={placeholder} aria-label={ariaLabel}
-        aria-invalid={bad || undefined} aria-describedby={described || undefined}
-        style={bad ? { ...style, ...BAD_BORDER } : style}
+        aria-invalid={bad || invalid || undefined} aria-describedby={described || undefined}
+        style={bad || invalid ? { ...style, ...BAD_BORDER } : style}
         onChange={(e) => onChange(e.target.value)} />
       {bad && hint && <span id={hintId} className="mini neg">{BAD_AMOUNT}</span>}
     </>
@@ -140,6 +143,14 @@ function ProjectHistory({ projectId }: { projectId: string }) {
 /** Дни для «Дальше — каждый месяц». */
 const PAY_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 
+/** Сервер не смог поставить план первого месяца (ревью 18.12.2026): в месяце
+ *  несколько ожидаемых оплат или договор перенесли в месяц, где план уже есть, —
+ *  карточка сохранена, план владелец правит сам. */
+export const FIRST_PLAN_SKIPPED = 'Карточка сохранена, но ожидаемую оплату первого месяца поправить не удалось: в месяце несколько оплат. Проверьте её в «Планировании»';
+function warnFirstPlan(res: any) {
+  if (res?.firstPeriodPlan === 'skipped') toast(FIRST_PLAN_SKIPPED, { duration: 8000 });
+}
+
 /** Проект/клиент. direction без возможности смены — со страниц направлений. */
 export function ProjectFormModal({ project, direction, paidLife, onClose }: {
   project?: FinProject; direction?: string;
@@ -175,23 +186,56 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
   const initFirstDue = project?.firstDueDate ? String(project.firstDueDate).slice(0, 10) : '';
   const initFirstAmount = Number(project?.firstPeriodAmount) > 0 ? Number(project!.firstPeriodAmount) : null;
   const initPayDay = project ? payDayOf(project) : null;
+  // Дата первой оплаты, совпавшая с датой договора, — то же, что пусто (как в save):
+  // иначе правка одного названия слала бы firstDueDate: null (ревью 18.12.2026).
+  const initFirstDueSent = initFirstDue && initFirstDue !== String(project?.contractDate ?? '').slice(0, 10) ? initFirstDue : null;
   const [firstDue, setFirstDue] = useState(initFirstDue);
   const [payDay, setPayDay] = useState(initPayDay != null ? String(initPayDay) : '');
   const [firstOn, setFirstOn] = useState(initFirstAmount !== null);
   const [firstAmount, setFirstAmount] = useState(initFirstAmount !== null ? String(initFirstAmount) : '');
-  // Клиент уже платил — первая оплата позади, «Ждём оплату» не нужна.
-  const hasPaid = !!project?.cycleAnchor || (Number(paidLife) || 0) > 0;
+  // Клиент уже платил — первая оплата позади, «Ждём оплату» не нужна. Из
+  // «Настроек» сумма оплат не приходит (paidLife) — смотрим полученные планы
+  // проекта (ревью 18.12.2026).
+  const needPlans = isEdit && dir === 'smm' && paidLife === undefined && !project?.cycleAnchor;
+  const plansQ = useQuery({
+    queryKey: ['finance', 'planned-payments', { projectId: project?.id }],
+    queryFn: () => financeApi.plannedPayments({ projectId: project!.id }),
+    enabled: needPlans,
+  });
+  const paidByPlans = needPlans && Array.isArray(plansQ.data)
+    && plansQ.data.some((x: any) => x?.projectId === project?.id && x?.status === 'received');
+  const hasPaid = !!project?.cycleAnchor || (Number(paidLife) || 0) > 0 || paidByPlans;
+  // Первый месяц — при любой дате договора (с 1-го — тоже: скидка на первый
+  // месяц, 18.12.2026). Дату договора стёрли — сумму не теряем: просим дату.
   const range = dir === 'smm' ? firstPeriodRange({ tariff: num(tariff), contractDate }) : null;
-  const firstUsed = firstOn && !!range;
+  const firstUsed = dir === 'smm' && firstOn;
   const firstAmountEmpty = firstUsed && !(num(firstAmount) > 0) && !badAmount(firstAmount);
-  const firstAmountBad = firstUsed && (badAmount(firstAmount) || !(num(firstAmount) > 0));
+  // Ревью 18.12.2026: опечатка 41 500 вместо 4 150 — больше тарифа, не сохраняем.
+  const firstAmountOver = firstUsed && !badAmount(firstAmount) && num(firstAmount) > num(tariff) + 0.005;
+  const firstAmountBad = firstUsed && (badAmount(firstAmount) || !(num(firstAmount) > 0) || firstAmountOver);
+  // «Ждём оплату», которая уйдёт на сервер: скрытое поле — прежнее значение.
+  const sentFirstDue = hasPaid ? (initFirstDueSent ?? '') : firstDue;
+  const firstDueEarly = dir === 'smm' && !!sentFirstDue && !!contractDate && sentFirstDue < contractDate;
+  // Поля первого месяца без даты договора не действуют — просим дату.
+  const needContract = dir === 'smm' && !contractDate
+    && (firstUsed || !!sentFirstDue || payDay !== '');
+  const firstRulesBad = firstAmountBad || firstDueEarly || needContract;
+  // Ревью 18.12.2026: с суммой первого месяца или своей «Ждём оплату» месяцы
+  // дальше календарные — без дня оплаты ждём в день договора (как на сервере,
+  // monthlyDueDay), а не «от даты прошлой оплаты».
+  const contractDay = /^\d{4}-\d{2}-\d{2}$/.test(contractDate) ? Number(contractDate.slice(8, 10)) : null;
+  const byContractDay = dir === 'smm' && contractDay !== null
+    && (firstUsed || (!!sentFirstDue && sentFirstDue !== contractDate));
   const contractId = useId();
+  const contractErrId = useId();
   const firstDueId = useId();
   const firstDueHintId = useId();
+  const firstDueErrId = useId();
   const payDayId = useId();
   const firstAmountId = useId();
   const firstNextId = useId();
   const firstErrId = useId();
+  const firstOverId = useId();
   // Значения, с которыми форма открылась, — в том же виде, что уйдут на сервер.
   const [initialValues] = useState<Record<string, unknown>>(() => {
     const d = project?.direction ?? direction ?? 'smm';
@@ -202,9 +246,7 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
       multiMonth: d === 'design' ? !!project?.multiMonth : false,
       retentionMonths: (d === 'smm' || d === 'maintenance') ? (rm === '' ? null : Number(rm)) : null,
       status: project?.status ?? 'active',
-      // Дата первой оплаты, совпавшая с датой договора, — то же, что пусто (как в save):
-      // иначе правка одного названия слала бы firstDueDate: null (ревью 18.12.2026).
-      firstDueDate: initFirstDue && initFirstDue !== String(project?.contractDate ?? '').slice(0, 10) ? initFirstDue : null,
+      firstDueDate: initFirstDueSent,
       firstPeriodAmount: initFirstAmount,
       payDay: initPayDay,
     };
@@ -212,7 +254,7 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
 
   const tariffBad = badAmount(tariff);
   async function save() {
-    if (!name.trim() || tariffBad || firstAmountBad || busy) return;
+    if (!name.trim() || tariffBad || firstRulesBad || busy) return;
     setBusy(true);
     try {
       const recurring = dir === 'smm' || dir === 'maintenance';
@@ -239,9 +281,10 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
         // правка тарифа делала клиента «бессрочным», снимала паузу и
         // сбрасывала дату цикла оплаты (сервер сбрасывает её при новой дате договора).
         for (const k of Object.keys(p)) if (p[k] === initialValues[k]) delete p[k];
-        if (Object.keys(p).length) await financeApi.updateProject(project.id, p);
+        if (Object.keys(p).length) warnFirstPlan(await financeApi.updateProject(project.id, p));
       } else {
         const created = await financeApi.createProject(p);
+        warnFirstPlan(created);
         // Связь с проектом SMM — сразу, а не только по названию: так она
         // держится и после переименования одного из них.
         if (linkTo && created?.id) {
@@ -262,7 +305,7 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
     <FinModal title={isEdit ? 'Проект' : 'Новый проект'} onClose={onClose} width={460}
       footer={<>
         <button className="btn ghost" onClick={onClose}>Отмена</button>
-        <button className="btn primary" disabled={!name.trim() || tariffBad || firstAmountBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
+        <button className="btn primary" disabled={!name.trim() || tariffBad || firstRulesBad || busy} onClick={save}>{busy ? 'Сохраняю…' : isEdit ? 'Сохранить' : 'Добавить'}</button>
       </>}>
       <div className="field"><label>Название</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
       {shownSmm.length > 0 && (
@@ -289,7 +332,15 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
         </p>
       )}
       <div className="form-grid">
-        <div className="field"><label htmlFor={contractId}>Дата контракта</label><input id={contractId} type="date" value={contractDate} onChange={(e) => setContractDate(e.target.value)} /></div>
+        <div className="field"><label htmlFor={contractId}>Дата контракта</label>
+          {/* Без даты договора первый месяц и день оплаты не действуют (18.12.2026). */}
+          <input id={contractId} type="date" value={contractDate} onChange={(e) => setContractDate(e.target.value)}
+            aria-invalid={needContract || (hasPaid && firstDueEarly) || undefined}
+            aria-describedby={needContract || (hasPaid && firstDueEarly) ? contractErrId : undefined}
+            style={needContract || (hasPaid && firstDueEarly) ? BAD_BORDER : undefined} />
+          {needContract && <span id={contractErrId} className="mini neg">Укажите дату контракта — от неё считается первый месяц</span>}
+          {!needContract && hasPaid && firstDueEarly && <span id={contractErrId} className="mini neg">{FIRST_PERIOD_ERRORS.dueBeforeContract}</span>}
+        </div>
         <div className="field"><label>Статус</label>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="lead">Лид</option><option value="active">Активный</option>
@@ -305,15 +356,20 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
               <div className="field">
                 <label htmlFor={firstDueId}>Ждём оплату</label>
                 {/* Пусто — день договора: поле показывает его, пока не выбрали другой. */}
-                <input id={firstDueId} type="date" value={firstDue || contractDate} aria-describedby={firstDueHintId}
+                <input id={firstDueId} type="date" value={firstDue || contractDate}
+                  aria-invalid={firstDueEarly || undefined}
+                  aria-describedby={firstDueEarly ? `${firstDueErrId} ${firstDueHintId}` : firstDueHintId}
+                  style={firstDueEarly ? BAD_BORDER : undefined}
                   onChange={(e) => setFirstDue(e.target.value)} />
+                {/* Ревью 18.12.2026: срок первой оплаты не раньше договора. */}
+                {firstDueEarly && <span id={firstDueErrId} className="mini neg">{FIRST_PERIOD_ERRORS.dueBeforeContract}</span>}
                 <span id={firstDueHintId} className="mini muted">Дата договора и день, когда ждём деньги, могут отличаться</span>
               </div>
             )}
             <div className="field">
               <label htmlFor={payDayId}>Дальше — каждый месяц</label>
               <select id={payDayId} value={payDay} onChange={(e) => setPayDay(e.target.value)}>
-                <option value="">от даты прошлой оплаты</option>
+                <option value="">{byContractDay ? `в день договора — ${contractDay}-го` : 'от даты прошлой оплаты'}</option>
                 {PAY_DAYS.map((d) => <option key={d} value={String(d)}>{d}-го числа</option>)}
               </select>
             </div>
@@ -328,24 +384,29 @@ export function ProjectFormModal({ project, direction, paidLife, onClose }: {
                     // По умолчанию — половина тарифа.
                     if (on && !firstAmount.trim() && range.half > 0) setFirstAmount(String(range.half));
                   }} />
-                Первый месяц неполный
+                {/* Договор с 1-го — месяц полный, но своя сумма бывает (скидка). */}
+                {range.days < range.monthDays ? 'Первый месяц неполный' : 'Первый месяц — другая сумма'}
               </label>
               {firstOn && (
                 <div className="field">
                   <label htmlFor={firstAmountId}>За {firstPeriodLabel(range)}</label>
-                  <AmountInput id={firstAmountId} value={firstAmount} onChange={setFirstAmount} describedBy={firstAmountEmpty ? `${firstErrId} ${firstNextId}` : firstNextId} />
+                  <AmountInput id={firstAmountId} value={firstAmount} onChange={setFirstAmount} invalid={firstAmountOver}
+                    describedBy={[firstAmountEmpty ? firstErrId : null, firstAmountOver ? firstOverId : null, firstNextId].filter(Boolean).join(' ')} />
                   {firstAmountEmpty && <span id={firstErrId} className="mini neg">Укажите сумму за {firstPeriodLabel(range)}</span>}
+                  {firstAmountOver && <span id={firstOverId} className="mini neg">Больше тарифа — первый месяц неполный</span>}
                   {range.half > 0 && (
                     <div className="fin-first-opts">
                       <button type="button" className="fin-inst-link" aria-pressed={num(firstAmount) === range.half}
                         onClick={() => setFirstAmount(String(range.half))}>половина — {money(range.half)}</button>
-                      <button type="button" className="fin-inst-link" aria-pressed={num(firstAmount) === range.prorata}
-                        onClick={() => setFirstAmount(String(range.prorata))}>по дням ({range.days} из {range.monthDays}) — {money(range.prorata)}</button>
+                      {range.days < range.monthDays && (
+                        <button type="button" className="fin-inst-link" aria-pressed={num(firstAmount) === range.prorata}
+                          onClick={() => setFirstAmount(String(range.prorata))}>по дням ({range.days} из {range.monthDays}) — {money(range.prorata)}</button>
+                      )}
                     </div>
                   )}
                   <span id={firstNextId} className="mini muted">
-                    С {monthGen(shiftYm(range.from.slice(0, 7), 1))} — {money(num(tariff))} в месяц
-                    {payDay ? `, ${payDay}-го числа` : '. Укажите выше, какого числа ждёте'}
+                    С {monthGen(shiftYm(range.from.slice(0, 7), 1))} — {money(num(tariff))} в месяц, {payDay || contractDay}-го числа
+                    {!payDay && ' (день договора)'}
                   </span>
                 </div>
               )}

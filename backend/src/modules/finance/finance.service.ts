@@ -47,8 +47,9 @@ import {
 } from '../smm-control/smm-payments.logic';
 import { appendHistory, projectChanges, tariffFor, tariffStartYm } from './project-history.logic';
 import {
-  cycleDueDate, cycleTariff, firstCycleYm, firstDueOf, firstPeriodAmountOf, firstPeriodFields,
-  hasFirstPeriodRules, nextCycleYm, normFirstDueDate, normFirstPeriodAmount, normPayDay, payDayOf,
+  cycleDueDate, cycleTariff, firstCycleYm, firstDueDateOf, firstDueOf, firstPeriodAmountOf, firstPeriodError,
+  firstPeriodFields, hasFirstPeriodRules, isCalendarCycles, nextCycleYm, normFirstDueDate, normFirstPeriodAmount,
+  normPayDay,
 } from './smm-first-period.logic';
 import { cleanStageInput, projectStages, projectTotal, stageLabel, stageViews } from './project-stages.logic';
 import {
@@ -2669,11 +2670,10 @@ export class FinanceService implements OnModuleInit {
    *  оплаты, иначе контракта), спроецированный в ym. В месяце самого якоря —
    *  его точная дата. */
   private smmCycleDate(p: FinanceProject, ym: string): string | null {
-    // 18.12.2026: «дальше ждём оплату N-го числа» — после первого цикла дата
-    // цикла — это число в месяце ym (месяцы календарные).
-    const pd = payDayOf(p);
+    // 18.12.2026: в календарных месяцах (день оплаты, сумма первого месяца
+    // или «Ждём оплату») после первого цикла дата цикла — число в месяце ym.
     const first = firstCycleYm(p);
-    if (pd != null && first && ym > first) return cycleDueDate(p, ym, null);
+    if (isCalendarCycles(p) && first && ym > first) return cycleDueDate(p, ym, null);
     const anchor = smmAnchor(p);
     const day = contractDay(anchor);
     if (!anchor || day === null) return anchor ?? null;
@@ -4560,6 +4560,9 @@ export class FinanceService implements OnModuleInit {
       });
     } catch (e: any) {
       this.logger.warn(`smm follow-up skipped: ${String(e?.message || e).slice(0, 160)}`);
+      // Ревью 18.12.2026: сверку зовёт и смена дня оплаты — сбой виден
+      // основателю в журнале ошибок CRM, а не только в логах сервера.
+      await this.reportSmmFollowUpFailure(projectId, e);
       return;
     }
     // Уведомление — после коммита: план следующего цикла уже сохранён.
@@ -4569,6 +4572,27 @@ export class FinanceService implements OnModuleInit {
       } catch (e: any) {
         this.logger.warn(`smm cycle notify failed: ${String(e?.message || e).slice(0, 160)}`);
       }
+    }
+  }
+
+  /** Сбой сверки цикла SMM — в журнал ошибок CRM (ревью 18.12.2026), как
+   *  reportFinanceCronFailure у кронов. Никогда не бросает. */
+  private async reportSmmFollowUpFailure(projectId: string, error: unknown): Promise<void> {
+    if (!this.crmErrors) return;
+    const err = error as { message?: unknown; stack?: unknown } | null | undefined;
+    const text = String((err && err.message) || error || 'без текста').slice(0, 300);
+    try {
+      await this.crmErrors.record({
+        source: 'server',
+        kind: 'SmmFollowUpError',
+        message: `Финансы: сверка цикла SMM ${projectId} — ${text}`,
+        stack: typeof err?.stack === 'string' ? err.stack : null,
+        path: `finance/smm-follow-up/${projectId}`,
+        method: 'SYNC',
+        status: null,
+      });
+    } catch (e: any) {
+      this.logger.warn(`crm error log for smm follow-up failed: ${String(e?.message || e).slice(0, 160)}`);
     }
   }
 
@@ -4677,31 +4701,40 @@ export class FinanceService implements OnModuleInit {
     // Следующий цикл — через месяц от max(последний покрытый цикл, месяц
     // якоря): досрочная оплата, датированная предыдущим месяцем, не должна
     // коллизировать с только что оплаченным планом (иначе цепочка авто-
-    // планирования молча обрывалась). 18.12.2026: с «днём оплаты» месяцы
-    // календарные — следующий месяц после покрытого, срок — N-е число
-    // (nextCycleYm, cycleDueDate); без него — прежнее правило.
+    // планирования молча обрывалась). 18.12.2026: в календарных месяцах (день
+    // оплаты, сумма первого месяца или «Ждём оплату») — следующий месяц после
+    // покрытого (первая оплата в январе январь не пропускает),
+    // срок — его число, не раньше первой оплаты (nextCycleYm, cycleDueDate);
+    // иначе прежнее правило.
     const anchorYm = anchor ? ymOf(anchor) : lastYm;
+    const calendar = isCalendarCycles(p);
     const nextYm = nextCycleYm(p, lastYm, anchorYm);
-    const pd = payDayOf(p);
     // Месяц плана — это цикл; пауза после закрывшей цикл оплаты сдвигает
     // только срок (15.11.2026) — ровно как при возврате с паузы.
-    const nextDue = addDays(
-      pd != null ? dueDateForMonth(nextYm, pd) : dueDateForMonth(nextYm, day),
-      pauseShiftAfter(state, coverDate),
-    );
-    const existingNext = plans.find(x => x.ym === nextYm);
+    const pauseShift = pauseShiftAfter(state, coverDate);
+    const dueOfCycle = (ym: string) => addDays(
+      (calendar ? cycleDueDate(p, ym, day) : null) ?? dueDateForMonth(ym, day), pauseShift);
+    const nextDue = dueOfCycle(nextYm);
+    // Ревью 18.12.2026 (день оплаты задали клиенту, который уже платил): в
+    // календарных месяцах цикл раньше уже стоящего ожидаемого плана не
+    // создаём — клиент платил от даты оплаты, этот месяц для него покрыт;
+    // только срок того плана встаёт на число месяца.
+    const existingNext = plans.find(x => x.ym === nextYm)
+      ?? (calendar ? plans.filter(x => x.status === 'expected' && x.ym > nextYm)
+        .sort((a, b) => a.ym.localeCompare(b.ym))[0] : undefined);
     if (existingNext) {
       // Авто-план — подтягиваем срок под новый якорь. Ручной (правленный
       // пользователем через PATCH) не трогаем: договорённость важнее.
       if (existingNext.status === 'expected' && existingNext.auto) {
-        existingNext.dueDate = nextDue;
+        existingNext.dueDate = existingNext.ym === nextYm ? nextDue : dueOfCycle(existingNext.ym);
         await ppRepo.save(existingNext);
       }
       return null;
     }
     // План следующего цикла удалили вручную — не возвращаем его и не шлём
-    // «Цикл оплачен» повторно (15.11.2026).
-    if ((state.dismissed || []).some(d => d?.kind === 'next' && d.ym === nextYm)) return null;
+    // «Цикл оплачен» повторно (15.11.2026). В календарных месяцах — и план
+    // более позднего месяца (18.12.2026): более ранний цикл тогда не создаём.
+    if ((state.dismissed || []).some(d => d?.kind === 'next' && (d.ym === nextYm || (calendar && d.ym > nextYm)))) return null;
     const next = await ppRepo.save(ppRepo.create({
       projectId, ym: nextYm, partNo: 1, amount: cycleTariff(p, nextYm),
       status: 'expected', dueDate: nextDue, auto: true,
@@ -4801,6 +4834,17 @@ export class FinanceService implements OnModuleInit {
       }
       const orphans = plans.filter(x => x.auto && x.status === 'expected' && !validYms.has(x.ym));
       if (orphans.length) await this.ppRepo.delete(orphans.map(x => x.id));
+      // Ревью 18.12.2026 (K4): отменили оплату первого месяца — он снова ждёт
+      // свою сумму (4 150, а не 8 300 переплаты) и свой срок; план, съеденный
+      // оплатой из журнала, возвращается. Удалённый вручную план — нет.
+      // Только у проектов с «Ждём оплату» / суммой первого месяца.
+      if (firstCycleYm(p) && (firstDueDateOf(p) || firstPeriodAmountOf(p) != null)) {
+        const state = await this.smmCycleState(projectId);
+        await this.inSmmProjectTx(async (em, lock) => {
+          await lock(p.id);
+          await this.syncSmmFirstPeriodPlanIn(em.getRepository(FinancePlannedPayment), p, null, { dismissed: state.dismissed });
+        });
+      }
     } catch (e: any) {
       this.logger.warn(`smm undo resync skipped: ${String(e?.message || e).slice(0, 160)}`);
     }
@@ -5165,7 +5209,12 @@ export class FinanceService implements OnModuleInit {
       if (p.archived || ['done', 'archived'].includes(p.status || '')) {
         throw new BadRequestException('Проект в архиве — сначала верните его в работу');
       }
-      // 18.12.2026: первый неполный месяц — по его сумме (cycleTariff).
+      // Ревью 18.12.2026: как на сайте (canPrepay) — оплата вперёд только с
+      // первого полного месяца: неполный первый месяц в неё не входит.
+      const firstPartYm = firstPeriodAmountOf(p) != null ? firstCycleYm(p) : null;
+      if (firstPartYm && prepayMonths(startYm, Number(dto.months)).includes(firstPartYm)) {
+        throw new BadRequestException('Предоплату можно внести с первого полного месяца');
+      }
       const months = prepayMonths(startYm, Number(dto.months)).map(ym => ({ ym, tariff: cycleTariff(p, ym) }));
       const check = checkPrepay(amount, months);
       if (!check.ok) throw new BadRequestException(check.error);
@@ -5486,10 +5535,17 @@ export class FinanceService implements OnModuleInit {
     const first = direction === 'smm'
       ? { firstDueDate: normFirstDueDate(dto.firstDueDate), firstPeriodAmount: normFirstPeriodAmount(dto.firstPeriodAmount), payDay: normPayDay(dto.payDay) }
       : { firstDueDate: null, firstPeriodAmount: null, payDay: null };
+    // Ревью 18.12.2026: поля без даты договора, «Ждём оплату» раньше договора,
+    // сумма первого месяца больше тарифа и непонятная дата — отказ, а не
+    // молча пустое правило.
+    if (direction === 'smm') {
+      const err = firstPeriodError({ contractDate: dto.contractDate ?? null, tariff, ...first }, dto.firstDueDate);
+      if (err) throw new BadRequestException(err);
+    }
     const firstChanges = (['firstDueDate', 'firstPeriodAmount', 'payDay'] as const)
       .filter(f => first[f] != null)
       .map(f => ({ field: f, from: null, to: first[f] }));
-    const saved = await this.projRepo.save(this.projRepo.create({
+    const entity = this.projRepo.create({
       name: dto.name.trim(), direction, tariff, note: dto.note ?? null,
       contractDate: dto.contractDate ?? null, archived, multiMonth: !!dto.multiMonth,
       retentionMonths: normRetentionMonths(dto.retentionMonths),
@@ -5501,85 +5557,121 @@ export class FinanceService implements OnModuleInit {
         at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null,
         changes: [{ field: 'created', from: null, to: r2(tariff) }, ...firstChanges],
       }],
-    }));
+    });
     // Ждём первую оплату в свой день и на свою сумму — ожидаемый план первого
-    // цикла (18.12.2026).
-    if (saved?.direction === 'smm' && (first.firstDueDate || first.firstPeriodAmount)) {
-      await this.syncSmmFirstPeriodPlan(saved, null);
+    // цикла (18.12.2026). Ревью 18.12.2026: проект и план — одной транзакцией:
+    // сбой плана не оставляет клиента без плана, а повтор не заводит второго.
+    if (direction === 'smm' && (first.firstDueDate || first.firstPeriodAmount != null)) {
+      const res = await this.inSmmProjectTx(async (em, lock) => {
+        const saved = await em.getRepository(FinanceProject).save(entity);
+        await lock(saved.id);
+        const plan = await this.syncSmmFirstPeriodPlanIn(em.getRepository(FinancePlannedPayment), saved, null);
+        return { saved, plan };
+      });
+      return { ...res.saved, firstPeriodPlan: res.plan };
     }
-    return saved;
+    return this.projRepo.save(entity);
+  }
+
+  /** Транзакция правки SMM-проекта с его планами (ревью 18.12.2026): lock(id) —
+   *  та же очередь по проекту, что у сверки цикла (advisory-lock
+   *  'fin-smm:<id>'). Без транзакций (старые тесты) — те же репозитории
+   *  сервиса без блокировки. */
+  private async inSmmProjectTx<T>(
+    fn: (em: { getRepository: EntityManager['getRepository'] }, lock: (id: string) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    if (typeof (this.ds as any)?.transaction !== 'function') {
+      const repos = new Map<any, any>([[FinanceProject, this.projRepo], [FinancePlannedPayment, this.ppRepo]]);
+      return fn({ getRepository: ((e: any) => repos.get(e)) as any }, async () => undefined);
+    }
+    return this.ds.transaction(async (em) => fn(em, async (id: string) => {
+      await em.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [`fin-smm:${id}`]);
+    }));
   }
 
   /** План первого цикла SMM под «Ждём первую оплату» и сумму первого
-   *  неполного месяца (решение владельца 18.12.2026). prev — поля до правки
-   *  (null — проект только что создан).
+   *  неполного месяца (решение владельца 18.12.2026). prev — поля и дата
+   *  договора до правки (null — проект только что создан или сверка после
+   *  отмены оплаты). Идемпотентно: сравнивает план с нужной суммой и сроком,
+   *  повтор ничего не меняет. Результат — для ответа API (firstPeriodPlan):
+   *   • 'received' — в первом цикле уже есть полученные оплаты: планы не
+   *     трогаем, покрытие пересчитает сверка цикла (вызывающий зовёт
+   *     ensureSmmFollowUps);
+   *   • 'skipped' — план не поправить: в месяце несколько ожидаемых оплат или
+   *     только вторая часть — владелец правит их в «Планировании»;
+   *   • 'ok' — план на месте (создан, поправлен или уже был верным).
    *
-   *  • В первом цикле (месяц даты контракта) уже есть полученные оплаты —
-   *    планы не трогаем, покрытие пересчитает сверка цикла по сумме первого
-   *    месяца (вызывающий зовёт ensureSmmFollowUps). Возвращает 'received'.
    *  • Ожидаемого плана первого цикла нет, а поля заданы — создаём план части 1
    *    на cycleTariff со сроком firstDueOf (не авто: это договорённость
-   *    владельца, сверка его срок не перепишет).
-   *  • Есть один ожидаемый план части 1 — меняем только то, что поменяли в
-   *    карточке: сумму — на сумму первого месяца, срок — на «Ждём первую
-   *    оплату». Поле убрали — возвращаем тариф / дату договора, только если
-   *    план стоял на прежнем значении этого поля (его ставила эта логика):
-   *    ручную договорённость на другую сумму или срок не трогаем.
-   *    Несколько ожидаемых планов — договорённость сложнее, не трогаем. */
-  private async syncSmmFirstPeriodPlan(
-    p: FinanceProject,
-    prev: { firstDueDate: string | null; firstPeriodAmount: number | null; contractDate: string | null } | null,
-  ): Promise<'received' | 'synced' | 'skipped'> {
-    if (p.direction !== 'smm' || !firstCycleYm(p)) return 'skipped';
-    // Ревью 18.12.2026: двойное «Сохранить» не должно создать два плана
-    // первого месяца — та же очередь по проекту, что у сверки цикла
-    // (advisory-lock 'fin-smm:<id>' в транзакции).
-    if (typeof (this.ds as any)?.transaction !== 'function') return this.syncSmmFirstPeriodPlanIn(this.ppRepo, p, prev);
-    return this.ds.transaction(async (em) => {
-      await em.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [`fin-smm:${p.id}`]);
-      return this.syncSmmFirstPeriodPlanIn(em.getRepository(FinancePlannedPayment), p, prev);
-    });
-  }
-
+   *    владельца, сверка его срок не перепишет). Удалённый вручную план
+   *    (dismissed) сверка после отмены оплаты заново не создаёт.
+   *  • Есть один ожидаемый план части 1 — сумма = сумма первого месяца, срок =
+   *    «Ждём первую оплату», если они заданы. Поле убрали — возвращаем тариф /
+   *    дату договора, только если план стоял на прежнем значении этого поля
+   *    (его ставила эта логика): ручную договорённость не трогаем.
+   *  • Ревью 18.12.2026 (K1): дату договора перенесли в другой месяц —
+   *    открытый план первого цикла прежнего месяца переезжает в новый первый
+   *    цикл (месяц, срок и сумма — по правилам), второго не создаём. Прежний
+   *    уже оплачен — его не трогаем и нового плана первого цикла не создаём. */
   private async syncSmmFirstPeriodPlanIn(
     ppRepo: Repository<FinancePlannedPayment>,
     p: FinanceProject,
     prev: { firstDueDate: string | null; firstPeriodAmount: number | null; contractDate: string | null } | null,
-  ): Promise<'received' | 'synced' | 'skipped'> {
+    opts: { dismissed?: SmmCycleState['dismissed'] } = {},
+  ): Promise<'ok' | 'skipped' | 'received'> {
     const ym = firstCycleYm(p);
-    if (p.direction !== 'smm' || !ym) return 'skipped';
-    const plans = ((await ppRepo.find({ where: { projectId: p.id } })) || []).filter(x => x.ym === ym);
-    if (plans.some(x => x.status === 'received')) return 'received';
+    if (p.direction !== 'smm' || !ym) return 'ok';
+    const all = (await ppRepo.find({ where: { projectId: p.id } })) || [];
     const now = firstPeriodFields(p);
+    const ruled = !!now.firstDueDate || now.firstPeriodAmount != null;
     const want = cycleTariff(p, ym);
     const nowDue = firstDueOf(p);
+
+    const oldYm = prev ? firstCycleYm({ contractDate: prev.contractDate }) : null;
+    if (oldYm && oldYm !== ym) {
+      const oldPlans = all.filter(x => x.ym === oldYm);
+      if (oldPlans.some(x => x.status === 'received')) return 'received';
+      const oldOpen = oldPlans.filter(x => x.status === 'expected');
+      if (ruled && oldOpen.length) {
+        // В новом месяце уже есть свои планы или в прежнем их несколько —
+        // какой из них первый, не угадать: не создаём второй и не оставляем
+        // молча — владелец правит в «Планировании» (тост на сайте).
+        if (oldOpen.length !== 1 || oldOpen[0].partNo !== 1 || all.some(x => x.ym === ym)) return 'skipped';
+        const moved = oldOpen[0];
+        moved.ym = ym;
+        moved.dueDate = nowDue;
+        if (want > 0) moved.amount = want;
+        await ppRepo.save(moved);
+        return 'ok';
+      }
+    }
+
+    const plans = all.filter(x => x.ym === ym);
+    if (plans.some(x => x.status === 'received')) return 'received';
     const open = plans.filter(x => x.status === 'expected');
     if (!open.length) {
-      if ((!now.firstDueDate && now.firstPeriodAmount == null) || want <= 0) return 'skipped';
+      if (!ruled || want <= 0) return 'ok';
+      if ((opts.dismissed || []).some(d => d?.kind === 'next' && d.ym === ym)) return 'ok';
       await ppRepo.save(ppRepo.create({
         projectId: p.id, ym, partNo: 1, amount: want, status: 'expected', dueDate: nowDue, auto: false,
       }));
-      return 'synced';
+      return 'ok';
     }
     const single = open.length === 1 && open[0].partNo === 1 ? open[0] : null;
-    if (!single) return 'skipped';
+    if (!single) return ruled ? 'skipped' : 'ok';
     let changed = false;
-    if (!prev || prev.firstPeriodAmount !== now.firstPeriodAmount) {
-      const was = r2(Number(single.amount) || 0);
-      const ours = now.firstPeriodAmount != null
-        || (prev?.firstPeriodAmount != null && Math.abs(was - prev.firstPeriodAmount) < 0.005);
-      if (ours && want > 0 && Math.abs(was - want) >= 0.005) { single.amount = want; changed = true; }
-    }
-    const prevDue = prev ? (prev.firstDueDate ?? prev.contractDate) : null;
-    if (!prev || prevDue !== nowDue) {
-      const was = single.dueDate ? String(single.dueDate).slice(0, 10) : null;
-      const ours = !!now.firstDueDate || (prevDue != null && was === prevDue);
-      if (ours && nowDue && was !== nowDue) { single.dueDate = nowDue; changed = true; }
-    }
-    if (!changed) return 'skipped';
-    await ppRepo.save(single);
-    return 'synced';
+    const wasAmount = r2(Number(single.amount) || 0);
+    const amountOurs = now.firstPeriodAmount != null
+      || (prev?.firstPeriodAmount != null && Math.abs(wasAmount - prev.firstPeriodAmount) < 0.005);
+    if (amountOurs && want > 0 && Math.abs(wasAmount - want) >= 0.005) { single.amount = want; changed = true; }
+    const prevDue = prev ? (prev.firstDueDate ?? (prev.contractDate ? String(prev.contractDate).slice(0, 10) : null)) : null;
+    const wasDue = single.dueDate ? String(single.dueDate).slice(0, 10) : null;
+    const dueOurs = !!now.firstDueDate || (prevDue != null && wasDue === prevDue);
+    if (dueOurs && nowDue && wasDue !== nowDue) { single.dueDate = nowDue; changed = true; }
+    if (changed) await ppRepo.save(single);
+    return 'ok';
   }
+
   /** actor — кто меняет: запись в историю проекта (02.12.2026). */
   async updateProject(id: string, dto: any, actor?: { id?: string | null; name?: string | null } | null) {
     const p = await this.projRepo.findOne({ where: { id } });
@@ -5629,6 +5721,13 @@ export class FinanceService implements OnModuleInit {
     const firstChanged = firstAfter.firstDueDate !== firstBefore.firstDueDate
       || firstAfter.firstPeriodAmount !== firstBefore.firstPeriodAmount;
     const payDayChanged = firstAfter.payDay !== firstBefore.payDay;
+    // Ревью 18.12.2026: без даты договора поля не действуют, «Ждём оплату» не
+    // раньше договора, сумма первого месяца не больше тарифа, дата — понятная.
+    // То же и при очистке даты договора у проекта с этими полями.
+    if (p.direction === 'smm') {
+      const err = firstPeriodError(p, dto.firstDueDate);
+      if (err) throw new BadRequestException(err);
+    }
     const validStatus = dto.status !== undefined
       && ['lead', 'active', 'paused', 'done', 'archived'].includes(dto.status);
     let nextStatus = validStatus ? dto.status : p.status;
@@ -5673,19 +5772,37 @@ export class FinanceService implements OnModuleInit {
         at: new Date().toISOString(), by: actor?.id ?? null, byName: actor?.name ?? null, changes,
       });
     }
-    const saved = await this.projRepo.save(p);
-    if (saved.direction === 'smm') await this.syncSmmPlansToTariff(saved, tariffChanged ? oldTariff : null, plans);
-    // Первый неполный месяц / «Ждём первую оплату» поменяли (или дату
-    // договора при заданных полях) — план первого цикла под них (18.12.2026).
-    // Уже есть оплата первого цикла — пересчитать покрытие сверкой.
-    let followUps = contractChanged;
-    if (saved.direction === 'smm' && (firstChanged
-      || (contractChanged && (firstAfter.firstDueDate || firstAfter.firstPeriodAmount != null)))) {
+    // Первый неполный месяц / «Ждём первую оплату» поменяли или прислали (повтор
+    // сохранения), или перенесли договор при заданных полях — план первого
+    // цикла под них (18.12.2026). Ревью 18.12.2026: проект и план — одной
+    // транзакцией, сверка плана идемпотентна.
+    const ruledNow = !!firstAfter.firstDueDate || firstAfter.firstPeriodAmount != null;
+    const needFirstSync = p.direction === 'smm' && (firstChanged
+      || (ruledNow && (contractChanged || dto.firstDueDate !== undefined || dto.firstPeriodAmount !== undefined)));
+    let saved: FinanceProject;
+    let firstPeriodPlan: 'ok' | 'skipped' | 'received' | undefined;
+    if (needFirstSync) {
       const prev = { ...firstBefore, contractDate: contractBefore };
-      if ((await this.syncSmmFirstPeriodPlan(saved, prev)) === 'received') followUps = true;
+      const res = await this.inSmmProjectTx(async (em, lock) => {
+        // Очередь — до записи проекта: сверка цикла держит ту же блокировку и
+        // пишет якорь в эту же строку (иначе взаимная блокировка).
+        await lock(p.id);
+        const s = await em.getRepository(FinanceProject).save(p);
+        const ppRepo = em.getRepository(FinancePlannedPayment);
+        await this.syncSmmPlansToTariff(s, tariffChanged ? oldTariff : null, plans, ppRepo);
+        return { s, plan: await this.syncSmmFirstPeriodPlanIn(ppRepo, s, prev) };
+      });
+      saved = res.s;
+      firstPeriodPlan = res.plan;
+    } else {
+      saved = await this.projRepo.save(p);
+      if (saved.direction === 'smm') await this.syncSmmPlansToTariff(saved, tariffChanged ? oldTariff : null, plans);
     }
-    // День оплаты поменяли — срок авто-плана следующего цикла под него.
-    if (payDayChanged) followUps = true;
+    // Уже есть оплата первого цикла — пересчитать покрытие сверкой. День
+    // оплаты поменяли — сверка ставит срок ожидаемого авто-плана на число
+    // месяца; планов за уже покрытые циклы и раньше стоящего плана она не
+    // создаёт (ревью 18.12.2026).
+    const followUps = contractChanged || firstPeriodPlan === 'received' || payDayChanged;
     if (contractChanged && saved.direction === 'smm') {
       // Правка даты договора авторитетна и после сверки (15.11.2026): оплаты
       // до сегодняшнего дня больше не задают день цикла (recomputeSmmAnchor),
@@ -5693,7 +5810,9 @@ export class FinanceService implements OnModuleInit {
       await this.setSmmContractFrom(saved.id, todayISO());
     }
     if (followUps && saved.direction === 'smm') await this.ensureSmmFollowUps(saved.id);
-    return saved;
+    // Результат плана первого цикла — сайту: 'skipped' — показать владельцу,
+    // что план надо поправить в «Планировании» (ревью 18.12.2026).
+    return firstPeriodPlan ? { ...saved, firstPeriodPlan } : saved;
   }
 
   /** История изменений проекта: новые записи сверху (02.12.2026). */
@@ -5709,8 +5828,11 @@ export class FinanceService implements OnModuleInit {
    *  стоял ровно старый тариф: договорённость на другую сумму не трогаем. */
   private async syncSmmPlansToTariff(
     p: FinanceProject, oldTariff: number | null, known?: FinancePlannedPayment[] | null,
+    // Репозиторий транзакции правки проекта (18.12.2026); без него — сервиса.
+    repo?: Repository<FinancePlannedPayment>,
   ): Promise<number> {
-    const plans = known ?? ((await this.ppRepo.find({ where: { projectId: p.id } })) || []);
+    const ppRepo = repo ?? this.ppRepo;
+    const plans = known ?? ((await ppRepo.find({ where: { projectId: p.id } })) || []);
     const paid = new Set(plans.filter(x => x.status === 'received').map(x => x.ym));
     // Решение владельца 18.12.2026: план первого неполного месяца стоит на его
     // сумме — под новый тариф его не подгоняем.
@@ -5727,7 +5849,7 @@ export class FinanceService implements OnModuleInit {
       x.amount = want;
       fix.push(x);
     }
-    if (fix.length) await this.ppRepo.save(fix);
+    if (fix.length) await ppRepo.save(fix);
     return fix.length;
   }
 

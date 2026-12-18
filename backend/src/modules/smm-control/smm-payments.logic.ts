@@ -10,7 +10,7 @@
 import { DEV_PROJECT_TYPES } from '../../common/sales-segment';
 // Чистая логика без базы и без сервисов — кольца модулей не создаёт.
 import {
-  cycleDueDate, cycleTariff, firstCycleYm, hasFirstPeriodRules, payDayOf,
+  cycleDueDate, cycleTariff, firstCycleYm, hasFirstPeriodRules, isCalendarCycles,
 } from '../finance/smm-first-period.logic';
 
 export type PayState = 'late' | 'today' | 'wait' | 'paid';
@@ -365,13 +365,15 @@ export function calendarDueCycle(client: FinClient, plans: FinPlan[], today: str
  *  владельца 18.12.2026). Правило выбора то же, что у calendarDue: последний
  *  наступивший срок, если за его цикл ничего не пришло, иначе ближайший
  *  будущий, если его цикл не закрыт. Покрытие — по деньгам цикла против его
- *  суммы (cycleTariff: в первом цикле — сумма первого месяца). Без дня оплаты
+ *  суммы (cycleTariff: в первом цикле — сумма первого месяца). В календарных
+ *  месяцах (день оплаты, сумма первого месяца или «Ждём оплату») срок — число
+ *  месяца; иначе
  *  после первого цикла срок по-прежнему катится от последней полной оплаты. */
 function ruledCalendarDue(client: FinClient, mine: FinPlan[], today: string): { item: PayItem; ym: string } | null {
   const tariff = Number(client.tariff) || 0;
   const first = firstCycleYm(client);
   if (tariff <= 0 || !first) return null;
-  const pd = payDayOf(client);
+  const calendar = isCalendarCycles(client);
   const anchorDay = dayOf(client.cycleAnchor || client.contractDate);
   const received = (ym: string) => mine
     .filter(x => x.ym === ym && x.status === 'received')
@@ -383,11 +385,11 @@ function ruledCalendarDue(client: FinClient, mine: FinPlan[], today: string): { 
     const due = cycleDueDate(client, ym, anchorDay);
     if (due) cycles.push({ ym, due });
   }
-  // Первый цикл и календарные месяцы (день оплаты) закрываются только
-  // деньгами своего цикла; без дня оплаты — прежнее правило: срок не позже
-  // последней полной оплаты покрыт ею.
+  // Первый цикл и календарные месяцы закрываются только деньгами своего
+  // цикла; иначе — прежнее правило: срок не позже последней полной оплаты
+  // покрыт ею.
   const open = (c: { ym: string; due: string }) =>
-    c.ym === first || pd != null || !(client.cycleAnchor && c.due <= client.cycleAnchor);
+    c.ym === first || calendar || !(client.cycleAnchor && c.due <= client.cycleAnchor);
   const byDue = [...cycles].sort((a, b) => a.due.localeCompare(b.due) || a.ym.localeCompare(b.ym));
   const past = byDue.filter(c => c.due <= today).pop();
   if (past && open(past) && received(past.ym) <= 0) {
@@ -550,8 +552,13 @@ export function calendarPays(
     const months = new Set([curYm, ...monthsBetween(ymOf(from), ymOf(to))]);
     const first = rules ? firstCycleYm(client) : null;
     if (first) months.add(first);
+    // По новым правилам цикл раньше уже стоящего плана — пробел истории
+    // (клиент платил от даты оплаты, потом задали день оплаты): его не
+    // прогнозируем — так же «Планирование» на сайте (ревью 18.12.2026).
+    const lastPlanYm = rules ? mine.map(x => x.ym).sort().pop() ?? null : null;
     for (const ym of [...months].sort()) {
       if (ym < startYm || ym > horizon || covered.has(ym)) continue;
+      if (lastPlanYm && ym < lastPlanYm) continue;
       const date = rules ? (cycleDueDate(client, ym, dayOf(client.contractDate)) ?? contractDay(client, ym)) : contractDay(client, ym);
       // Прошлые месяцы не прогнозируем; по новым правилам — по месяцу срока:
       // первый цикл со сроком в текущем месяце ещё ждём.
