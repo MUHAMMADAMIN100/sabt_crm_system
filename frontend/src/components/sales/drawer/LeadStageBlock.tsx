@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { Check, Pause } from 'lucide-react'
 import { ACTIVE_STATUSES, FUNNEL_STAGES, lostReasonLabel, nextStage, normalizeStatus } from '@/lib/salesStages'
 import type { LeadStatus, SalesLead } from '@/types/sales'
+import { BASE_FEATURES, useLeadBase } from '../leadBase'
 
 const STEPS = FUNNEL_STAGES.filter(s => ACTIVE_STATUSES.includes(s.value))
 
@@ -11,6 +12,7 @@ const STEPS = FUNNEL_STAGES.filter(s => ACTIVE_STATUSES.includes(s.value))
  * «Проиграно» (окно причины). Шаг можно выбрать и напрямую — в том числе
  * вернуть проигранный лид в работу. После передачи в работу этап не
  * меняется: проект уже создаётся.
+ * В базе Sabt (19.12.2026) передачи в работу нет: «Выиграно» — просто этап.
  */
 export default function LeadStageBlock({ lead, canAct, pending, onStage, onWon, onLost, onToggleHold }: {
   lead: SalesLead
@@ -21,6 +23,7 @@ export default function LeadStageBlock({ lead, canAct, pending, onStage, onWon, 
   onLost: () => void
   onToggleHold: () => void
 }) {
+  const handoff = BASE_FEATURES[useLeadBase()].handoff
   const status = normalizeStatus(lead.status)
   const isWon = status === 'won'
   const isLost = status === 'lost'
@@ -92,7 +95,7 @@ export default function LeadStageBlock({ lead, canAct, pending, onStage, onWon, 
               Выиграно
             </button>
           )}
-          {isWon && !lead.handoffAt && (
+          {handoff && isWon && !lead.handoffAt && (
             <button type="button" onClick={onWon} disabled={pending} className="btn-primary min-h-[44px]">
               Передать в работу
             </button>

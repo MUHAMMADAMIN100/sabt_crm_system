@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Phone } from 'lucide-react'
 import { Modal } from '@/components/ui'
-import { salesApi } from '@/services/sales.api'
 import { CALL_OUTCOMES, CALL_RESULTS } from '@/lib/salesStages'
 import type { CallOutcome, CallResult } from '@/types/sales'
 import { afterLeadChange, useLastValue } from './salesHooks'
@@ -11,6 +10,7 @@ import { errorText, phoneHref } from './leadUtils'
 import { BigChoice, ChoiceChips } from './SheetParts'
 import NextActionPicker, { draftError, draftToNext, emptyDraft, type NextDraft } from './NextActionPicker'
 import LostReasonModal from './LostReasonModal'
+import { BASE_FEATURES, leadApiOf, useLeadBase } from './leadBase'
 
 type CallLead = { id: string; name: string; status: string; contactPhone?: string | null }
 
@@ -55,6 +55,8 @@ function CallForm({ lead, onCancel, onDone }: {
   onDone: (refused: boolean) => void
 }) {
   const qc = useQueryClient()
+  // База экрана (19.12.2026): в Sabt свой адрес и нет KPI.
+  const base = useLeadBase()
   const [result, setResult] = useState<CallResult | null>(null)
   const [outcome, setOutcome] = useState<CallOutcome | null>(null)
   const [comment, setComment] = useState('')
@@ -64,7 +66,7 @@ function CallForm({ lead, onCancel, onDone }: {
   const save = useMutation({
     mutationFn: () => {
       const nx = draftToNext(next)
-      return salesApi.logCall(lead.id, {
+      return leadApiOf(base).logCall(lead.id, {
         result: result!,
         ...(result === 'reached' && outcome ? { outcome } : {}),
         ...(comment.trim() ? { comment: comment.trim().slice(0, 2000) } : {}),
@@ -72,7 +74,7 @@ function CallForm({ lead, onCancel, onDone }: {
       })
     },
     onSuccess: saved => {
-      afterLeadChange(qc, saved)
+      afterLeadChange(qc, saved, base)
       toast.success('Звонок записан')
       onDone(result === 'reached' && outcome === 'refused')
     },
@@ -117,7 +119,7 @@ function CallForm({ lead, onCancel, onDone }: {
         </button>
         <button type="button" onClick={onCancel} className="btn-ghost min-h-[44px] w-full">Отмена</button>
         <p className="text-center text-xs text-surface-500 dark:text-surface-400">
-          Звонок попадёт в историю лида и в KPI «Звонки»
+          {BASE_FEATURES[base].kpi ? 'Звонок попадёт в историю лида и в KPI «Звонки»' : 'Звонок попадёт в историю лида'}
         </p>
       </div>
     </form>

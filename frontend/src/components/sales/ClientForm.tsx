@@ -13,6 +13,7 @@ import {
   ADDRESS_OPTIONS, CHANNEL_OPTIONS, SOURCE_OPTIONS, SPHERE_SUGGESTIONS, contactInfoOf,
 } from './leadUtils'
 import DuplicateNotice, { type DuplicateItem } from './DuplicateNotice'
+import { BASE_FEATURES, leadHref, useLeadBase } from './leadBase'
 
 /**
  * Полная форма лида (15.11.2026) — «Все поля» из карточки и «Создать лид»
@@ -79,6 +80,8 @@ function parseLegacyContactInfo(raw?: string | null) {
 
 export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit, loading }: ClientFormProps) {
   const navigate = useNavigate()
+  // База экрана (19.12.2026): дубль открываем в своей базе; в Sabt нет передачи в работу.
+  const base = useLeadBase()
   const initial = editing || prefill || null
   const legacy = parseLegacyContactInfo(initial?.contactInfo)
   const [dups, setDups] = useState<DuplicateItem[] | null>(null)
@@ -237,7 +240,7 @@ export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit
             <select id="cf-status" {...register('status')} className="input">
               {ALL_STAGES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
             </select>
-            {status === 'won' && normalizeStatus(initial?.status) !== 'won' && (
+            {BASE_FEATURES[base].handoff && status === 'won' && normalizeStatus(initial?.status) !== 'won' && (
               <p className="mt-1 text-[11px] text-surface-500 dark:text-surface-400">
                 Чтобы команда получила проект, отметьте «Выиграно» в карточке лида — откроется «Передать в работу».
               </p>
@@ -333,7 +336,7 @@ export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit
         {dups && lastData && (
           <DuplicateNotice
             duplicates={dups}
-            onOpen={id => { onClose(); navigate(`/clients?lead=${encodeURIComponent(id)}`) }}
+            onOpen={id => { onClose(); navigate(leadHref(base, id)) }}
             onForce={() => void send(lastData, true)}
             forcing={pending}
           />

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   canAccessRoute, hasPermission, userCan, canSeeSmmSection, canSeeDevSection, isSmmViewOnly, isProductionOnly, hasAnyRole,
   canSeeSalesAnalytics, canEditSalesNorms, canEditSalesCommission, canLinkHandoff, canCreateHandoffProject,
-  canSeeCasting, canEditCasting, canImportCasting, canBookCasting, canSeeCeo,
+  canSeeCasting, canEditCasting, canImportCasting, canBookCasting, canSeeCeo, clientBasesOf,
 } from './permissions'
 import type { UserRole } from '@/store/auth.store'
 
@@ -377,5 +377,48 @@ describe('раздел «Игра» (/game)', () => {
   it.each(['founder', 'pm_dev', 'smm_specialist', 'video_editor', 'employee'] as UserRole[])('роль «%s» открывает город бизнеса /game/town и /game/town/:id', (role) => {
     expect(canAccessRoute(role, '/game/town')).toBe(true)
     expect(canAccessRoute(role, '/game/town/namo')).toBe(true)
+  })
+})
+
+// «База Sabt» (19.12.2026, docs/SABT_CLIENTS_SPEC.md): /clients/sabt — только по
+// праву sabt.clients; по умолчанию оно только у основателя, остальным его
+// включает владелец. Без явного правила адрес открылся бы всем (неизвестный
+// маршрут = true), а по правилу /clients — всем менеджерам продаж.
+describe('«База Sabt» (/clients/sabt)', () => {
+  it('основатель открывает по умолчанию', () => {
+    expect(hasPermission('founder', 'sabt.clients')).toBe(true)
+    expect(canAccessRoute('founder', '/clients/sabt')).toBe(true)
+  })
+
+  it.each(['admin', 'sales_manager_smm', 'sales_manager_dev', 'smm_director', 'video_editor', 'employee'] as UserRole[])(
+    'роль «%s» без права не открывает',
+    (role: UserRole) => {
+      expect(hasPermission(role, 'sabt.clients')).toBe(false)
+      expect(canAccessRoute(role, '/clients/sabt')).toBe(false)
+    },
+  )
+
+  it('менеджеру продаж база WeBrand открыта, а Sabt — нет', () => {
+    expect(canAccessRoute('sales_manager_smm', '/clients')).toBe(true)
+    expect(canAccessRoute('sales_manager_smm', '/clients/sabt')).toBe(false)
+  })
+
+  it('право, включённое владельцем, открывает; запрет — закрывает и основателю', () => {
+    expect(canAccessRoute('sales_manager_dev', '/clients/sabt', null, ['sabt.clients'], [])).toBe(true)
+    expect(canAccessRoute('video_editor', '/clients/sabt', null, ['sabt.clients'], [])).toBe(true)
+    expect(canAccessRoute('founder', '/clients/sabt', null, [], ['sabt.clients'])).toBe(false)
+  })
+
+  it('право на Sabt не открывает базу WeBrand и наоборот', () => {
+    expect(canAccessRoute('video_editor', '/clients', null, ['sabt.clients'], [])).toBe(false)
+    expect(canAccessRoute('video_editor', '/clients/sabt', null, ['clients.view'], [])).toBe(false)
+  })
+
+  it('clientBasesOf — какие базы видны в меню', () => {
+    expect(clientBasesOf({ role: 'founder' })).toEqual({ webrand: true, sabt: true })
+    expect(clientBasesOf({ role: 'sales_manager_smm' })).toEqual({ webrand: true, sabt: false })
+    expect(clientBasesOf({ role: 'video_editor', extraPermissions: ['sabt.clients'] })).toEqual({ webrand: false, sabt: true })
+    expect(clientBasesOf({ role: 'founder', deniedPermissions: ['sabt.clients'] })).toEqual({ webrand: true, sabt: false })
+    expect(clientBasesOf(null)).toEqual({ webrand: false, sabt: false })
   })
 })

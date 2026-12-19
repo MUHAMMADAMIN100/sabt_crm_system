@@ -1,13 +1,11 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import toast from 'react-hot-toast'
 import { Bot, Pencil, PhoneCall, X } from 'lucide-react'
 import { Skeleton } from '@/components/ui'
-import { clientsApi } from '@/services/api.service'
-import { salesKeys } from '@/lib/salesQueries'
 import { normalizeStatus, stageMeta } from '@/lib/salesStages'
 import { useAuthStore } from '@/store/auth.store'
 import type { LeadStatus, SalesLead } from '@/types/sales'
@@ -27,7 +25,8 @@ import LostReasonModal from './LostReasonModal'
 import HandoffModal from './HandoffModal'
 import { ClientForm } from './ClientForm'
 import { useLeadUpdate } from './salesHooks'
-import { canWorkLead, formatMoney } from './leadUtils'
+import { formatMoney } from './leadUtils'
+import { BASE_FEATURES, canWorkLeadIn, leadApiOf, leadHref, leadKeysOf, useLeadBase } from './leadBase'
 
 /**
  * Карточка лида (15.11.2026, макет «Карточка лида»): правая панель на
@@ -47,9 +46,9 @@ export default function LeadDrawer({ leadId, onClose }: { leadId: string | null;
   )
 }
 
-/** Лид из уже загруженной доски / списка — для мгновенного показа. */
-function findCachedLead(qc: QueryClient, id: string): SalesLead | undefined {
-  for (const [, data] of qc.getQueriesData<any>({ queryKey: ['leads'] })) {
+/** Лид из уже загруженной доски / списка своей базы — для мгновенного показа. */
+function findCachedLead(qc: QueryClient, root: QueryKey, id: string): SalesLead | undefined {
+  for (const [, data] of qc.getQueriesData<any>({ queryKey: root })) {
     const arr: any[] | null = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : null
     const hit = arr?.find(l => l?.id === id)
     if (hit) return hit as SalesLead
@@ -62,11 +61,15 @@ type Sheet = 'call' | 'meeting' | 'meeting-result' | 'lost' | 'handoff' | 'form'
 function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: string; onClose: () => void }) {
   const qc = useQueryClient()
   const me = useAuthStore(s => s.user)
+  // База Sabt (19.12.2026): свои адреса и ключи; без передачи в работу.
+  const base = useLeadBase()
+  const features = BASE_FEATURES[base]
+  const keys = leadKeysOf(base)
   const [sheet, setSheet] = useState<Sheet>(null)
   const q = useQuery({
-    queryKey: salesKeys.lead(leadId),
-    queryFn: () => clientsApi.get(leadId) as Promise<SalesLead>,
-    placeholderData: () => findCachedLead(qc, leadId),
+    queryKey: keys.lead(leadId),
+    queryFn: () => leadApiOf(base).get(leadId),
+    placeholderData: () => findCachedLead(qc, keys.leads, leadId),
   })
   const update = useLeadUpdate()
   const lead = q.data
@@ -118,7 +121,7 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
     )
   }
 
-  const canAct = canWorkLead(me, lead)
+  const canAct = canWorkLeadIn(base, me, lead)
   const meta = [lead.sphere, lead.leadSource].filter(Boolean).join(' · ')
   const handoffAt = lead.handoffAt ? new Date(lead.handoffAt) : null
 
@@ -133,8 +136,9 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
 
   // «Все поля»: «Выиграно» из формы ведём через «Передать в работу» —
   // команда должна получить данные о продаже, а не просто смену этапа.
+  // В базе Sabt передачи нет — «Выиграно» сохраняется как обычный этап.
   const submitForm = async (data: Partial<SalesLead>) => {
-    const wantsWon = data.status === 'won' && normalizeStatus(lead.status) !== 'won' && !lead.handoffAt
+    const wantsWon = features.handoff && data.status === 'won' && normalizeStatus(lead.status) !== 'won' && !lead.handoffAt
     const payload = { ...data }
     if (wantsWon) delete payload.status
     await update.mutateAsync({ id: lead.id, data: payload })
@@ -166,7 +170,7 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
               </span>
             )}
             {lead.previousLeadId && (
-              <Link to={`/clients?id=${lead.previousLeadId}`} className="text-[11.5px] font-medium text-primary-700 hover:underline dark:text-primary-300">
+              <Link to={leadHref(base, lead.previousLeadId)} className="text-[11.5px] font-medium text-primary-700 hover:underline dark:text-primary-300">
                 Уже был клиентом — прошлый лид
               </Link>
             )}
@@ -206,7 +210,7 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
           canAct={canAct}
           pending={update.isPending}
           onStage={setStage}
-          onWon={() => setSheet('handoff')}
+          onWon={features.handoff ? () => setSheet('handoff') : () => setStage('won')}
           onLost={() => setSheet('lost')}
           onToggleHold={toggleHold}
         />
@@ -235,7 +239,7 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
       <MeetingResultSheet lead={sheet === 'meeting-result' ? lead : null} onClose={closeSheet} />
       <MeetingScheduleModal lead={sheet === 'meeting' ? lead : null} onClose={closeSheet} />
       <LostReasonModal lead={sheet === 'lost' ? lead : null} onClose={closeSheet} />
-      <HandoffModal lead={sheet === 'handoff' ? lead : null} onClose={closeSheet} />
+      {features.handoff && <HandoffModal lead={sheet === 'handoff' ? lead : null} onClose={closeSheet} />}
       {sheet === 'form' && (
         <ClientForm initial={lead} onClose={closeSheet} onSubmit={submitForm} loading={update.isPending} />
       )}

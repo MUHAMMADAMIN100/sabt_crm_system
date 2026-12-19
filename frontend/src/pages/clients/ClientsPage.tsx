@@ -4,9 +4,6 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { LayoutGrid, List, Plus, Search } from 'lucide-react'
 import { ConfirmDialog, EmptyState } from '@/components/ui'
-import { clientsApi } from '@/services/api.service'
-import { leadsApi } from '@/services/sales.api'
-import { salesKeys } from '@/lib/salesQueries'
 import { ACTIVE_STATUSES, ALL_STAGES, nextStage, normalizeStatus } from '@/lib/salesStages'
 import { useHistoryOverlay } from '@/lib/navMemory'
 import { usePatchUrl, useUrlFlag, useUrlNumber, useUrlState } from '@/lib/urlState'
@@ -18,7 +15,10 @@ import CallSheet from '@/components/sales/CallSheet'
 import HandoffModal from '@/components/sales/HandoffModal'
 import LostReasonModal from '@/components/sales/LostReasonModal'
 import { useIsDesktop } from '@/components/sales/salesHooks'
-import { SOURCE_OPTIONS, canWorkLead, formatMoney, isTopRole, salesDirectionOf } from '@/components/sales/leadUtils'
+import { SOURCE_OPTIONS, formatMoney, isTopRole } from '@/components/sales/leadUtils'
+import {
+  BASE_FEATURES, LeadBaseContext, canWorkLeadIn, leadApiOf, leadKeysOf, type LeadBase,
+} from '@/components/sales/leadBase'
 import ClientsFilters from './ClientsFilters'
 import ClientsBoard, { BoardSkeleton } from './ClientsBoard'
 import ClientsList, { ListSkeleton } from './ClientsList'
@@ -47,11 +47,28 @@ const LEGACY_ACTIVE = ['negotiating', 'on_hold', 'unknown']
  * ?lead=<id> (и старое ?id=<id>) открывает её сразу — так ведут
  * уведомления, Календарь, Директ и окно дублей.
  * Фильтры, вид и страница — в адресе: «Назад» возвращает список как был.
+ *
+ * Две базы (19.12.2026, docs/SABT_CLIENTS_SPEC.md): /clients — «База
+ * WeBrand» (как было), /clients/sabt — «База Sabt» (base="sabt"). Страница,
+ * карточка и окна одни; база уходит в них контекстом LeadBaseContext, а с
+ * ней — адреса /sabt-clients/* и свои ключи кэша. key={base} — при переходе
+ * между базами страница собирается заново, ничего не переносится.
  */
-export default function ClientsPage() {
+export default function ClientsPage({ base = 'webrand' }: { base?: LeadBase }) {
+  return (
+    <LeadBaseContext.Provider value={base}>
+      <ClientsBody key={base} base={base} />
+    </LeadBaseContext.Provider>
+  )
+}
+
+function ClientsBody({ base }: { base: LeadBase }) {
   const user = useAuthStore(s => s.user)
   const top = isTopRole(user)
-  const isSales = !!salesDirectionOf(user)
+  const api = leadApiOf(base)
+  const keys = leadKeysOf(base)
+  const features = BASE_FEATURES[base]
+  const sabt = base === 'sabt'
   // «Все» — руководству (и тем, кому раздел открыт доступом без роли
   // продаж: своих лидов у них нет). МП видит только свои.
   // «Мои / Все» — у всех (16.11.2026): менеджер, как и до обновления, видит
@@ -127,11 +144,11 @@ export default function ClientsPage() {
   // Доска грузится всегда: из неё же — счётчики чипов и сводка шапки
   // (в своей области «Мои/Все», а не по всему направлению).
   const boardQ = useQuery({
-    queryKey: salesKeys.board({ owner }),
-    queryFn: () => leadsApi.board({ owner }),
+    queryKey: keys.board({ owner }),
+    queryFn: () => api.board({ owner }),
     staleTime: 30_000,
   })
-  const statsQ = useQuery<LeadStats>({ queryKey: ['clients-stats'], queryFn: clientsApi.stats, staleTime: 60_000 })
+  const statsQ = useQuery<LeadStats>({ queryKey: keys.stats, queryFn: () => api.stats(), staleTime: 60_000 })
 
   const listParams: LeadListParams = {
     owner,
@@ -148,8 +165,8 @@ export default function ClientsPage() {
   // «К звонку» сервер списком не фильтрует — берём отмеченных из доски.
   const listOn = view === 'list' && !callFlag
   const listQ = useQuery({
-    queryKey: salesKeys.list(listParams),
-    queryFn: () => leadsApi.page(listParams),
+    queryKey: keys.list(listParams),
+    queryFn: () => api.page(listParams),
     placeholderData: keepPreviousData,
     enabled: listOn,
   })
@@ -186,7 +203,7 @@ export default function ClientsPage() {
       : null
 
   // ── Действия ───────────────────────────────────────────────────────
-  const { move, hold: holdMut, remove, callRequest } = useClientsActions()
+  const { move, hold: holdMut, remove, callRequest } = useClientsActions(base)
   const [showCreate, setShowCreate] = useState(false)
   const [callLead, setCallLead] = useState<SalesLead | null>(null)
   const [handoffLead, setHandoffLead] = useState<SalesLead | null>(null)
@@ -195,14 +212,20 @@ export default function ClientsPage() {
 
   // «→» и перетаскивание — по своим лидам и лидам без владельца; чужие в
   // «Все» — вид для просмотра (руководство действует из карточки).
-  const canMove = (l: SalesLead) => canWorkLead(user, l) && (!l.ownerId || l.ownerId === user?.id)
+  const canMove = (l: SalesLead) => canWorkLeadIn(base, user, l) && (!l.ownerId || l.ownerId === user?.id)
+  // «Выиграно» в базе WeBrand — через «Передать в работу»; в Sabt передачи
+  // нет (19.12.2026) — просто этап.
+  const win = (l: SalesLead) => {
+    if (features.handoff) setHandoffLead(l)
+    else move.mutate({ id: l.id, status: 'won' })
+  }
   const advance = (l: SalesLead) => {
     const next = nextStage(l.status)
     if (next) move.mutate({ id: l.id, status: next.value })
-    else if (normalizeStatus(l.status) === 'contract') setHandoffLead(l)
+    else if (normalizeStatus(l.status) === 'contract') win(l)
   }
   const dropTo = (l: SalesLead, to: LeadStatus) => {
-    if (to === 'won') setHandoffLead(l)
+    if (to === 'won') win(l)
     else if (to === 'lost') setLostLead(l)
     else move.mutate({ id: l.id, status: to })
   }
@@ -241,7 +264,14 @@ export default function ClientsPage() {
       action={<button type="button" onClick={resetFilters} className="btn-secondary min-h-[44px]">Сбросить фильтры</button>}
     />
   )
-  const noLeads = (
+  const noLeads = sabt ? (
+    // База Sabt начинается с нуля (19.12.2026): короткая подсказка, как начать.
+    <EmptyState
+      title={owner === 'me' ? 'У вас пока нет клиентов' : 'В базе Sabt пока нет клиентов'}
+      description="Добавьте первого застройщика: хватит названия и телефона, остальное можно дописать позже."
+      action={<button type="button" onClick={() => setShowCreate(true)} className="btn-primary min-h-[44px]"><Plus size={16} aria-hidden="true" /> Добавить клиента</button>}
+    />
+  ) : (
     <EmptyState
       title={owner === 'me' ? 'У вас пока нет лидов' : 'Пока нет лидов'}
       description="Добавьте первого клиента — дальше воронка подскажет следующий шаг."
@@ -289,7 +319,7 @@ export default function ClientsPage() {
       <div className={clsx('space-y-4 transition-[margin] duration-200', openId && 'lg:mr-[552px]')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="page-title">Клиенты</h1>
+            <h1 className="page-title">{sabt ? 'База Sabt' : 'Клиенты'}</h1>
             <p className="mt-0.5 text-sm text-surface-500 dark:text-surface-400">
               {summary ? (
                 <>
@@ -384,7 +414,7 @@ export default function ClientsPage() {
       <LeadDrawer leadId={openId} onClose={() => setOpenId(null)} />
       <LeadCreateModal open={showCreate} onClose={() => setShowCreate(false)} onCreated={onCreated} />
       <CallSheet lead={callLead} onClose={() => setCallLead(null)} />
-      <HandoffModal lead={handoffLead} onClose={() => setHandoffLead(null)} />
+      {features.handoff && <HandoffModal lead={handoffLead} onClose={() => setHandoffLead(null)} />}
       <LostReasonModal lead={lostLead} onClose={() => setLostLead(null)} />
       <ConfirmDialog
         open={!!deleteLead}

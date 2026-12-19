@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { ChevronDown } from 'lucide-react'
 import { Modal } from '@/components/ui'
-import { leadsApi, duplicatesOf } from '@/services/sales.api'
+import { duplicatesOf } from '@/services/sales.api'
 import { useAuthStore } from '@/store/auth.store'
 import { FUNNEL_STAGES, ACTIVE_STATUSES } from '@/lib/salesStages'
 import type { LeadDirection, LeadInterest, LeadStatus, SalesLead } from '@/types/sales'
@@ -14,6 +14,7 @@ import {
   contactInfoOf, daysFromNow, dateInput, errorText, isTopRole, joinLocal, splitLocal,
 } from './leadUtils'
 import DuplicateNotice, { type DuplicateItem } from './DuplicateNotice'
+import { BASE_FEATURES, leadApiOf, leadHref, useLeadBase } from './leadBase'
 
 /**
  * «Новый лид» (15.11.2026): короткая форма — то, что менеджер знает в
@@ -78,8 +79,9 @@ function draftOf(i?: Partial<SalesLead>): Draft {
   }
 }
 
-/** Только заполненные поля: пустые строки серверу не нужны. */
-function payloadOf(d: Draft, top: boolean): Partial<SalesLead> {
+/** Только заполненные поля: пустые строки серверу не нужны.
+ *  withDirection — выбор направления есть (руководство в базе WeBrand). */
+function payloadOf(d: Draft, withDirection: boolean): Partial<SalesLead> {
   const out: Partial<SalesLead> = { name: d.name.trim(), status: d.status }
   const put = (k: keyof SalesLead, v: string) => { const t = v.trim(); if (t) (out as any)[k] = t }
   put('contactPhone', d.contactPhone)
@@ -98,7 +100,8 @@ function payloadOf(d: Draft, top: boolean): Partial<SalesLead> {
   if (d.dealPotential && pot > 0) out.dealPotential = pot
   if (d.interest) out.interest = d.interest
   // Направление выбирает только руководство: у МП оно — по роли (сервер).
-  if (top && d.direction) out.direction = d.direction
+  // В базе Sabt направления нет совсем (19.12.2026).
+  if (withDirection && d.direction) out.direction = d.direction
   const info = contactInfoOf(out)
   if (info) out.contactInfo = info
   return out
@@ -112,6 +115,9 @@ function CreateForm({ initial, onClose, onCreated }: {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const top = isTopRole(useAuthStore(s => s.user))
+  // База экрана (19.12.2026): в Sabt свои адреса и нет направления.
+  const base = useLeadBase()
+  const withDirection = top && BASE_FEATURES[base].direction
   const [d, setD] = useState<Draft>(() => draftOf(initial))
   const [more, setMore] = useState(false)
   const [dups, setDups] = useState<DuplicateItem[] | null>(null)
@@ -122,9 +128,9 @@ function CreateForm({ initial, onClose, onCreated }: {
   }
 
   const create = useMutation({
-    mutationFn: (force: boolean) => leadsApi.create({ ...payloadOf(d, top), ...(force ? { force: true } : {}) }),
+    mutationFn: (force: boolean) => leadApiOf(base).create({ ...payloadOf(d, withDirection), ...(force ? { force: true } : {}) }),
     onSuccess: lead => {
-      afterLeadChange(qc, lead)
+      afterLeadChange(qc, lead, base)
       toast.success('Лид создан')
       onCreated?.(lead)
       onClose()
@@ -138,7 +144,7 @@ function CreateForm({ initial, onClose, onCreated }: {
 
   const openDuplicate = (id: string) => {
     onClose()
-    navigate(`/clients?lead=${encodeURIComponent(id)}`)
+    navigate(leadHref(base, id))
   }
 
   const quickDate = (days: number) => setD(p => ({ ...p, nextStepDate: dateInput(daysFromNow(days)), nextStepTime: p.nextStepTime || '11:00' }))
@@ -240,7 +246,7 @@ function CreateForm({ initial, onClose, onCreated }: {
             <label htmlFor="lc-address" className="label">Адрес</label>
             <input id="lc-address" className="input" value={d.address} onChange={e => set('address', e.target.value)} placeholder="Душанбе" />
           </div>
-          {top && (
+          {withDirection && (
             <div>
               <label htmlFor="lc-direction" className="label">Направление</label>
               <select id="lc-direction" className="input" value={d.direction} onChange={e => set('direction', e.target.value as Draft['direction'])}>

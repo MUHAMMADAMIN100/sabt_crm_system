@@ -5,27 +5,37 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { leadsApi } from '@/services/sales.api'
 import { invalidateSales, salesKeys } from '@/lib/salesQueries'
 import type { SalesLead } from '@/types/sales'
 import { errorText } from './leadUtils'
+import { invalidateLeadBase, leadApiOf, leadKeysOf, useLeadBase, type LeadBase } from './leadBase'
 
 /** После любого действия с лидом: все экраны продаж плюс Календарь (там
- *  встречи и перезвоны) и KPI сотрудника на Панели. */
-export function afterLeadChange(qc: QueryClient, lead?: SalesLead | null): void {
+ *  встречи и перезвоны) и KPI сотрудника на Панели.
+ *  База Sabt (19.12.2026) — только свои ключи и Календарь (встречи там у
+ *  обеих баз); KPI и экраны продаж WeBrand её не касаются. */
+export function afterLeadChange(qc: QueryClient, lead?: SalesLead | null, base: LeadBase = 'webrand'): void {
+  if (base === 'sabt') {
+    if (lead?.id) qc.setQueryData(leadKeysOf(base).lead(lead.id), lead)
+    invalidateLeadBase(qc, base)
+    qc.invalidateQueries({ queryKey: ['calendar'] })
+    return
+  }
   if (lead?.id) qc.setQueryData(salesKeys.lead(lead.id), lead)
   invalidateSales(qc)
   qc.invalidateQueries({ queryKey: ['calendar'] })
   qc.invalidateQueries({ queryKey: ['kpi-user'] })
 }
 
-/** PATCH /clients/:id с обновлением кэшей и тостом об ошибке. */
+/** PATCH лида (/clients/:id или /sabt-clients/:id — по базе экрана) с
+ *  обновлением кэшей и тостом об ошибке. */
 export function useLeadUpdate(successText?: string) {
   const qc = useQueryClient()
+  const base = useLeadBase()
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<SalesLead> }) => leadsApi.update(id, data),
+    mutationFn: ({ id, data }: { id: string; data: Partial<SalesLead> }) => leadApiOf(base).update(id, data),
     onSuccess: lead => {
-      afterLeadChange(qc, lead)
+      afterLeadChange(qc, lead, base)
       if (successText) toast.success(successText)
     },
     onError: (e: any) => toast.error(errorText(e, 'Не удалось сохранить')),

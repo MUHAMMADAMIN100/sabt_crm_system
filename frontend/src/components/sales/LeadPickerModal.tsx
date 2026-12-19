@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { Modal, Skeleton } from '@/components/ui'
-import { leadsApi } from '@/services/sales.api'
-import { salesKeys } from '@/lib/salesQueries'
 import type { LeadListParams, SalesLead } from '@/types/sales'
 import StageBadge from './StageBadge'
 import { nextActionOf, ACTION_TEXT_CLASS } from './leadUtils'
+import { leadApiOf, leadKeysOf, useLeadBase } from './leadBase'
 
 /**
  * Выбор своего лида (15.11.2026) — для «+ Звонок / Встреча» с нижней
@@ -35,9 +34,11 @@ function PickerBody({ onPick }: { onPick: (lead: SalesLead) => void }) {
     return () => clearTimeout(t)
   }, [q])
   const params: LeadListParams = { search: search || undefined, owner: 'me', pageSize: 20, sort: 'next' }
+  // База экрана (19.12.2026); с нижней панели — всегда WeBrand.
+  const base = useLeadBase()
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: salesKeys.list({ ...params, picker: true }),
-    queryFn: () => leadsApi.page(params),
+    queryKey: leadKeysOf(base).list({ ...params, picker: true }),
+    queryFn: () => leadApiOf(base).page(params),
     placeholderData: keepPreviousData,
   })
   const items = data?.items ?? []

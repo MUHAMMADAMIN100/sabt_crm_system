@@ -296,6 +296,9 @@ export default function App() {
           <Route path="files" element={<RoleGuard><FilesPage /></RoleGuard>} />
           <Route path="ai" element={<RoleGuard><AiChatPage /></RoleGuard>} />
           <Route path="clients" element={<RoleGuard><ClientsPage /></RoleGuard>} />
+          {/* «База Sabt» (19.12.2026, docs/SABT_CLIENTS_SPEC.md) — та же страница со своей базой;
+              пускает только право sabt.clients (canAccessRoute). */}
+          <Route path="clients/sabt" element={<RoleGuard><ClientsPage base="sabt" /></RoleGuard>} />
           <Route path="direct" element={<RoleGuard><DirectPage /></RoleGuard>} />
           {/* «Онбординг» убран (15.11.2026): этап лида — только status, доска
               живёт видом «Воронка» в «Клиентах». Старые ссылки ведут туда. */}

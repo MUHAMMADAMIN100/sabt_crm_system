@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Modal } from '@/components/ui'
-import { salesApi } from '@/services/sales.api'
 import { afterLeadChange, useLastValue } from './salesHooks'
 import { errorText, formatAt } from './leadUtils'
 import { BigChoice } from './SheetParts'
 import NextActionPicker, { draftError, draftToNext, emptyDraft, type NextDraft } from './NextActionPicker'
+import { BASE_FEATURES, leadApiOf, useLeadBase } from './leadBase'
 
 type MeetingLead = { id: string; name: string; nextContactAt?: string | null }
 
@@ -35,6 +35,8 @@ function MeetingForm({ lead, onCancel, onDone }: {
   onDone: () => void
 }) {
   const qc = useQueryClient()
+  // База экрана (19.12.2026): в Sabt свой адрес и нет KPI.
+  const base = useLeadBase()
   const [held, setHeld] = useState<'yes' | 'no' | null>(null)
   const [comment, setComment] = useState('')
   const [next, setNext] = useState<NextDraft>(() => emptyDraft('step'))
@@ -44,14 +46,14 @@ function MeetingForm({ lead, onCancel, onDone }: {
   const save = useMutation({
     mutationFn: () => {
       const nx = draftToNext(next)
-      return salesApi.meetingResult(lead.id, {
+      return leadApiOf(base).meetingResult(lead.id, {
         held: held === 'yes',
         ...(comment.trim() ? { comment: comment.trim().slice(0, 2000) } : {}),
         ...(nx ? { next: nx } : {}),
       })
     },
     onSuccess: saved => {
-      afterLeadChange(qc, saved)
+      afterLeadChange(qc, saved, base)
       toast.success(held === 'yes' ? 'Встреча отмечена' : 'Отмечено: встреча не состоялась')
       onDone()
     },
@@ -96,9 +98,11 @@ function MeetingForm({ lead, onCancel, onDone }: {
           {save.isPending ? 'Сохранение…' : 'Сохранить'}
         </button>
         <button type="button" onClick={onCancel} className="btn-ghost min-h-[44px] w-full">Отмена</button>
-        <p className="text-center text-xs text-surface-500 dark:text-surface-400">
-          В KPI «Встречи» засчитываются только состоявшиеся встречи
-        </p>
+        {BASE_FEATURES[base].kpi && (
+          <p className="text-center text-xs text-surface-500 dark:text-surface-400">
+            В KPI «Встречи» засчитываются только состоявшиеся встречи
+          </p>
+        )}
       </div>
     </form>
   )

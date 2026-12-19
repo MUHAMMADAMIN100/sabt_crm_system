@@ -10,7 +10,7 @@ import {
   Shield, ShieldCheck, LogOut, RotateCcw, Trello, Image as ImageIcon,
   Wallet, ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, TrendingUp, TrendingDown, ArrowLeftRight, SlidersHorizontal, MoreHorizontal, CalendarRange,
   Package, PersonStanding, MapPin, ClipboardList, StickyNote, ClipboardCheck, LineChart, Megaphone,
-  Activity, KanbanSquare, Car, Network, Target,
+  Activity, KanbanSquare, Car, Network, Target, Building2,
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useNavItems } from './navItems'
@@ -38,7 +38,7 @@ interface SubNavItem {
   label: string
   icon: any
   exact?: boolean
-  perm?: 'dev-tracker.view' | 'dev-tracker.manage'
+  perm?: 'dev-tracker.view' | 'dev-tracker.manage' | 'clients.view' | 'sabt.clients'
   /** Только для этих ролей (основная или вторая роль, 15.11.2026). */
   roles?: string[]
   /** Своё правило видимости (подменю «Игры»: экраны основателя, «Мой город» или «Бизнесы»
@@ -80,6 +80,14 @@ const EMPLOYEES_SUBNAV: SubNavItem[] = [
   { to: '/employees/kpi', label: 'KPI', icon: BarChart3, roles: ['founder', 'admin'] },
 ]
 
+/** Подпункты «Базы клиентов» (19.12.2026, docs/SABT_CLIENTS_SPEC.md §3):
+ *  каждая база — по своему праву. Раскрывается, только когда видны обе
+ *  (SECTION_NEEDS_TWO); с одной базой пункт обычный — его даёт navItems. */
+const CLIENTS_SUBNAV: SubNavItem[] = [
+  { to: '/clients', label: 'База WeBrand', icon: Contact, exact: true, perm: 'clients.view' },
+  { to: '/clients/sabt', label: 'База Sabt', icon: Building2, perm: 'sabt.clients' },
+]
+
 /** Подпункты «Игры» (04.12.2026): список и видимость — общие с шторкой «Ещё»
  *  на телефоне и вкладками на страницах игры (lib/game/gameNav). */
 const GAME_SECTION: SubNavItem[] = GAME_SUBNAV.map(l => ({
@@ -94,7 +102,12 @@ const SECTION_SUBNAV: Record<string, SubNavItem[]> = {
   '/dev': DEV_SUBNAV,
   '/employees': EMPLOYEES_SUBNAV,
   '/game': GAME_SECTION,
+  '/clients': CLIENTS_SUBNAV,
 }
+
+/** Разделы, которые раскрываются, только если видно больше одного подпункта;
+ *  иначе — обычная ссылка, как раньше (у кого одна база клиентов). */
+const SECTION_NEEDS_TWO = new Set<string>(['/clients'])
 
 interface SidebarProps { open: boolean; onClose: () => void; onToggle: () => void }
 
@@ -157,7 +170,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   // «Компас» (16.11.2026) — тоже на виду: цели компании ставит основатель.
   const FOUNDER_CORE = new Set<string>([
     '/', '/direct', '/finance', '/smm', '/dev', '/calendar', '/compass',
-    '/employees', '/clients', '/sales', '/ai',
+    '/employees', '/clients', '/clients/sabt', '/sales', '/ai',
     // «Кабинет CEO» (28.11.2026) — на виду: вход в кабинет по решению владельца.
     '/ceo',
     // «Схемы бизнеса» (18.12.2026) — на виду рядом с кабинетом.
@@ -315,9 +328,10 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                 </li>
               )
             }
-            // «СММ» / «Разработка» / «Сотрудники» / «Игра» — раскрывающиеся разделы
-            // с подпунктами. Один блок на все.
-            if (SECTION_SUBNAV[item.to]) {
+            // «СММ» / «Разработка» / «Сотрудники» / «Игра» / «База клиентов» —
+            // раскрывающиеся разделы с подпунктами. Один блок на все.
+            const subs = SECTION_SUBNAV[item.to]?.filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz })))
+            if (subs && (subs.length > 1 || !SECTION_NEEDS_TWO.has(item.to))) {
               const isSecActive = sectionActive(item.to)
               const isSecOpen = !!openSections[item.to]
               return (
@@ -347,7 +361,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                   </button>
                   {open && isSecOpen && (
                     <ul className="mt-1 ml-3 pl-3 border-l border-white/10 space-y-0.5">
-                      {SECTION_SUBNAV[item.to].filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz }))).map(sub => (
+                      {subs.map(sub => (
                         <li key={sub.to}>
                           <NavLink
                             to={sub.to}

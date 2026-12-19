@@ -2,37 +2,58 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { employeesApi } from '@/services/api.service'
-import { leadsApi } from '@/services/sales.api'
+import { sabtClientsApi, sabtClientsKeys } from '@/services/sabtClients.api'
 import type { SalesLead } from '@/types/sales'
 import { afterLeadChange, useLeadUpdate } from '../salesHooks'
 import { DIRECTION_LABEL, SALES_ROLE_BY_DIRECTION, errorText, isTopRole, salesDirectionOf } from '../leadUtils'
+import { leadApiOf, useLeadBase } from '../leadBase'
 
 type Me = { id: string; role?: string | null; secondaryRole?: string | null } | null
+type Candidate = { id: string; name: string; dir: 'smm' | 'development' | null }
 
 /**
  * «Ведёте вы / ведёт X» + «Передать» / «Взять себе» (15.11.2026).
  * МП передаёт свой лид менеджеру своего направления, руководство — любому
  * менеджеру продаж (как проверяет сервер в PATCH ownerId). Кандидатов
  * берём из «Сотрудников» (/employees доступен всем ролям).
+ * База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1.3): передать и взять может
+ * любой с доступом; кандидаты — /sabt-clients/owners (основатель и все с
+ * правом sabt.clients), без направлений.
  */
 export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) {
   const qc = useQueryClient()
+  const base = useLeadBase()
+  const sabt = base === 'sabt'
   const top = isTopRole(me)
   const myDir = salesDirectionOf(me)
   const mine = !!me && lead.ownerId === me.id
   const [picking, setPicking] = useState(false)
   const [target, setTarget] = useState('')
-  const canTransfer = top || mine
-  const canClaim = !lead.ownerId && !!myDir && (!lead.direction || lead.direction === myDir)
+  const canTransfer = sabt || top || mine
+  const canClaim = !lead.ownerId && (sabt || (!!myDir && (!lead.direction || lead.direction === myDir)))
 
   const empQ = useQuery({
     queryKey: ['employees'],
     queryFn: () => employeesApi.list(),
-    enabled: picking,
+    enabled: picking && !sabt,
     staleTime: 5 * 60_000,
   })
+  const ownersQ = useQuery({
+    queryKey: sabtClientsKeys.owners,
+    queryFn: () => sabtClientsApi.owners(),
+    enabled: picking && sabt,
+    staleTime: 5 * 60_000,
+  })
+  const listQ = sabt ? ownersQ : empQ
 
-  const candidates = useMemo(() => {
+  const candidates = useMemo<Candidate[]>(() => {
+    if (sabt) {
+      const owners = Array.isArray(ownersQ.data) ? ownersQ.data : []
+      return owners
+        .filter(o => o?.id && String(o.id) !== lead.ownerId)
+        .map(o => ({ id: String(o.id), name: String(o.name || ''), dir: null }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+    }
     const dir = lead.direction ?? myDir
     const list: any[] = Array.isArray(empQ.data) ? empQ.data : []
     return list
@@ -44,12 +65,12 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
       })
       .filter(c => c.dir && (top ? true : !!dir && c.roles.includes(SALES_ROLE_BY_DIRECTION[dir])))
       .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
-  }, [empQ.data, lead.direction, lead.ownerId, myDir, top])
+  }, [sabt, ownersQ.data, empQ.data, lead.direction, lead.ownerId, myDir, top])
 
   const update = useLeadUpdate()
   const claim = useMutation({
-    mutationFn: () => leadsApi.claim(lead.id),
-    onSuccess: saved => { afterLeadChange(qc, saved); toast.success('Лид теперь ваш') },
+    mutationFn: () => leadApiOf(base).claim(lead.id),
+    onSuccess: saved => { afterLeadChange(qc, saved, base); toast.success('Лид теперь ваш') },
     onError: (e: any) => toast.error(errorText(e, 'Не удалось взять лид')),
   })
 
@@ -84,8 +105,8 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <label htmlFor={`owner-${lead.id}`} className="sr-only">Кому передать</label>
           <select id={`owner-${lead.id}`} className="input min-w-0 flex-1" value={target} onChange={e => setTarget(e.target.value)}
-            disabled={empQ.isLoading}>
-            <option value="">{empQ.isLoading ? 'Загрузка…' : candidates.length ? '— Кому передать —' : 'Нет других менеджеров'}</option>
+            disabled={listQ.isLoading}>
+            <option value="">{listQ.isLoading ? 'Загрузка…' : candidates.length ? '— Кому передать —' : sabt ? 'Больше некому передать' : 'Нет других менеджеров'}</option>
             {candidates.map(c => (
               <option key={c.id} value={c.id}>{c.name}{top && c.dir ? ` · ${DIRECTION_LABEL[c.dir]}` : ''}</option>
             ))}
@@ -94,7 +115,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
             {update.isPending ? 'Передаём…' : 'Передать'}
           </button>
           <button type="button" onClick={() => { setPicking(false); setTarget('') }} className="btn-ghost min-h-[44px]">Отмена</button>
-          {empQ.isError && <p className="w-full text-xs text-red-600 dark:text-red-300">Не удалось загрузить список менеджеров</p>}
+          {listQ.isError && <p className="w-full text-xs text-red-600 dark:text-red-300">{sabt ? 'Не удалось загрузить список сотрудников' : 'Не удалось загрузить список менеджеров'}</p>}
         </div>
       )}
     </div>

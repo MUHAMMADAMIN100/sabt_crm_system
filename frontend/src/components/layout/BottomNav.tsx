@@ -5,13 +5,14 @@ import { createPortal } from 'react-dom'
 import { MoreHorizontal, Plus, X, ClipboardCheck, FolderKanban, Image as ImageIcon,
   KanbanSquare, BarChart3, FileText, CalendarRange, Search, Wallet, TrendingUp, TrendingDown, Users,
   Building2, Package, Activity, Settings, Car, Network, Target, Megaphone, Code2, ChevronDown,
-  UserPlus, PhoneCall, CalendarPlus, Castle } from 'lucide-react'
+  UserPlus, PhoneCall, CalendarPlus, Castle, Contact } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuthStore } from '@/store/auth.store'
-import { canSeeSmmSection, canSeeDevSection, userCan, isDevLead, getRoleLabel, hasAnyRole } from '@/lib/permissions'
+import { canSeeSmmSection, canSeeDevSection, userCan, isDevLead, getRoleLabel, hasAnyRole, clientBasesOf } from '@/lib/permissions'
 import { Avatar } from '@/components/ui'
 import { tasksApi } from '@/services/api.service'
 import { invalidateSales } from '@/lib/salesQueries'
+import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
 import { useNavItems, isSalesUser } from './navItems'
 import { GAME_SUBNAV, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
@@ -224,6 +225,18 @@ export default function BottomNav() {
     ].filter(l => l.show)
   }, [user])
 
+  // «База клиентов» (19.12.2026, docs/SABT_CLIENTS_SPEC.md §3): у кого обе
+  // базы — группа «База WeBrand» / «База Sabt», как подменю в боковом меню.
+  // С одной базой группы нет — пункт обычный (navItems).
+  const clientLinks = useMemo(() => {
+    const b = clientBasesOf(user)
+    if (!b.webrand || !b.sabt) return []
+    return [
+      { to: '/clients', label: 'База WeBrand', icon: Contact },
+      { to: '/clients/sabt', label: 'База Sabt', icon: Building2 },
+    ]
+  }, [user])
+
   // Подразделы «Игры» (04.12.2026) — как у «СММ» и «Финансов»: тот же список и те же
   // правила видимости, что в боковом меню (navItems.GAME_SUBNAV). v3: «Бизнесы» — и сотруднику
   // из команды бизнеса (gameBiz).
@@ -250,6 +263,7 @@ export default function BottomNav() {
   const groups = [
     { key: 'finance', title: 'Финансы', icon: Wallet, root: '/finance', links: financeLinks, end: true, on: isOn('/finance') },
     { key: 'employees', title: 'Сотрудники', icon: Users, root: '/employees', links: employeeLinks, end: true, on: isOn('/employees') },
+    { key: 'clients', title: 'База клиентов', icon: Contact, root: '/clients', links: clientLinks, end: true, on: isOn('/clients') },
     { key: 'smm', title: 'СММ', icon: Megaphone, root: '/smm', links: smmLinks, end: true, on: isOn('/smm') },
     { key: 'dev', title: 'Разработка', icon: Code2, root: '/dev', links: devLinks, end: false, on: isDevRoute },
     { key: 'game', title: 'Игра', icon: Castle, root: '/game', links: gameLinks, end: true, on: isOn('/game') },
@@ -334,6 +348,10 @@ export default function BottomNav() {
     </NavLink>
     )
   }
+
+  // «+» менеджера на странице «База Sabt» работает с базой Sabt (19.12.2026):
+  // новый лид, звонок и встреча — там, где человек сейчас.
+  const salesBase: LeadBase = isOn('/clients/sabt') ? 'sabt' : 'webrand'
 
   // В отпуске нижней панели нет: открыт только профиль (27.10.2026).
   if (user?.vacation) return null
@@ -520,6 +538,7 @@ export default function BottomNav() {
 
       {/* Окна действий «+» менеджера продаж. Каждое — в своей границе
           Suspense: подгрузка одного не прячет уже открытое другое. */}
+      <LeadBaseContext.Provider value={salesBase}>
       {salesFlow === 'lead' && (
         <Suspense fallback={null}>
           <LeadCreateModal open onClose={() => setSalesFlow(null)} onCreated={() => invalidateSales(qc)} />
@@ -549,6 +568,7 @@ export default function BottomNav() {
           <LeadDrawer leadId={drawerLeadId} onClose={() => setDrawerLeadId(null)} />
         </Suspense>
       )}
+      </LeadBaseContext.Provider>
     </>
   )
 }

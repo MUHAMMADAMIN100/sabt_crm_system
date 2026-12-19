@@ -5,10 +5,10 @@ import toast from 'react-hot-toast'
 import { Calendar, CheckCircle2, Mail, MessageCircle, Phone } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { directApi } from '@/services/direct.api'
-import { salesApi } from '@/services/sales.api'
 import type { SalesLead } from '@/types/sales'
 import { afterLeadChange } from '../salesHooks'
 import { endOfToday, errorText, formatAt, instagramHandle } from '../leadUtils'
+import { BASE_FEATURES, leadApiOf, useLeadBase } from '../leadBase'
 
 const ACTION_CLS = 'flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-lg border border-surface-200 bg-surface-50 px-1 text-xs font-medium text-surface-800 transition-colors hover:border-surface-400 hover:bg-surface-100 disabled:opacity-50 dark:border-surface-700 dark:bg-surface-800 dark:text-surface-100 dark:hover:bg-surface-700'
 
@@ -24,6 +24,7 @@ export function meetingNeedsResult(lead: Pick<SalesLead, 'nextContactAt' | 'meet
  * в истории и KPI, Встреча → назначить/перенести, а если встреча сегодня
  * или прошла без итога — «Итог встречи». «Директ» — только если лид
  * заведён из переписки: чат ищем по Instagram лида и сверяем привязку.
+ * В базе Sabt (19.12.2026) «Директа» нет — переписка Instagram только у WeBrand.
  */
 export default function LeadActions({ lead, canAct, onCall, onMeeting, onMeetingResult }: {
   lead: SalesLead
@@ -33,21 +34,22 @@ export default function LeadActions({ lead, canAct, onCall, onMeeting, onMeeting
   onMeetingResult: () => void
 }) {
   const qc = useQueryClient()
+  const base = useLeadBase()
   const handle = instagramHandle(lead.contactInstagram)
   // Отдельный ключ, не под ['sales']: иначе поиск чата повторялся бы после
   // каждого действия с любым лидом.
   const chatQ = useQuery({
     queryKey: ['lead-direct-chat', lead.id, handle],
     queryFn: () => directApi.list({ search: handle, lead: 'with', limit: 10 }),
-    enabled: !!handle,
+    enabled: !!handle && BASE_FEATURES[base].direct,
     staleTime: 5 * 60_000,
     retry: false,
   })
   const chat = chatQ.data?.items?.find(c => c.lead?.id === lead.id) ?? null
 
   const email = useMutation({
-    mutationFn: () => salesApi.logEmail(lead.id),
-    onSuccess: saved => { afterLeadChange(qc, saved); toast.success('Письмо отмечено') },
+    mutationFn: () => leadApiOf(base).logEmail(lead.id),
+    onSuccess: saved => { afterLeadChange(qc, saved, base); toast.success('Письмо отмечено') },
     onError: (e: any) => toast.error(errorText(e, 'Не удалось отметить письмо')),
   })
 

@@ -3,6 +3,7 @@ import { ArrowRight, PhoneCall } from 'lucide-react'
 import { isActive, lostReasonLabel, nextStage, normalizeStatus } from '@/lib/salesStages'
 import type { SalesLead } from '@/types/sales'
 import { ACTION_TONE_CLASS, formatMoney, initialsOf, moneyValue, nextActionOf } from '@/components/sales/leadUtils'
+import { BASE_FEATURES, useLeadBase } from '@/components/sales/leadBase'
 
 /**
  * Карточка лида на доске (15.11.2026, макет «Единая воронка»): название,
@@ -28,7 +29,13 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
   const meta = [lead.sphere, lead.leadSource].filter(Boolean).join(' · ')
   const next = nextStage(status)
   const showMove = canMove && active && !lead.handoffAt
-  const moveLabel = next ? `Перевести «${lead.name}» на этап «${next.label}»` : `Передать «${lead.name}» в работу`
+  // После «Договора» в базе WeBrand — «Передать в работу», в Sabt передачи
+  // нет (19.12.2026): кнопка просто отмечает «Выиграно».
+  const handoff = BASE_FEATURES[useLeadBase()].handoff
+  const lastTitle = handoff ? 'Передать в работу' : 'Отметить «Выиграно»'
+  const moveLabel = next
+    ? `Перевести «${lead.name}» на этап «${next.label}»`
+    : handoff ? `Передать «${lead.name}» в работу` : `Отметить «${lead.name}» как выигранный`
 
   return (
     <div
@@ -79,7 +86,7 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
           {lead.owner?.name ? initialsOf(lead.owner.name) : '—'}
         </span>
         {showMove && (
-          <button type="button" onClick={() => onAdvance(lead)} aria-label={moveLabel} title={next ? `На этап «${next.label}»` : 'Передать в работу'}
+          <button type="button" onClick={() => onAdvance(lead)} aria-label={moveLabel} title={next ? `На этап «${next.label}»` : lastTitle}
             className="flex h-11 w-11 items-center justify-center rounded-lg border border-surface-300 text-surface-600 hover:border-primary-600 hover:bg-primary-600 hover:text-white dark:border-surface-600 dark:text-surface-300 lg:h-8 lg:w-8">
             <ArrowRight size={16} aria-hidden="true" />
           </button>

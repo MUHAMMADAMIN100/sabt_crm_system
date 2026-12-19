@@ -3,13 +3,13 @@ import { useTranslation } from '@/i18n'
 import { useAuthStore } from '@/store/auth.store'
 import {
   canManageAccess, canSeeProjectStories, canSeeSmmSection, canSeeDevSection, canCheckStories, isDevLead, userCan,
-  hasAnyRole, canAccessRoute, canSeeCasting, canSeeCeo, type Permission,
+  hasAnyRole, canAccessRoute, canSeeCasting, canSeeCeo, clientBasesOf, type Permission,
 } from '@/lib/permissions'
 import {
   LayoutDashboard, Wallet, Megaphone, StickyNote, ClipboardCheck, Calendar,
   Archive, Users, ShieldCheck, Contact, Tag, Shield, Sparkles, Code2, UserCheck,
   FileText, User as UserIcon, MessageCircle, Bell, FolderOpen, TrendingUp, Sun, Compass, Clapperboard, Gauge, Castle,
-  MessageSquarePlus, Workflow,
+  MessageSquarePlus, Workflow, Building2,
 } from 'lucide-react'
 import { useDirectUnread } from '@/hooks/useDirectUnread'
 import { notificationsApi, tasksApi } from '@/services/api.service'
@@ -81,6 +81,8 @@ export function useNavItems(): NavItem[] {
   if (user?.vacation) return [{ to: '/profile', icon: UserIcon, label: 'Профиль', permission: 'dashboard' }]
   const isTopExec = role === 'founder'
   const isSales = isSalesUser(user)
+  // Базы клиентов (19.12.2026, docs/SABT_CLIENTS_SPEC.md §3).
+  const bases = clientBasesOf(user)
   // «Проверка сторис» открыта, только пока у человека есть право stories.view.
   const canStoriesCheck = canCheckStories(role, secondaryRole) && userCan(user, 'stories.view')
 
@@ -122,7 +124,12 @@ export function useNavItems(): NavItem[] {
     { to: '/employee-access', icon: ShieldCheck,     label: 'Доступы сотрудников', permission: 'users.manage' },
     // «Клиенты» у продаж — воронка и список лидов. «Онбординг» убран
     // (15.11.2026): старый адрес ведёт в «Клиенты → Воронка».
-    { to: '/clients',         icon: Contact,         label: isSales ? 'Клиенты' : 'База клиентов', permission: 'clients.view' },
+    // Две базы (19.12.2026): у кого открыты обе — пункт /clients раскрывается
+    // подпунктами «База WeBrand» и «База Sabt» (Sidebar CLIENTS_SUBNAV,
+    // «Ещё» на телефоне); только Sabt — один пункт «База Sabt».
+    bases.sabt && !bases.webrand
+      ? { to: '/clients/sabt',  icon: Building2,       label: 'База Sabt',         permission: 'sabt.clients' }
+      : { to: '/clients',       icon: Contact,         label: isSales ? 'Клиенты' : 'База клиентов', permission: 'clients.view' },
     // «Продажи» — аналитика, заявки от продаж и нормы (15.11.2026);
     // с 21.11.2026 — основателю и руководителям направлений, админу нет.
     { to: '/sales',           icon: TrendingUp,      label: 'Продажи',           permission: 'dashboard' },

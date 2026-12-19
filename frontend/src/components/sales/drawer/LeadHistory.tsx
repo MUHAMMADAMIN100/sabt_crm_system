@@ -6,13 +6,12 @@ import {
   ArrowRight, Calendar, CheckCircle2, FolderKanban, Flag, Mail, MessageSquare, Pause, Phone, Plus, Send, UserX, Users,
 } from 'lucide-react'
 import { Skeleton } from '@/components/ui'
-import { salesApi } from '@/services/sales.api'
-import { salesKeys } from '@/lib/salesQueries'
 import { CALL_OUTCOMES, CALL_RESULTS, lostReasonLabel, stageMeta } from '@/lib/salesStages'
 import type { LeadEvent, LeadEventKind } from '@/types/sales'
 import { afterLeadChange } from '../salesHooks'
 import { errorText, formatAt, formatMoney, relTime } from '../leadUtils'
 import Section from './Section'
+import { leadApiOf, leadKeysOf, useLeadBase } from '../leadBase'
 
 const ICON: Record<LeadEventKind, typeof Plus> = {
   created: Plus,
@@ -111,16 +110,19 @@ export default function LeadHistory({ leadId, canAct = true }: {
   canAct?: boolean
 }) {
   const qc = useQueryClient()
+  // База экрана (19.12.2026): история и комментарии — по адресам своей базы.
+  const base = useLeadBase()
+  const eventsKey = leadKeysOf(base).events(leadId)
   const [text, setText] = useState('')
   const [all, setAll] = useState(false)
-  const q = useQuery({ queryKey: salesKeys.events(leadId), queryFn: () => salesApi.events(leadId) })
+  const q = useQuery({ queryKey: eventsKey, queryFn: () => leadApiOf(base).events(leadId) })
 
   const add = useMutation({
-    mutationFn: () => salesApi.comment(leadId, text.trim().slice(0, 2000)),
+    mutationFn: () => leadApiOf(base).comment(leadId, text.trim().slice(0, 2000)),
     onSuccess: ev => {
-      qc.setQueryData<LeadEvent[]>(salesKeys.events(leadId), old => [ev, ...(old || [])])
+      qc.setQueryData<LeadEvent[]>(eventsKey, old => [ev, ...(old || [])])
       setText('')
-      afterLeadChange(qc)
+      afterLeadChange(qc, null, base)
     },
     onError: (e: any) => toast.error(errorText(e, 'Комментарий не добавлен')),
   })

@@ -3,11 +3,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
 import { Modal } from '@/components/ui'
-import { leadsApi } from '@/services/sales.api'
 import { LOST_REASONS } from '@/lib/salesStages'
 import type { LostReason, SalesLead } from '@/types/sales'
 import { afterLeadChange, useLastValue } from './salesHooks'
 import { errorText } from './leadUtils'
+import { BASE_FEATURES, leadApiOf, useLeadBase } from './leadBase'
 
 /**
  * «Проиграно» (15.11.2026): причина из списка обязательна — без неё
@@ -33,19 +33,21 @@ function LostForm({ lead, onClose, onDone }: {
   onDone?: (lead: SalesLead) => void
 }) {
   const qc = useQueryClient()
+  // База экрана (19.12.2026): в Sabt свой адрес и нет аналитики продаж.
+  const base = useLeadBase()
   const [reason, setReason] = useState<LostReason | null>(null)
   const [text, setText] = useState('')
   const needText = reason === 'other'
   const ready = !!reason && (!needText || text.trim().length > 0)
 
   const save = useMutation({
-    mutationFn: () => leadsApi.update(lead.id, {
+    mutationFn: () => leadApiOf(base).update(lead.id, {
       status: 'lost',
       lostReason: reason,
       rejectionReason: text.trim() || null,
     }),
     onSuccess: saved => {
-      afterLeadChange(qc, saved)
+      afterLeadChange(qc, saved, base)
       toast.success('Лид отмечен как проигранный')
       onDone?.(saved)
       onClose()
@@ -56,7 +58,7 @@ function LostForm({ lead, onClose, onDone }: {
   return (
     <form onSubmit={e => { e.preventDefault(); if (ready) save.mutate() }} className="space-y-4">
       <p className="text-sm text-surface-600 dark:text-surface-300">
-        Почему «{lead.name}» не стал клиентом? Причина попадёт в аналитику продаж.
+        Почему «{lead.name}» не стал клиентом?{BASE_FEATURES[base].kpi && ' Причина попадёт в аналитику продаж.'}
       </p>
       <fieldset>
         <legend className="label">Причина *</legend>
