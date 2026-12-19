@@ -55,11 +55,11 @@ export function getRoleLabel(role: string | undefined | null): string {
 
 export type Permission =
   | 'clients.view'
-  // «База Samad» (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md): на сервере — грант
-  // «База Samad — просмотр и работа», раздел «Клиенты» в «Доступах сотрудников»
+  // «База Sabt» (19.12.2026, docs/SABT_CLIENTS_SPEC.md): на сервере — грант
+  // «База Sabt — просмотр и работа», раздел «Клиенты» в «Доступах сотрудников»
   // (подписи приходят оттуда же). По умолчанию только у основателя; остальным
-  // владелец включает сам. Даёт всё внутри базы Samad.
-  | 'samad.clients'
+  // владелец включает сам. Даёт всё внутри базы Sabt.
+  | 'sabt.clients'
   | 'dashboard'
   | 'projects.view'
   | 'projects.create'
@@ -140,8 +140,8 @@ const PERMISSIONS: Record<UserRole, Permission[]> = {
     'tariffs.manage', 'risks.view', 'finance.manage', 'teams.manage', 'clients.view', 'security-log.view', 'organizer.directory',
     'team-activity.view',
     'dev-tracker.view', 'dev-tracker.manage',
-    // «База Samad» (19.12.2026) — по умолчанию только основателю, как на сервере.
-    'samad.clients',
+    // «База Sabt» (19.12.2026) — по умолчанию только основателю, как на сервере.
+    'sabt.clients',
   ],
   // Руководитель SMM — полный доступ ко ВСЕМ SMM-проектам
   // (создание/удаление/архив/смена менеджера), но без финансов.
@@ -352,10 +352,10 @@ export function userCan(user: GrantUser, permission: string): boolean {
 }
 
 /** Какие базы клиентов открыты человеку (19.12.2026): «База WeBrand»
- *  (/clients, clients.view) и «База Samad» (/clients/samad, samad.clients).
+ *  (/clients, clients.view) и «База Sabt» (/clients/sabt, sabt.clients).
  *  По ним меню решает: обе — раздел раскрывается, одна — обычный пункт. */
-export function clientBasesOf(user: GrantUser): { webrand: boolean; samad: boolean } {
-  return { webrand: userCan(user, 'clients.view'), samad: userCan(user, 'samad.clients') }
+export function clientBasesOf(user: GrantUser): { webrand: boolean; sabt: boolean } {
+  return { webrand: userCan(user, 'clients.view'), sabt: userCan(user, 'sabt.clients') }
 }
 
 /** Есть ли у человека одна из ролей — основной ИЛИ второй (15.11.2026).
@@ -671,9 +671,9 @@ export function canAccessRoute(
   if (route === '/test-new') return hasAnyRole(role, secondaryRole, ['founder', 'admin'])
   // «Директ» (переписка Instagram) — как База клиентов: по гранту clients.view.
   if (route === '/direct' || route.startsWith('/direct/')) return userCan(u, 'clients.view')
-  // «База Samad» (19.12.2026) — только по праву samad.clients. Стоит раньше
+  // «База Sabt» (19.12.2026) — только по праву sabt.clients. Стоит раньше
   // общего правила /clients: без него неизвестный адрес открылся бы всем.
-  if (route === '/clients/samad' || route.startsWith('/clients/samad/')) return userCan(u, 'samad.clients')
+  if (route === '/clients/sabt' || route.startsWith('/clients/sabt/')) return userCan(u, 'sabt.clients')
   // Финансы и все подстраницы — по гранту finance.manage.
   if (route === '/finance' || route.startsWith('/finance/')) return userCan(u, 'finance.manage')
   // Справочники организатора съёмок (клиенты/модели/места).

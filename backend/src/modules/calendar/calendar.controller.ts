@@ -4,7 +4,7 @@ import { CalendarService } from './calendar.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard, RequirePerm } from '../auth/guards/permissions.guard';
 import { hasGrant } from '../auth/permissions';
-import { SAMAD_PERM } from '../clients/samad-access';
+import { SABT_PERM } from '../clients/sabt-access';
 
 @ApiTags('Calendar')
 @ApiBearerAuth()
@@ -25,8 +25,8 @@ export class CalendarController {
   ) {
     return this.service.getEvents(
       from, to, employeeId, projectId, scope, req?.user?.id, req?.user?.role, req?.user?.secondaryRole,
-      // Встречи чужих клиентов Samad — только с доступом к базе Samad (19.12.2026).
-      hasGrant(req?.user, SAMAD_PERM),
+      // Встречи чужих клиентов Sabt — только с доступом к базе Sabt (19.12.2026).
+      hasGrant(req?.user, SABT_PERM),
     );
   }
 }

@@ -306,7 +306,7 @@ export async function smmRetention(db: Queryable, win: DayWindow): Promise<Sourc
  * Выигранные сделки: лиды в статусе won, выигранные в периоде. Дата выигрыша —
  * как wonRows в sales-analytics: первая веха won / «Реализация» в
  * lead_progress, иначе передача в работу, иначе последняя правка.
- * Только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5): клиенты Samad
+ * Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): клиенты Sabt
  * в цели «Компаса» и «Схемы бизнеса» не идут.
  */
 export async function wonDeals(db: Queryable, win: DayWindow, p: SourceParams = {}): Promise<SourceResult> {

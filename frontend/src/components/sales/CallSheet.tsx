@@ -55,7 +55,7 @@ function CallForm({ lead, onCancel, onDone }: {
   onDone: (refused: boolean) => void
 }) {
   const qc = useQueryClient()
-  // База экрана (19.12.2026): в Samad свой адрес и нет KPI.
+  // База экрана (19.12.2026): в Sabt свой адрес и нет KPI.
   const base = useLeadBase()
   const [result, setResult] = useState<CallResult | null>(null)
   const [outcome, setOutcome] = useState<CallOutcome | null>(null)

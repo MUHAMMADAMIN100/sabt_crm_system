@@ -24,7 +24,7 @@ export function meetingNeedsResult(lead: Pick<SalesLead, 'nextContactAt' | 'meet
  * в истории и KPI, Встреча → назначить/перенести, а если встреча сегодня
  * или прошла без итога — «Итог встречи». «Директ» — только если лид
  * заведён из переписки: чат ищем по Instagram лида и сверяем привязку.
- * В базе Samad (19.12.2026) «Директа» нет — переписка Instagram только у WeBrand.
+ * В базе Sabt (19.12.2026) «Директа» нет — переписка Instagram только у WeBrand.
  */
 export default function LeadActions({ lead, canAct, onCall, onMeeting, onMeetingResult }: {
   lead: SalesLead

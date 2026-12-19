@@ -6,10 +6,10 @@ import { newLeads, wonDeals } from '../goals/goal-sources';
 import { KpiService } from '../kpi/kpi.service';
 import { SchemesService } from '../schemes/schemes.service';
 
-// База Samad (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §1 п.5): клиенты Samad
+// База Sabt (19.12.2026, docs/SABT_CLIENTS_SPEC.md §1 п.5): клиенты Sabt
 // нигде не считаются как WeBrand — KPI продаж, «Игра», «Схемы бизнеса», цели
-// «Компаса», ИИ-распределение «Директа». Встречи Samad в календаре видит
-// ответственный и те, у кого есть доступ к базе Samad (§1 п.6).
+// «Компаса», ИИ-распределение «Директа». Встречи Sabt в календаре видит
+// ответственный и те, у кого есть доступ к базе Sabt (§1 п.6).
 
 const WEBRAND = `base = 'webrand'`;
 
@@ -50,7 +50,7 @@ describe('«Игра» — только клиенты WeBrand', () => {
     expect(t.sqls[0]).toContain(`l.${WEBRAND}`);
   });
 
-  it('шаг за сегодня (stepSignals): смена этапа клиента Samad — не шаг', async () => {
+  it('шаг за сегодня (stepSignals): смена этапа клиента Sabt — не шаг', async () => {
     const t = sqlLog();
     await new GameDataService(t.db as any).stepSignals('u1', '2026-12-19');
     const ev = t.sqls.find(s => s.includes('FROM lead_events e'))!;
@@ -95,7 +95,7 @@ describe('цели «Компаса» и «Схемы бизнеса» — то�
   });
 });
 
-describe('«Директ»: ИИ не цепляет клиентов Samad', () => {
+describe('«Директ»: ИИ не цепляет клиентов Sabt', () => {
   it('прошлые лиды клиента ищем только в WeBrand', async () => {
     const t = sqlLog();
     await new DirectAiDistribution(t.db as any).findLeads('+992 900 11 22 33', 'navruz_tj');
@@ -103,7 +103,7 @@ describe('«Директ»: ИИ не цепляет клиентов Samad', ()
   });
 });
 
-describe('Календарь: встречи клиентов Samad', () => {
+describe('Календарь: встречи клиентов Sabt', () => {
   function chain(rows: unknown[] = []) {
     const where: Array<{ sql: string; params?: any }> = [];
     const qb: any = {};
@@ -125,29 +125,29 @@ describe('Календарь: встречи клиентов Samad', () => {
     svc.payments = { forManager: jest.fn(async () => []) };
     return { svc: svc as CalendarService, leads };
   }
-  const SAMAD_CLAUSE = `(c.base = 'webrand' OR c.ownerId = :samadViewer)`;
+  const SABT_CLAUSE = `(c.base = 'webrand' OR c.ownerId = :sabtViewer)`;
 
-  it('без доступа к базе Samad — чужие встречи и перезвоны Samad скрыты, свои видны', async () => {
+  it('без доступа к базе Sabt — чужие встречи и перезвоны Sabt скрыты, свои видны', async () => {
     const { svc, leads } = make();
     await svc.getEvents('2026-12-01', '2026-12-31', undefined, undefined, undefined, 'u-1', 'admin', null, false);
-    const clauses = leads.where.filter(w => w.sql === SAMAD_CLAUSE);
+    const clauses = leads.where.filter(w => w.sql === SABT_CLAUSE);
     expect(clauses).toHaveLength(2);
-    for (const c of clauses) expect(c.params).toEqual({ samadViewer: 'u-1' });
+    for (const c of clauses) expect(c.params).toEqual({ sabtViewer: 'u-1' });
   });
 
   it('с доступом — без этого условия', async () => {
     const { svc, leads } = make();
     await svc.getEvents('2026-12-01', '2026-12-31', undefined, undefined, undefined, 'u-1', 'founder', null, true);
-    expect(leads.where.some(w => w.sql === SAMAD_CLAUSE)).toBe(false);
+    expect(leads.where.some(w => w.sql === SABT_CLAUSE)).toBe(false);
   });
 
-  it('ответственный Samad не из продаж (pm_dev с правом) видит свои встречи и перезвоны Samad', async () => {
+  it('ответственный Sabt не из продаж (pm_dev с правом) видит свои встречи и перезвоны Sabt', async () => {
     const { svc, leads } = make();
     await svc.getEvents('2026-12-01', '2026-12-31', undefined, undefined, undefined, 'u-1', 'pm_dev', null, true);
     const own = leads.where.filter(w => w.sql === 'c.ownerId = :leadViewer');
     expect(own).toHaveLength(2);
     for (const w of own) expect(w.params).toEqual({ leadViewer: 'u-1' });
-    expect(leads.where.filter(w => w.sql === `c.base = 'samad'`)).toHaveLength(2);
+    expect(leads.where.filter(w => w.sql === `c.base = 'sabt'`)).toHaveLength(2);
   });
 
   it('pm_dev без права и чужой календарь (employeeId) — встреч клиентов нет, как раньше', async () => {
@@ -162,14 +162,14 @@ describe('Календарь: встречи клиентов Samad', () => {
   it('событие встречи знает базу клиента и ведёт на страницу своей базы', async () => {
     const at = new Date('2026-12-20T06:00:00Z');
     const { svc } = make([
-      { id: 'S1', name: 'ЖК «Навруз»', base: 'samad', nextContactAt: at, repeatCallAt: at, status: 'waiting', ownerId: 'u-1' },
+      { id: 'S1', name: 'ЖК «Навруз»', base: 'sabt', nextContactAt: at, repeatCallAt: at, status: 'waiting', ownerId: 'u-1' },
       { id: 'W1', name: 'Кафе', base: 'webrand', nextContactAt: at, repeatCallAt: at, status: 'waiting', ownerId: 'u-1' },
     ]);
     const events: any[] = await svc.getEvents('2026-12-01', '2026-12-31', undefined, undefined, undefined, 'u-1', 'founder', null, true);
     const meeting = (id: string) => events.find(e => e.id === `client-meeting-${id}`);
     const call = (id: string) => events.find(e => e.id === `client-repeat-call-${id}`);
-    expect([meeting('S1').clientBase, meeting('S1').link]).toEqual(['samad', '/clients/samad?id=S1']);
+    expect([meeting('S1').clientBase, meeting('S1').link]).toEqual(['sabt', '/clients/sabt?id=S1']);
     expect([meeting('W1').clientBase, meeting('W1').link]).toEqual(['webrand', '/clients?id=W1']);
-    expect([call('S1').clientBase, call('S1').link]).toEqual(['samad', '/clients/samad?id=S1']);
+    expect([call('S1').clientBase, call('S1').link]).toEqual(['sabt', '/clients/sabt?id=S1']);
   });
 });

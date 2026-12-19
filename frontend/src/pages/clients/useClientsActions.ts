@@ -62,7 +62,7 @@ export function useClientsActions(base: LeadBase = 'webrand') {
       if (!flag) { toast.success('Отметка снята'); return }
       const d = server?.byDirection || {}
       const parts: string[] = []
-      // В базе Samad направлений нет — только общее число (19.12.2026).
+      // В базе Sabt направлений нет — только общее число (19.12.2026).
       if (BASE_FEATURES[base].direction) {
         if (d.smm) parts.push(`SMM: ${d.smm}`)
         if (d.development) parts.push(`Разработка: ${d.development}`)

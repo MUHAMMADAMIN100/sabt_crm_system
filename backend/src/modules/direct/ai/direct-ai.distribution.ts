@@ -67,8 +67,8 @@ export class DirectAiDistribution {
   }
 
   /** Прошлые лиды клиента — по телефону (9 последних цифр) и Instagram, во всех направлениях.
-   *  Только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5): лиды Instagram
-   *  идут только в WeBrand — клиента Samad ИИ не цепляет и «Позвонить» на нём не ставит. */
+   *  Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): лиды Instagram
+   *  идут только в WeBrand — клиента Sabt ИИ не цепляет и «Позвонить» на нём не ставит. */
   async findLeads(phone: string | null, username: string | null): Promise<FoundLead[]> {
     const pk = phoneKey(phone);
     const ik = instagramKey(username);

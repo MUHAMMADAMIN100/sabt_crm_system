@@ -407,10 +407,9 @@ export function liveCards(data: SchemesData | null, plans: Record<string, number
   for (const id of GOAL_IDS) out[id] = { goal: true, subs: [] }
   out.namo.subs = [ofPlan(at('cast.faces', 'namo'), plans.namo_base, 'анкета', 'анкеты', 'анкет')]
   out.sabt.subs = [ofPlan(at('fin.payers', 'sabt'), plans.sabt_pay, 'платящий', 'платящих', 'платящих', 'платящих')]
-  // Владелец 19.12.2026: «Samad · Договоры» — из «Базы Samad» (застройщики): цифра — клиенты на этапе «Выиграно»,
-  // под ней — кто в работе и новые за месяц
-  const samadWork = at('cl.active', 'samad'), samadNew = at('sl.new', 'samad')
-  out.samad_deal.subs = [[num(samadWork), 'в работе'], [num(samadNew), samadNew == null ? 'новых заявок' : plural(samadNew, 'новая заявка', 'новые заявки', 'новых заявок')]]
+  // Владелец 19.12.2026: «Sabt · Клиенты» — из «Базы Sabt»: цифра — клиенты (этап «Выиграно»), под ней — кто в работе и новые за месяц
+  const sabtWork = at('cl.active', 'sabt'), sabtNew = at('sl.new', 'sabt')
+  out.sabt_cl.subs = [[num(sabtWork), 'в работе'], [num(sabtNew), sabtNew == null ? 'новых заявок' : plural(sabtNew, 'новая заявка', 'новые заявки', 'новых заявок')]]
   out.samad.subs = [ofPlan(at('cl.tag', 'samad'), plans.samad_pilot, 'пилот', 'пилота', 'пилотов', 'пилот')]
   return out
 }

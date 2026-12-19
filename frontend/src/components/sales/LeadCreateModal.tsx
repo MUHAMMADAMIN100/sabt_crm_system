@@ -10,11 +10,11 @@ import { FUNNEL_STAGES, ACTIVE_STATUSES } from '@/lib/salesStages'
 import type { LeadDirection, LeadInterest, LeadStatus, SalesLead } from '@/types/sales'
 import { afterLeadChange } from './salesHooks'
 import {
-  CHANNEL_OPTIONS, DIRECTION_LABEL,
+  CHANNEL_OPTIONS, DIRECTION_LABEL, SOURCE_OPTIONS, SPHERE_SUGGESTIONS,
   contactInfoOf, daysFromNow, dateInput, errorText, isTopRole, joinLocal, splitLocal,
 } from './leadUtils'
 import DuplicateNotice, { type DuplicateItem } from './DuplicateNotice'
-import { BASE_FEATURES, BASE_FORM, leadApiOf, leadHref, useLeadBase } from './leadBase'
+import { BASE_FEATURES, leadApiOf, leadHref, useLeadBase } from './leadBase'
 
 /**
  * «Новый лид» (15.11.2026): короткая форма — то, что менеджер знает в
@@ -56,14 +56,14 @@ interface Draft {
   direction: '' | LeadDirection
 }
 
-function draftOf(i?: Partial<SalesLead>, sphere = ''): Draft {
+function draftOf(i?: Partial<SalesLead>): Draft {
   const step = splitLocal(i?.nextStepAt)
   return {
     name: i?.name || '',
     contactPhone: i?.contactPhone || '',
     contactInstagram: i?.contactInstagram || '',
     leadSource: i?.leadSource || '',
-    sphere: i?.sphere || sphere,
+    sphere: i?.sphere || '',
     nextStep: i?.nextStep || '',
     nextStepDate: step.date,
     nextStepTime: step.time,
@@ -100,7 +100,7 @@ function payloadOf(d: Draft, withDirection: boolean): Partial<SalesLead> {
   if (d.dealPotential && pot > 0) out.dealPotential = pot
   if (d.interest) out.interest = d.interest
   // Направление выбирает только руководство: у МП оно — по роли (сервер).
-  // В базе Samad направления нет совсем (19.12.2026).
+  // В базе Sabt направления нет совсем (19.12.2026).
   if (withDirection && d.direction) out.direction = d.direction
   const info = contactInfoOf(out)
   if (info) out.contactInfo = info
@@ -115,12 +115,10 @@ function CreateForm({ initial, onClose, onCreated }: {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const top = isTopRole(useAuthStore(s => s.user))
-  // База экрана (19.12.2026): в Samad свои адреса и нет направления.
+  // База экрана (19.12.2026): в Sabt свои адреса и нет направления.
   const base = useLeadBase()
   const withDirection = top && BASE_FEATURES[base].direction
-  const form = BASE_FORM[base]
-  // «База Samad» (19.12.2026): у нового клиента сфера сразу «Застройка».
-  const [d, setD] = useState<Draft>(() => draftOf(initial, form.sphere))
+  const [d, setD] = useState<Draft>(() => draftOf(initial))
   const [more, setMore] = useState(false)
   const [dups, setDups] = useState<DuplicateItem[] | null>(null)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
@@ -173,15 +171,15 @@ function CreateForm({ initial, onClose, onCreated }: {
           <label htmlFor="lc-source" className="label">Источник</label>
           <select id="lc-source" className="input" value={d.leadSource} onChange={e => set('leadSource', e.target.value)}>
             <option value="">Не указан</option>
-            {form.sources.map(s => <option key={s} value={s}>{s}</option>)}
-            {d.leadSource && !form.sources.includes(d.leadSource) && <option value={d.leadSource}>{d.leadSource}</option>}
+            {SOURCE_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
+            {d.leadSource && !SOURCE_OPTIONS.includes(d.leadSource) && <option value={d.leadSource}>{d.leadSource}</option>}
           </select>
         </div>
         <div>
           <label htmlFor="lc-sphere" className="label">Сфера</label>
           <input id="lc-sphere" list="lc-sphere-list" className="input" value={d.sphere}
             onChange={e => set('sphere', e.target.value)} placeholder="Ресторан, клиника…" />
-          <datalist id="lc-sphere-list">{form.spheres.map(s => <option key={s} value={s} />)}</datalist>
+          <datalist id="lc-sphere-list">{SPHERE_SUGGESTIONS.map(s => <option key={s} value={s} />)}</datalist>
         </div>
         <div className="sm:col-span-2">
           <label htmlFor="lc-step" className="label">Следующий шаг</label>

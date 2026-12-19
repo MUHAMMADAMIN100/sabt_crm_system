@@ -38,7 +38,7 @@ interface SubNavItem {
   label: string
   icon: any
   exact?: boolean
-  perm?: 'dev-tracker.view' | 'dev-tracker.manage' | 'clients.view' | 'samad.clients'
+  perm?: 'dev-tracker.view' | 'dev-tracker.manage' | 'clients.view' | 'sabt.clients'
   /** Только для этих ролей (основная или вторая роль, 15.11.2026). */
   roles?: string[]
   /** Своё правило видимости (подменю «Игры»: экраны основателя, «Мой город» или «Бизнесы»
@@ -80,12 +80,12 @@ const EMPLOYEES_SUBNAV: SubNavItem[] = [
   { to: '/employees/kpi', label: 'KPI', icon: BarChart3, roles: ['founder', 'admin'] },
 ]
 
-/** Подпункты «Базы клиентов» (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §3):
+/** Подпункты «Базы клиентов» (19.12.2026, docs/SABT_CLIENTS_SPEC.md §3):
  *  каждая база — по своему праву. Раскрывается, только когда видны обе
  *  (SECTION_NEEDS_TWO); с одной базой пункт обычный — его даёт navItems. */
 const CLIENTS_SUBNAV: SubNavItem[] = [
   { to: '/clients', label: 'База WeBrand', icon: Contact, exact: true, perm: 'clients.view' },
-  { to: '/clients/samad', label: 'База Samad', icon: Building2, perm: 'samad.clients' },
+  { to: '/clients/sabt', label: 'База Sabt', icon: Building2, perm: 'sabt.clients' },
 ]
 
 /** Подпункты «Игры» (04.12.2026): список и видимость — общие с шторкой «Ещё»
@@ -170,7 +170,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   // «Компас» (16.11.2026) — тоже на виду: цели компании ставит основатель.
   const FOUNDER_CORE = new Set<string>([
     '/', '/direct', '/finance', '/smm', '/dev', '/calendar', '/compass',
-    '/employees', '/clients', '/clients/samad', '/sales', '/ai',
+    '/employees', '/clients', '/clients/sabt', '/sales', '/ai',
     // «Кабинет CEO» (28.11.2026) — на виду: вход в кабинет по решению владельца.
     '/ceo',
     // «Схемы бизнеса» (18.12.2026) — на виду рядом с кабинетом.
@@ -214,7 +214,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
           {open ? (
             <div className="flex items-baseline gap-0.5 select-none">
               <span className="text-2xl font-extrabold tracking-tight text-[rgb(var(--sidebar-fg))]" style={{ fontFamily: "'Arial Black', Arial, sans-serif" }}>
-                samad
+                sabt
               </span>
               <span className="text-2xl font-extrabold tracking-tight text-[rgb(var(--sidebar-fg-dim))]" style={{ fontFamily: "'Arial Black', Arial, sans-serif" }}>
                 .

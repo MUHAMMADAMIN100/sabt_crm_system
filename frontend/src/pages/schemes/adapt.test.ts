@@ -184,18 +184,16 @@ describe('«Всё вместе» и карточки', () => {
     expect(c.namo_base.goal).toBe(true)
   })
 
-  it('«Samad · Договоры» — из «Базы Samad»: договоры, в работе и новые за месяц (19.12.2026)', () => {
-    const d: SchemesData = { ...data, met: { ...data.met, 'sl.deals': { _: 5, smm: 3, dev: 2, samad: 1 }, 'cl.active': { samad: 3 }, 'sl.new': { samad: 1 } } }
-    expect(liveCards(d, {}).samad_deal.subs).toEqual([['3', 'в работе'], ['1', 'новая заявка']])
-    expect(liveCards(data, {}).samad_deal.subs).toEqual([['—', 'в работе'], ['—', 'новых заявок']])
-    // У Sabt своей базы нет — подписей из базы нет.
-    expect(liveCards(d, {}).sabt_cl.subs).toEqual([])
-    const samadNodes = [...nodes, { id: 'samad', type: 'biz' }, { id: 'samad_deal', type: 'biz', parent: 'samad' }]
-    const met = buildMet(d, samadNodes, [], monthWords('2026-12'))
-    expect(met['sl.deals'].v.samad_deal).toBe(1)
-    expect(met['sl.deals'].v.samad).toBe(1)
-    // «Всё вместе» — договоры WeBrand, Samad туда не добавляется.
-    expect(met['sl.deals'].v.total).toBe(5)
+  it('«Sabt · Клиенты» — из «Базы Sabt»: клиенты, в работе и новые за месяц (19.12.2026)', () => {
+    const d: SchemesData = { ...data, met: { ...data.met, 'cl.tag': { sabt: 1 }, 'cl.active': { sabt: 3 }, 'sl.new': { sabt: 1 } } }
+    expect(liveCards(d, {}).sabt_cl.subs).toEqual([['3', 'в работе'], ['1', 'новая заявка']])
+    expect(liveCards(data, {}).sabt_cl.subs).toEqual([['—', 'в работе'], ['—', 'новых заявок']])
+    const sabtNodes = [...nodes, { id: 'sabt', type: 'biz' }, { id: 'sabt_cl', type: 'biz', parent: 'sabt' }]
+    const met = buildMet(d, sabtNodes, [], monthWords('2026-12'))
+    expect(met['cl.tag'].v.sabt_cl).toBe(1)
+    expect(met['cl.tag'].v.sabt).toBe(1)
+    // В итог «Всё вместе» Sabt не входит.
+    expect(met['cl.tag'].v.total).toBeUndefined()
   })
 
   it('тон цели', () => {

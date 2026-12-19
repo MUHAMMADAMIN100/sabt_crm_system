@@ -116,13 +116,13 @@ export class SalesService implements OnModuleInit {
 
   /** Лид для действия ('act') или чтения ленты ('view'): 404 / 403.
    *  База (19.12.2026): клиент другой базы — 404 (/sales/leads/* — только
-   *  WeBrand, /samad-clients/leads/* — только Samad). В базе Samad действует
-   *  любой с правом samad.clients — его проверил контроллер; правил
-   *  «свой лид / своё направление» там нет (SAMAD_CLIENTS_SPEC §1 п.3). */
+   *  WeBrand, /sabt-clients/leads/* — только Sabt). В базе Sabt действует
+   *  любой с правом sabt.clients — его проверил контроллер; правил
+   *  «свой лид / своё направление» там нет (SABT_CLIENTS_SPEC §1 п.3). */
   async leadFor(id: string, user: SalesUser, mode: 'act' | 'view' = 'act', base: LeadBase = 'webrand'): Promise<ClientLead> {
     const lead = await this.leadRepo.findOne({ where: { id, base } });
     if (!lead) throw new NotFoundException('Лид не найден');
-    if (base === 'samad') return lead;
+    if (base === 'sabt') return lead;
     const ok = mode === 'view' ? canViewLead(user, lead) : canActOnLead(user, lead);
     if (!ok) {
       throw new ForbiddenException(mode === 'view' ? 'Нет доступа к этому лиду' : 'Это лид другого менеджера');
@@ -222,8 +222,8 @@ export class SalesService implements OnModuleInit {
       await this.leadRepo.update(lead.id, plan.patch as any);
     }
     await this.writeEvents(lead.id, user.id, plan.events);
-    // KPI продаж — только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5):
-    // звонок, письмо и встреча по клиенту Samad — в ленте, но не в KPI.
+    // KPI продаж — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5):
+    // звонок, письмо и встреча по клиенту Sabt — в ленте, но не в KPI.
     const base = leadBaseOf(lead);
     if (plan.kpi && base === 'webrand') {
       await this.logKpi(plan.kpi.kind, await this.creditUserId(lead, user), lead.id, plan.kpi.at);
@@ -260,7 +260,7 @@ export class SalesService implements OnModuleInit {
   async agenda(user: SalesUser): Promise<Agenda> {
     const leads = await this.leadRepo.find({
       where: {
-        // «Сегодня» продаж — только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5).
+        // «Сегодня» продаж — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5).
         base: 'webrand',
         ownerId: user.id,
         status: In(AGENDA_ACTIVE_STATUSES as ClientLeadStatus[]),
@@ -277,7 +277,7 @@ export class SalesService implements OnModuleInit {
 
   // ─── Действия ──────────────────────────────────────────────────────────
 
-  // base — база клиента (19.12.2026): /sales/leads/* — WeBrand, /samad-clients/leads/* — Samad.
+  // base — база клиента (19.12.2026): /sales/leads/* — WeBrand, /sabt-clients/leads/* — Sabt.
 
   async logCall(id: string, dto: CallDto, user: SalesUser, base: LeadBase = 'webrand'): Promise<LeadView> {
     const lead = await this.leadFor(id, user, 'act', base);
@@ -349,7 +349,7 @@ export class SalesService implements OnModuleInit {
    * Повторная передача — 409.
    */
   async handoff(id: string, dto: HandoffDto, user: SalesUser): Promise<LeadView> {
-    // Передача в работу — только база WeBrand: клиент Samad здесь — 404.
+    // Передача в работу — только база WeBrand: клиент Sabt здесь — 404.
     const lead = await this.leadFor(id, user, 'act', 'webrand');
     if (lead.handoffAt) throw new ConflictException('Клиент уже передан в работу');
     const data = handoffDataOf(dto);

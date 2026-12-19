@@ -34,7 +34,7 @@ import { TaskChecklistsModule } from './modules/task-checklists/task-checklists.
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { ClientsModule } from './modules/clients/clients.module';
 import { SalesModule } from './modules/sales/sales.module';
-import { SamadClientsModule } from './modules/clients/samad-clients.module';
+import { SabtClientsModule } from './modules/clients/sabt-clients.module';
 import { ProjectAdsModule } from './modules/project-ads/project-ads.module';
 import { ProjectAnnouncementsModule } from './modules/project-announcements/project-announcements.module';
 import { SmmTariffsModule } from './modules/smm-tariffs/smm-tariffs.module';
@@ -134,8 +134,8 @@ import { DbIndexesService } from './common/db-indexes.service';
     AiAssistantModule,
     ClientsModule,
     SalesModule,
-    // «База Samad» (19.12.2026): /api/samad-clients — клиенты-застройщики проекта Samad.
-    SamadClientsModule,
+    // «База Sabt» (19.12.2026): /api/sabt-clients — клиенты-застройщики проекта Sabt.
+    SabtClientsModule,
     ProjectAdsModule,
     ProjectAnnouncementsModule,
     SmmTariffsModule,

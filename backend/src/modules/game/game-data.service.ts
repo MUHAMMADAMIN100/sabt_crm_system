@@ -1536,7 +1536,7 @@ export class GameDataService {
           `SELECT DISTINCT e.lead_id::text AS id FROM lead_events e
             WHERE e.user_id::text = $1 AND e.kind = 'stage'
               AND (e.created_at AT TIME ZONE '${TZ}')::date = $2::date
-              -- Клиенты Samad в «Игру» не идут (19.12.2026); удалённые лиды — как раньше.
+              -- Клиенты Sabt в «Игру» не идут (19.12.2026); удалённые лиды — как раньше.
               AND NOT EXISTS (SELECT 1 FROM client_leads cs WHERE cs.id = e.lead_id AND cs.base <> 'webrand')
               AND COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'to'), 0)
                 > COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'from'), 0)

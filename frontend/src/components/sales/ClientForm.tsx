@@ -10,10 +10,10 @@ import { duplicatesOf } from '@/services/sales.api'
 import { ALL_STAGES, LOST_REASONS, normalizeStatus, stageMeta } from '@/lib/salesStages'
 import type { LeadStatus, LostReason, SalesLead } from '@/types/sales'
 import {
-  ADDRESS_OPTIONS, CHANNEL_OPTIONS, contactInfoOf,
+  ADDRESS_OPTIONS, CHANNEL_OPTIONS, SOURCE_OPTIONS, SPHERE_SUGGESTIONS, contactInfoOf,
 } from './leadUtils'
 import DuplicateNotice, { type DuplicateItem } from './DuplicateNotice'
-import { BASE_FEATURES, BASE_FORM, leadHref, useLeadBase } from './leadBase'
+import { BASE_FEATURES, leadHref, useLeadBase } from './leadBase'
 
 /**
  * Полная форма лида (15.11.2026) — «Все поля» из карточки и «Создать лид»
@@ -80,7 +80,7 @@ function parseLegacyContactInfo(raw?: string | null) {
 
 export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit, loading }: ClientFormProps) {
   const navigate = useNavigate()
-  // База экрана (19.12.2026): дубль открываем в своей базе; в Samad нет передачи в работу.
+  // База экрана (19.12.2026): дубль открываем в своей базе; в Sabt нет передачи в работу.
   const base = useLeadBase()
   const initial = editing || prefill || null
   const legacy = parseLegacyContactInfo(initial?.contactInfo)
@@ -91,8 +91,7 @@ export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit
   const { register, handleSubmit, watch, control, setValue, formState: { errors } } = useForm<FormValues>({
     defaultValues: {
       name: initial?.name || '',
-      // «База Samad» (19.12.2026): новый клиент — сфера «Застройка»; у существующего не подставляем.
-      sphere: initial?.sphere || (editing ? '' : BASE_FORM[base].sphere),
+      sphere: initial?.sphere || '',
       problem: initial?.problem || '',
       address: initial?.address || '',
       contactPerson: initial?.contactPerson || '',
@@ -195,7 +194,7 @@ export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit
           <div>
             <label htmlFor="cf-sphere" className="label">Сфера</label>
             <input id="cf-sphere" list="cf-sphere-list" {...register('sphere')} className="input" placeholder="Ресторан, клиника, блогер…" />
-            <datalist id="cf-sphere-list">{BASE_FORM[base].spheres.map(s => <option key={s} value={s} />)}</datalist>
+            <datalist id="cf-sphere-list">{SPHERE_SUGGESTIONS.map(s => <option key={s} value={s} />)}</datalist>
           </div>
           <CollapsibleField label="Адрес" defaultOpen={!!initial?.address} hint={initial?.address || ''}>
             <select
@@ -305,7 +304,7 @@ export function ClientForm({ initial: editing, prefill, title, onClose, onSubmit
           <div>
             <label htmlFor="cf-source" className="label">Источник</label>
             <input id="cf-source" list="cf-source-list" {...register('leadSource')} className="input" placeholder="Instagram, рекомендация…" />
-            <datalist id="cf-source-list">{BASE_FORM[base].sources.map(s => <option key={s} value={s} />)}</datalist>
+            <datalist id="cf-source-list">{SOURCE_OPTIONS.map(s => <option key={s} value={s} />)}</datalist>
           </div>
           <div>
             <label htmlFor="cf-channel" className="label">Канал общения</label>

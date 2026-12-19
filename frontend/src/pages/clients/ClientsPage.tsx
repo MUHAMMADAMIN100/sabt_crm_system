@@ -15,9 +15,9 @@ import CallSheet from '@/components/sales/CallSheet'
 import HandoffModal from '@/components/sales/HandoffModal'
 import LostReasonModal from '@/components/sales/LostReasonModal'
 import { useIsDesktop } from '@/components/sales/salesHooks'
-import { formatMoney, isTopRole } from '@/components/sales/leadUtils'
+import { SOURCE_OPTIONS, formatMoney, isTopRole } from '@/components/sales/leadUtils'
 import {
-  BASE_FEATURES, BASE_FORM, LeadBaseContext, canWorkLeadIn, leadApiOf, leadKeysOf, type LeadBase,
+  BASE_FEATURES, LeadBaseContext, canWorkLeadIn, leadApiOf, leadKeysOf, type LeadBase,
 } from '@/components/sales/leadBase'
 import ClientsFilters from './ClientsFilters'
 import ClientsBoard, { BoardSkeleton } from './ClientsBoard'
@@ -48,10 +48,10 @@ const LEGACY_ACTIVE = ['negotiating', 'on_hold', 'unknown']
  * уведомления, Календарь, Директ и окно дублей.
  * Фильтры, вид и страница — в адресе: «Назад» возвращает список как был.
  *
- * Две базы (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md): /clients — «База
- * WeBrand» (как было), /clients/samad — «База Samad» (base="samad"). Страница,
+ * Две базы (19.12.2026, docs/SABT_CLIENTS_SPEC.md): /clients — «База
+ * WeBrand» (как было), /clients/sabt — «База Sabt» (base="sabt"). Страница,
  * карточка и окна одни; база уходит в них контекстом LeadBaseContext, а с
- * ней — адреса /samad-clients/* и свои ключи кэша. key={base} — при переходе
+ * ней — адреса /sabt-clients/* и свои ключи кэша. key={base} — при переходе
  * между базами страница собирается заново, ничего не переносится.
  */
 export default function ClientsPage({ base = 'webrand' }: { base?: LeadBase }) {
@@ -68,7 +68,7 @@ function ClientsBody({ base }: { base: LeadBase }) {
   const api = leadApiOf(base)
   const keys = leadKeysOf(base)
   const features = BASE_FEATURES[base]
-  const samad = base === 'samad'
+  const sabt = base === 'sabt'
   // «Все» — руководству (и тем, кому раздел открыт доступом без роли
   // продаж: своих лидов у них нет). МП видит только свои.
   // «Мои / Все» — у всех (16.11.2026): менеджер, как и до обновления, видит
@@ -185,12 +185,12 @@ function ClientsBody({ base }: { base: LeadBase }) {
   const sources = useMemo(() => {
     // Один вариант на источник без учёта регистра — подпись из справочника.
     const map = new Map<string, string>()
-    for (const v of [...BASE_FORM[base].sources, ...boardItems.map(l => l.leadSource || ''), source]) {
+    for (const v of [...SOURCE_OPTIONS, ...boardItems.map(l => l.leadSource || ''), source]) {
       const key = sourceKey(v)
       if (key && !map.has(key)) map.set(key, v.trim())
     }
     return Array.from(map.values())
-  }, [boardItems, source, base])
+  }, [boardItems, source])
 
   const summary: Summary | null = boardQ.data
     ? summaryOf(boardQ.data)
@@ -213,7 +213,7 @@ function ClientsBody({ base }: { base: LeadBase }) {
   // «→» и перетаскивание — по своим лидам и лидам без владельца; чужие в
   // «Все» — вид для просмотра (руководство действует из карточки).
   const canMove = (l: SalesLead) => canWorkLeadIn(base, user, l) && (!l.ownerId || l.ownerId === user?.id)
-  // «Выиграно» в базе WeBrand — через «Передать в работу»; в Samad передачи
+  // «Выиграно» в базе WeBrand — через «Передать в работу»; в Sabt передачи
   // нет (19.12.2026) — просто этап.
   const win = (l: SalesLead) => {
     if (features.handoff) setHandoffLead(l)
@@ -264,10 +264,10 @@ function ClientsBody({ base }: { base: LeadBase }) {
       action={<button type="button" onClick={resetFilters} className="btn-secondary min-h-[44px]">Сбросить фильтры</button>}
     />
   )
-  const noLeads = samad ? (
-    // База Samad начинается с нуля (19.12.2026): короткая подсказка, как начать.
+  const noLeads = sabt ? (
+    // База Sabt начинается с нуля (19.12.2026): короткая подсказка, как начать.
     <EmptyState
-      title={owner === 'me' ? 'У вас пока нет клиентов' : 'В базе Samad пока нет клиентов'}
+      title={owner === 'me' ? 'У вас пока нет клиентов' : 'В базе Sabt пока нет клиентов'}
       description="Добавьте первого застройщика: хватит названия и телефона, остальное можно дописать позже."
       action={<button type="button" onClick={() => setShowCreate(true)} className="btn-primary min-h-[44px]"><Plus size={16} aria-hidden="true" /> Добавить клиента</button>}
     />
@@ -319,7 +319,7 @@ function ClientsBody({ base }: { base: LeadBase }) {
       <div className={clsx('space-y-4 transition-[margin] duration-200', openId && 'lg:mr-[552px]')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="page-title">{samad ? 'База Samad' : 'Клиенты'}</h1>
+            <h1 className="page-title">{sabt ? 'База Sabt' : 'Клиенты'}</h1>
             <p className="mt-0.5 text-sm text-surface-500 dark:text-surface-400">
               {summary ? (
                 <>

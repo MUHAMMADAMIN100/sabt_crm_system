@@ -2,9 +2,9 @@ import { NotFoundException } from '@nestjs/common';
 import { SalesService } from './sales.service';
 import { SalesAnalyticsService } from './sales-analytics.service';
 
-// База Samad (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §1 п.5–7): звонки,
-// письма, встречи и комментарии по клиентам Samad — те же действия, что в
-// «Продажах», но через /samad-clients/leads/:id/*; правил «свой лид / своё
+// База Sabt (19.12.2026, docs/SABT_CLIENTS_SPEC.md §1 п.5–7): звонки,
+// письма, встречи и комментарии по клиентам Sabt — те же действия, что в
+// «Продажах», но через /sabt-clients/leads/:id/*; правил «свой лид / своё
 // направление» там нет, KPI продаж не начисляется. /sales/* — только WeBrand.
 
 const NOW = new Date('2026-12-19T10:00:00Z');
@@ -46,22 +46,22 @@ function makeSales(lead: Record<string, unknown> | null) {
 beforeEach(() => { jest.useFakeTimers().setSystemTime(NOW); });
 afterEach(() => { jest.useRealTimers(); });
 
-describe('SalesService — действия по клиенту Samad', () => {
+describe('SalesService — действия по клиенту Sabt', () => {
   it('ищем клиента в своей базе; не нашли — 404', async () => {
     const t = makeSales(null);
-    await expect(t.svc.logCall(LEAD_ID, { result: 'reached' } as any, PM as any, 'samad')).rejects.toBeInstanceOf(NotFoundException);
-    expect(t.leadRepo.findOne).toHaveBeenCalledWith({ where: { id: LEAD_ID, base: 'samad' } });
+    await expect(t.svc.logCall(LEAD_ID, { result: 'reached' } as any, PM as any, 'sabt')).rejects.toBeInstanceOf(NotFoundException);
+    expect(t.leadRepo.findOne).toHaveBeenCalledWith({ where: { id: LEAD_ID, base: 'sabt' } });
     const w = makeSales(null);
     await expect(w.svc.logCall(LEAD_ID, { result: 'reached' } as any, MP as any)).rejects.toBeInstanceOf(NotFoundException);
     expect(w.leadRepo.findOne).toHaveBeenCalledWith({ where: { id: LEAD_ID, base: 'webrand' } });
   });
 
-  it('звонок по чужому клиенту Samad — можно (не продажник); лента есть, KPI нет; этап — с base = samad', async () => {
-    const t = makeSales({ base: 'samad', ownerId: MP.id });
-    await t.svc.logCall(LEAD_ID, { result: 'reached', outcome: 'interested' } as any, PM as any, 'samad');
+  it('звонок по чужому клиенту Sabt — можно (не продажник); лента есть, KPI нет; этап — с base = sabt', async () => {
+    const t = makeSales({ base: 'sabt', ownerId: MP.id });
+    await t.svc.logCall(LEAD_ID, { result: 'reached', outcome: 'interested' } as any, PM as any, 'sabt');
     expect(t.events()).toHaveLength(1);
     expect(t.kpi()).toEqual([]);
-    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'waiting' }, PM, 'samad');
+    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'waiting' }, PM, 'sabt');
   });
 
   it('то же в WeBrand не продажнику по чужому лиду — 403 (правила продаж не тронуты)', async () => {
@@ -69,22 +69,22 @@ describe('SalesService — действия по клиенту Samad', () => {
     await expect(t.svc.logCall(LEAD_ID, { result: 'reached' } as any, PM as any)).rejects.toThrow('Это лид другого менеджера');
   });
 
-  it('письмо и «встреча состоялась» по клиенту Samad — без KPI', async () => {
-    const t = makeSales({ base: 'samad', nextContactAt: new Date('2026-12-19T05:00:00Z') });
-    await t.svc.logEmail(LEAD_ID, {} as any, PM as any, 'samad');
-    await t.svc.meetingResult(LEAD_ID, { held: true } as any, PM as any, 'samad');
-    // «Встреча состоялась» двигает этап — тоже через ClientsService с базой Samad.
-    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'meeting' }, PM, 'samad');
+  it('письмо и «встреча состоялась» по клиенту Sabt — без KPI', async () => {
+    const t = makeSales({ base: 'sabt', nextContactAt: new Date('2026-12-19T05:00:00Z') });
+    await t.svc.logEmail(LEAD_ID, {} as any, PM as any, 'sabt');
+    await t.svc.meetingResult(LEAD_ID, { held: true } as any, PM as any, 'sabt');
+    // «Встреча состоялась» двигает этап — тоже через ClientsService с базой Sabt.
+    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'meeting' }, PM, 'sabt');
     expect(t.kpi()).toEqual([]);
     expect(t.events().length).toBeGreaterThan(0);
   });
 
-  it('лента и комментарий клиента Samad — любому с доступом', async () => {
-    const t = makeSales({ base: 'samad', ownerId: MP.id });
-    await expect(t.svc.events(LEAD_ID, PM as any, 'samad')).resolves.toEqual([]);
-    const c = await t.svc.addComment(LEAD_ID, { text: ' Позвонить в понедельник ' } as any, PM as any, 'samad');
+  it('лента и комментарий клиента Sabt — любому с доступом', async () => {
+    const t = makeSales({ base: 'sabt', ownerId: MP.id });
+    await expect(t.svc.events(LEAD_ID, PM as any, 'sabt')).resolves.toEqual([]);
+    const c = await t.svc.addComment(LEAD_ID, { text: ' Позвонить в понедельник ' } as any, PM as any, 'sabt');
     expect(c.user).toEqual({ id: PM.id, name: PM.name });
-    expect(t.leadRepo.findOne.mock.calls.every((x: any[]) => x[0].where.base === 'samad')).toBe(true);
+    expect(t.leadRepo.findOne.mock.calls.every((x: any[]) => x[0].where.base === 'sabt')).toBe(true);
   });
 });
 

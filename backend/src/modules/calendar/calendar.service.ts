@@ -50,8 +50,8 @@ export class CalendarService {
     viewerId?: string,
     viewerRole?: string,
     viewerSecondaryRole?: string | null,
-    /** Есть ли у смотрящего доступ к базе Samad (право samad.clients, 19.12.2026). */
-    viewerSeesSamad = false,
+    /** Есть ли у смотрящего доступ к базе Sabt (право sabt.clients, 19.12.2026). */
+    viewerSeesSabt = false,
   ) {
     if (from && to && new Date(from) > new Date(to)) {
       throw new BadRequestException('from date must be before to date');
@@ -187,14 +187,14 @@ export class CalendarService {
     const role = viewerRole || '';
     const isTop = ['admin', 'founder'].includes(role);
     const showClientMeetings = !scope || scope === 'personal';
-    // База Samad (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.6): ответственный Samad может
-    // быть не из продаж (например, pm_dev с правом samad.clients). Его встречи —
+    // База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.6): ответственный Sabt может
+    // быть не из продаж (например, pm_dev с правом sabt.clients). Его встречи —
     // в его календаре: задача-двойник встречи в календаре скрыта (выше), поэтому
-    // показываем сами встречи и перезвоны — только свои и только клиентов Samad.
-    const samadOwnView = !salesSegment && !isTop && viewerSeesSamad && !!viewerId
+    // показываем сами встречи и перезвоны — только свои и только клиентов Sabt.
+    const sabtOwnView = !salesSegment && !isTop && viewerSeesSabt && !!viewerId
       && (!employeeId || employeeId === viewerId);
     let leads: ClientLead[] = [];
-    if (showClientMeetings && (salesSegment || isTop || samadOwnView)) {
+    if (showClientMeetings && (salesSegment || isTop || sabtOwnView)) {
       const leadQb = this.leadRepo
         .createQueryBuilder('c')
         .leftJoinAndSelect('c.owner', 'owner')
@@ -206,22 +206,22 @@ export class CalendarService {
       if (salesSegment) {
         // МП — только свои лиды (+ совместимость со старыми без owner — нет).
         leadQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId ?? null });
-      } else if (samadOwnView) {
-        leadQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId }).andWhere(`c.base = 'samad'`);
+      } else if (sabtOwnView) {
+        leadQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId }).andWhere(`c.base = 'sabt'`);
       } else {
         // Топ — фильтр по конкретному менеджеру, если выбран employeeId.
         if (employeeId) leadQb.andWhere('c.ownerId = :empId', { empId: employeeId });
       }
-      // База Samad (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.6): встречи клиентов Samad —
+      // База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.6): встречи клиентов Sabt —
       // в календаре ответственного; чужие — только тем, у кого есть доступ к базе.
-      if (!viewerSeesSamad) leadQb.andWhere(`(c.base = 'webrand' OR c.ownerId = :samadViewer)`, { samadViewer: viewerId ?? null });
+      if (!viewerSeesSabt) leadQb.andWhere(`(c.base = 'webrand' OR c.ownerId = :sabtViewer)`, { sabtViewer: viewerId ?? null });
       leads = await leadQb.getMany();
     }
 
     // Повторные звонки (repeatCallAt) — отдельные события, рисуются оранжевым.
     // Видимость та же, что у встреч: свои — менеджеру, все — руководству.
     let repeatLeads: ClientLead[] = [];
-    if (showClientMeetings && (salesSegment || isTop || samadOwnView)) {
+    if (showClientMeetings && (salesSegment || isTop || sabtOwnView)) {
       const rcQb = this.leadRepo
         .createQueryBuilder('c')
         .leftJoinAndSelect('c.owner', 'owner')
@@ -231,12 +231,12 @@ export class CalendarService {
         .andWhere('c."onHold" = false');
       if (salesSegment) {
         rcQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId ?? null });
-      } else if (samadOwnView) {
-        rcQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId }).andWhere(`c.base = 'samad'`);
+      } else if (sabtOwnView) {
+        rcQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId }).andWhere(`c.base = 'sabt'`);
       } else if (employeeId) {
         rcQb.andWhere('c.ownerId = :empId', { empId: employeeId });
       }
-      if (!viewerSeesSamad) rcQb.andWhere(`(c.base = 'webrand' OR c.ownerId = :samadViewer)`, { samadViewer: viewerId ?? null });
+      if (!viewerSeesSabt) rcQb.andWhere(`(c.base = 'webrand' OR c.ownerId = :sabtViewer)`, { sabtViewer: viewerId ?? null });
       // catch — защита на первый деплой, пока идемпотентный DDL ещё не добавил
       // колонку repeatCallAt. Ошибку логируем, а не глотаем молча.
       repeatLeads = await rcQb.getMany().catch((e: any) => {
@@ -332,7 +332,7 @@ export class CalendarService {
       return {
         id: `client-meeting-${c.id}`,
         clientId: c.id, // для drag-обновления и карточки клиента в календаре
-        // База клиента (19.12.2026): клиент Samad открывается и правится через /samad-clients.
+        // База клиента (19.12.2026): клиент Sabt открывается и правится через /sabt-clients.
         clientBase: leadBaseOf(c),
         title: `Встреча: ${c.name}`,
         description: c.nextStep || null,
