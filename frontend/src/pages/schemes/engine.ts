@@ -221,7 +221,8 @@ const TPL = {
   total: ['head'],
 };
 const HEAD_TITLE = { namo: 'Путь к цели', sabt: 'Путь к цели', samad: 'Путь к цели' };
-const HEAD_LINE = { namo: 'Анкеты — из «Кастинга», оплаты — из «Финансов».', sabt: 'Метка «Sabt» на заявке в «Клиентах» — и цифры посчитаются сами.', samad: 'Метка «Samad» на заявке в «Клиентах» — и цифры посчитаются сами.' };
+// 19.12.2026: меток у заявок в «Клиентах» нет — Sabt считается по «Базе Sabt», у Samad цифры пока вписывают руками
+const HEAD_LINE = { namo: 'Анкеты — из «Кастинга», оплаты — из «Финансов».', sabt: 'Клиенты — из «Базы Sabt», оплаты — из «Финансов».', samad: 'Пилоты и договоры CRM пока не считает — впишите цифры руками в «Править доску».' };
 function tplNodes(of) {                                  // 18.12.2026: новое направление (нет в TPL) — заголовок и задачи
   return (TPL[of] || (BOARD.nodes.some(n => n.id === of && n.parent) ? ['head', 'tasks'] : ['head'])).map((t, j) => Array.isArray(t) ? { id: `${of}~m${j}`, type: 'blk', of, kind: 'metric', src: t[0], ...(t[1] ? { plan: t[1] } : {}) }
     : /^s\d$/.test(t) ? { id: `${of}~${t}`, type: 'blk', of, kind: 'step', i: +t[1] }
