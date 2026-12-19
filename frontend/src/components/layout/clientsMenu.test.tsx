@@ -62,6 +62,13 @@ describe('боковое меню — «База клиентов»', () => {
     expect(screen.getByRole('link', { name: 'База Samad' })).toHaveAttribute('href', '/clients/samad')
   })
 
+  // 19.12.2026: переименование базы Sabt → Samad задело логотип CRM; логотип — «sabt.»
+  it('логотип меню — название CRM «sabt», а не имя базы', () => {
+    renderSidebar('/clients/samad')
+    expect(screen.getByText('sabt')).toBeInTheDocument()
+    expect(screen.queryByText('samad')).toBeNull()
+  })
+
   it('обе базы: раздел сворачивается и разворачивается нажатием', () => {
     mocks.user = BOTH
     renderSidebar('/clients')

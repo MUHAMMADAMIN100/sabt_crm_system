@@ -214,7 +214,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
           {open ? (
             <div className="flex items-baseline gap-0.5 select-none">
               <span className="text-2xl font-extrabold tracking-tight text-[rgb(var(--sidebar-fg))]" style={{ fontFamily: "'Arial Black', Arial, sans-serif" }}>
-                samad
+                sabt
               </span>
               <span className="text-2xl font-extrabold tracking-tight text-[rgb(var(--sidebar-fg-dim))]" style={{ fontFamily: "'Arial Black', Arial, sans-serif" }}>
                 .
