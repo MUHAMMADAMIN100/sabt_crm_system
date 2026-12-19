@@ -306,10 +306,12 @@ export async function smmRetention(db: Queryable, win: DayWindow): Promise<Sourc
  * Выигранные сделки: лиды в статусе won, выигранные в периоде. Дата выигрыша —
  * как wonRows в sales-analytics: первая веха won / «Реализация» в
  * lead_progress, иначе передача в работу, иначе последняя правка.
+ * Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): клиенты Sabt
+ * в цели «Компаса» и «Схемы бизнеса» не идут.
  */
 export async function wonDeals(db: Queryable, win: DayWindow, p: SourceParams = {}): Promise<SourceResult> {
   const params = [dayStart(win.from), dayEnd(win.to), p.direction || null, p.ownerId || null];
-  const filter = `c.status::text = 'won'
+  const filter = `c.status::text = 'won' AND c.base = 'webrand'
           AND ($3::text IS NULL OR c.direction::text = $3::text)
           AND ($4::text IS NULL OR c."ownerId"::text = $4::text)`;
   let r = await rows(db,
@@ -335,11 +337,13 @@ export async function wonDeals(db: Queryable, win: DayWindow, p: SourceParams = 
   return { value: num(r[0]?.n), detail: null };
 }
 
-/** Новые лиды: добавлены в базу в периоде (сутки по Душанбе). */
+/** Новые лиды: добавлены в базу в периоде (сутки по Душанбе). Только база
+ *  WeBrand (19.12.2026). */
 export async function newLeads(db: Queryable, win: DayWindow, p: SourceParams = {}): Promise<SourceResult> {
   const r = await rows(db,
     `SELECT COUNT(*)::int AS n FROM client_leads c
       WHERE c."createdAt" BETWEEN $1::timestamptz AND $2::timestamptz
+        AND c.base = 'webrand'
         AND ($3::text IS NULL OR c.direction::text = $3::text)
         AND ($4::text IS NULL OR c."ownerId"::text = $4::text)`,
     [dayStart(win.from), dayEnd(win.to), p.direction || null, p.ownerId || null], 'new leads');

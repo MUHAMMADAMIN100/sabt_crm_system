@@ -1694,7 +1694,9 @@ export class ProjectsService implements OnModuleInit {
   }
 
   /** Лид для нового проекта (15.11.2026): только руководство и руководители
-   *  направлений; лид есть и ещё не связан с живым проектом. */
+   *  направлений; лид есть и ещё не связан с живым проектом.
+   *  Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): клиент Sabt —
+   *  «Лид не найден», проект WeBrand по нему не создаётся. */
   private async leadForNewProject(
     leadId: string, actor: AccessUser,
   ): Promise<{ id: string; name: string; ownerId: string | null; ownerIsSales: boolean }> {
@@ -1713,7 +1715,7 @@ export class ProjectsService implements OnModuleInit {
            FROM client_leads cl
            LEFT JOIN projects p ON p.id = cl."projectId"
            LEFT JOIN users u ON u.id = cl."ownerId"
-          WHERE cl.id = $1`,
+          WHERE cl.id = $1 AND cl.base = 'webrand'`,
         [leadId],
       );
     const lead = rows?.[0];

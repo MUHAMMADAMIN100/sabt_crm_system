@@ -111,7 +111,7 @@ describe('POST /sales/leads/:id/calls', () => {
     expect(kpi[0].sql).toContain(`'cold_call'`);
     expect(kpi[0].sql).toContain('NOT EXISTS');
     expect(kpi[0].params).toEqual([MP.id, LEAD_ID]);
-    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'waiting' }, MP);
+    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'waiting' }, MP, 'webrand');
     expect(t.gateway.broadcast).toHaveBeenCalledWith('leads:changed', { leadId: LEAD_ID, ownerId: MP.id });
     // Ответ — лид с владельцем { id, name }.
     expect(res.owner).toEqual({ id: MP.id, name: MP.name });
@@ -217,7 +217,7 @@ describe('POST /sales/leads/:id/meeting', () => {
     const kpi = t.kpi();
     expect(kpi[0].sql).toContain(`'meeting'`);
     expect(kpi[0].params).toEqual([MP.id, LEAD_ID, NOW]);
-    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'meeting' }, MP);
+    expect(t.clients.updateWithAuth).toHaveBeenCalledWith(LEAD_ID, { status: 'meeting' }, MP, 'webrand');
     expect(t.clients.resyncMeetingTask).not.toHaveBeenCalled();
   });
 

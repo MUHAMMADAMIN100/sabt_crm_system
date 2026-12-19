@@ -71,6 +71,8 @@ export function analyticsPeriod(from: string | undefined, to: string | undefined
 /**
  * Аналитика продаж и настройки (15.11.2026, SALES_SPEC §5). Математика —
  * в sales-analytics.logic.ts, здесь только выборки.
+ * Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): каждая выборка
+ * client_leads — с c.base = 'webrand'; клиенты Sabt в продажи не идут.
  */
 @Injectable()
 export class SalesAnalyticsService {
@@ -108,7 +110,7 @@ export class SalesAnalyticsService {
     const cohort: Array<CohortLead & { createdAt: Date }> = await this.q(
       `SELECT c.id, c.status::text AS status, c."ownerId"::text AS "ownerId", c."leadSource", c."createdAt"
          FROM client_leads c
-        WHERE c."createdAt" BETWEEN $1 AND $2${dirSql}`,
+        WHERE c."createdAt" BETWEEN $1 AND $2 AND c.base = 'webrand'${dirSql}`,
       params,
     );
 
@@ -133,7 +135,7 @@ export class SalesAnalyticsService {
       `SELECT c.status::text AS status, c."dealPotential", c.probability,
               to_char(c."expectedCloseAt", 'YYYY-MM-DD') AS "expectedCloseAt"
          FROM client_leads c
-        WHERE c."expectedCloseAt" BETWEEN $1::date AND $2::date${direction ? ` AND c.direction::text = $3` : ''}`,
+        WHERE c."expectedCloseAt" BETWEEN $1::date AND $2::date AND c.base = 'webrand'${direction ? ` AND c.direction::text = $3` : ''}`,
       direction ? [from, to, direction] : [from, to],
     ).catch(() => []);
 
@@ -171,11 +173,11 @@ export class SalesAnalyticsService {
                     AND (p.status_to = 'won' OR p.stage_to = 'implementation')),
                 c."handoffAt", c."updatedAt") AS "wonAt"
          FROM client_leads c
-        WHERE c.status::text = 'won'${dir}`,
+        WHERE c.status::text = 'won' AND c.base = 'webrand'${dir}`,
       params,
     ).catch(() => this.q(
       `SELECT c."createdAt", COALESCE(c."handoffAt", c."updatedAt") AS "wonAt"
-         FROM client_leads c WHERE c.status::text = 'won'${dir}`,
+         FROM client_leads c WHERE c.status::text = 'won' AND c.base = 'webrand'${dir}`,
       params,
     ));
   }
@@ -193,12 +195,12 @@ export class SalesAnalyticsService {
                     WHERE e.lead_id = c.id AND e.kind = 'stage' AND e.data->>'to' = 'lost'),
                   c."updatedAt") AS lost_at
            FROM client_leads c
-          WHERE c.status::text = 'lost'${dir}
+          WHERE c.status::text = 'lost' AND c.base = 'webrand'${dir}
        ) x WHERE x.lost_at BETWEEN $1 AND $2`,
       params,
     ).catch(() => this.q(
       `SELECT c."lostReason" FROM client_leads c
-        WHERE c.status::text = 'lost' AND c."updatedAt" BETWEEN $1 AND $2${dir}`,
+        WHERE c.status::text = 'lost' AND c.base = 'webrand' AND c."updatedAt" BETWEEN $1 AND $2${dir}`,
       params,
     ));
   }

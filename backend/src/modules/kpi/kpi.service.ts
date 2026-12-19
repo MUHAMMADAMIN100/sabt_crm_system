@@ -752,8 +752,11 @@ export class KpiService {
     const offDays = async (): Promise<string[]> =>
       [...((await this.offDaysBulk([userId], this.isoDay(periodFrom), this.isoDay(periodTo))).get(userId) ?? [])];
 
-    // Общий хелпер: где есть direction — фильтруем лиды по нему + старые без направления.
+    // Общий хелпер: только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5 —
+    // клиенты Sabt в KPI продаж не идут); где есть direction — фильтруем лиды
+    // по нему + старые без направления.
     const applyDirection = (qb: any) => {
+      qb.andWhere(`c.base = 'webrand'`);
       if (direction) qb.andWhere('(c.direction = :dir OR c.direction IS NULL)', { dir: direction });
       return qb;
     };

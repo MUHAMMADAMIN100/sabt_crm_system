@@ -367,7 +367,8 @@ export class PersonalReminderScheduler {
       this.soonSent.add(key)
 
       const text = leadAgendaText(l)
-      const link = leadLink(l.leadId)
+      // Клиент базы Sabt — ссылка на свою базу (19.12.2026).
+      const link = leadLink(l.leadId, l.base)
       await this.push(
         l.ownerId,
         l.kind === 'meeting' ? '⏰ Встреча через час' : '⏰ Звонок через час',

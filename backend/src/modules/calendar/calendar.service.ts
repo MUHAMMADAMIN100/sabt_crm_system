@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Task } from '../tasks/task.entity';
 import { Project } from '../projects/project.entity';
-import { ClientLead } from '../clients/client-lead.entity';
+import { ClientLead, leadBaseOf, leadPageOf } from '../clients/client-lead.entity';
 import { getSalesSegment, getSalesSegmentOfUser } from '../../common/sales-segment';
 import { directionScopeOf } from '../../common/direction-scope';
 import { isTaskPm, ownTasksSql } from '../tasks/task-access';
@@ -50,6 +50,8 @@ export class CalendarService {
     viewerId?: string,
     viewerRole?: string,
     viewerSecondaryRole?: string | null,
+    /** Есть ли у смотрящего доступ к базе Sabt (право sabt.clients, 19.12.2026). */
+    viewerSeesSabt = false,
   ) {
     if (from && to && new Date(from) > new Date(to)) {
       throw new BadRequestException('from date must be before to date');
@@ -185,8 +187,14 @@ export class CalendarService {
     const role = viewerRole || '';
     const isTop = ['admin', 'founder'].includes(role);
     const showClientMeetings = !scope || scope === 'personal';
+    // База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.6): ответственный Sabt может
+    // быть не из продаж (например, pm_dev с правом sabt.clients). Его встречи —
+    // в его календаре: задача-двойник встречи в календаре скрыта (выше), поэтому
+    // показываем сами встречи и перезвоны — только свои и только клиентов Sabt.
+    const sabtOwnView = !salesSegment && !isTop && viewerSeesSabt && !!viewerId
+      && (!employeeId || employeeId === viewerId);
     let leads: ClientLead[] = [];
-    if (showClientMeetings && (salesSegment || isTop)) {
+    if (showClientMeetings && (salesSegment || isTop || sabtOwnView)) {
       const leadQb = this.leadRepo
         .createQueryBuilder('c')
         .leftJoinAndSelect('c.owner', 'owner')
@@ -198,17 +206,22 @@ export class CalendarService {
       if (salesSegment) {
         // МП — только свои лиды (+ совместимость со старыми без owner — нет).
         leadQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId ?? null });
+      } else if (sabtOwnView) {
+        leadQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId }).andWhere(`c.base = 'sabt'`);
       } else {
         // Топ — фильтр по конкретному менеджеру, если выбран employeeId.
         if (employeeId) leadQb.andWhere('c.ownerId = :empId', { empId: employeeId });
       }
+      // База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.6): встречи клиентов Sabt —
+      // в календаре ответственного; чужие — только тем, у кого есть доступ к базе.
+      if (!viewerSeesSabt) leadQb.andWhere(`(c.base = 'webrand' OR c.ownerId = :sabtViewer)`, { sabtViewer: viewerId ?? null });
       leads = await leadQb.getMany();
     }
 
     // Повторные звонки (repeatCallAt) — отдельные события, рисуются оранжевым.
     // Видимость та же, что у встреч: свои — менеджеру, все — руководству.
     let repeatLeads: ClientLead[] = [];
-    if (showClientMeetings && (salesSegment || isTop)) {
+    if (showClientMeetings && (salesSegment || isTop || sabtOwnView)) {
       const rcQb = this.leadRepo
         .createQueryBuilder('c')
         .leftJoinAndSelect('c.owner', 'owner')
@@ -218,9 +231,12 @@ export class CalendarService {
         .andWhere('c."onHold" = false');
       if (salesSegment) {
         rcQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId ?? null });
+      } else if (sabtOwnView) {
+        rcQb.andWhere('c.ownerId = :leadViewer', { leadViewer: viewerId }).andWhere(`c.base = 'sabt'`);
       } else if (employeeId) {
         rcQb.andWhere('c.ownerId = :empId', { empId: employeeId });
       }
+      if (!viewerSeesSabt) rcQb.andWhere(`(c.base = 'webrand' OR c.ownerId = :sabtViewer)`, { sabtViewer: viewerId ?? null });
       // catch — защита на первый деплой, пока идемпотентный DDL ещё не добавил
       // колонку repeatCallAt. Ошибку логируем, а не глотаем молча.
       repeatLeads = await rcQb.getMany().catch((e: any) => {
@@ -316,6 +332,8 @@ export class CalendarService {
       return {
         id: `client-meeting-${c.id}`,
         clientId: c.id, // для drag-обновления и карточки клиента в календаре
+        // База клиента (19.12.2026): клиент Sabt открывается и правится через /sabt-clients.
+        clientBase: leadBaseOf(c),
         title: `Встреча: ${c.name}`,
         description: c.nextStep || null,
         date: iso,
@@ -326,7 +344,7 @@ export class CalendarService {
         assigneeId: c.ownerId,
         createdById: c.ownerId,
         scope: 'personal',
-        link: `/clients?id=${c.id}`,
+        link: `${leadPageOf(c.base)}?id=${c.id}`,
       };
     });
 
@@ -335,6 +353,7 @@ export class CalendarService {
       return {
         id: `client-repeat-call-${c.id}`,
         clientId: c.id,
+        clientBase: leadBaseOf(c),
         title: `Повторно позвонить: ${c.name}`,
         description: c.nextStep || null,
         date: iso,
@@ -345,7 +364,7 @@ export class CalendarService {
         assigneeId: c.ownerId,
         createdById: c.ownerId,
         scope: 'personal',
-        link: `/clients?id=${c.id}`,
+        link: `${leadPageOf(c.base)}?id=${c.id}`,
       };
     });
 

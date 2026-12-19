@@ -235,7 +235,8 @@ export class SchemesService implements OnModuleInit {
   }
 
   /** Заявки окна 12 месяцев (когорта), их вехи и проигранные в окне — те же
-   *  выборки, что «Продажи → Аналитика» (sales-analytics.service). */
+   *  выборки, что «Продажи → Аналитика» (sales-analytics.service).
+   *  Воронки WeBrand — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5). */
   private async leadRows(from: string, to: string): Promise<{ cohort: CohortLeadRow[]; milestones: Milestone[]; lost: LostLeadRow[] }> {
     const start = dushanbeDayStart(from);
     const end = dushanbeDayEnd(to);
@@ -244,7 +245,7 @@ export class SchemesService implements OnModuleInit {
         `SELECT c.id::text AS id, c.status::text AS status, c."ownerId"::text AS "ownerId", c."leadSource",
                 c.direction::text AS direction, c."createdAt"
            FROM client_leads c
-          WHERE c."createdAt" BETWEEN $1 AND $2`,
+          WHERE c."createdAt" BETWEEN $1 AND $2 AND c.base = 'webrand'`,
         [start, end],
       ) as Promise<CohortLeadRow[]>,
       // Вехи когорты: до какого этапа заявки доходили (даже если сейчас проиграны).
@@ -252,7 +253,7 @@ export class SchemesService implements OnModuleInit {
         `SELECT lp.lead_id::text AS "leadId", lp.status_to AS "statusTo", lp.stage_to AS "stageTo"
            FROM lead_progress lp
            JOIN client_leads c ON c.id = lp.lead_id
-          WHERE c."createdAt" BETWEEN $1 AND $2 AND lp.delta > 0`,
+          WHERE c."createdAt" BETWEEN $1 AND $2 AND c.base = 'webrand' AND lp.delta > 0`,
         [start, end],
       ) as Promise<Milestone[]>).catch((e: any) => {
         this.logger.warn(`lead_progress for schemes failed: ${String(e?.message || e).slice(0, 200)}`);
@@ -268,13 +269,13 @@ export class SchemesService implements OnModuleInit {
                       WHERE e.lead_id = c.id AND e.kind = 'stage' AND e.data->>'to' = 'lost'),
                     c."updatedAt") AS lost_at
              FROM client_leads c
-            WHERE c.status::text = 'lost'
+            WHERE c.status::text = 'lost' AND c.base = 'webrand'
          ) x WHERE x.lost_at BETWEEN $1 AND $2`,
         [start, end],
       ) as Promise<LostLeadRow[]>).catch(() => this.ds.query(
         `SELECT c."lostReason", c.direction::text AS direction, c."updatedAt" AS "lostAt"
            FROM client_leads c
-          WHERE c.status::text = 'lost' AND c."updatedAt" BETWEEN $1 AND $2`,
+          WHERE c.status::text = 'lost' AND c.base = 'webrand' AND c."updatedAt" BETWEEN $1 AND $2`,
         [start, end],
       ) as Promise<LostLeadRow[]>),
     ]);

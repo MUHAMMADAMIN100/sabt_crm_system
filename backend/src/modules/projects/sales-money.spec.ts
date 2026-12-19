@@ -207,6 +207,16 @@ describe('Проект по заявке продаж — связь с лидо
     expect(svc.repo.save).not.toHaveBeenCalled();
   });
 
+  // База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): проект WeBrand — только по
+  // клиенту базы WeBrand; клиент Sabt по leadId — как «лида нет».
+  it('лид ищем только в базе WeBrand', async () => {
+    const { svc, queries } = make(null);
+    await expect(svc.create(dto(), 'boss', 'founder', null)).rejects.toBeInstanceOf(NotFoundException);
+    const q = queries.find(x => /FROM client_leads cl/.test(x.sql))!;
+    expect(q.sql).toContain(`cl.base = 'webrand'`);
+    expect(q.params).toEqual([L1]);
+  });
+
   it('менеджер не выбран — ответственным становится владелец лида', async () => {
     const { svc } = make(LEAD);
     await svc.create(dto(), 'boss', 'founder', null);

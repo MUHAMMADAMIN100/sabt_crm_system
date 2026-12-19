@@ -1,5 +1,5 @@
 import { Between, In, IsNull, Not, Repository } from 'typeorm';
-import { ClientLead, ClientLeadStatus } from './client-lead.entity';
+import { ClientLead, ClientLeadStatus, LeadBase, leadBaseOf, leadPageOf } from './client-lead.entity';
 import { Task } from '../tasks/task.entity';
 
 /**
@@ -15,6 +15,10 @@ import { Task } from '../tasks/task.entity';
  * Не напоминаем (15.11.2026, единая воронка): закрытые сделки (won и lost),
  * лиды «на паузе» и встречу, по которой уже отмечен итог (meetingResult —
  * «состоялась»/«не состоялась»): о прошедшей встрече напоминать нечего.
+ *
+ * База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.6): это личные напоминания
+ * ответственному — они работают для обеих баз; ссылка ведёт на карточку
+ * клиента своей базы. «Сегодня» продаж (/sales/agenda) — только WeBrand.
  */
 
 export type LeadAgendaKind = 'meeting' | 'call';
@@ -25,6 +29,8 @@ export interface LeadAgendaItem {
   name: string;
   kind: LeadAgendaKind;
   at: Date;
+  /** База клиента — для ссылки на карточку (19.12.2026). */
+  base: LeadBase;
 }
 
 const TZ = 'Asia/Dushanbe';
@@ -39,8 +45,9 @@ export const LEAD_AGENDA_ICON: Record<LeadAgendaKind, string> = {
   call: '📞',
 };
 
-/** Карточка клиента: /clients?id= открывает форму лида (как из Календаря). */
-export const leadLink = (leadId: string) => `/clients?id=${leadId}`;
+/** Карточка клиента: /clients?id= открывает форму лида (как из Календаря);
+ *  клиент базы Sabt — /clients/sabt?id= (19.12.2026). */
+export const leadLink = (leadId: string, base?: LeadBase | null) => `${leadPageOf(base)}?id=${leadId}`;
 
 /** «15:00» по Душанбе. */
 export const leadTime = (d: Date) =>
@@ -57,7 +64,7 @@ const inWindow = (d: Date | null | undefined, from: Date, to: Date) => {
 };
 
 type LeadRow = Pick<ClientLead, 'id' | 'name' | 'ownerId' | 'status' | 'nextContactAt' | 'repeatCallAt' | 'meetingTaskId'>
-  & Partial<Pick<ClientLead, 'onHold' | 'meetingResult'>>;
+  & Partial<Pick<ClientLead, 'onHold' | 'meetingResult' | 'base'>>;
 
 /** Закрытые этапы — по ним дел нет. */
 const CLOSED: ClientLeadStatus[] = [ClientLeadStatus.WON, ClientLeadStatus.LOST];
@@ -69,11 +76,12 @@ export function leadAgendaItems(leads: LeadRow[], liveTaskIds: Set<string>, from
   for (const l of leads) {
     if (!l.ownerId || CLOSED.includes(l.status) || l.onHold) continue;
     const name = String(l.name || '').trim() || 'Клиент';
+    const base = leadBaseOf(l);
     if (!l.meetingResult && inWindow(l.nextContactAt, from, to) && !(l.meetingTaskId && liveTaskIds.has(l.meetingTaskId))) {
-      out.push({ leadId: l.id, ownerId: l.ownerId, name, kind: 'meeting', at: new Date(l.nextContactAt) });
+      out.push({ leadId: l.id, ownerId: l.ownerId, name, kind: 'meeting', at: new Date(l.nextContactAt), base });
     }
     if (inWindow(l.repeatCallAt, from, to)) {
-      out.push({ leadId: l.id, ownerId: l.ownerId, name, kind: 'call', at: new Date(l.repeatCallAt as Date) });
+      out.push({ leadId: l.id, ownerId: l.ownerId, name, kind: 'call', at: new Date(l.repeatCallAt as Date), base });
     }
   }
   return out.sort((a, b) => a.at.getTime() - b.at.getTime());
@@ -98,7 +106,7 @@ export async function fetchLeadAgenda(
       { ...base, nextContactAt: Between(from, to), meetingResult: IsNull() },
       { ...base, repeatCallAt: Between(from, to) },
     ] as any,
-    select: ['id', 'name', 'ownerId', 'status', 'nextContactAt', 'repeatCallAt', 'meetingTaskId', 'onHold', 'meetingResult'],
+    select: ['id', 'name', 'ownerId', 'status', 'nextContactAt', 'repeatCallAt', 'meetingTaskId', 'onHold', 'meetingResult', 'base'],
   });
   if (!leads || leads.length === 0) return [];
 

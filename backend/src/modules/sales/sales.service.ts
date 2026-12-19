@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { ClientLead, ClientLeadStatus } from '../clients/client-lead.entity';
+import { ClientLead, ClientLeadStatus, LeadBase, leadBaseOf } from '../clients/client-lead.entity';
 import { ClientsService } from '../clients/clients.service';
 import { recordLeadEvent } from '../clients/lead-events';
 import { leadLink } from '../clients/lead-agenda';
@@ -114,10 +114,15 @@ export class SalesService implements OnModuleInit {
 
   // ─── Общее ─────────────────────────────────────────────────────────────
 
-  /** Лид для действия ('act') или чтения ленты ('view'): 404 / 403. */
-  async leadFor(id: string, user: SalesUser, mode: 'act' | 'view' = 'act'): Promise<ClientLead> {
-    const lead = await this.leadRepo.findOne({ where: { id } });
+  /** Лид для действия ('act') или чтения ленты ('view'): 404 / 403.
+   *  База (19.12.2026): клиент другой базы — 404 (/sales/leads/* — только
+   *  WeBrand, /sabt-clients/leads/* — только Sabt). В базе Sabt действует
+   *  любой с правом sabt.clients — его проверил контроллер; правил
+   *  «свой лид / своё направление» там нет (SABT_CLIENTS_SPEC §1 п.3). */
+  async leadFor(id: string, user: SalesUser, mode: 'act' | 'view' = 'act', base: LeadBase = 'webrand'): Promise<ClientLead> {
+    const lead = await this.leadRepo.findOne({ where: { id, base } });
     if (!lead) throw new NotFoundException('Лид не найден');
+    if (base === 'sabt') return lead;
     const ok = mode === 'view' ? canViewLead(user, lead) : canActOnLead(user, lead);
     if (!ok) {
       throw new ForbiddenException(mode === 'view' ? 'Нет доступа к этому лиду' : 'Это лид другого менеджера');
@@ -217,7 +222,10 @@ export class SalesService implements OnModuleInit {
       await this.leadRepo.update(lead.id, plan.patch as any);
     }
     await this.writeEvents(lead.id, user.id, plan.events);
-    if (plan.kpi) {
+    // KPI продаж — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5):
+    // звонок, письмо и встреча по клиенту Sabt — в ленте, но не в KPI.
+    const base = leadBaseOf(lead);
+    if (plan.kpi && base === 'webrand') {
       await this.logKpi(plan.kpi.kind, await this.creditUserId(lead, user), lead.id, plan.kpi.at);
     }
     let twinSynced = false;
@@ -225,7 +233,7 @@ export class SalesService implements OnModuleInit {
       // Этап — побочный эффект: звонок/встреча уже записаны, поэтому сбой
       // смены этапа не превращаем в ошибку всего действия.
       try {
-        await this.clients.updateWithAuth(lead.id, { status: plan.stageTo as ClientLeadStatus }, user as any);
+        await this.clients.updateWithAuth(lead.id, { status: plan.stageTo as ClientLeadStatus }, user as any, base);
         twinSynced = true;
       } catch (e: any) {
         this.logger.warn(`stage ${lead.status}→${plan.stageTo} for ${lead.id} failed: ${e?.message || e}`);
@@ -252,6 +260,8 @@ export class SalesService implements OnModuleInit {
   async agenda(user: SalesUser): Promise<Agenda> {
     const leads = await this.leadRepo.find({
       where: {
+        // «Сегодня» продаж — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5).
+        base: 'webrand',
         ownerId: user.id,
         status: In(AGENDA_ACTIVE_STATUSES as ClientLeadStatus[]),
         onHold: false,
@@ -267,25 +277,27 @@ export class SalesService implements OnModuleInit {
 
   // ─── Действия ──────────────────────────────────────────────────────────
 
-  async logCall(id: string, dto: CallDto, user: SalesUser): Promise<LeadView> {
-    const lead = await this.leadFor(id, user);
+  // base — база клиента (19.12.2026): /sales/leads/* — WeBrand, /sabt-clients/leads/* — Sabt.
+
+  async logCall(id: string, dto: CallDto, user: SalesUser, base: LeadBase = 'webrand'): Promise<LeadView> {
+    const lead = await this.leadFor(id, user, 'act', base);
     return this.applyPlan(lead, callPlan(lead, dto, new Date()), user);
   }
 
-  async logEmail(id: string, dto: EmailDto, user: SalesUser): Promise<LeadView> {
-    const lead = await this.leadFor(id, user);
+  async logEmail(id: string, dto: EmailDto, user: SalesUser, base: LeadBase = 'webrand'): Promise<LeadView> {
+    const lead = await this.leadFor(id, user, 'act', base);
     return this.applyPlan(lead, emailPlan(lead, dto || {}, new Date()), user);
   }
 
-  async meetingResult(id: string, dto: MeetingResultDto, user: SalesUser): Promise<LeadView> {
-    const lead = await this.leadFor(id, user);
+  async meetingResult(id: string, dto: MeetingResultDto, user: SalesUser, base: LeadBase = 'webrand'): Promise<LeadView> {
+    const lead = await this.leadFor(id, user, 'act', base);
     return this.applyPlan(lead, meetingPlan(lead, dto, new Date()), user);
   }
 
   // ─── Лента событий и комментарии ───────────────────────────────────────
 
-  async events(id: string, user: SalesUser): Promise<LeadEventView[]> {
-    await this.leadFor(id, user, 'view');
+  async events(id: string, user: SalesUser, base: LeadBase = 'webrand'): Promise<LeadEventView[]> {
+    await this.leadFor(id, user, 'view', base);
     const rows: any[] = await this.leadRepo.manager.query(
       `SELECT e.id, e.kind, e.data, e.created_at AS "createdAt", e.user_id AS "userId", u.name AS "userName"
          FROM lead_events e
@@ -305,8 +317,8 @@ export class SalesService implements OnModuleInit {
     }));
   }
 
-  async addComment(id: string, dto: CommentDto, user: SalesUser): Promise<LeadEventView> {
-    const lead = await this.leadFor(id, user);
+  async addComment(id: string, dto: CommentDto, user: SalesUser, base: LeadBase = 'webrand'): Promise<LeadEventView> {
+    const lead = await this.leadFor(id, user, 'act', base);
     const text = String(dto?.text ?? '').trim();
     if (!text) throw new BadRequestException('Комментарий пустой');
     // Не recordLeadEvent: ответу нужна сама запись (id, время) — RETURNING.
@@ -337,7 +349,8 @@ export class SalesService implements OnModuleInit {
    * Повторная передача — 409.
    */
   async handoff(id: string, dto: HandoffDto, user: SalesUser): Promise<LeadView> {
-    const lead = await this.leadFor(id, user);
+    // Передача в работу — только база WeBrand: клиент Sabt здесь — 404.
+    const lead = await this.leadFor(id, user, 'act', 'webrand');
     if (lead.handoffAt) throw new ConflictException('Клиент уже передан в работу');
     const data = handoffDataOf(dto);
     if (!data.product) throw new BadRequestException('Укажите, что продано');
@@ -486,7 +499,8 @@ export class SalesService implements OnModuleInit {
     }
     const done = status === 'done';
     const params: any[] = [];
-    let where = `c."handoffAt" IS NOT NULL AND c."projectId" IS ${done ? 'NOT ' : ''}NULL`;
+    // Заявки от продаж — только база WeBrand (19.12.2026).
+    let where = `c.base = 'webrand' AND c."handoffAt" IS NOT NULL AND c."projectId" IS ${done ? 'NOT ' : ''}NULL`;
     if (dirs) {
       params.push(dirs);
       where += ` AND COALESCE(c."handoffData"->>'direction', c.direction::text) = ANY($${params.length}::text[])`;
@@ -515,7 +529,8 @@ export class SalesService implements OnModuleInit {
    */
   async linkProject(leadId: string, dto: LinkProjectDto, user: SalesUser): Promise<LeadView> {
     if (!isSalesOwner(user)) throw new ForbiddenException('Связать заявку с проектом может только основатель');
-    const lead = await this.leadRepo.findOne({ where: { id: leadId } });
+    // Проект WeBrand — только по клиенту базы WeBrand (19.12.2026).
+    const lead = await this.leadRepo.findOne({ where: { id: leadId, base: 'webrand' } });
     if (!lead) throw new NotFoundException('Лид не найден');
     const m = this.leadRepo.manager;
     const projects: Array<LinkProjectRow & { id: string; name: string; leadId: string | null }> = await m.query(

@@ -22,11 +22,15 @@ function leadDirectionFor(user?: { role?: string | null; secondaryRole?: string 
 }
 
 /** Откуда запрос: голосовой помощник ходит в API с X-Sabt-Client
- *  (internal-api.ts) — в ленте лида событие «создан» помечаем «голосом». */
-function viaOf(req: any): LeadVia {
+ *  (internal-api.ts) — в ленте лида событие «создан» помечаем «голосом».
+ *  Общая с базой Sabt (sabt-clients.controller.ts). */
+export function viaOf(req: any): LeadVia {
   return String(req?.headers?.['x-sabt-client'] || '') === 'telegram-voice' ? 'voice' : 'form';
 }
 
+/** /api/clients/* — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.7):
+ *  методы сервиса по умолчанию работают с base = 'webrand', клиент Sabt по
+ *  id — 404. База Sabt — только через /api/sabt-clients/*. */
 @ApiTags('Client Leads')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)

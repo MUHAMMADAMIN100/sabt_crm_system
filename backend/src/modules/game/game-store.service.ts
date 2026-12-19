@@ -630,7 +630,8 @@ export class GameStoreService {
                     AND (p."managerId"::text = u.uid
                       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm."projectsId" = p.id AND pm."usersId"::text = u.uid)))::int AS dev,
                 (SELECT COUNT(*) FROM client_leads c
-                  WHERE c."ownerId"::text = u.uid AND c.status::text NOT IN ('lost', 'won'))::int AS sales,
+                  WHERE c."ownerId"::text = u.uid AND c.status::text NOT IN ('lost', 'won')
+                    AND c.base = 'webrand')::int AS sales,
                 (SELECT COUNT(DISTINCT ci."projectId") FROM content_plan_items ci
                   WHERE ci."shootForItemId" IS NOT NULL AND ci."assigneeId"::text = u.uid
                     AND ci.status::text <> 'cancelled' AND ci."publishDate" IS NOT NULL

@@ -954,6 +954,7 @@ export class GameDataService {
                CASE WHEN c.status::text = 'won' THEN ${wonAt} END AS "wonAt"
           FROM client_leads c
          WHERE c."ownerId"::text = $1 AND c.status::text <> 'lost'
+           AND c.base = 'webrand' -- «Игра» — только база WeBrand (19.12.2026)
          ORDER BY c."updatedAt" DESC
          LIMIT 1000`;
       let leads: any[];
@@ -1535,6 +1536,8 @@ export class GameDataService {
           `SELECT DISTINCT e.lead_id::text AS id FROM lead_events e
             WHERE e.user_id::text = $1 AND e.kind = 'stage'
               AND (e.created_at AT TIME ZONE '${TZ}')::date = $2::date
+              -- Клиенты Sabt в «Игру» не идут (19.12.2026); удалённые лиды — как раньше.
+              AND NOT EXISTS (SELECT 1 FROM client_leads cs WHERE cs.id = e.lead_id AND cs.base <> 'webrand')
               AND COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'to'), 0)
                 > COALESCE(array_position(ARRAY['new','waiting','meeting','proposal','contract','won'], e.data->>'from'), 0)
             LIMIT 100`, [userId, today]).catch(() => []),
@@ -1576,6 +1579,7 @@ export class GameDataService {
              FROM firsts f
              JOIN client_leads l ON l.id = f.lead_id
             WHERE f.uid = ANY($1::text[]) AND (f.created_at AT TIME ZONE '${TZ}')::date >= $2::date
+              AND l.base = 'webrand'
          )
          SELECT uid, lead_id::text AS lead, "to", to_char(d, 'YYYY-MM-DD') AS day, won_ok
            FROM (SELECT m.*, ROW_NUMBER() OVER (PARTITION BY uid, d ORDER BY created_at) AS n FROM mine m) x

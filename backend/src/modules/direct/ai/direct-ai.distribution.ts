@@ -66,7 +66,9 @@ export class DirectAiDistribution {
     return found ? { id: found.id, name: found.name, onShift: found.onShift } : null;
   }
 
-  /** Прошлые лиды клиента — по телефону (9 последних цифр) и Instagram, во всех направлениях. */
+  /** Прошлые лиды клиента — по телефону (9 последних цифр) и Instagram, во всех направлениях.
+   *  Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): лиды Instagram
+   *  идут только в WeBrand — клиента Sabt ИИ не цепляет и «Позвонить» на нём не ставит. */
   async findLeads(phone: string | null, username: string | null): Promise<FoundLead[]> {
     const pk = phoneKey(phone);
     const ik = instagramKey(username);
@@ -74,9 +76,10 @@ export class DirectAiDistribution {
     const rows: any[] = await this.users.query(
       `SELECT id, "ownerId", status::text AS status, direction::text AS direction, "updatedAt", "contactPhone", "contactInstagram", "contactInfo"
          FROM client_leads
-        WHERE ($1::text IS NOT NULL AND (regexp_replace(COALESCE("contactPhone", ''), '\\D', '', 'g') LIKE '%' || $1
+        WHERE base = 'webrand'
+          AND (($1::text IS NOT NULL AND (regexp_replace(COALESCE("contactPhone", ''), '\\D', '', 'g') LIKE '%' || $1
                                          OR regexp_replace(COALESCE("contactInfo", ''), '\\D', '', 'g') LIKE '%' || $1 || '%'))
-           OR ($2::text IS NOT NULL AND lower(COALESCE("contactInstagram", '')) LIKE '%' || $2 || '%')`,
+           OR ($2::text IS NOT NULL AND lower(COALESCE("contactInstagram", '')) LIKE '%' || $2 || '%'))`,
       [pk, ik],
     );
     return rows
