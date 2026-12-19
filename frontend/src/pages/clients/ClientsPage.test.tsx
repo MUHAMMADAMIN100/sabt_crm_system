@@ -4,8 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// «База Sabt» (19.12.2026, docs/SABT_CLIENTS_SPEC.md): страница, карточка лида
-// и окна ходят на /sabt-clients/*; база WeBrand — по-прежнему на /clients/*
+// «База Samad» (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md): страница, карточка лида
+// и окна ходят на /samad-clients/*; база WeBrand — по-прежнему на /clients/*
 // и /sales/*. Мок — сам axios-клиент: проверяем настоящие адреса запросов.
 const mocks = vi.hoisted(() => ({
   user: null as any,
@@ -28,9 +28,9 @@ import LeadCreateModal from '@/components/sales/LeadCreateModal'
 import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
 
 const FOUNDER = { id: 'f1', name: 'Владелец', role: 'founder', secondaryRole: null, extraPermissions: [], deniedPermissions: [] }
-/** Менеджер, которому владелец включил базу Sabt. */
-const SABT_MANAGER = {
-  id: 'm1', name: 'Мадина', role: 'sales_manager_smm', secondaryRole: null, extraPermissions: ['sabt.clients'], deniedPermissions: [],
+/** Менеджер, которому владелец включил базу Samad. */
+const SAMAD_MANAGER = {
+  id: 'm1', name: 'Мадина', role: 'sales_manager_smm', secondaryRole: null, extraPermissions: ['samad.clients'], deniedPermissions: [],
 }
 
 const leadOf = (over: Record<string, unknown> = {}) => ({
@@ -75,19 +75,19 @@ beforeEach(() => {
   mocks.del.mockReset().mockResolvedValue({ data: {} })
 })
 
-describe('ClientsPage — база Sabt', () => {
-  it('доска, список и сводка — с /sabt-clients/*, заголовок «База Sabt»', async () => {
-    renderUi(<ClientsPage base="sabt" />, '/clients/sabt')
-    expect(screen.getByRole('heading', { name: 'База Sabt', level: 1 })).toBeInTheDocument()
+describe('ClientsPage — база Samad', () => {
+  it('доска, список и сводка — с /samad-clients/*, заголовок «База Samad»', async () => {
+    renderUi(<ClientsPage base="samad" />, '/clients/samad')
+    expect(screen.getByRole('heading', { name: 'База Samad', level: 1 })).toBeInTheDocument()
     await waitFor(() => expect(urls()).toEqual(expect.arrayContaining([
-      '/sabt-clients/board', '/sabt-clients/list', '/sabt-clients/stats',
+      '/samad-clients/board', '/samad-clients/list', '/samad-clients/stats',
     ])))
-    expect(urls().filter(u => !u.startsWith('/sabt-clients'))).toEqual([])
+    expect(urls().filter(u => !u.startsWith('/samad-clients'))).toEqual([])
   })
 
   it('пустая база — подсказка и кнопка «Добавить клиента»', async () => {
-    renderUi(<ClientsPage base="sabt" />, '/clients/sabt')
-    expect(await screen.findByText('В базе Sabt пока нет клиентов')).toBeInTheDocument()
+    renderUi(<ClientsPage base="samad" />, '/clients/samad')
+    expect(await screen.findByText('В базе Samad пока нет клиентов')).toBeInTheDocument()
     expect(screen.getByText(/Добавьте первого застройщика/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Добавить клиента' })).toBeInTheDocument()
   })
@@ -100,26 +100,26 @@ describe('ClientsPage — база WeBrand без изменений', () => {
     await waitFor(() => expect(urls()).toEqual(expect.arrayContaining([
       '/clients/board', '/clients/list', '/clients/stats',
     ])))
-    expect(urls().some(u => u.startsWith('/sabt-clients'))).toBe(false)
+    expect(urls().some(u => u.startsWith('/samad-clients'))).toBe(false)
     expect(await screen.findByText('Пока нет лидов')).toBeInTheDocument()
   })
 })
 
 describe('Карточка лида по базе', () => {
-  it('Sabt: лид и история — с /sabt-clients/*; «Выиграно» — сразу этап, без «Передать в работу»', async () => {
-    // Лид ведёт основатель, открыл менеджер с доступом: в базе Sabt работать
-    // с ним может любой, у кого есть право (SABT_CLIENTS_SPEC §1.3).
-    mocks.user = SABT_MANAGER
-    renderUi(inBase('sabt', <LeadDrawer leadId="L1" onClose={() => {}} />))
+  it('Samad: лид и история — с /samad-clients/*; «Выиграно» — сразу этап, без «Передать в работу»', async () => {
+    // Лид ведёт основатель, открыл менеджер с доступом: в базе Samad работать
+    // с ним может любой, у кого есть право (SAMAD_CLIENTS_SPEC §1.3).
+    mocks.user = SAMAD_MANAGER
+    renderUi(inBase('samad', <LeadDrawer leadId="L1" onClose={() => {}} />))
 
     expect(await screen.findByRole('heading', { name: 'ЖК «Сомон»' })).toBeInTheDocument()
-    await waitFor(() => expect(urls()).toEqual(expect.arrayContaining(['/sabt-clients/L1', '/sabt-clients/leads/L1/events'])))
+    await waitFor(() => expect(urls()).toEqual(expect.arrayContaining(['/samad-clients/L1', '/samad-clients/leads/L1/events'])))
 
     fireEvent.click(screen.getByRole('button', { name: 'Выиграно' }))
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith('/sabt-clients/L1', { status: 'won' }))
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith('/samad-clients/L1', { status: 'won' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Выиграно' })).not.toBeInTheDocument())
     expect(screen.queryByText('Передать в работу')).not.toBeInTheDocument()
-    expect(urls().filter(u => !u.startsWith('/sabt-clients'))).toEqual([])
+    expect(urls().filter(u => !u.startsWith('/samad-clients'))).toEqual([])
   })
 
   it('WeBrand: лид и история — с /clients/* и /sales/*; «Выиграно» открывает «Передать в работу»', async () => {
@@ -131,11 +131,11 @@ describe('Карточка лида по базе', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Выиграно' }))
     expect(await screen.findByRole('heading', { name: 'Передать в работу' })).toBeInTheDocument()
     expect(mocks.patch).not.toHaveBeenCalled()
-    expect(urls().some(u => u.startsWith('/sabt-clients'))).toBe(false)
+    expect(urls().some(u => u.startsWith('/samad-clients'))).toBe(false)
   })
 
   it('WeBrand: чужой лид менеджер другого направления только смотрит (как раньше)', async () => {
-    mocks.user = SABT_MANAGER
+    mocks.user = SAMAD_MANAGER
     renderUi(<LeadDrawer leadId="L1" onClose={() => {}} />)
     expect(await screen.findByRole('heading', { name: 'ЖК «Сомон»' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Выиграно' })).not.toBeInTheDocument()
@@ -143,23 +143,32 @@ describe('Карточка лида по базе', () => {
 })
 
 describe('Новый лид по базе', () => {
-  it('Sabt: POST /sabt-clients, поля «Направление» нет даже у основателя', async () => {
-    renderUi(inBase('sabt', <LeadCreateModal open onClose={() => {}} />))
+  it('Samad: POST /samad-clients, поля «Направление» нет даже у основателя', async () => {
+    renderUi(inBase('samad', <LeadCreateModal open onClose={() => {}} />))
     fireEvent.change(await screen.findByLabelText('Название *'), { target: { value: 'ЖК «Навбахор»' } })
+    // Владелец 19.12.2026: сфера застройщиков — «Застройка» сразу; в источниках есть WhatsApp.
+    expect(screen.getByLabelText('Сфера')).toHaveValue('Застройка')
+    const sources = Array.from((screen.getByLabelText('Источник') as HTMLSelectElement).options).map(o => o.value)
+    expect(sources.slice(0, 3)).toEqual(['', 'Instagram', 'WhatsApp'])
+    fireEvent.change(screen.getByLabelText('Источник'), { target: { value: 'WhatsApp' } })
     fireEvent.click(screen.getByRole('button', { name: 'Все поля' }))
     expect(screen.queryByLabelText('Направление')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Создать лид' }))
     await waitFor(() => expect(mocks.post).toHaveBeenCalled())
     const [url, body] = mocks.post.mock.calls[0]
-    expect(url).toBe('/sabt-clients')
-    expect(body).toMatchObject({ name: 'ЖК «Навбахор»', status: 'new' })
+    expect(url).toBe('/samad-clients')
+    expect(body).toMatchObject({ name: 'ЖК «Навбахор»', status: 'new', sphere: 'Застройка', leadSource: 'WhatsApp' })
     expect(body).not.toHaveProperty('direction')
   })
 
   it('WeBrand: POST /clients, у основателя есть «Направление»', async () => {
     renderUi(<LeadCreateModal open onClose={() => {}} />)
     fireEvent.change(await screen.findByLabelText('Название *'), { target: { value: 'Кафе «Роҳат»' } })
+    // У WeBrand — как раньше: сфера пустая, «WhatsApp» в источниках нет.
+    expect(screen.getByLabelText('Сфера')).toHaveValue('')
+    const sources = Array.from((screen.getByLabelText('Источник') as HTMLSelectElement).options).map(o => o.value)
+    expect(sources).not.toContain('WhatsApp')
     fireEvent.click(screen.getByRole('button', { name: 'Все поля' }))
     expect(screen.getByLabelText('Направление')).toBeInTheDocument()
 

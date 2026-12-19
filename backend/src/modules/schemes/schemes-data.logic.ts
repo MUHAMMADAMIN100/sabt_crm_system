@@ -192,17 +192,17 @@ export function newLeadsByScope(cohort: CohortLeadRow[], w: PeriodWindow): MetVa
   };
 }
 
-// ─── «База Sabt» ───────────────────────────────────────────────────────────
+// ─── «База Samad» ──────────────────────────────────────────────────────────
 
-/** Заявка «Базы Sabt» (client_leads.base = 'sabt', docs/SABT_CLIENTS_SPEC.md). */
-export interface SabtLeadRow {
+/** Заявка «Базы Samad» (client_leads.base = 'samad', docs/SAMAD_CLIENTS_SPEC.md). */
+export interface SamadLeadRow {
   status: string;
   onHold?: boolean | null;
   createdAt: Date | string;
 }
 
-export interface SabtLeadCounts {
-  /** Клиенты — заявки на этапе «Выиграно» (цель «Клиенты из 10» на доске). */
+export interface SamadLeadCounts {
+  /** Клиенты — заявки на этапе «Выиграно» (цель «Samad · Договоры» на доске). */
   clients: number;
   /** В работе — не выиграны, не проиграны и не на паузе. */
   work: number;
@@ -212,10 +212,11 @@ export interface SabtLeadCounts {
   fresh: number;
 }
 
-/** Владелец 19.12.2026: «База Sabt» подключена к «Схемам» — область Sabt
- *  получает свои цифры, в итоги WeBrand они не входят. */
-export function sabtLeadCounts(rows: SabtLeadRow[], w: PeriodWindow): SabtLeadCounts {
-  const out: SabtLeadCounts = { clients: 0, work: 0, pause: 0, fresh: 0 };
+/** Владелец 19.12.2026: база клиентов-застройщиков — «База Samad», она
+ *  подключена к «Схемам»: область Samad получает свои цифры, в итоги WeBrand
+ *  они не входят. */
+export function samadLeadCounts(rows: SamadLeadRow[], w: PeriodWindow): SamadLeadCounts {
+  const out: SamadLeadCounts = { clients: 0, work: 0, pause: 0, fresh: 0 };
   for (const r of rows || []) {
     const st = String(r?.status || '');
     if (st === 'won') out.clients++;

@@ -1,6 +1,6 @@
 /**
- * Две базы клиентов (19.12.2026, docs/SABT_CLIENTS_SPEC.md): «База WeBrand»
- * (/clients, как было) и «База Sabt» (/clients/sabt, клиенты-застройщики).
+ * Две базы клиентов (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md): «База WeBrand»
+ * (/clients, как было) и «База Samad» (/clients/samad, клиенты-застройщики).
  * Страница, карточка лида и все её окна одни и те же; база приходит через
  * контекст LeadBaseContext (его ставит ClientsPage). Вне страницы — нижняя
  * панель, Панель, Директ, Календарь — контекста нет, и база по умолчанию
@@ -13,14 +13,14 @@ import { createContext, useContext } from 'react'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { clientsApi } from '@/services/api.service'
 import { leadsApi, salesApi } from '@/services/sales.api'
-import { sabtClientsApi, sabtClientsKeys } from '@/services/sabtClients.api'
+import { samadClientsApi, samadClientsKeys } from '@/services/samadClients.api'
 import { invalidateSales, salesKeys } from '@/lib/salesQueries'
 import type {
   CallInput, LeadEvent, LeadListPage, LeadListParams, LeadStats, MeetingInput, SalesLead,
 } from '@/types/sales'
-import { canWorkLead } from './leadUtils'
+import { SOURCE_OPTIONS, SPHERE_SUGGESTIONS, canWorkLead } from './leadUtils'
 
-export type LeadBase = 'webrand' | 'sabt'
+export type LeadBase = 'webrand' | 'samad'
 
 /** База текущего экрана. По умолчанию — WeBrand. */
 export const LeadBaseContext = createContext<LeadBase>('webrand')
@@ -32,7 +32,7 @@ export function useLeadBase(): LeadBase {
 /** Адрес страницы базы. */
 export const BASE_PATH: Record<LeadBase, string> = {
   webrand: '/clients',
-  sabt: '/clients/sabt',
+  samad: '/clients/samad',
 }
 
 /** Ссылка, открывающая карточку лида на странице его базы. */
@@ -40,7 +40,7 @@ export function leadHref(base: LeadBase, id: string): string {
   return `${BASE_PATH[base]}?lead=${encodeURIComponent(id)}`
 }
 
-/** Что есть у базы. В Sabt (§1.4–1.5, §2) нет направления (СММ/Разработка),
+/** Что есть у базы. В Samad (§1.4–1.5, §2) нет направления (СММ/Разработка),
  *  KPI менеджеров, передачи в работу и переписки «Директа». */
 export interface LeadBaseFeatures {
   direction: boolean
@@ -51,7 +51,30 @@ export interface LeadBaseFeatures {
 
 export const BASE_FEATURES: Record<LeadBase, LeadBaseFeatures> = {
   webrand: { direction: true, kpi: true, handoff: true, direct: true },
-  sabt: { direction: false, kpi: false, handoff: false, direct: false },
+  samad: { direction: false, kpi: false, handoff: false, direct: false },
+}
+
+/** Справочники формы клиента. Владелец 19.12.2026: «База Samad» — сфера
+ *  застройщики, поэтому у нового клиента сфера сразу «Застройка»; источники —
+ *  как в WeBrand и ещё «WhatsApp» (рядом с «Instagram»). */
+export interface LeadBaseForm {
+  /** Источники — выпадающий список и подсказки. */
+  sources: string[]
+  /** Сфера нового клиента по умолчанию ('' — пусто). */
+  sphere: string
+  /** Подсказки к полю «Сфера». */
+  spheres: string[]
+}
+
+export const SAMAD_SPHERE = 'Застройка'
+
+export const BASE_FORM: Record<LeadBase, LeadBaseForm> = {
+  webrand: { sources: SOURCE_OPTIONS, sphere: '', spheres: SPHERE_SUGGESTIONS },
+  samad: {
+    sources: ['Instagram', 'WhatsApp', ...SOURCE_OPTIONS.filter(s => s !== 'Instagram' && s !== 'WhatsApp')],
+    sphere: SAMAD_SPHERE,
+    spheres: [SAMAD_SPHERE, 'Другое'],
+  },
 }
 
 // ── Адреса API ──────────────────────────────────────────────────────
@@ -92,25 +115,25 @@ const WEBRAND_API: LeadApi = {
   comment: (leadId, text) => salesApi.comment(leadId, text),
 }
 
-const SABT_API: LeadApi = {
-  page: params => sabtClientsApi.page(params),
-  board: params => sabtClientsApi.board(params),
-  stats: () => sabtClientsApi.stats(),
-  get: id => sabtClientsApi.get(id),
-  create: data => sabtClientsApi.create(data),
-  update: (id, data) => sabtClientsApi.update(id, data),
-  remove: id => sabtClientsApi.remove(id),
-  claim: id => sabtClientsApi.claim(id),
-  callRequest: (ids, flag) => sabtClientsApi.callRequest(ids, flag),
-  logCall: (leadId, data) => sabtClientsApi.logCall(leadId, data),
-  logEmail: (leadId, data) => sabtClientsApi.logEmail(leadId, data),
-  meetingResult: (leadId, data) => sabtClientsApi.meetingResult(leadId, data),
-  events: leadId => sabtClientsApi.events(leadId),
-  comment: (leadId, text) => sabtClientsApi.comment(leadId, text),
+const SAMAD_API: LeadApi = {
+  page: params => samadClientsApi.page(params),
+  board: params => samadClientsApi.board(params),
+  stats: () => samadClientsApi.stats(),
+  get: id => samadClientsApi.get(id),
+  create: data => samadClientsApi.create(data),
+  update: (id, data) => samadClientsApi.update(id, data),
+  remove: id => samadClientsApi.remove(id),
+  claim: id => samadClientsApi.claim(id),
+  callRequest: (ids, flag) => samadClientsApi.callRequest(ids, flag),
+  logCall: (leadId, data) => samadClientsApi.logCall(leadId, data),
+  logEmail: (leadId, data) => samadClientsApi.logEmail(leadId, data),
+  meetingResult: (leadId, data) => samadClientsApi.meetingResult(leadId, data),
+  events: leadId => samadClientsApi.events(leadId),
+  comment: (leadId, text) => samadClientsApi.comment(leadId, text),
 }
 
 export function leadApiOf(base: LeadBase): LeadApi {
-  return base === 'sabt' ? SABT_API : WEBRAND_API
+  return base === 'samad' ? SAMAD_API : WEBRAND_API
 }
 
 // ── Ключи React Query ───────────────────────────────────────────────
@@ -138,24 +161,24 @@ const WEBRAND_KEYS: LeadKeys = {
   events: salesKeys.events,
 }
 
-const SABT_KEYS: LeadKeys = {
-  leads: sabtClientsKeys.leads,
-  boardAll: sabtClientsKeys.boardAll,
-  list: sabtClientsKeys.list,
-  board: sabtClientsKeys.board,
-  lead: sabtClientsKeys.lead,
-  stats: sabtClientsKeys.stats,
-  events: sabtClientsKeys.events,
+const SAMAD_KEYS: LeadKeys = {
+  leads: samadClientsKeys.leads,
+  boardAll: samadClientsKeys.boardAll,
+  list: samadClientsKeys.list,
+  board: samadClientsKeys.board,
+  lead: samadClientsKeys.lead,
+  stats: samadClientsKeys.stats,
+  events: samadClientsKeys.events,
 }
 
 export function leadKeysOf(base: LeadBase): LeadKeys {
-  return base === 'sabt' ? SABT_KEYS : WEBRAND_KEYS
+  return base === 'samad' ? SAMAD_KEYS : WEBRAND_KEYS
 }
 
 /** Обновить всё, что показывает лидов своей базы. WeBrand — как раньше
- *  (invalidateSales); Sabt — только свой корень ['sabt-clients']. */
+ *  (invalidateSales); Samad — только свой корень ['samad-clients']. */
 export function invalidateLeadBase(qc: QueryClient, base: LeadBase): void {
-  if (base === 'sabt') qc.invalidateQueries({ queryKey: sabtClientsKeys.all })
+  if (base === 'samad') qc.invalidateQueries({ queryKey: samadClientsKeys.all })
   else invalidateSales(qc)
 }
 
@@ -163,10 +186,10 @@ export function invalidateLeadBase(qc: QueryClient, base: LeadBase): void {
 
 type RoleUser = { id?: string; role?: string | null; secondaryRole?: string | null } | null | undefined
 
-/** Может ли пользователь работать с лидом. В базе Sabt (§1.2–1.3) право
- *  sabt.clients даёт всё: любой, кто открыл страницу, ведёт любого клиента;
+/** Может ли пользователь работать с лидом. В базе Samad (§1.2–1.3) право
+ *  samad.clients даёт всё: любой, кто открыл страницу, ведёт любого клиента;
  *  правила «менеджер своего направления» к ней не относятся. */
 export function canWorkLeadIn(base: LeadBase, u: RoleUser, lead: Pick<SalesLead, 'ownerId' | 'direction'>): boolean {
-  if (base === 'sabt') return !!u
+  if (base === 'samad') return !!u
   return canWorkLead(u, lead)
 }

@@ -71,8 +71,8 @@ export function analyticsPeriod(from: string | undefined, to: string | undefined
 /**
  * Аналитика продаж и настройки (15.11.2026, SALES_SPEC §5). Математика —
  * в sales-analytics.logic.ts, здесь только выборки.
- * Только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): каждая выборка
- * client_leads — с c.base = 'webrand'; клиенты Sabt в продажи не идут.
+ * Только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5): каждая выборка
+ * client_leads — с c.base = 'webrand'; клиенты Samad в продажи не идут.
  */
 @Injectable()
 export class SalesAnalyticsService {

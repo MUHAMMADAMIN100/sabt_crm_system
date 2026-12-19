@@ -35,7 +35,7 @@ function MeetingForm({ lead, onCancel, onDone }: {
   onDone: () => void
 }) {
   const qc = useQueryClient()
-  // База экрана (19.12.2026): в Sabt свой адрес и нет KPI.
+  // База экрана (19.12.2026): в Samad свой адрес и нет KPI.
   const base = useLeadBase()
   const [held, setHeld] = useState<'yes' | 'no' | null>(null)
   const [comment, setComment] = useState('')

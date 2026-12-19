@@ -4,20 +4,20 @@ import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { ClientsController } from './clients.controller';
-import { SABT_PERM } from './sabt-access';
-import { SabtClientsController } from './sabt-clients.controller';
+import { SAMAD_PERM } from './samad-access';
+import { SamadClientsController } from './samad-clients.controller';
 
-// /api/sabt-clients (19.12.2026, docs/SABT_CLIENTS_SPEC.md §2): каждый метод
-// закрыт правом sabt.clients (PermissionsGuard читает его только с метода),
-// контроллер передаёт запрос тем же сервисам с base = 'sabt'.
+// /api/samad-clients (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §2): каждый метод
+// закрыт правом samad.clients (PermissionsGuard читает его только с метода),
+// контроллер передаёт запрос тем же сервисам с base = 'samad'.
 
-const proto = SabtClientsController.prototype as unknown as Record<string, (...a: any[]) => any>;
-const handlers = Object.getOwnPropertyNames(SabtClientsController.prototype).filter(n => n !== 'constructor');
+const proto = SamadClientsController.prototype as unknown as Record<string, (...a: any[]) => any>;
+const handlers = Object.getOwnPropertyNames(SamadClientsController.prototype).filter(n => n !== 'constructor');
 
-describe('SabtClientsController — доступ', () => {
-  it('маршрут sabt-clients, guards JwtAuthGuard + PermissionsGuard', () => {
-    expect(Reflect.getMetadata(PATH_METADATA, SabtClientsController)).toBe('sabt-clients');
-    expect(Reflect.getMetadata(GUARDS_METADATA, SabtClientsController)).toEqual([JwtAuthGuard, PermissionsGuard]);
+describe('SamadClientsController — доступ', () => {
+  it('маршрут samad-clients, guards JwtAuthGuard + PermissionsGuard', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SamadClientsController)).toBe('samad-clients');
+    expect(Reflect.getMetadata(GUARDS_METADATA, SamadClientsController)).toEqual([JwtAuthGuard, PermissionsGuard]);
   });
 
   it('все 17 адресов из спецификации на месте', () => {
@@ -27,12 +27,12 @@ describe('SabtClientsController — доступ', () => {
     ]);
   });
 
-  it.each(handlers)('%s — @RequirePerm(sabt.clients) на самом методе', (name) => {
-    expect(Reflect.getMetadata('perm', proto[name])).toBe(SABT_PERM);
+  it.each(handlers)('%s — @RequirePerm(samad.clients) на самом методе', (name) => {
+    expect(Reflect.getMetadata('perm', proto[name])).toBe(SAMAD_PERM);
   });
 
   it('статические адреса объявлены раньше :id (иначе /list ушёл бы в findOne)', () => {
-    const order = Object.getOwnPropertyNames(SabtClientsController.prototype).filter(n => n !== 'constructor');
+    const order = Object.getOwnPropertyNames(SamadClientsController.prototype).filter(n => n !== 'constructor');
     const firstParam = order.findIndex(n => String(Reflect.getMetadata(PATH_METADATA, proto[n])).startsWith(':id'));
     expect(firstParam).toBeGreaterThan(0);
     for (const n of order.slice(firstParam)) {
@@ -68,26 +68,26 @@ describe('SabtClientsController — доступ', () => {
     const guard = new PermissionsGuard(new Reflector());
     const ctx = (user: Record<string, unknown>): ExecutionContext => ({
       getHandler: () => proto.list,
-      getClass: () => SabtClientsController,
-      switchToHttp: () => ({ getRequest: () => ({ user, url: '/api/sabt-clients/list', method: 'GET' }) }),
+      getClass: () => SamadClientsController,
+      switchToHttp: () => ({ getRequest: () => ({ user, url: '/api/samad-clients/list', method: 'GET' }) }),
     } as unknown as ExecutionContext);
     expect(guard.canActivate(ctx({ id: 'f', role: 'founder', deniedPermissions: null }))).toBe(true);
-    expect(guard.canActivate(ctx({ id: 's', role: 'pm_dev', extraPermissions: [SABT_PERM], deniedPermissions: null }))).toBe(true);
+    expect(guard.canActivate(ctx({ id: 's', role: 'pm_dev', extraPermissions: [SAMAD_PERM], deniedPermissions: null }))).toBe(true);
     expect(() => guard.canActivate(ctx({ id: 'a', role: 'admin', deniedPermissions: null }))).toThrow(ForbiddenException);
     expect(() => guard.canActivate(ctx({ id: 'm', role: 'sales_manager_smm', deniedPermissions: null }))).toThrow(ForbiddenException);
-    expect(() => guard.canActivate(ctx({ id: 'f', role: 'founder', deniedPermissions: [SABT_PERM] }))).toThrow(ForbiddenException);
+    expect(() => guard.canActivate(ctx({ id: 'f', role: 'founder', deniedPermissions: [SAMAD_PERM] }))).toThrow(ForbiddenException);
   });
 
-  it('адреса базы WeBrand (/clients) правом Sabt не закрыты — там всё как было', () => {
+  it('адреса базы WeBrand (/clients) правом Samad не закрыты — там всё как было', () => {
     const webrand = ClientsController.prototype as unknown as Record<string, (...a: any[]) => any>;
     for (const name of Object.getOwnPropertyNames(ClientsController.prototype)) {
       if (name === 'constructor') continue;
-      expect(Reflect.getMetadata('perm', webrand[name])).not.toBe(SABT_PERM);
+      expect(Reflect.getMetadata('perm', webrand[name])).not.toBe(SAMAD_PERM);
     }
   });
 });
 
-describe('SabtClientsController — передаёт запрос с base = sabt', () => {
+describe('SamadClientsController — передаёт запрос с base = samad', () => {
   const ID = '0b0b0b0b-0000-4000-8000-000000000001';
   const user = { id: 'u1', role: 'pm_dev', name: 'Самад' };
   const req = { user, headers: {} };
@@ -96,8 +96,8 @@ describe('SabtClientsController — передаёт запрос с base = sabt
       list: jest.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 10 })),
       board: jest.fn(async () => ({ items: [] })),
       stats: jest.fn(async () => ({})),
-      sabtOwners: jest.fn(async () => []),
-      sabtSettings: jest.fn(async () => ({ norms: {}, commission: {}, managers: [] })),
+      samadOwners: jest.fn(async () => []),
+      samadSettings: jest.fn(async () => ({ norms: {}, commission: {}, managers: [] })),
       setCallRequest: jest.fn(async () => ({ ok: true, updated: 0 })),
       findAll: jest.fn(async () => []),
       createWithAuth: jest.fn(async () => ({ id: ID })),
@@ -113,59 +113,59 @@ describe('SabtClientsController — передаёт запрос с base = sabt
       events: jest.fn(async () => []),
       addComment: jest.fn(async () => ({})),
     };
-    const ctrl = new SabtClientsController(clients as any, sales as any);
+    const ctrl = new SamadClientsController(clients as any, sales as any);
     return { ctrl, clients, sales };
   }
 
   it('списки, счётчики, ответственные и настройки', async () => {
     const { ctrl, clients } = make();
     await ctrl.list(req, { page: '2' } as any);
-    expect(clients.list).toHaveBeenCalledWith({ page: '2' }, user, null, 'sabt');
+    expect(clients.list).toHaveBeenCalledWith({ page: '2' }, user, null, 'samad');
     await ctrl.board(req, 'all', 'ЖК');
-    expect(clients.board).toHaveBeenCalledWith({ owner: 'all', search: 'ЖК' }, user, null, 'sabt');
+    expect(clients.board).toHaveBeenCalledWith({ owner: 'all', search: 'ЖК' }, user, null, 'samad');
     await ctrl.stats();
-    expect(clients.stats).toHaveBeenCalledWith(undefined, 'sabt');
+    expect(clients.stats).toHaveBeenCalledWith(undefined, 'samad');
     await ctrl.owners();
-    expect(clients.sabtOwners).toHaveBeenCalled();
+    expect(clients.samadOwners).toHaveBeenCalled();
     await ctrl.settings();
-    expect(clients.sabtSettings).toHaveBeenCalled();
+    expect(clients.samadSettings).toHaveBeenCalled();
     await ctrl.findAll('ЖК', 'new');
-    expect(clients.findAll).toHaveBeenCalledWith(expect.objectContaining({ search: 'ЖК', status: 'new', base: 'sabt' }));
+    expect(clients.findAll).toHaveBeenCalledWith(expect.objectContaining({ search: 'ЖК', status: 'new', base: 'samad' }));
   });
 
-  it('создание: base = sabt, направление сбрасывается', async () => {
+  it('создание: base = samad, направление сбрасывается', async () => {
     const { ctrl, clients } = make();
     await ctrl.create({ name: 'ЖК «Навруз»', direction: 'smm' } as any, req);
     expect(clients.createWithAuth).toHaveBeenCalledWith(
-      { name: 'ЖК «Навруз»', direction: null }, user, { via: 'form', base: 'sabt' },
+      { name: 'ЖК «Навруз»', direction: null }, user, { via: 'form', base: 'samad' },
     );
   });
 
   it('карточка, «Взять себе», правка (без направления), удаление, «Позвонить»', async () => {
     const { ctrl, clients } = make();
     await ctrl.findOne(ID);
-    expect(clients.findOne).toHaveBeenCalledWith(ID, undefined, 'sabt');
+    expect(clients.findOne).toHaveBeenCalledWith(ID, undefined, 'samad');
     await ctrl.claim(ID, req);
-    expect(clients.claim).toHaveBeenCalledWith(ID, user, 'sabt');
+    expect(clients.claim).toHaveBeenCalledWith(ID, user, 'samad');
     await ctrl.update(ID, { name: 'ЖК 2', direction: 'smm' } as any, req);
-    expect(clients.updateWithAuth).toHaveBeenCalledWith(ID, { name: 'ЖК 2' }, user, 'sabt');
+    expect(clients.updateWithAuth).toHaveBeenCalledWith(ID, { name: 'ЖК 2' }, user, 'samad');
     await ctrl.remove(ID, req);
-    expect(clients.removeWithAuth).toHaveBeenCalledWith(ID, user, 'sabt');
+    expect(clients.removeWithAuth).toHaveBeenCalledWith(ID, user, 'samad');
     await ctrl.callRequest({ ids: [ID], flag: true }, req);
-    expect(clients.setCallRequest).toHaveBeenCalledWith([ID], true, user, 'sabt');
+    expect(clients.setCallRequest).toHaveBeenCalledWith([ID], true, user, 'samad');
   });
 
-  it('звонки, письма, встречи, лента и комментарии — SalesService с base = sabt', async () => {
+  it('звонки, письма, встречи, лента и комментарии — SalesService с base = samad', async () => {
     const { ctrl, sales } = make();
     await ctrl.call(ID, { result: 'reached' } as any, req);
-    expect(sales.logCall).toHaveBeenCalledWith(ID, { result: 'reached' }, user, 'sabt');
+    expect(sales.logCall).toHaveBeenCalledWith(ID, { result: 'reached' }, user, 'samad');
     await ctrl.email(ID, {} as any, req);
-    expect(sales.logEmail).toHaveBeenCalledWith(ID, {}, user, 'sabt');
+    expect(sales.logEmail).toHaveBeenCalledWith(ID, {}, user, 'samad');
     await ctrl.meeting(ID, { held: true } as any, req);
-    expect(sales.meetingResult).toHaveBeenCalledWith(ID, { held: true }, user, 'sabt');
+    expect(sales.meetingResult).toHaveBeenCalledWith(ID, { held: true }, user, 'samad');
     await ctrl.events(ID, req);
-    expect(sales.events).toHaveBeenCalledWith(ID, user, 'sabt');
+    expect(sales.events).toHaveBeenCalledWith(ID, user, 'samad');
     await ctrl.comment(ID, { text: 'Перезвонить' } as any, req);
-    expect(sales.addComment).toHaveBeenCalledWith(ID, { text: 'Перезвонить' }, user, 'sabt');
+    expect(sales.addComment).toHaveBeenCalledWith(ID, { text: 'Перезвонить' }, user, 'samad');
   });
 });

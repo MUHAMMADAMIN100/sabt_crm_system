@@ -12,7 +12,7 @@ const STEPS = FUNNEL_STAGES.filter(s => ACTIVE_STATUSES.includes(s.value))
  * «Проиграно» (окно причины). Шаг можно выбрать и напрямую — в том числе
  * вернуть проигранный лид в работу. После передачи в работу этап не
  * меняется: проект уже создаётся.
- * В базе Sabt (19.12.2026) передачи в работу нет: «Выиграно» — просто этап.
+ * В базе Samad (19.12.2026) передачи в работу нет: «Выиграно» — просто этап.
  */
 export default function LeadStageBlock({ lead, canAct, pending, onStage, onWon, onLost, onToggleHold }: {
   lead: SalesLead

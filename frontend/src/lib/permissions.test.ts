@@ -380,45 +380,45 @@ describe('раздел «Игра» (/game)', () => {
   })
 })
 
-// «База Sabt» (19.12.2026, docs/SABT_CLIENTS_SPEC.md): /clients/sabt — только по
-// праву sabt.clients; по умолчанию оно только у основателя, остальным его
+// «База Samad» (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md): /clients/samad — только по
+// праву samad.clients; по умолчанию оно только у основателя, остальным его
 // включает владелец. Без явного правила адрес открылся бы всем (неизвестный
 // маршрут = true), а по правилу /clients — всем менеджерам продаж.
-describe('«База Sabt» (/clients/sabt)', () => {
+describe('«База Samad» (/clients/samad)', () => {
   it('основатель открывает по умолчанию', () => {
-    expect(hasPermission('founder', 'sabt.clients')).toBe(true)
-    expect(canAccessRoute('founder', '/clients/sabt')).toBe(true)
+    expect(hasPermission('founder', 'samad.clients')).toBe(true)
+    expect(canAccessRoute('founder', '/clients/samad')).toBe(true)
   })
 
   it.each(['admin', 'sales_manager_smm', 'sales_manager_dev', 'smm_director', 'video_editor', 'employee'] as UserRole[])(
     'роль «%s» без права не открывает',
     (role: UserRole) => {
-      expect(hasPermission(role, 'sabt.clients')).toBe(false)
-      expect(canAccessRoute(role, '/clients/sabt')).toBe(false)
+      expect(hasPermission(role, 'samad.clients')).toBe(false)
+      expect(canAccessRoute(role, '/clients/samad')).toBe(false)
     },
   )
 
-  it('менеджеру продаж база WeBrand открыта, а Sabt — нет', () => {
+  it('менеджеру продаж база WeBrand открыта, а Samad — нет', () => {
     expect(canAccessRoute('sales_manager_smm', '/clients')).toBe(true)
-    expect(canAccessRoute('sales_manager_smm', '/clients/sabt')).toBe(false)
+    expect(canAccessRoute('sales_manager_smm', '/clients/samad')).toBe(false)
   })
 
   it('право, включённое владельцем, открывает; запрет — закрывает и основателю', () => {
-    expect(canAccessRoute('sales_manager_dev', '/clients/sabt', null, ['sabt.clients'], [])).toBe(true)
-    expect(canAccessRoute('video_editor', '/clients/sabt', null, ['sabt.clients'], [])).toBe(true)
-    expect(canAccessRoute('founder', '/clients/sabt', null, [], ['sabt.clients'])).toBe(false)
+    expect(canAccessRoute('sales_manager_dev', '/clients/samad', null, ['samad.clients'], [])).toBe(true)
+    expect(canAccessRoute('video_editor', '/clients/samad', null, ['samad.clients'], [])).toBe(true)
+    expect(canAccessRoute('founder', '/clients/samad', null, [], ['samad.clients'])).toBe(false)
   })
 
-  it('право на Sabt не открывает базу WeBrand и наоборот', () => {
-    expect(canAccessRoute('video_editor', '/clients', null, ['sabt.clients'], [])).toBe(false)
-    expect(canAccessRoute('video_editor', '/clients/sabt', null, ['clients.view'], [])).toBe(false)
+  it('право на Samad не открывает базу WeBrand и наоборот', () => {
+    expect(canAccessRoute('video_editor', '/clients', null, ['samad.clients'], [])).toBe(false)
+    expect(canAccessRoute('video_editor', '/clients/samad', null, ['clients.view'], [])).toBe(false)
   })
 
   it('clientBasesOf — какие базы видны в меню', () => {
-    expect(clientBasesOf({ role: 'founder' })).toEqual({ webrand: true, sabt: true })
-    expect(clientBasesOf({ role: 'sales_manager_smm' })).toEqual({ webrand: true, sabt: false })
-    expect(clientBasesOf({ role: 'video_editor', extraPermissions: ['sabt.clients'] })).toEqual({ webrand: false, sabt: true })
-    expect(clientBasesOf({ role: 'founder', deniedPermissions: ['sabt.clients'] })).toEqual({ webrand: true, sabt: false })
-    expect(clientBasesOf(null)).toEqual({ webrand: false, sabt: false })
+    expect(clientBasesOf({ role: 'founder' })).toEqual({ webrand: true, samad: true })
+    expect(clientBasesOf({ role: 'sales_manager_smm' })).toEqual({ webrand: true, samad: false })
+    expect(clientBasesOf({ role: 'video_editor', extraPermissions: ['samad.clients'] })).toEqual({ webrand: false, samad: true })
+    expect(clientBasesOf({ role: 'founder', deniedPermissions: ['samad.clients'] })).toEqual({ webrand: true, samad: false })
+    expect(clientBasesOf(null)).toEqual({ webrand: false, samad: false })
   })
 })

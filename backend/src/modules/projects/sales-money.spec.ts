@@ -207,8 +207,8 @@ describe('Проект по заявке продаж — связь с лидо
     expect(svc.repo.save).not.toHaveBeenCalled();
   });
 
-  // База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.5): проект WeBrand — только по
-  // клиенту базы WeBrand; клиент Sabt по leadId — как «лида нет».
+  // База Samad (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5): проект WeBrand — только по
+  // клиенту базы WeBrand; клиент Samad по leadId — как «лида нет».
   it('лид ищем только в базе WeBrand', async () => {
     const { svc, queries } = make(null);
     await expect(svc.create(dto(), 'boss', 'founder', null)).rejects.toBeInstanceOf(NotFoundException);

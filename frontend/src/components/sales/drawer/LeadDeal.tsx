@@ -5,7 +5,8 @@ import toast from 'react-hot-toast'
 import { probabilityOf, stageMeta } from '@/lib/salesStages'
 import type { SalesLead } from '@/types/sales'
 import { useLeadUpdate } from '../salesHooks'
-import { SOURCE_OPTIONS, formatMoney, moneyValue } from '../leadUtils'
+import { formatMoney, moneyValue } from '../leadUtils'
+import { BASE_FORM, useLeadBase } from '../leadBase'
 import Section, { Field, LinkButton } from './Section'
 
 /**
@@ -51,6 +52,8 @@ function DealForm({ lead, onDone }: { lead: SalesLead; onDone: () => void }) {
   const [prob, setProb] = useState(lead.probability != null ? String(lead.probability) : String(stageMeta(lead.status).probability))
   const [closeAt, setCloseAt] = useState(lead.expectedCloseAt ? String(lead.expectedCloseAt).slice(0, 10) : '')
   const [source, setSource] = useState(lead.leadSource || '')
+  // Источники своей базы (19.12.2026): в «Базе Samad» есть ещё «WhatsApp».
+  const sources = BASE_FORM[useLeadBase()].sources
   const update = useLeadUpdate()
   const id = `deal-${lead.id}`
   const probNum = Math.round(Number(prob))
@@ -104,8 +107,8 @@ function DealForm({ lead, onDone }: { lead: SalesLead; onDone: () => void }) {
         <label htmlFor={`${id}-source`} className="label">Источник</label>
         <select id={`${id}-source`} className="input" value={source} onChange={e => setSource(e.target.value)}>
           <option value="">Не указан</option>
-          {SOURCE_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-          {source && !SOURCE_OPTIONS.includes(source) && <option value={source}>{source}</option>}
+          {sources.map(s => <option key={s} value={s}>{s}</option>)}
+          {source && !sources.includes(source) && <option value={source}>{source}</option>}
         </select>
       </div>
       <div className="flex gap-2">

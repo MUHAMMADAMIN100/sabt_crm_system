@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { calendarApi, projectsApi, tasksApi, employeesApi, clientsApi } from '@/services/api.service'
-import { sabtClientsApi } from '@/services/sabtClients.api'
+import { samadClientsApi } from '@/services/samadClients.api'
 import { useAuthStore } from '@/store/auth.store'
 import { Modal } from '@/components/ui'
 import { CollapsibleField } from '@/components/ui/CollapsibleField'
@@ -133,8 +133,8 @@ export default function CalendarPage() {
   // Карточка клиента прямо в календаре (клик по встрече).
   const [clientCardId, setClientCardId] = useState<string | null>(null)
   // База клиента (19.12.2026): сервер помечает встречи clientBase — клиент
-  // Sabt читается и правится через /sabt-clients, у WeBrand всё как было.
-  const [clientCardSabt, setClientCardSabt] = useState(false)
+  // Samad читается и правится через /samad-clients, у WeBrand всё как было.
+  const [clientCardSamad, setClientCardSamad] = useState(false)
   // Edit-режим для founder: клик по своей задаче в календаре открывает
   // ту же FounderQuickTaskForm в режиме редактирования.
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
@@ -333,8 +333,8 @@ export default function CalendarPage() {
   // Перенос встречи клиента: меняем nextContactAt в карточке клиента.
   // База клиентов и KPI встреч обновятся; календарь — оптимистично.
   const moveMeeting = useMutation({
-    mutationFn: ({ id, nextContactAt, sabt }: { id: string; nextContactAt: string; sabt?: boolean }) =>
-      sabt ? sabtClientsApi.update(id, { nextContactAt }) : clientsApi.update(id, { nextContactAt }),
+    mutationFn: ({ id, nextContactAt, samad }: { id: string; nextContactAt: string; samad?: boolean }) =>
+      samad ? samadClientsApi.update(id, { nextContactAt }) : clientsApi.update(id, { nextContactAt }),
     onMutate: async ({ id, nextContactAt }) => {
       await qc.cancelQueries({ queryKey: ['calendar'] })
       const previous = qc.getQueryData(['calendar', from, to, scopeFilter])
@@ -352,8 +352,8 @@ export default function CalendarPage() {
     },
     onSuccess: (_saved, vars) => {
       qc.invalidateQueries({ queryKey: ['calendar'] })
-      if (vars.sabt) {
-        qc.invalidateQueries({ queryKey: ['sabt-clients'] })
+      if (vars.samad) {
+        qc.invalidateQueries({ queryKey: ['samad-clients'] })
       } else {
         qc.invalidateQueries({ queryKey: ['clients'] })
         qc.invalidateQueries({ queryKey: ['sales-kpi'] })
@@ -439,7 +439,7 @@ export default function CalendarPage() {
     if ((e.type === 'client_meeting' || e.type === 'client_repeat_call') && e.clientId) {
       // Карточка клиента прямо в календаре — без перехода на Базу клиентов.
       setClientCardId(e.clientId)
-      setClientCardSabt(e.clientBase === 'sabt')
+      setClientCardSamad(e.clientBase === 'samad')
       return
     }
     if (e.type === 'client_payment') {
@@ -509,7 +509,7 @@ export default function CalendarPage() {
     if (evt.type === 'client_meeting' && evt.clientId) {
       // Перенос встречи → пишем новую дату/время в карточку клиента
       // (nextContactAt). База клиентов и календарь обновятся.
-      moveMeeting.mutate({ id: evt.clientId, nextContactAt: newDate.toISOString(), sabt: evt.clientBase === 'sabt' })
+      moveMeeting.mutate({ id: evt.clientId, nextContactAt: newDate.toISOString(), samad: evt.clientBase === 'samad' })
       return
     }
     if (evt.type === 'task' && evt.taskId) {
@@ -1120,12 +1120,12 @@ export default function CalendarPage() {
       {clientCardId && (
         <ClientCardModal
           clientId={clientCardId}
-          sabt={clientCardSabt}
+          samad={clientCardSamad}
           onClose={() => setClientCardId(null)}
           onOpenFull={() => {
             const id = clientCardId
             setClientCardId(null)
-            navigate(`${clientCardSabt ? '/clients/sabt' : '/clients'}?id=${id}`)
+            navigate(`${clientCardSamad ? '/clients/samad' : '/clients'}?id=${id}`)
           }}
         />
       )}
@@ -1134,16 +1134,16 @@ export default function CalendarPage() {
 }
 
 // ─── Карточка клиента в календаре (по клику на встречу) ──────────────
-function ClientCardModal({ clientId, sabt = false, onClose, onOpenFull }: {
+function ClientCardModal({ clientId, samad = false, onClose, onOpenFull }: {
   clientId: string
-  /** Клиент базы Sabt (19.12.2026) — читаем через /sabt-clients/:id. */
-  sabt?: boolean
+  /** Клиент базы Samad (19.12.2026) — читаем через /samad-clients/:id. */
+  samad?: boolean
   onClose: () => void
   onOpenFull: () => void
 }) {
   const { data: c, isLoading } = useQuery({
-    queryKey: sabt ? ['sabt-clients', 'calendar-card', clientId] : ['client', clientId],
-    queryFn: () => (sabt ? sabtClientsApi.get(clientId) : clientsApi.get(clientId)) as Promise<any>,
+    queryKey: samad ? ['samad-clients', 'calendar-card', clientId] : ['client', clientId],
+    queryFn: () => (samad ? samadClientsApi.get(clientId) : clientsApi.get(clientId)) as Promise<any>,
   })
 
   const STATUS_LABELS: Record<string, string> = {
@@ -1179,7 +1179,7 @@ function ClientCardModal({ clientId, sabt = false, onClose, onOpenFull }: {
           {row('Следующий шаг', c.nextStep)}
           <div className="flex justify-end gap-2 pt-4">
             <button type="button" onClick={onClose} className="btn-secondary text-sm">Закрыть</button>
-            <button type="button" onClick={onOpenFull} className="btn-primary text-sm">{sabt ? 'Открыть в Базе Sabt' : 'Открыть в Базе клиентов'}</button>
+            <button type="button" onClick={onOpenFull} className="btn-primary text-sm">{samad ? 'Открыть в Базе Samad' : 'Открыть в Базе клиентов'}</button>
           </div>
         </div>
       )}

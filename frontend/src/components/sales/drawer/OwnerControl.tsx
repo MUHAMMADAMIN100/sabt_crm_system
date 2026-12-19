@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { employeesApi } from '@/services/api.service'
-import { sabtClientsApi, sabtClientsKeys } from '@/services/sabtClients.api'
+import { samadClientsApi, samadClientsKeys } from '@/services/samadClients.api'
 import type { SalesLead } from '@/types/sales'
 import { afterLeadChange, useLeadUpdate } from '../salesHooks'
 import { DIRECTION_LABEL, SALES_ROLE_BY_DIRECTION, errorText, isTopRole, salesDirectionOf } from '../leadUtils'
@@ -16,38 +16,38 @@ type Candidate = { id: string; name: string; dir: 'smm' | 'development' | null }
  * МП передаёт свой лид менеджеру своего направления, руководство — любому
  * менеджеру продаж (как проверяет сервер в PATCH ownerId). Кандидатов
  * берём из «Сотрудников» (/employees доступен всем ролям).
- * База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1.3): передать и взять может
- * любой с доступом; кандидаты — /sabt-clients/owners (основатель и все с
- * правом sabt.clients), без направлений.
+ * База Samad (19.12.2026, SAMAD_CLIENTS_SPEC §1.3): передать и взять может
+ * любой с доступом; кандидаты — /samad-clients/owners (основатель и все с
+ * правом samad.clients), без направлений.
  */
 export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) {
   const qc = useQueryClient()
   const base = useLeadBase()
-  const sabt = base === 'sabt'
+  const samad = base === 'samad'
   const top = isTopRole(me)
   const myDir = salesDirectionOf(me)
   const mine = !!me && lead.ownerId === me.id
   const [picking, setPicking] = useState(false)
   const [target, setTarget] = useState('')
-  const canTransfer = sabt || top || mine
-  const canClaim = !lead.ownerId && (sabt || (!!myDir && (!lead.direction || lead.direction === myDir)))
+  const canTransfer = samad || top || mine
+  const canClaim = !lead.ownerId && (samad || (!!myDir && (!lead.direction || lead.direction === myDir)))
 
   const empQ = useQuery({
     queryKey: ['employees'],
     queryFn: () => employeesApi.list(),
-    enabled: picking && !sabt,
+    enabled: picking && !samad,
     staleTime: 5 * 60_000,
   })
   const ownersQ = useQuery({
-    queryKey: sabtClientsKeys.owners,
-    queryFn: () => sabtClientsApi.owners(),
-    enabled: picking && sabt,
+    queryKey: samadClientsKeys.owners,
+    queryFn: () => samadClientsApi.owners(),
+    enabled: picking && samad,
     staleTime: 5 * 60_000,
   })
-  const listQ = sabt ? ownersQ : empQ
+  const listQ = samad ? ownersQ : empQ
 
   const candidates = useMemo<Candidate[]>(() => {
-    if (sabt) {
+    if (samad) {
       const owners = Array.isArray(ownersQ.data) ? ownersQ.data : []
       return owners
         .filter(o => o?.id && String(o.id) !== lead.ownerId)
@@ -65,7 +65,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
       })
       .filter(c => c.dir && (top ? true : !!dir && c.roles.includes(SALES_ROLE_BY_DIRECTION[dir])))
       .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
-  }, [sabt, ownersQ.data, empQ.data, lead.direction, lead.ownerId, myDir, top])
+  }, [samad, ownersQ.data, empQ.data, lead.direction, lead.ownerId, myDir, top])
 
   const update = useLeadUpdate()
   const claim = useMutation({
@@ -106,7 +106,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
           <label htmlFor={`owner-${lead.id}`} className="sr-only">Кому передать</label>
           <select id={`owner-${lead.id}`} className="input min-w-0 flex-1" value={target} onChange={e => setTarget(e.target.value)}
             disabled={listQ.isLoading}>
-            <option value="">{listQ.isLoading ? 'Загрузка…' : candidates.length ? '— Кому передать —' : sabt ? 'Больше некому передать' : 'Нет других менеджеров'}</option>
+            <option value="">{listQ.isLoading ? 'Загрузка…' : candidates.length ? '— Кому передать —' : samad ? 'Больше некому передать' : 'Нет других менеджеров'}</option>
             {candidates.map(c => (
               <option key={c.id} value={c.id}>{c.name}{top && c.dir ? ` · ${DIRECTION_LABEL[c.dir]}` : ''}</option>
             ))}
@@ -115,7 +115,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
             {update.isPending ? 'Передаём…' : 'Передать'}
           </button>
           <button type="button" onClick={() => { setPicking(false); setTarget('') }} className="btn-ghost min-h-[44px]">Отмена</button>
-          {listQ.isError && <p className="w-full text-xs text-red-600 dark:text-red-300">{sabt ? 'Не удалось загрузить список сотрудников' : 'Не удалось загрузить список менеджеров'}</p>}
+          {listQ.isError && <p className="w-full text-xs text-red-600 dark:text-red-300">{samad ? 'Не удалось загрузить список сотрудников' : 'Не удалось загрузить список менеджеров'}</p>}
         </div>
       )}
     </div>
