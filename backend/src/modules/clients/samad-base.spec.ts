@@ -158,7 +158,8 @@ describe('миграция 1853 ClientLeadBase', () => {
     // Назад — обратно в sabt.
     const d = { hasTable: jest.fn(async () => true), query: jest.fn(async () => undefined) };
     await new ClientLeadBaseSamad1854000000000().down(d as any);
-    expect(d.query.mock.calls[0][0]).toBe(`UPDATE client_leads SET base = 'sabt' WHERE base = 'samad'`);
+    const back: string[] = d.query.mock.calls.map((c: any[]) => c[0]);
+    expect(back[0]).toBe(`UPDATE client_leads SET base = 'sabt' WHERE base = 'samad'`);
     expect(renameLeadBaseSql('samad', 'sabt').users[0]).toContain(`WHEN x = 'samad.clients' THEN 'sabt.clients'`);
   });
 
