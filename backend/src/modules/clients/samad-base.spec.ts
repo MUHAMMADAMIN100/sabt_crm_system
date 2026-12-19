@@ -137,7 +137,7 @@ describe('миграция 1853 ClientLeadBase', () => {
   });
 
   it('миграция 1854 (19.12.2026): «База Sabt» → «База Samad» — клиенты и выданные права, без удаления', async () => {
-    const q = { hasTable: jest.fn(async () => true), query: jest.fn(async () => undefined) };
+    const q = { hasTable: jest.fn(async () => true), hasColumn: jest.fn(async () => true), query: jest.fn(async () => undefined) };
     await new ClientLeadBaseSamad1854000000000().up(q as any);
     const sqls: string[] = q.query.mock.calls.map((c: any[]) => c[0]);
     expect(sqls).toHaveLength(3);
@@ -151,12 +151,18 @@ describe('миграция 1853 ClientLeadBase', () => {
     for (const s of sqls) expect(s).not.toMatch(/\b(DROP|DELETE|TRUNCATE)\b/i);
 
     // Таблиц ещё нет — ничего не делает.
-    const none = { hasTable: jest.fn(async () => false), query: jest.fn(async () => undefined) };
+    const none = { hasTable: jest.fn(async () => false), hasColumn: jest.fn(async () => false), query: jest.fn(async () => undefined) };
     await new ClientLeadBaseSamad1854000000000().up(none as any);
     expect(none.query).not.toHaveBeenCalled();
 
+    // Колонок прав ещё нет (чистая база: их добавляет AuthService после миграций) — только клиенты.
+    const fresh = { hasTable: jest.fn(async () => true), hasColumn: jest.fn(async () => false), query: jest.fn(async () => undefined) };
+    await new ClientLeadBaseSamad1854000000000().up(fresh as any);
+    const freshSql: string[] = fresh.query.mock.calls.map((c: any[]) => c[0]);
+    expect(freshSql).toEqual([`UPDATE client_leads SET base = 'samad' WHERE base = 'sabt'`]);
+
     // Назад — обратно в sabt.
-    const d = { hasTable: jest.fn(async () => true), query: jest.fn(async () => undefined) };
+    const d = { hasTable: jest.fn(async () => true), hasColumn: jest.fn(async () => true), query: jest.fn(async () => undefined) };
     await new ClientLeadBaseSamad1854000000000().down(d as any);
     const back: string[] = d.query.mock.calls.map((c: any[]) => c[0]);
     expect(back[0]).toBe(`UPDATE client_leads SET base = 'sabt' WHERE base = 'samad'`);

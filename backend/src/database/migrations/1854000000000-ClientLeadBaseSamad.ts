@@ -38,7 +38,13 @@ function renameLeadBaseSql(from: string, to: string): { leads: string; users: st
 async function run(q: QueryRunner, from: string, to: string): Promise<void> {
   const sql = renameLeadBaseSql(from, to);
   if (await q.hasTable('client_leads')) await q.query(sql.leads);
-  if (await q.hasTable('users')) for (const s of sql.users) await q.query(s);
+  if (!(await q.hasTable('users'))) return;
+  // Колонки прав добавляет AuthService.onModuleInit — уже после миграций: на
+  // чистой базе их может ещё не быть.
+  const cols = ['extraPermissions', 'deniedPermissions'];
+  for (let k = 0; k < cols.length; k++) {
+    if (await q.hasColumn('users', cols[k])) await q.query(sql.users[k]);
+  }
 }
 
 export class ClientLeadBaseSamad1854000000000 implements MigrationInterface {
