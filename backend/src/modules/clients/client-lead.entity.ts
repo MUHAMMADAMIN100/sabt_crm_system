@@ -58,18 +58,18 @@ export enum ClientLeadDirection {
   DEVELOPMENT = 'development',  // Разработка
 }
 
-/** База клиентов (19.12.2026, docs/SABT_CLIENTS_SPEC.md): 'webrand' — база
- *  агентства (все клиенты до 19.12.2026), 'sabt' — клиенты-застройщики проекта
- *  Sabt. Таблица одна; база задаётся при создании и не меняется. */
-export const LEAD_BASES = ['webrand', 'sabt'] as const;
+/** База клиентов (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md): 'webrand' — база
+ *  агентства (все клиенты до 19.12.2026), 'samad' — клиенты-застройщики проекта
+ *  Samad. Таблица одна; база задаётся при создании и не меняется. */
+export const LEAD_BASES = ['webrand', 'samad'] as const;
 export type LeadBase = typeof LEAD_BASES[number];
 
 /** База лида; нет значения (старые объекты, заглушки) — WeBrand. */
 export const leadBaseOf = (lead?: { base?: string | null } | null): LeadBase =>
-  lead?.base === 'sabt' ? 'sabt' : 'webrand';
+  lead?.base === 'samad' ? 'samad' : 'webrand';
 
-/** Карточка клиента своей базы: /clients?id= — WeBrand, /clients/sabt?id= — Sabt. */
-export const leadPageOf = (base?: string | null): string => (base === 'sabt' ? '/clients/sabt' : '/clients');
+/** Карточка клиента своей базы: /clients?id= — WeBrand, /clients/samad?id= — Samad. */
+export const leadPageOf = (base?: string | null): string => (base === 'samad' ? '/clients/samad' : '/clients');
 
 /** Этап онбординга клиента — колонки канбан-доски «Онбординг». */
 export enum ClientLeadOnboardingStage {
@@ -272,9 +272,9 @@ export class ClientLead {
   @Column({ type: 'uuid', nullable: true })
   previousLeadId: string | null;
 
-  // ─── База Sabt (19.12.2026, миграция 1853) ────────────────────────────
+  // ─── База Samad (19.12.2026, миграция 1853) ────────────────────────────
 
-  /** База клиента: 'webrand' или 'sabt'. Всё, что считает продажи, KPI,
+  /** База клиента: 'webrand' или 'samad'. Всё, что считает продажи, KPI,
    *  воронки, «Игру» и цели WeBrand, берёт только base = 'webrand'. */
   @Column({ type: 'varchar', length: 16, default: 'webrand' })
   base: LeadBase;

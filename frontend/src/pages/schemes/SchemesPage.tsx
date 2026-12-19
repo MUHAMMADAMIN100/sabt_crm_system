@@ -24,7 +24,7 @@ export const CRM_PATHS: Record<string, string> = {
   'СММ': '/smm',
   'Разработка': '/dev',
   'Кастинг': '/casting',
-  'База Sabt': '/clients/sabt',   // 19.12.2026: «Клиенты Sabt» в схеме Sabt
+  'База Samad': '/clients/samad',   // 19.12.2026: «Договоры Samad» в схеме Samad
 }
 
 interface SchemesInstance {

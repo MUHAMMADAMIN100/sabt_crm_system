@@ -225,15 +225,15 @@ export default function BottomNav() {
     ].filter(l => l.show)
   }, [user])
 
-  // «База клиентов» (19.12.2026, docs/SABT_CLIENTS_SPEC.md §3): у кого обе
-  // базы — группа «База WeBrand» / «База Sabt», как подменю в боковом меню.
+  // «База клиентов» (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §3): у кого обе
+  // базы — группа «База WeBrand» / «База Samad», как подменю в боковом меню.
   // С одной базой группы нет — пункт обычный (navItems).
   const clientLinks = useMemo(() => {
     const b = clientBasesOf(user)
-    if (!b.webrand || !b.sabt) return []
+    if (!b.webrand || !b.samad) return []
     return [
       { to: '/clients', label: 'База WeBrand', icon: Contact },
-      { to: '/clients/sabt', label: 'База Sabt', icon: Building2 },
+      { to: '/clients/samad', label: 'База Samad', icon: Building2 },
     ]
   }, [user])
 
@@ -349,9 +349,9 @@ export default function BottomNav() {
     )
   }
 
-  // «+» менеджера на странице «База Sabt» работает с базой Sabt (19.12.2026):
+  // «+» менеджера на странице «База Samad» работает с базой Samad (19.12.2026):
   // новый лид, звонок и встреча — там, где человек сейчас.
-  const salesBase: LeadBase = isOn('/clients/sabt') ? 'sabt' : 'webrand'
+  const salesBase: LeadBase = isOn('/clients/samad') ? 'samad' : 'webrand'
 
   // В отпуске нижней панели нет: открыт только профиль (27.10.2026).
   if (user?.vacation) return null

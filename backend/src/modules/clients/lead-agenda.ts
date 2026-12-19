@@ -16,7 +16,7 @@ import { Task } from '../tasks/task.entity';
  * лиды «на паузе» и встречу, по которой уже отмечен итог (meetingResult —
  * «состоялась»/«не состоялась»): о прошедшей встрече напоминать нечего.
  *
- * База Sabt (19.12.2026, SABT_CLIENTS_SPEC §1 п.6): это личные напоминания
+ * База Samad (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.6): это личные напоминания
  * ответственному — они работают для обеих баз; ссылка ведёт на карточку
  * клиента своей базы. «Сегодня» продаж (/sales/agenda) — только WeBrand.
  */
@@ -46,7 +46,7 @@ export const LEAD_AGENDA_ICON: Record<LeadAgendaKind, string> = {
 };
 
 /** Карточка клиента: /clients?id= открывает форму лида (как из Календаря);
- *  клиент базы Sabt — /clients/sabt?id= (19.12.2026). */
+ *  клиент базы Samad — /clients/samad?id= (19.12.2026). */
 export const leadLink = (leadId: string, base?: LeadBase | null) => `${leadPageOf(base)}?id=${leadId}`;
 
 /** «15:00» по Душанбе. */

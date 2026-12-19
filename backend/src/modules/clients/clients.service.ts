@@ -29,7 +29,7 @@ import {
 } from './lead-list';
 import { duplicateKeys, isDuplicate } from './lead-duplicates';
 import { LeadActor, isLeadTop, leadDirectionOf, ownerCandidateError } from './lead-access';
-import { sabtOwnerCandidateError } from './sabt-access';
+import { samadOwnerCandidateError } from './samad-access';
 import { CLIENT_LEAD_BASE_DDL } from '../../database/migrations/1853000000000-ClientLeadBase';
 
 /** Роли менеджеров продаж — для bulk-KPI и фильтров. */
@@ -87,8 +87,8 @@ export interface CreateLeadOptions {
   base?: LeadBase;
 }
 
-/** Кого можно поставить ответственным в базе Sabt — GET /sabt-clients/owners. */
-export interface SabtOwnerView { id: string; name: string; avatar: string | null }
+/** Кого можно поставить ответственным в базе Samad — GET /samad-clients/owners. */
+export interface SamadOwnerView { id: string; name: string; avatar: string | null }
 
 /** Элемент ответа 409 «duplicate». */
 export interface LeadDuplicate { id: string; name: string; status: string; ownerName: string | null }
@@ -258,7 +258,7 @@ export class ClientsService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`ALTER TABLE client_leads callRequested failed: ${e?.message || e}`);
     }
-    // База Sabt (19.12.2026): колонка base — тот же DDL, что миграция 1853.
+    // База Samad (19.12.2026): колонка base — тот же DDL, что миграция 1853.
     try {
       for (const sql of CLIENT_LEAD_BASE_DDL) await this.repo.manager.query(sql);
     } catch (e: any) {
@@ -352,25 +352,25 @@ export class ClientsService implements OnModuleInit {
     return { id: u.id, name: u.name, role: u.role, secondaryRole: (u as any).secondaryRole ?? null };
   }
 
-  /** GET /sabt-clients/owners (19.12.2026, SABT_CLIENTS_SPEC §2): кого можно
-   *  поставить ответственным в базе Sabt — основатель и все с правом
-   *  sabt.clients, активные и не заблокированные. Людей в CRM ~15 — право
+  /** GET /samad-clients/owners (19.12.2026, SAMAD_CLIENTS_SPEC §2): кого можно
+   *  поставить ответственным в базе Samad — основатель и все с правом
+   *  samad.clients, активные и не заблокированные. Людей в CRM ~15 — право
    *  (с запретами) проверяем в коде тем же hasGrant, что и PermissionsGuard. */
-  async sabtOwners(): Promise<SabtOwnerView[]> {
+  async samadOwners(): Promise<SamadOwnerView[]> {
     const users = await this.userRepo.find({
       where: { isActive: true, isBlocked: false },
       select: ['id', 'name', 'avatar', 'role', 'secondaryRole', 'isActive', 'isBlocked', 'extraPermissions', 'deniedPermissions'] as any,
       order: { name: 'ASC' },
     });
     return (users || [])
-      .filter(u => !sabtOwnerCandidateError(u as any))
+      .filter(u => !samadOwnerCandidateError(u as any))
       .map(u => ({ id: u.id, name: u.name, avatar: u.avatar || null }));
   }
 
-  /** GET /sabt-clients/settings — как /sales/settings, только чтение. Нормы
+  /** GET /samad-clients/settings — как /sales/settings, только чтение. Нормы
    *  KPI — для общего вида карточки; комиссии и списка менеджеров нет: KPI и
-   *  деньги продаж к базе Sabt не относятся (SABT_CLIENTS_SPEC §1 п.5). */
-  async sabtSettings(): Promise<{
+   *  деньги продаж к базе Samad не относятся (SAMAD_CLIENTS_SPEC §1 п.5). */
+  async samadSettings(): Promise<{
     norms: SalesSettings['norms']; commission: Record<string, number>; managers: Array<{ id: string; name: string; role: string }>;
   }> {
     const s = await loadSalesSettings(this.repo.manager);
@@ -528,7 +528,7 @@ export class ClientsService implements OnModuleInit {
       direction?: string | null; base?: LeadBase | null;
     },
   ): void {
-    // База Sabt (19.12.2026): список — только своей базы; не указана — WeBrand.
+    // База Samad (19.12.2026): список — только своей базы; не указана — WeBrand.
     qb.andWhere('c.base = :base', { base: f.base ?? 'webrand' });
     if (f.search) {
       qb.andWhere(
@@ -576,12 +576,12 @@ export class ClientsService implements OnModuleInit {
   async list(
     query: LeadListQuery, user: LeadUser, direction?: ClientLeadDirection | null, base: LeadBase = 'webrand',
   ): Promise<LeadListPage> {
-    // В базе Sabt направлений и «своих» менеджеров продаж нет — все видят всех.
-    const sabt = base === 'sabt';
-    const p = parseLeadListQuery(query || {}, { id: user.id, isSales: !sabt && this.isSalesNotTop(user) });
+    // В базе Samad направлений и «своих» менеджеров продаж нет — все видят всех.
+    const samad = base === 'samad';
+    const p = parseLeadListQuery(query || {}, { id: user.id, isSales: !samad && this.isSalesNotTop(user) });
     const now = new Date();
     const qb = this.leadQuery();
-    this.applyCommonFilters(qb, { ...p, direction: sabt ? null : direction, base });
+    this.applyCommonFilters(qb, { ...p, direction: samad ? null : direction, base });
     this.applyOwnerFilter(qb, p.owner);
     if (p.statuses.length) qb.andWhere('c.status::text IN (:...st)', { st: p.statuses });
     if (p.hold !== null) qb.andWhere('c."onHold" = :hold', { hold: p.hold });
@@ -628,12 +628,12 @@ export class ClientsService implements OnModuleInit {
     query: { owner?: string; search?: string }, user: LeadUser, direction?: ClientLeadDirection | null,
     base: LeadBase = 'webrand',
   ) {
-    const sabt = base === 'sabt';
+    const samad = base === 'samad';
     const p = parseLeadListQuery(
-      { owner: query?.owner, search: query?.search }, { id: user.id, isSales: !sabt && this.isSalesNotTop(user) },
+      { owner: query?.owner, search: query?.search }, { id: user.id, isSales: !samad && this.isSalesNotTop(user) },
     );
     const qb = this.leadQuery();
-    this.applyCommonFilters(qb, { search: p.search, direction: sabt ? null : direction, base });
+    this.applyCommonFilters(qb, { search: p.search, direction: samad ? null : direction, base });
     this.applyOwnerFilter(qb, p.owner);
     const since = new Date(Date.now() - BOARD_CLOSED_DAYS * 24 * 3600 * 1000);
     qb.andWhere(
@@ -653,7 +653,7 @@ export class ClientsService implements OnModuleInit {
   async findOne(id: string, requesterDirection?: ClientLeadDirection, base: LeadBase = 'webrand') {
     // Не-uuid — «не найдено», а не 500 от Postgres.
     if (!UUID_RE.test(String(id || ''))) throw new NotFoundException('Client lead not found');
-    // Клиент другой базы — «не найдено» (19.12.2026): /clients не видит Sabt и наоборот.
+    // Клиент другой базы — «не найдено» (19.12.2026): /clients не видит Samad и наоборот.
     const lead = await this.leadQuery().where('c.id = :id', { id }).andWhere('c.base = :base', { base }).getOne();
     if (!lead) throw new NotFoundException('Client lead not found');
     // Лид чужого направления открывать нельзя (старые лиды без направления — можно).
@@ -675,16 +675,16 @@ export class ClientsService implements OnModuleInit {
     opts: CreateLeadOptions = {},
   ) {
     const asked = (dto as any).ownerId as string | null | undefined;
-    if (opts.base === 'sabt') {
-      // База Sabt (SABT_CLIENTS_SPEC §1 п.3–4): не указан — себе; null — без
-      // ответственного; другой — основатель или с правом sabt.clients.
+    if (opts.base === 'samad') {
+      // База Samad (SAMAD_CLIENTS_SPEC §1 п.3–4): не указан — себе; null — без
+      // ответственного; другой — основатель или с правом samad.clients.
       // Направления нет.
-      const sabtOwner: string | null = asked === undefined ? user.id : asked ?? null;
-      if (sabtOwner && sabtOwner !== user.id) {
-        const err = sabtOwnerCandidateError(await this.ownerCandidate(sabtOwner));
+      const samadOwner: string | null = asked === undefined ? user.id : asked ?? null;
+      if (samadOwner && samadOwner !== user.id) {
+        const err = samadOwnerCandidateError(await this.ownerCandidate(samadOwner));
         if (err) throw new BadRequestException(err);
       }
-      return this.create({ ...dto, ownerId: sabtOwner, direction: null as any }, sabtOwner, { id: user.id, name: user.name }, opts);
+      return this.create({ ...dto, ownerId: samadOwner, direction: null as any }, samadOwner, { id: user.id, name: user.name }, opts);
     }
     const top = isLeadTop(user);
     const ownerId: string | null = top
@@ -713,9 +713,9 @@ export class ClientsService implements OnModuleInit {
       createdAt: _c, updatedAt: _u, meetingResult: _m, base: _base, ...clean
     } = (dto || {}) as any;
     // База — только из opts (19.12.2026): из тела запроса её не берём.
-    const base: LeadBase = opts.base === 'sabt' ? 'sabt' : 'webrand';
+    const base: LeadBase = opts.base === 'samad' ? 'samad' : 'webrand';
     const webrand = base === 'webrand';
-    // В базе Sabt направления нет (SABT_CLIENTS_SPEC §1 п.4).
+    // В базе Samad направления нет (SAMAD_CLIENTS_SPEC §1 п.4).
     if (!webrand) clean.direction = null;
     const status = (clean.status ?? ClientLeadStatus.NEW) as ClientLeadStatus;
     this.assertSettableStatus(status);
@@ -737,7 +737,7 @@ export class ClientsService implements OnModuleInit {
 
     const lead = this.repo.create({ ...clean, base, ownerId: finalOwner, lastActivityAt: new Date() } as Partial<ClientLead>);
     const saved = await this.repo.save(lead);
-    // KPI продаж — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5).
+    // KPI продаж — только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5).
     // KPI «Холодные звонки»: если лид создаётся сразу с «Тип звонка =
     // Холодный» — логируем событие холодного звонка.
     if (webrand && String(saved.callType || '').toLowerCase() === 'cold' && saved.ownerId) {
@@ -766,7 +766,7 @@ export class ClientsService implements OnModuleInit {
    *  тоже; новый лид без направления сравниваем со всеми. SQL отбирает с
    *  запасом, точное сравнение — lead-duplicates.ts.
    *  Только внутри своей базы (19.12.2026): клиент может быть и в WeBrand,
-   *  и в Sabt — это не дубль. */
+   *  и в Samad — это не дубль. */
   async findDuplicates(probe: {
     name?: string | null; contactPhone?: string | null; contactInstagram?: string | null; direction?: string | null;
     base?: LeadBase | null;
@@ -1002,18 +1002,18 @@ export class ClientsService implements OnModuleInit {
    *     руководство — любые;
    *   · смена владельца — по правилам lead-access.ts;
    *   · продвижение по воронке → KPI (вехи).
-   *  База Sabt (19.12.2026): клиент чужой базы — 404; в Sabt правит любой с
-   *  правом sabt.clients (его проверил контроллер), направления нет, KPI нет. */
+   *  База Samad (19.12.2026): клиент чужой базы — 404; в Samad правит любой с
+   *  правом samad.clients (его проверил контроллер), направления нет, KPI нет. */
   async updateWithAuth(id: string, dto: Partial<ClientLead>, user: LeadUser, base: LeadBase = 'webrand') {
     const before = UUID_RE.test(String(id || '')) ? await this.repo.findOne({ where: { id, base } }) : null;
     if (!before) throw new NotFoundException('Client lead not found');
-    const sabt = base === 'sabt';
-    if (sabt) {
-      // Направление в базе Sabt не используется — из правки его убираем.
+    const samad = base === 'samad';
+    if (samad) {
+      // Направление в базе Samad не используется — из правки его убираем.
       const { direction: _dir, ...rest } = (dto || {}) as any;
       dto = rest;
     }
-    const top = sabt || isLeadTop(user);
+    const top = samad || isLeadTop(user);
     if (!top) {
       const myDir = leadDirectionOf(user);
       if (myDir && before.direction && before.direction !== myDir) {
@@ -1029,8 +1029,8 @@ export class ClientsService implements OnModuleInit {
     }
     // Правка менеджером = активность с клиентом.
     const updated = await this.applyUpdate(before, { ...dto, lastActivityAt: new Date() }, user.id);
-    // KPI продаж — только база WeBrand (SABT_CLIENTS_SPEC §1 п.5).
-    if (!sabt) {
+    // KPI продаж — только база WeBrand (SAMAD_CLIENTS_SPEC §1 п.5).
+    if (!samad) {
       // KPI «Холодные звонки»: событие при ПЕРЕХОДЕ «Тип звонка» → Холодный
       // (был не-cold, стал cold). Считаем по событиям, не по состоянию —
       // звонок не пропадёт при последующей смене типа и каждый новый
@@ -1057,11 +1057,11 @@ export class ClientsService implements OnModuleInit {
    *  владелец или «без владельца»; МП — свой лид другому МП своего
    *  направления, лид без владельца — только себе. */
   private async assertOwnerChange(before: ClientLead, toId: string | null, actor: LeadUser): Promise<void> {
-    // База Sabt (SABT_CLIENTS_SPEC §1 п.3): ответственного меняет любой с
-    // доступом; новый — основатель или с правом sabt.clients; можно и снять.
-    if (leadBaseOf(before) === 'sabt') {
+    // База Samad (SAMAD_CLIENTS_SPEC §1 п.3): ответственного меняет любой с
+    // доступом; новый — основатель или с правом samad.clients; можно и снять.
+    if (leadBaseOf(before) === 'samad') {
       if (toId === null) return;
-      const err = sabtOwnerCandidateError(await this.ownerCandidate(toId));
+      const err = samadOwnerCandidateError(await this.ownerCandidate(toId));
       if (err) throw new BadRequestException(err);
       return;
     }
@@ -1086,7 +1086,7 @@ export class ClientsService implements OnModuleInit {
     if (!UUID_RE.test(String(id || ''))) return null;
     return this.userRepo.findOne({
       where: { id },
-      // Доступы — для правила ответственного в базе Sabt (право sabt.clients).
+      // Доступы — для правила ответственного в базе Samad (право samad.clients).
       select: ['id', 'name', 'role', 'secondaryRole', 'isActive', 'isBlocked', 'extraPermissions', 'deniedPermissions'] as any,
     }).catch(() => null);
   }
@@ -1102,10 +1102,10 @@ export class ClientsService implements OnModuleInit {
       const name = (await this.namesOf([lead.ownerId])).get(lead.ownerId);
       throw new ConflictException(name ? `Лид уже ведёт ${name}` : 'У лида уже есть владелец');
     }
-    // База Sabt (19.12.2026): взять себе может любой с доступом, направления нет.
-    const sabt = base === 'sabt';
-    const top = sabt || isLeadTop(user);
-    const myDir = sabt ? null : leadDirectionOf(user);
+    // База Samad (19.12.2026): взять себе может любой с доступом, направления нет.
+    const samad = base === 'samad';
+    const top = samad || isLeadTop(user);
+    const myDir = samad ? null : leadDirectionOf(user);
     if (!top) {
       if (!myDir) throw new ForbiddenException('Взять лид себе может менеджер продаж');
       if (lead.direction && lead.direction !== myDir) {
@@ -1136,9 +1136,9 @@ export class ClientsService implements OnModuleInit {
     actor: { id: string; role: string; secondaryRole?: string | null; name?: string },
     base: LeadBase = 'webrand',
   ) {
-    // База Sabt (19.12.2026): ставить и снимать «Позвонить» может любой с
-    // доступом к базе (право sabt.clients проверил контроллер).
-    const isBoss = base === 'sabt' || isLeadTop(actor);
+    // База Samad (19.12.2026): ставить и снимать «Позвонить» может любой с
+    // доступом к базе (право samad.clients проверил контроллер).
+    const isBoss = base === 'samad' || isLeadTop(actor);
     if (flag && !isBoss) {
       throw new ForbiddenException('Назначать звонки может только руководитель');
     }
@@ -1159,8 +1159,8 @@ export class ClientsService implements OnModuleInit {
         else if (lead.direction === ClientLeadDirection.DEVELOPMENT) byDirection.development++;
         else byDirection.none++;
       }
-      // В базе Sabt отметку ставят сами менеджеры — себе не пишем.
-      if (flag && lead.ownerId && !(base === 'sabt' && lead.ownerId === actor.id)) ownersToNotify.add(lead.ownerId);
+      // В базе Samad отметку ставят сами менеджеры — себе не пишем.
+      if (flag && lead.ownerId && !(base === 'samad' && lead.ownerId === actor.id)) ownersToNotify.add(lead.ownerId);
     }
     // ВАЖНО: обновляем колонки звонка raw-запросом и НЕ трогаем updatedAt —
     // иначе лид всплыл бы наверх списка (сортировка по updatedAt DESC), а нужно,
@@ -1193,7 +1193,7 @@ export class ClientsService implements OnModuleInit {
     const updated = eligibleIds.length;
 
     // Уведомляем менеджеров-владельцев о новых звонках от руководителя.
-    // Ссылка — на страницу своей базы (/clients или /clients/sabt).
+    // Ссылка — на страницу своей базы (/clients или /clients/samad).
     const callsLink = `${leadPageOf(base)}?callRequested=1`;
     if (flag) {
       const who = actor.name || 'Руководитель';
@@ -1254,7 +1254,7 @@ export class ClientsService implements OnModuleInit {
   async removeWithAuth(
     id: string, user: { id: string; role: string; secondaryRole?: string | null }, base: LeadBase = 'webrand',
   ) {
-    // База Sabt: удалить может любой с доступом (SABT_CLIENTS_SPEC §1 п.2).
+    // База Samad: удалить может любой с доступом (SAMAD_CLIENTS_SPEC §1 п.2).
     if (base === 'webrand' && !isLeadTop(user)) {
       const lead = UUID_RE.test(String(id || '')) ? await this.repo.findOne({ where: { id, base } }) : null;
       if (!lead) throw new NotFoundException('Client lead not found');
@@ -1307,7 +1307,7 @@ export class ClientsService implements OnModuleInit {
     const p = salesPeriod(from, to, now);
     const base = () => {
       const qb = this.repo.createQueryBuilder('c').where('c.ownerId = :oid', { oid: ownerId });
-      // KPI продаж — только база WeBrand (19.12.2026, SABT_CLIENTS_SPEC §1 п.5).
+      // KPI продаж — только база WeBrand (19.12.2026, SAMAD_CLIENTS_SPEC §1 п.5).
       qb.andWhere(`c.base = 'webrand'`);
       if (direction) qb.andWhere('(c.direction = :dir OR c.direction IS NULL)', { dir: direction });
       return qb;
@@ -1425,7 +1425,7 @@ export class ClientsService implements OnModuleInit {
   async stats(direction?: ClientLeadDirection, base: LeadBase = 'webrand') {
     // Условие направления: свои лиды + старые без направления.
     const dirSql = '(c.direction = :dir OR c.direction IS NULL)';
-    // База Sabt (19.12.2026): счётчики — только своей базы.
+    // База Samad (19.12.2026): счётчики — только своей базы.
     const baseSql = 'c.base = :base';
 
     const statusQb = this.repo

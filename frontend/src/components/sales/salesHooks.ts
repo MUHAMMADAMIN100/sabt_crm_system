@@ -12,10 +12,10 @@ import { invalidateLeadBase, leadApiOf, leadKeysOf, useLeadBase, type LeadBase }
 
 /** После любого действия с лидом: все экраны продаж плюс Календарь (там
  *  встречи и перезвоны) и KPI сотрудника на Панели.
- *  База Sabt (19.12.2026) — только свои ключи и Календарь (встречи там у
+ *  База Samad (19.12.2026) — только свои ключи и Календарь (встречи там у
  *  обеих баз); KPI и экраны продаж WeBrand её не касаются. */
 export function afterLeadChange(qc: QueryClient, lead?: SalesLead | null, base: LeadBase = 'webrand'): void {
-  if (base === 'sabt') {
+  if (base === 'samad') {
     if (lead?.id) qc.setQueryData(leadKeysOf(base).lead(lead.id), lead)
     invalidateLeadBase(qc, base)
     qc.invalidateQueries({ queryKey: ['calendar'] })
@@ -27,7 +27,7 @@ export function afterLeadChange(qc: QueryClient, lead?: SalesLead | null, base: 
   qc.invalidateQueries({ queryKey: ['kpi-user'] })
 }
 
-/** PATCH лида (/clients/:id или /sabt-clients/:id — по базе экрана) с
+/** PATCH лида (/clients/:id или /samad-clients/:id — по базе экрана) с
  *  обновлением кэшей и тостом об ошибке. */
 export function useLeadUpdate(successText?: string) {
   const qc = useQueryClient()

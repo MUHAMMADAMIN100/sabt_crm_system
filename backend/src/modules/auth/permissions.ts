@@ -98,11 +98,11 @@ export const GRANTABLE: Record<string, GrantDef> = {
   'clients.edit':    { label: 'Клиенты — редактирование', category: 'Клиенты', roles: [...TOP, 'sales_manager_smm', 'sales_manager_dev'] },
   'clients.delete':  { label: 'Клиенты — удаление',       category: 'Клиенты', roles: [...TOP, 'sales_manager_smm', 'sales_manager_dev'], danger: true },
   'clients.kpi.all': { label: 'Клиенты — KPI всех менеджеров', category: 'Клиенты', roles: [...TOP] },
-  // База Sabt (19.12.2026, docs/SABT_CLIENTS_SPEC.md §1 п.2): клиенты-застройщики
-  // проекта Sabt. Нативно — только основатель (админ — нет); остальным
+  // База Samad (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §1 п.2): клиенты-застройщики
+  // проекта Samad. Нативно — только основатель (админ — нет); остальным
   // основатель включает сам. Одно право на всё внутри базы: смотреть,
   // добавлять, править, удалять, звонки, комментарии, встречи.
-  'sabt.clients':    { label: 'База Sabt — просмотр и работа', category: 'Клиенты', roles: [...FOUNDERS] },
+  'samad.clients':    { label: 'База Samad — просмотр и работа', category: 'Клиенты', roles: [...FOUNDERS] },
 
   // ─── Сотрудники ────────────────────────────────────────────────────
   'employees.view':   { label: 'Сотрудники — просмотр',       category: 'Сотрудники', roles: [...TOP, 'smm_director', 'dev_director'] },

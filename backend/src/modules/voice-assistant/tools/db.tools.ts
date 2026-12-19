@@ -321,8 +321,8 @@ export const dbSchema: ToolDef<{ search?: string }> = {
         + 'СВЯЗИ: люди — users (id, name, role); tasks."assigneeId"/"createdById" → users.id; task_assignees."userId" → users.id; '
         + 'employees."userId" → users.id (employees.id — НЕ то же, что users.id); projects."managerId" → users.id; tasks."projectId" → projects.id; '
         + 'client_leads."ownerId" → users.id; work_shifts."employeeId" → users.id; story_logs."employeeId" → users.id; '
-        // База Sabt (19.12.2026): в одной таблице две базы клиентов — продажи WeBrand считать только по base = 'webrand'.
-        + 'client_leads.base: \'webrand\' — База клиентов WeBrand, \'sabt\' — База Sabt (застройщики); продажи, лиды и воронку WeBrand считай с WHERE base = \'webrand\'; '
+        // База Samad (19.12.2026): в одной таблице две базы клиентов — продажи WeBrand считать только по base = 'webrand'.
+        + 'client_leads.base: \'webrand\' — База клиентов WeBrand, \'samad\' — База Samad (застройщики); продажи, лиды и воронку WeBrand считай с WHERE base = \'webrand\'; '
         + 'finance_employees."userId" → users.id (зарплата: JSON по месяцам «ГГГГ-ММ»: "fineEntries", "bonusEntries", "advances"…); '
         + 'finance_transactions: учитывай COALESCE(status,\'completed\') <> \'cancelled\'. Статусы задач: new (Новая), in_progress (В работе), done, cancelled; «в работе» = in_progress, «открытые» = new + in_progress.',
       tables: tables.slice(0, 40),

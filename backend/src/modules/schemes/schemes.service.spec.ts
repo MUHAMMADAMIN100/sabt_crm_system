@@ -33,9 +33,9 @@ const MONEY = {
   smmRenewal: { prev: 9, kept: 8 },
 };
 
-// «База Sabt» (19.12.2026): клиент (выиграно), двое в работе (одна создана
+// «База Samad» (19.12.2026): клиент (выиграно), двое в работе (одна создана
 // 01.01 по Душанбе — не новая за декабрь), одна на паузе, одна проигрыш.
-const SABT_ROWS = [
+const SAMAD_ROWS = [
   { status: 'won', onHold: false, createdAt: '2026-11-20T08:00:00Z' },
   { status: 'new', onHold: false, createdAt: '2026-12-05T08:00:00Z' },
   { status: 'contract', onHold: false, createdAt: '2026-12-31T20:00:00Z' },
@@ -43,13 +43,13 @@ const SABT_ROWS = [
   { status: 'lost', onHold: false, createdAt: '2026-12-10T08:00:00Z' },
 ];
 
-function make(opts: { boardRow?: any; finance?: any; noFinance?: boolean; linkFails?: boolean; sabtFails?: boolean } = {}) {
+function make(opts: { boardRow?: any; finance?: any; noFinance?: boolean; linkFails?: boolean; samadFails?: boolean } = {}) {
   const query = jest.fn(async (sql: string, params?: any[]) => {
     const s = String(sql);
     if (s.includes('CREATE ')) return [];
-    if (s.includes("c.base = 'sabt'")) {
-      if (opts.sabtFails) throw new Error('db down');
-      return SABT_ROWS;
+    if (s.includes("c.base = 'samad'")) {
+      if (opts.samadFails) throw new Error('db down');
+      return SAMAD_ROWS;
     }
     if (s.includes('FROM users ORDER BY name')) return USERS;
     if (s.includes("goal_settings WHERE key = 'leaders'")) return [];
@@ -130,17 +130,17 @@ describe('SchemesService — цифры месяца', () => {
     expect(d.met['fin.late']).toEqual({ _: 4000, smm: 3000, dev: 1000 });
     expect(d.met['fin.spent']).toEqual({ _: 30000 });
     expect(d.met['fin.payers']).toEqual({ _: 11, smm: 8, dev: 3 });
-    // Sabt — из «Базы Sabt», в итоги WeBrand («_») не входит.
-    expect(d.met['cl.active']).toEqual({ _: 16, smm: 10, dev: 6, sabt: 2 });
-    expect(d.met['cl.pause']).toEqual({ _: 3, smm: 2, dev: 1, sabt: 1 });
-    // Меток в «Клиентах» нет — только Sabt (клиенты «Базы Sabt», этап «Выиграно»).
-    expect(d.met['cl.tag']).toEqual({ sabt: 1 });
+    // Samad — из «Базы Samad», в итоги WeBrand («_») не входит.
+    expect(d.met['cl.active']).toEqual({ _: 16, smm: 10, dev: 6, samad: 2 });
+    expect(d.met['cl.pause']).toEqual({ _: 3, smm: 2, dev: 1, samad: 1 });
+    // Меток в «Клиентах» нет — источника нет (на сайте «—»); Sabt своей базы не имеет.
+    expect(d.met['cl.tag']).toEqual({});
   });
 
-  it('«База Sabt» не посчиталась — ключа sabt нет (на доске «—»), остальное на месте', async () => {
-    const { svc } = make({ sabtFails: true });
+  it('«База Samad» не посчиталась — ключа samad нет (на доске «—»), остальное на месте', async () => {
+    const { svc } = make({ samadFails: true });
     const d = await svc.data('2026-12');
-    expect(d.met['cl.tag']).toEqual({});
+    expect(d.met['sl.deals']).toEqual({ _: 5, smm: 3, dev: 2 });
     expect(d.met['cl.active']).toEqual({ _: 16, smm: 10, dev: 6 });
     expect(d.met['sl.new']).toEqual({ _: 1, smm: 1, dev: 0 });
   });
@@ -148,9 +148,10 @@ describe('SchemesService — цифры месяца', () => {
   it('заявки, сделки, контент, проекты, анкеты, открытые задачи', async () => {
     const { svc } = make();
     const d = await svc.data('2026-12');
-    // Новые Sabt за декабрь — 2 (и проигранная: заявка всё равно пришла в декабре).
-    expect(d.met['sl.new']).toEqual({ _: 1, smm: 1, dev: 0, sabt: 2 });
-    expect(d.met['sl.deals']).toEqual({ _: 5, smm: 3, dev: 2 });
+    // Новые Samad за декабрь — 2 (и проигранная: заявка всё равно пришла в декабре).
+    expect(d.met['sl.new']).toEqual({ _: 1, smm: 1, dev: 0, samad: 2 });
+    // «Договоры» Samad — клиенты «Базы Samad» на этапе «Выиграно» за всё время; WeBrand — как было.
+    expect(d.met['sl.deals']).toEqual({ _: 5, smm: 3, dev: 2, samad: 1 });
     expect(d.met['smm.content']).toEqual({ _: 80, smm: 80 });
     expect(d.met['dev.proj']).toEqual({ _: 4, dev: 4 });
     expect(d.met['cast.faces']).toEqual({ _: 120, namo: 120 });
@@ -220,8 +221,8 @@ describe('SchemesService — цифры месяца', () => {
     const d = await svc.data('2026-12');
     expect(d.met['fin.in']).toEqual({});
     expect(d.met['fin.late']).toEqual({});
-    // Sabt считается из «Базы Sabt», не из «Финансов».
-    expect(d.met['cl.active']).toEqual({ sabt: 2 });
+    // Samad считается из «Базы Samad», не из «Финансов».
+    expect(d.met['cl.active']).toEqual({ samad: 2 });
     expect(d.funnels.smm.clients).toEqual({ active: 0, pause: 0 });
   });
 

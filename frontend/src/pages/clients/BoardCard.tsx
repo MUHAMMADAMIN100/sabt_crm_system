@@ -29,7 +29,7 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
   const meta = [lead.sphere, lead.leadSource].filter(Boolean).join(' · ')
   const next = nextStage(status)
   const showMove = canMove && active && !lead.handoffAt
-  // После «Договора» в базе WeBrand — «Передать в работу», в Sabt передачи
+  // После «Договора» в базе WeBrand — «Передать в работу», в Samad передачи
   // нет (19.12.2026): кнопка просто отмечает «Выиграно».
   const handoff = BASE_FEATURES[useLeadBase()].handoff
   const lastTitle = handoff ? 'Передать в работу' : 'Отметить «Выиграно»'

@@ -1,7 +1,7 @@
 import {
-  BOARD_LIMITS, CohortLeadRow, LATE_ITEMS_MAX, LateRow, LostLeadRow, SabtLeadRow, UserRow,
+  BOARD_LIMITS, CohortLeadRow, LATE_ITEMS_MAX, LateRow, LostLeadRow, SamadLeadRow, UserRow,
   boardProblem, cleanYm, dueDeadline, dueProblem, finScopes, funnelOwners, lateSummary, leadFunnel,
-  newLeadsByScope, openTaskCounts, peopleOf, periodWindows, sabtLeadCounts, schemeName, schemeOwners, schemeScope, taskDescription,
+  newLeadsByScope, openTaskCounts, peopleOf, periodWindows, samadLeadCounts, schemeName, schemeOwners, schemeScope, taskDescription,
 } from './schemes-data.logic';
 import type { SavedBoard } from './schemes.types';
 
@@ -154,11 +154,11 @@ describe('воронки «Продаж»', () => {
   });
 });
 
-describe('«База Sabt» (19.12.2026)', () => {
+describe('«База Samad» (19.12.2026)', () => {
   const w = periodWindows('2026-12').m;
 
   it('клиенты — выиграно; в работе — без проигранных и пауз; новые — по дню Душанбе', () => {
-    const rows: SabtLeadRow[] = [
+    const rows: SamadLeadRow[] = [
       { status: 'won', onHold: false, createdAt: '2026-12-02T08:00:00Z' },
       { status: 'won', onHold: true, createdAt: '2026-10-01T08:00:00Z' },
       { status: 'new', onHold: false, createdAt: '2026-11-30T20:00:00Z' },     // 01.12 по Душанбе — новая
@@ -166,11 +166,11 @@ describe('«База Sabt» (19.12.2026)', () => {
       { status: 'meeting', onHold: true, createdAt: '2026-12-15T08:00:00Z' },
       { status: 'lost', onHold: true, createdAt: '2026-11-15T08:00:00Z' },
     ];
-    expect(sabtLeadCounts(rows, w)).toEqual({ clients: 2, work: 2, pause: 1, fresh: 3 });
+    expect(samadLeadCounts(rows, w)).toEqual({ clients: 2, work: 2, pause: 1, fresh: 3 });
   });
 
   it('пустая база — нули', () => {
-    expect(sabtLeadCounts([], w)).toEqual({ clients: 0, work: 0, pause: 0, fresh: 0 });
+    expect(samadLeadCounts([], w)).toEqual({ clients: 0, work: 0, pause: 0, fresh: 0 });
   });
 });
 

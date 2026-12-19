@@ -33,7 +33,7 @@ function LostForm({ lead, onClose, onDone }: {
   onDone?: (lead: SalesLead) => void
 }) {
   const qc = useQueryClient()
-  // База экрана (19.12.2026): в Sabt свой адрес и нет аналитики продаж.
+  // База экрана (19.12.2026): в Samad свой адрес и нет аналитики продаж.
   const base = useLeadBase()
   const [reason, setReason] = useState<LostReason | null>(null)
   const [text, setText] = useState('')

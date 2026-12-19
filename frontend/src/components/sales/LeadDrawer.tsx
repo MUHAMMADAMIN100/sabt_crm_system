@@ -61,7 +61,7 @@ type Sheet = 'call' | 'meeting' | 'meeting-result' | 'lost' | 'handoff' | 'form'
 function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: string; onClose: () => void }) {
   const qc = useQueryClient()
   const me = useAuthStore(s => s.user)
-  // База Sabt (19.12.2026): свои адреса и ключи; без передачи в работу.
+  // База Samad (19.12.2026): свои адреса и ключи; без передачи в работу.
   const base = useLeadBase()
   const features = BASE_FEATURES[base]
   const keys = leadKeysOf(base)
@@ -136,7 +136,7 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
 
   // «Все поля»: «Выиграно» из формы ведём через «Передать в работу» —
   // команда должна получить данные о продаже, а не просто смену этапа.
-  // В базе Sabt передачи нет — «Выиграно» сохраняется как обычный этап.
+  // В базе Samad передачи нет — «Выиграно» сохраняется как обычный этап.
   const submitForm = async (data: Partial<SalesLead>) => {
     const wantsWon = features.handoff && data.status === 'won' && normalizeStatus(lead.status) !== 'won' && !lead.handoffAt
     const payload = { ...data }
