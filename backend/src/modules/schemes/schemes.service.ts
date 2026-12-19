@@ -16,9 +16,9 @@ import { CreateTaskDto } from '../tasks/dto/create-task.dto';
 import { TaskKind, TaskPriority, TaskScope } from '../tasks/task.entity';
 import { TasksService } from '../tasks/tasks.service';
 import {
-  CohortLeadRow, DEV_FIN_DIRS, LeadDir, LostLeadRow, SalesManagerRow, UserRow,
+  CohortLeadRow, DEV_FIN_DIRS, LeadDir, LostLeadRow, SabtLeadRow, SalesManagerRow, UserRow,
   boardProblem, cleanYm, dueDeadline, dueProblem, finScopes, funnelOwners, lateSummary, leadFunnel,
-  newLeadsByScope, openTaskCounts, peopleOf, periodWindows, schemeName, schemeOwners, taskDescription,
+  newLeadsByScope, openTaskCounts, peopleOf, periodWindows, sabtLeadCounts, schemeName, schemeOwners, taskDescription,
 } from './schemes-data.logic';
 import type { Funnel, MetValues, SavedBoard, SchemeTask, SchemesData } from './schemes.types';
 
@@ -129,7 +129,7 @@ export class SchemesService implements OnModuleInit {
     const today = dushanbeDay();
     const win = periodWindows(ym);
     const month = { from: monthStart(ym), to: monthEnd(ym) };
-    const [money, users, leads, deals, content, devProj, faces, mayors] = await Promise.all([
+    const [money, users, leads, deals, content, devProj, faces, mayors, sabt] = await Promise.all([
       this.finance ? this.finance.schemesMoney(ym) : Promise.resolve(null as FinanceSchemesMoney | null),
       loadDeptUsers(this.ds) as Promise<UserRow[]>,
       this.leadRows(win.y.from, win.y.to),
@@ -148,6 +148,7 @@ export class SchemesService implements OnModuleInit {
       this.safe('dev.proj', () => this.devProjects()),
       this.safe('cast.faces', () => this.castingFaces()),
       this.safe('game mayors', () => this.gameMayors()),
+      this.safe('sabt leads', () => this.sabtLeads()),
     ]);
 
     const { people, names } = peopleOf(users);
@@ -185,7 +186,7 @@ export class SchemesService implements OnModuleInit {
       'fin.payers': finScopes(money?.payers ?? null),
       'cl.active': finScopes(byDir(x => x.projectCount)),
       'cl.pause': finScopes(byDir(x => x.pausedCount)),
-      // У заявок в «Клиентах» нет поля метки — посчитать нечего (сайт покажет «—»).
+      // У заявок в «Клиентах» нет поля метки; у Sabt «Клиенты» — из «Базы Sabt» (ниже).
       'cl.tag': {},
       'sl.new': newLeadsByScope(leads.cohort, win.m),
       'sl.deals': deals || {},
@@ -193,6 +194,15 @@ export class SchemesService implements OnModuleInit {
       'dev.proj': devProj ? { _: devProj.active, dev: devProj.active } : {},
       'cast.faces': faces === null || faces === undefined ? {} : { _: faces, namo: faces },
     };
+    // Владелец 19.12.2026: «База Sabt» в «Схемах» — только область Sabt; «_» (итоги
+    // WeBrand) не трогаем. Не посчиталось — ключа sabt нет, на доске «—».
+    if (sabt) {
+      const c = sabtLeadCounts(sabt, win.m);
+      met['cl.tag'] = { ...met['cl.tag'], sabt: c.clients };
+      met['cl.active'] = { ...met['cl.active'], sabt: c.work };
+      met['cl.pause'] = { ...met['cl.pause'], sabt: c.pause };
+      met['sl.new'] = { ...met['sl.new'], sabt: c.fresh };
+    }
 
     const funnel = (
       leadsPart: ReturnType<typeof leadFunnel>, dirs: readonly string[], late: ReturnType<typeof lateSummary> | null,
@@ -323,6 +333,16 @@ export class SchemesService implements OnModuleInit {
       [DEV_PROJECT_TYPES],
     ))?.[0];
     return { active: num(r?.active), pause: num(r?.pause), review: num(r?.review) };
+  }
+
+  /** Заявки «Базы Sabt» — все (база маленькая, считаем в sabtLeadCounts). */
+  private async sabtLeads(): Promise<SabtLeadRow[]> {
+    const rows = await this.ds.query(
+      `SELECT c.status::text AS status, c."onHold" AS "onHold", c."createdAt" AS "createdAt"
+         FROM client_leads c
+        WHERE c.base = 'sabt'`,
+    );
+    return (rows || []) as SabtLeadRow[];
   }
 
   /** Анкет в базе «Кастинга» без архива — как «База лиц» в «Игре». */

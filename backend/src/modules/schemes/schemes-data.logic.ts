@@ -192,6 +192,39 @@ export function newLeadsByScope(cohort: CohortLeadRow[], w: PeriodWindow): MetVa
   };
 }
 
+// ─── «База Sabt» ───────────────────────────────────────────────────────────
+
+/** Заявка «Базы Sabt» (client_leads.base = 'sabt', docs/SABT_CLIENTS_SPEC.md). */
+export interface SabtLeadRow {
+  status: string;
+  onHold?: boolean | null;
+  createdAt: Date | string;
+}
+
+export interface SabtLeadCounts {
+  /** Клиенты — заявки на этапе «Выиграно» (цель «Клиенты из 10» на доске). */
+  clients: number;
+  /** В работе — не выиграны, не проиграны и не на паузе. */
+  work: number;
+  /** На паузе — флаг onHold у заявки в работе. */
+  pause: number;
+  /** Новые — созданы в окне (месяц доски), по дню Душанбе. */
+  fresh: number;
+}
+
+/** Владелец 19.12.2026: «База Sabt» подключена к «Схемам» — область Sabt
+ *  получает свои цифры, в итоги WeBrand они не входят. */
+export function sabtLeadCounts(rows: SabtLeadRow[], w: PeriodWindow): SabtLeadCounts {
+  const out: SabtLeadCounts = { clients: 0, work: 0, pause: 0, fresh: 0 };
+  for (const r of rows || []) {
+    const st = String(r?.status || '');
+    if (st === 'won') out.clients++;
+    else if (st !== 'lost') { if (r.onHold) out.pause++; else out.work++; }
+    if (r?.createdAt && inWin(dayOf(r.createdAt), w)) out.fresh++;
+  }
+  return out;
+}
+
 // ─── Деньги ────────────────────────────────────────────────────────────────
 
 export interface LateRow { projectId: string; name: string; direction: string; date: string; amount: number }

@@ -203,7 +203,7 @@ let FUNNELS = LIVE.funnels;
 let MET = {};
 function refreshMet() { MET = buildMet(LIVE.data, BOARD.nodes, TASK_LIST, MONTH); }
 // Разделы CRM по падежам: «из «Финансов»», «в «Финансах»»
-const SEC = { 'Финансы': ['Финансов', 'Финансах'], 'Продажи': ['Продаж', 'Продажах'], 'Клиенты': ['Клиентов', 'Клиентах'], 'Задачи': ['Задач', 'Задачах'], 'СММ': ['СММ', 'СММ'], 'Разработка': ['Разработки', 'Разработке'], 'Кастинг': ['Кастинга', 'Кастинге'] };
+const SEC = { 'Финансы': ['Финансов', 'Финансах'], 'Продажи': ['Продаж', 'Продажах'], 'Клиенты': ['Клиентов', 'Клиентах'], 'Задачи': ['Задач', 'Задачах'], 'СММ': ['СММ', 'СММ'], 'Разработка': ['Разработки', 'Разработке'], 'Кастинг': ['Кастинга', 'Кастинге'], 'База Sabt': ['Базы Sabt', 'Базе Sabt'] };
 const fromSec = f => `из «${(SEC[f] || [f])[0]}»`, inSec = f => `в «${(SEC[f] || [f, f])[1]}»`;
 // 18.12.2026: задачи из схем — настоящие задачи CRM (GET /api/schemes/tasks); TASKS[схема] = [кому, что, срок или итог, закрыта]
 let TASK_LIST = Array.isArray(opts.tasks) ? opts.tasks.slice() : [], TASKS = adaptTasks(TASK_LIST, PEOPLE), taskBusy = false;
@@ -1884,6 +1884,11 @@ function putArea(a) {                                      // «Вернуть»
 function dirsOf(pid) { return BOARD.nodes.filter(n => n.parent === pid && n.type === 'biz'); }
 function dirLabel(n) { if (!n || !n.parent || !n.name) return ''; const p = BOARD.nodes.find(x => x.id === n.parent); return p ? `${p.name} · ${n.name}` : ''; }   // «Namo · Клиенты»
 function tagName(id) { const p = BOARD.nodes.find(x => x.id === id), q = p && p.parent ? BOARD.nodes.find(x => x.id === p.parent) || p : p; return q ? q.name : ''; }   // метка в «Клиентах» — по проекту
+// Владелец 19.12.2026: у Sabt «Клиенты» — из «Базы Sabt» (заявки на этапе «Выиграно»), а не по метке в «Клиентах»
+function projOf(id) { const p = BOARD.nodes.find(x => x.id === id); return p ? (p.parent || p.id) : null; }
+function sabtTag(src, id) { return src === 'cl.tag' && !!id && projOf(id) === 'sabt'; }
+function tagLabel(id) { return projOf(id) === 'sabt' ? 'Клиенты Sabt' : `Заявки с меткой «${tagName(id)}»`; }
+function metFrom(n) { return sabtTag(n.src, n.of) ? 'База Sabt' : (MET[n.src] || {}).from || 'CRM'; }
 function KIND(n) { return n && n.proj ? { w: 'проект', nw: 'Новый проект', add: 'добавлен' } : n && n.parent ? { w: 'направление', nw: 'Новое направление', add: 'добавлено' } : { w: 'бизнес', nw: 'Новый бизнес', add: 'добавлен' }; }
 const delWord = n => n.proj ? 'Удалить проект с направлениями' : `Удалить ${KIND(n).w}`;
 const delDone = n => n.proj ? `Проект «${esc(labelOf(n))}» удалён вместе с направлениями` : n.parent ? `Направление «${esc(labelOf(n))}» удалено вместе со схемой` : `Бизнес «${esc(labelOf(n))}» удалён вместе со схемой`;
@@ -2225,7 +2230,7 @@ function editView(n) {
   const title = `<h2 id="dlgTitle" tabindex="-1"><i></i>${n._new ? KIND(n).nw : 'Настройка: ' + esc(labelOf(n))}</h2>`;
   const body = `<form class="edit-form" id="edForm">
     <label class="fld">Название<input name="name" value="${esc(n.name)}" required maxlength="40"></label>
-    <label class="fld">Главная цифра — показывает<select name="src">${srcOptions({ src: n.src, kind: 'metric', of: null })}<optgroup label="Вручную"><option value="manual" ${n.src ? '' : 'selected'}>Вписывать руками</option></optgroup></select></label>
+    <label class="fld">Главная цифра — показывает<select name="src">${srcOptions({ src: n.src, kind: 'metric', of: null, card: n.id })}<optgroup label="Вручную"><option value="manual" ${n.src ? '' : 'selected'}>Вписывать руками</option></optgroup></select></label>
     <label class="fld" id="edFact" ${n.src ? 'hidden' : ''}>Цифра${(n.src && MET[n.src] ? MET[n.src].money : n.unit === 'money') ? ', с.' : ''}<input name="fact" type="number" inputmode="numeric"${(n.src && MET[n.src] ? MET[n.src].money : n.unit === 'money') ? ' class="sum-in"' : ''} value="${(n.src && MET[n.src] ? MET[n.src].v[n.id] : n.fact) ?? ''}" placeholder="нет"></label>
     <label class="fld">План<input name="plan" type="number" min="0" inputmode="numeric"${(n.src && MET[n.src] ? MET[n.src].money : n.unit === 'money') ? ' class="sum-in"' : ''} value="${n.plan ?? ''}"></label>
     <label class="fld">Ответственный<select name="owner"><option value="">Не назначен</option>${PEOPLE.map(p => `<option value="${esc(p.id)}" ${p.id === n.owner || p.name === n.owner ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
@@ -2251,7 +2256,7 @@ function saveEdit() {
   if (n.livePlan && n.plan !== lp0) n.livePlan = false;   // 18.12.2026: план вписали руками — дальше не берём его из «Финансов»
   n.owner = f.elements.owner.value || null;
   const sv = f.elements.src.value;                       // своя цифра — подпись на карточке остаётся прежней
-  if (sv.startsWith('m:') && MET[sv.slice(2)]) { if (sv.slice(2) !== n.src) { n.src = sv.slice(2); n.lab = n.src === 'cl.tag' ? `Заявки с меткой «${tagName(n.id)}»` : MET[n.src].t; } srcFact(n); }
+  if (sv.startsWith('m:') && MET[sv.slice(2)]) { if (sv.slice(2) !== n.src) { n.src = sv.slice(2); n.lab = n.src === 'cl.tag' ? tagLabel(n.id) : MET[n.src].t; } srcFact(n); }
   else {                                                 // 18.12.2026: «Вписывать руками» — src: null (переживает перезагрузку), число из поля «Цифра», единицы — как были
     srcFact(n); n.src = null;
     const fv = f.elements.fact.value; n.fact = fv === '' || !Number.isFinite(+fv) ? null : +fv;
@@ -2328,7 +2333,7 @@ function blkTitle(n) {
   switch (n.kind) {
     case 'head': return n.of === 'total' ? `По направлениям за ${MONTH.nom}` : stepsOf(n.of) ? `Воронка ${perLabelOf(n.of)}` : HEAD_TITLE[n.of] || HEAD_TITLE[p && p.parent] || (p ? `Схема «${p.name}»` : 'Схема');   // 18.12.2026: у направления — как у проекта
     case 'step': return STEPS[n.i] || 'Шаг';
-    case 'metric': { const m = MET[n.src]; if (!m) return 'Цифра'; return n.src === 'cl.tag' && p ? `Заявки с меткой «${tagName(n.of)}»` : m.t; }
+    case 'metric': { const m = MET[n.src]; if (!m) return 'Цифра'; return n.src === 'cl.tag' && p ? tagLabel(n.of) : m.t; }
     case 'money': return `Деньги за ${MONTH.nom}`;
     case 'tasks': return 'Задачи';
     case 'res': return 'Итог воронки';
@@ -2412,11 +2417,12 @@ function stepDetail(n) {
   return `<p class="ksub">${line}.</p>${kacts(n, 'step', 'Дать задачу', 'Открыть в «Продажах»', 'Продажи')}`;
 }
 function metricInner(n) {
-  const m = MET[n.src] || { t: 'Цифра', from: 'CRM', v: {} }, v = metVal(n), open = isOpenBlk(n), did = `kd-${n.id}`;
-  const about = v == null ? `Этой цифры пока нет — она придёт ${fromSec(m.from)}.` : `${esc(m.t)} — ${metNum(n)}${n.plan ? `, план — ${planWord(n) === 'из' ? '' : 'не больше '}${planNum(n)}` : ''}. Цифра ${fromSec(m.from)}.`;
-  return `<button type="button" class="kstep met" data-step aria-expanded="${open}" aria-controls="${esc(did)}"><span class="nm"><span class="txt">${esc(blkTitle(n))}</span><small>${fromSec(m.from)}</small></span><span class="n num">${metNum(n)}${n.plan ? `<small> ${planWord(n)} ${planNum(n)}</small>` : ''}</span>${chev}</button>
+  const m = MET[n.src] || { t: 'Цифра', from: 'CRM', v: {} }, v = metVal(n), open = isOpenBlk(n), did = `kd-${n.id}`, from = metFrom(n);
+  const what = sabtTag(n.src, n.of) ? 'Клиенты Sabt — заявки «Базы Sabt» на этапе «Выиграно»' : m.t;
+  const about = v == null ? `Этой цифры пока нет — она придёт ${fromSec(from)}.` : `${esc(what)} — ${metNum(n)}${n.plan ? `, план — ${planWord(n) === 'из' ? '' : 'не больше '}${planNum(n)}` : ''}. Цифра ${fromSec(from)}.`;
+  return `<button type="button" class="kstep met" data-step aria-expanded="${open}" aria-controls="${esc(did)}"><span class="nm"><span class="txt">${esc(blkTitle(n))}</span><small>${fromSec(from)}</small></span><span class="n num">${metNum(n)}${n.plan ? `<small> ${planWord(n)} ${planNum(n)}</small>` : ''}</span>${chev}</button>
     ${n.plan && v != null && !m.less ? `<span class="mbar"><i style="width:${pct(v, n.plan)}%"></i></span>` : ''}
-    ${open ? `<div class="kdet" id="${esc(did)}"><p class="ksub">${about}</p>${kacts(n, 'metric', 'Дать задачу', `Открыть ${inSec(m.from)}`, m.from)}</div>` : ''}`;
+    ${open ? `<div class="kdet" id="${esc(did)}"><p class="ksub">${about}</p>${kacts(n, 'metric', 'Дать задачу', `Открыть ${inSec(from)}`, from)}</div>` : ''}`;
 }
 function resInner(n) {
   const of = n.of, F = FUNNELS[of], steps = stepsOf(of), title = `<h3 class="kt">${srName(of)}<span class="txt">${esc(blkTitle(n))}</span></h3>`;   // 18.12.2026 (a11y п. 6): чья схема
@@ -2880,7 +2886,8 @@ const SRC = () => [                                       // 18.12.2026: фун�
 const srcOf = n => n.kind === 'step' ? 'st:' + n.i : n.kind === 'metric' ? 'm:' + n.src : n.kind;
 const srcOptions = n => SRC().map(([g, items]) => {         // цифра на самой доске — только цифры, без этапов одной воронки
   const its = n.of ? items : items.filter(([v]) => v.startsWith('m:'));
-  const name = v => v === 'm:cl.tag' ? (n.of && n.of !== 'total' && byId(n.of) ? `Заявки с меткой «${tagName(n.of)}»` : 'Заявки с меткой бизнеса') : (MET[v.slice(2)] || {}).t || v;
+  const tagFor = n.of && n.of !== 'total' && byId(n.of) ? n.of : n.card && n.card !== 'total' && byId(n.card) ? n.card : null;   // 19.12.2026: у карточки — своя подпись (Sabt — «Клиенты Sabt»)
+  const name = v => v === 'm:cl.tag' ? (tagFor ? tagLabel(tagFor) : 'Заявки с меткой бизнеса') : (MET[v.slice(2)] || {}).t || v;
   return its.length ? `<optgroup label="${g}">${its.map(([v, l]) => `<option value="${v}" ${srcOf(n) === v ? 'selected' : ''}>${esc(l || name(v))}</option>`).join('')}</optgroup>` : '';
 }).join('');
 function setSrc(n, v) {

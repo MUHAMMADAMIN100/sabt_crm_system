@@ -97,5 +97,6 @@ describe('SchemesPage', () => {
     expect(CRM_PATHS['Финансы → Доход']).toBe('/finance/income')
     expect(CRM_PATHS['Продажи']).toBe('/clients?view=board')
     expect(CRM_PATHS['Задачи']).toBe('/tasks')
+    expect(CRM_PATHS['База Sabt']).toBe('/clients/sabt')   // 19.12.2026: «Клиенты Sabt» в схеме Sabt
   })
 })

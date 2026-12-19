@@ -184,6 +184,18 @@ describe('«Всё вместе» и карточки', () => {
     expect(c.namo_base.goal).toBe(true)
   })
 
+  it('«Sabt · Клиенты» — из «Базы Sabt»: клиенты, в работе и новые за месяц (19.12.2026)', () => {
+    const d: SchemesData = { ...data, met: { ...data.met, 'cl.tag': { sabt: 1 }, 'cl.active': { sabt: 3 }, 'sl.new': { sabt: 1 } } }
+    expect(liveCards(d, {}).sabt_cl.subs).toEqual([['3', 'в работе'], ['1', 'новая заявка']])
+    expect(liveCards(data, {}).sabt_cl.subs).toEqual([['—', 'в работе'], ['—', 'новых заявок']])
+    const sabtNodes = [...nodes, { id: 'sabt', type: 'biz' }, { id: 'sabt_cl', type: 'biz', parent: 'sabt' }]
+    const met = buildMet(d, sabtNodes, [], monthWords('2026-12'))
+    expect(met['cl.tag'].v.sabt_cl).toBe(1)
+    expect(met['cl.tag'].v.sabt).toBe(1)
+    // В итог «Всё вместе» Sabt не входит.
+    expect(met['cl.tag'].v.total).toBeUndefined()
+  })
+
   it('тон цели', () => {
     expect(goalTone('namo', 3, 3)).toEqual(['ok', 'цель есть'])
     expect(goalTone('samad_pilot', 1, 1)).toEqual(['ok', 'пилот есть'])

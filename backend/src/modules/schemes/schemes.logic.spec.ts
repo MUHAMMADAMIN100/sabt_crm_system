@@ -1,7 +1,7 @@
 import {
-  BOARD_LIMITS, CohortLeadRow, LATE_ITEMS_MAX, LateRow, LostLeadRow, UserRow,
+  BOARD_LIMITS, CohortLeadRow, LATE_ITEMS_MAX, LateRow, LostLeadRow, SabtLeadRow, UserRow,
   boardProblem, cleanYm, dueDeadline, dueProblem, finScopes, funnelOwners, lateSummary, leadFunnel,
-  newLeadsByScope, openTaskCounts, peopleOf, periodWindows, schemeName, schemeOwners, schemeScope, taskDescription,
+  newLeadsByScope, openTaskCounts, peopleOf, periodWindows, sabtLeadCounts, schemeName, schemeOwners, schemeScope, taskDescription,
 } from './schemes-data.logic';
 import type { SavedBoard } from './schemes.types';
 
@@ -151,6 +151,26 @@ describe('воронки «Продаж»', () => {
   it('новые заявки месяца: все (и без направления), СММ, разработка', () => {
     const rows = [...cohort, { id: 'L8', status: 'new', ownerId: null, leadSource: null, direction: null, createdAt: '2026-12-03T00:00:00Z' }];
     expect(newLeadsByScope(rows, win.m)).toEqual({ _: 4, smm: 2, dev: 1 });
+  });
+});
+
+describe('«База Sabt» (19.12.2026)', () => {
+  const w = periodWindows('2026-12').m;
+
+  it('клиенты — выиграно; в работе — без проигранных и пауз; новые — по дню Душанбе', () => {
+    const rows: SabtLeadRow[] = [
+      { status: 'won', onHold: false, createdAt: '2026-12-02T08:00:00Z' },
+      { status: 'won', onHold: true, createdAt: '2026-10-01T08:00:00Z' },
+      { status: 'new', onHold: false, createdAt: '2026-11-30T20:00:00Z' },     // 01.12 по Душанбе — новая
+      { status: 'proposal', onHold: null, createdAt: '2026-12-31T19:30:00Z' }, // 01.01 по Душанбе — не новая
+      { status: 'meeting', onHold: true, createdAt: '2026-12-15T08:00:00Z' },
+      { status: 'lost', onHold: true, createdAt: '2026-11-15T08:00:00Z' },
+    ];
+    expect(sabtLeadCounts(rows, w)).toEqual({ clients: 2, work: 2, pause: 1, fresh: 3 });
+  });
+
+  it('пустая база — нули', () => {
+    expect(sabtLeadCounts([], w)).toEqual({ clients: 0, work: 0, pause: 0, fresh: 0 });
   });
 });
 
