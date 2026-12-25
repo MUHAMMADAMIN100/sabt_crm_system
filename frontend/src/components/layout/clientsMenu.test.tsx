@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // «База клиентов» в меню (19.12.2026, docs/SAMAD_CLIENTS_SPEC.md §3):
 // обе базы — раздел раскрывается («База WeBrand», «База Samad»), как «Сотрудники»;
 // только Samad — один пункт «База Samad»; только WeBrand — как раньше.
-// На телефоне обе базы — группой в «Ещё».
+// На телефоне обе базы — группой в «Ещё». У менеджера продаж (25.12.2026) —
+// одна ссылка «Клиенты» без подменю (salesMenu.test.tsx).
 const mocks = vi.hoisted(() => ({ user: null as any }))
 
 vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user, logout: () => {} }) }))
@@ -101,6 +102,19 @@ describe('боковое меню — «База клиентов»', () => {
     mocks.user = SALES
     renderSidebar('/')
     expect(screen.getByRole('link', { name: 'Клиенты' })).toHaveAttribute('href', '/clients')
+    expect(hrefs()).not.toContain('/clients/samad')
+  })
+
+  // Решение владельца 25.12.2026: у менеджера короткое меню — «Клиенты» одной
+  // ссылкой, без подменю баз (переключатель WeBrand | Samad — на самой странице).
+  it('менеджер продаж с Samad: одна ссылка «Клиенты», подсвечена и на базе Samad', () => {
+    mocks.user = userOf('sales_manager_smm', ['samad.clients'])
+    renderSidebar('/clients/samad')
+    const link = screen.getByRole('link', { name: 'Клиенты' })
+    expect(link).toHaveAttribute('href', '/clients')
+    expect(link).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('button', { name: /Клиенты|База клиентов/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('База Samad')).not.toBeInTheDocument()
     expect(hrefs()).not.toContain('/clients/samad')
   })
 

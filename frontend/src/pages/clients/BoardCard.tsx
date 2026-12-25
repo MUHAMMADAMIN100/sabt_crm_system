@@ -12,7 +12,7 @@ import { BASE_FEATURES, useLeadBase } from '@/components/sales/leadBase'
  * ответственного и кнопка «→» на следующий этап. Перетаскивание на
  * компьютере — только дополнение: этап всегда можно сменить кнопкой.
  */
-export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable, onDragStart, onDragEnd, dragging }: {
+export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable, onDragStart, onDragEnd, dragging, calm }: {
   lead: SalesLead
   onOpen: (lead: SalesLead) => void
   onAdvance: (lead: SalesLead) => void
@@ -21,6 +21,9 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
   onDragStart: (lead: SalesLead) => void
   onDragEnd: () => void
   dragging: boolean
+  /** Решение владельца 25.12.2026: у менеджера продаж без красного и жёлтого —
+   *  прошедший шаг и лид без шага «Не определено» спокойной меткой. */
+  calm?: boolean
 }) {
   const status = normalizeStatus(lead.status)
   const active = isActive(status)
@@ -45,7 +48,7 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
       className={clsx(
         'flex rounded-lg border border-surface-200 bg-surface-50 transition-colors hover:border-surface-400 dark:border-surface-700 dark:bg-surface-800 dark:hover:border-surface-500',
         lead.onHold && 'opacity-70',
-        lead.callRequested && 'border-l-4 border-l-amber-500',
+        lead.callRequested && (calm ? 'border-l-4 border-l-surface-400' : 'border-l-4 border-l-amber-500'),
         dragging && 'opacity-40',
       )}
     >
@@ -54,18 +57,25 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
         {meta && <p className="mt-0.5 truncate text-xs text-surface-500 dark:text-surface-400">{meta}</p>}
         {potential > 0 && <p className="mt-1 text-xs font-semibold tabular-nums text-surface-800 dark:text-surface-100">{formatMoney(potential)}</p>}
         {active && (
-          <span className={clsx('mt-2 inline-flex max-w-full rounded-md px-1.5 py-0.5 text-[11px] font-medium', ACTION_TONE_CLASS[action.tone])}>
-            <span className="truncate">{action.tone === 'none' ? 'Нет шага' : action.label}</span>
-          </span>
+          calm ? (
+            <span className={clsx('mt-2 inline-flex max-w-full rounded-md px-1.5 py-0.5 text-[11px] font-medium', ACTION_TONE_CLASS.wait)}>
+              <span className="truncate">{action.tone === 'late' || action.tone === 'none' ? 'Не определено' : action.label}</span>
+            </span>
+          ) : (
+            <span className={clsx('mt-2 inline-flex max-w-full rounded-md px-1.5 py-0.5 text-[11px] font-medium', ACTION_TONE_CLASS[action.tone])}>
+              <span className="truncate">{action.tone === 'none' ? 'Нет шага' : action.label}</span>
+            </span>
+          )
         )}
         {status === 'lost' && (
-          <p className="mt-1 text-[11px] text-red-600 dark:text-red-300">{lostReasonLabel(lead.lostReason)}</p>
+          <p className={clsx('mt-1 text-[11px]', calm ? 'text-surface-500 dark:text-surface-400' : 'text-red-600 dark:text-red-300')}>{lostReasonLabel(lead.lostReason)}</p>
         )}
         {(lead.onHold || lead.callRequested) && (
           <span className="mt-1.5 flex flex-wrap gap-1">
             {lead.onHold && <span className="rounded bg-surface-200 px-1.5 py-0.5 text-[10px] font-semibold text-surface-700 dark:bg-surface-700 dark:text-surface-200">На паузе</span>}
             {lead.callRequested && (
-              <span className="inline-flex items-center gap-1 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-800/50 dark:text-amber-200">
+              <span className={clsx('inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold',
+                calm ? 'bg-surface-200 text-surface-700 dark:bg-surface-700 dark:text-surface-200' : 'bg-amber-200 text-amber-900 dark:bg-amber-800/50 dark:text-amber-200')}>
                 <PhoneCall size={10} aria-hidden="true" /> Позвонить
               </span>
             )}

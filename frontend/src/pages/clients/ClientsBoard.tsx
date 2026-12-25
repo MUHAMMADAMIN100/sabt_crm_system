@@ -15,7 +15,7 @@ const COLUMNS: StageMeta[] = [...FUNNEL_STAGES, LOST_STAGE]
  * В шапке колонки — число, сумма и вероятность этапа. На телефоне колонки
  * листаются вбок с примагничиванием.
  */
-export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove, desktop, pinId }: {
+export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove, desktop, pinId, calm }: {
   items: SalesLead[]
   onOpen: (lead: SalesLead) => void
   onAdvance: (lead: SalesLead) => void
@@ -25,6 +25,8 @@ export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove
   desktop: boolean
   /** Только что созданный лид — первым в своей колонке (05.12.2026). */
   pinId?: string | null
+  /** Менеджер продаж: карточки без красного и жёлтого (25.12.2026). */
+  calm?: boolean
 }) {
   const [dragged, setDragged] = useState<SalesLead | null>(null)
   const [over, setOver] = useState<LeadStatus | null>(null)
@@ -114,6 +116,7 @@ export default function ClientsBoard({ items, onOpen, onAdvance, onDrop, canMove
                       onDragStart={setDragged}
                       onDragEnd={() => { setDragged(null); setOver(null) }}
                       dragging={dragged?.id === l.id}
+                      calm={calm}
                     />
                   </li>
                 ))}

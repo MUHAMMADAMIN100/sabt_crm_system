@@ -29,6 +29,34 @@ export function isSalesUser(user: { role?: string | null; secondaryRole?: string
  *  остальное — в прежнем порядке. */
 export const SALES_NAV_ORDER = ['/', '/clients', '/direct', '/calendar']
 
+/** Короткое меню менеджера продаж (решение владельца 25.12.2026: «оставляем
+ *  только Сегодня, Клиенты, Директ и Календарь»): ровно SALES_NAV_ORDER, без
+ *  «Ещё»; уведомления — маленький колокольчик (NotifBell), не пункт меню.
+ *  Права не меняются: остальные разделы открываются по прямой ссылке.
+ *  Только «чистому» менеджеру — основная роль продаж и вторая (если есть)
+ *  тоже продажи: у SMM-специалиста со второй ролью продаж «СММ» не пропадает. */
+export function isSalesMenuUser(user: { role?: string | null; secondaryRole?: string | null } | null | undefined): boolean {
+  const sales = SALES_ROLES as readonly string[]
+  if (!user || !sales.includes(user.role || '')) return false
+  return !user.secondaryRole || sales.includes(user.secondaryRole)
+}
+
+/** Непрочитанные уведомления — число у пункта «Уведомления» и у колокольчика
+ *  менеджера (25.12.2026). Ключ тот же, что сбрасывает страница уведомлений
+ *  и сокет ('notification'), поэтому запрос у меню и колокольчика один. */
+export function useNotifUnread(): number {
+  const user = useAuthStore(s => s.user)
+  const { data: notifCount } = useQuery({
+    queryKey: ['unread-count'],
+    queryFn: notificationsApi.unreadCount,
+    enabled: !!user && !user.vacation,
+    staleTime: 30_000,
+    refetchInterval: 120_000,
+  })
+  // Сервер отдаёт {count}; на всякий случай понимаем и голое число (15.11.2026).
+  return Math.max(0, Number(typeof notifCount === 'number' ? notifCount : notifCount?.count) || 0)
+}
+
 /** «Продажи» (аналитика, заявки, нормы) — основатель и директора направлений
  *  (21.11.2026: админу раздел закрыт). */
 const SALES_ANALYTICS_ROLES = ['founder', 'smm_director', 'dev_director']
@@ -55,16 +83,7 @@ export function useNavItems(): NavItem[] {
   // Хуки — до раннего выхода: порядок хуков не должен зависеть от отпуска.
   const directUnread = useDirectUnread()
   // Непрочитанные уведомления — число у пункта «Уведомления» (15.11.2026).
-  // Ключ тот же, что сбрасывает страница уведомлений и сокет ('notification').
-  const { data: notifCount } = useQuery({
-    queryKey: ['unread-count'],
-    queryFn: notificationsApi.unreadCount,
-    enabled: !!user && !user.vacation,
-    staleTime: 30_000,
-    refetchInterval: 120_000,
-  })
-  // Сервер отдаёт {count}; на всякий случай понимаем и голое число (15.11.2026).
-  const notifUnread = Math.max(0, Number(typeof notifCount === 'number' ? notifCount : notifCount?.count) || 0)
+  const notifUnread = useNotifUnread()
   // «Ждут вашей проверки» — число у пункта «Задачи» (17.11.2026). Кабинет
   // поручений есть у всех, кроме основателя (пункта нет) и руководителей
   // разработки (у них полный список задач без проверки). Обновляется и по
@@ -174,7 +193,12 @@ export function useNavItems(): NavItem[] {
     return userCan(user, item.permission)
   })
   if (!isSales) return visible
+  // «Клиенты» у менеджера только с базой Samad — пункт /clients/samad: в порядке
+  // и в коротком меню он стоит на месте «Клиентов».
+  const slot = (to: string) => (to === '/clients/samad' ? '/clients' : to)
+  // Решение владельца 25.12.2026: «чистому» менеджеру — только четыре раздела.
+  const list = isSalesMenuUser(user) ? visible.filter(item => SALES_NAV_ORDER.includes(slot(item.to))) : visible
   // Менеджеру продаж — свой порядок; сортировка устойчивая, прочее как было.
-  const rank = (to: string) => { const i = SALES_NAV_ORDER.indexOf(to); return i < 0 ? SALES_NAV_ORDER.length : i }
-  return visible.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item.to) - rank(b.item.to) || a.i - b.i).map(x => x.item)
+  const rank = (to: string) => { const i = SALES_NAV_ORDER.indexOf(slot(to)); return i < 0 ? SALES_NAV_ORDER.length : i }
+  return list.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item.to) - rank(b.item.to) || a.i - b.i).map(x => x.item)
 }

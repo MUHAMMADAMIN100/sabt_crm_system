@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, Suspense } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import BottomNav from './BottomNav'
+import SalesTopBar from './SalesTopBar'
 import ImpersonationBanner from './ImpersonationBanner'
 import PageErrorBoundary from './PageErrorBoundary'
 import { ChangePasswordSection } from '@/components/profile/SecuritySection'
@@ -135,6 +136,10 @@ export default function Layout() {
       >
         {/* «Войти как»: основатель/админ в кабинете сотрудника — видно всегда. */}
         <ImpersonationBanner />
+        {/* Менеджер продаж на телефоне (25.12.2026): «Ещё» внизу нет — колокольчик
+            и аватар (профиль, смена, выход) в тонкой полосе сверху. Остальным
+            ролям компонент ничего не рисует. В открытом чате «Директа» — без неё. */}
+        {!directChatOpen && <SalesTopBar />}
         {/* На телефоне навигация снизу: три раздела, «Ещё» и кнопка создания.
             Кнопка-гамбургер в углу больше не нужна. */}
         {!directChatOpen && <BottomNav />}

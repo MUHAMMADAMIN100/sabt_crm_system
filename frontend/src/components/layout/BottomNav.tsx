@@ -13,7 +13,7 @@ import { Avatar } from '@/components/ui'
 import { tasksApi } from '@/services/api.service'
 import { invalidateSales } from '@/lib/salesQueries'
 import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
-import { useNavItems, isSalesUser } from './navItems'
+import { useNavItems, isSalesUser, isSalesMenuUser } from './navItems'
 import { GAME_SUBNAV, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 import { useHistoryOverlay } from '@/lib/navMemory'
@@ -40,6 +40,10 @@ const PINNED = 3
  * Менеджер продаж (основной или второй ролью, 15.11.2026): «Сегодня ·
  * Клиенты · + · Директ · Ещё» (порядок задаёт navItems), «СММ» — в «Ещё»;
  * «+» открывает шторку «Новый лид / Записать звонок / Назначить встречу».
+ *
+ * Решение владельца 25.12.2026: у «чистого» менеджера (isSalesMenuUser) —
+ * «Сегодня · Клиенты · + · Директ · Календарь», без «Ещё». Уведомления,
+ * профиль, смена и «Выйти» — в полосе сверху (SalesTopBar).
  */
 export default function BottomNav() {
   const user = useAuthStore(s => s.user)
@@ -79,8 +83,11 @@ export default function BottomNav() {
     navigate(to, { replace })
   }
 
-  const pinned = items.slice(0, PINNED)
-  const rest = items.slice(PINNED)
+  // Короткое меню менеджера (25.12.2026): все четыре раздела на панели, «Ещё» нет.
+  const shortMenu = isSalesMenuUser(user)
+  const pinnedCount = shortMenu ? 4 : PINNED
+  const pinned = items.slice(0, pinnedCount)
+  const rest = items.slice(pinnedCount)
 
   // Закрываем всё при переходе: иначе лист остаётся открытым над новой страницей.
   useEffect(() => {
@@ -528,12 +535,14 @@ export default function BottomNav() {
 
         {right.map(renderTab)}
 
-        <button type="button" onClick={() => { setFan(false); setMore(v => !v) }} aria-expanded={more} aria-label="Ещё разделы"
-          className={clsx(tabCls, more ? 'text-white' : 'text-white/45')}>
-          {more && <span className="absolute top-0.5 w-9 h-[26px] rounded-[9px] bg-primary-500/20" />}
-          <span className="relative"><MoreHorizontal size={20} /></span>
-          <span className="relative max-w-full truncate px-0.5 text-[11px] font-semibold">Ещё</span>
-        </button>
+        {!shortMenu && (
+          <button type="button" onClick={() => { setFan(false); setMore(v => !v) }} aria-expanded={more} aria-label="Ещё разделы"
+            className={clsx(tabCls, more ? 'text-white' : 'text-white/45')}>
+            {more && <span className="absolute top-0.5 w-9 h-[26px] rounded-[9px] bg-primary-500/20" />}
+            <span className="relative"><MoreHorizontal size={20} /></span>
+            <span className="relative max-w-full truncate px-0.5 text-[11px] font-semibold">Ещё</span>
+          </button>
+        )}
       </nav>
 
       {/* Окна действий «+» менеджера продаж. Каждое — в своей границе

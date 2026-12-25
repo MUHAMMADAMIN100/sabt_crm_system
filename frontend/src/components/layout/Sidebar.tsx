@@ -13,7 +13,8 @@ import {
   Activity, KanbanSquare, Car, Network, Target, Building2,
 } from 'lucide-react'
 import clsx from 'clsx'
-import { useNavItems } from './navItems'
+import { useNavItems, isSalesMenuUser, useNotifUnread } from './navItems'
+import { NotifBell } from './SalesTopBar'
 import { GAME_SUBNAV, gameLinkActive, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 
@@ -162,6 +163,11 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
 
   // Пункты и правила видимости — из общего модуля (их же берёт нижняя панель).
   const filtered = useNavItems()
+  // Короткое меню менеджера продаж (решение владельца 25.12.2026): четыре
+  // раздела, «Клиенты» без подменю баз (переключатель WeBrand | Samad — на
+  // самой странице), уведомления — колокольчик в строке профиля.
+  const salesMenu = isSalesMenuUser(user)
+  const notifUnread = useNotifUnread()
 
   // Навбар основателя: основные пункты на виду, остальные — под кнопкой «Ещё».
   // Прочие роли видят полный список без изменений.
@@ -330,7 +336,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
             }
             // «СММ» / «Разработка» / «Сотрудники» / «Игра» / «База клиентов» —
             // раскрывающиеся разделы с подпунктами. Один блок на все.
-            const subs = SECTION_SUBNAV[item.to]?.filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz })))
+            const subs = (salesMenu && item.to === '/clients' ? undefined : SECTION_SUBNAV[item.to])?.filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz })))
             if (subs && (subs.length > 1 || !SECTION_NEEDS_TWO.has(item.to))) {
               const isSecActive = sectionActive(item.to)
               const isSecOpen = !!openSections[item.to]
@@ -472,6 +478,9 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                 </p>
               </div>
             </NavLink>
+            {/* Колокольчик менеджера (25.12.2026) — и в свёрнутом меню: пункта
+                «Уведомления» у него нет. */}
+            {salesMenu && !user.vacation && <NotifBell count={notifUnread} onClick={handleNavClick} />}
             {open && (
               <div className="flex items-center gap-0.5 shrink-0">
                 <button
