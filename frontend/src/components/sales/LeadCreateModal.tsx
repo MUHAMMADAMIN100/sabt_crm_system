@@ -14,6 +14,8 @@ import {
   contactInfoOf, daysFromNow, dateInput, errorText, isTopRole, joinLocal, splitLocal,
 } from './leadUtils'
 import DuplicateNotice, { type DuplicateItem } from './DuplicateNotice'
+import SalesLeadCreateForm from './SalesLeadCreateForm'
+import { isSalesMenuUser } from '@/components/layout/navItems'
 import { BASE_FEATURES, BASE_FORM, leadApiOf, leadHref, useLeadBase } from './leadBase'
 
 /**
@@ -27,11 +29,16 @@ export default function LeadCreateModal({ open, onClose, initial, onCreated }: {
   initial?: Partial<SalesLead>
   onCreated?: (lead: SalesLead) => void
 }) {
+  // Решение владельца 25.12.2026: у менеджера продаж — короткая форма
+  // (источник кнопками, первый шаг сразу); у руководства — прежняя.
+  const sales = isSalesMenuUser(useAuthStore(s => s.user))
   return (
     <Modal open={open} onClose={onClose} title="Новый лид" size="lg" closeOnBackdropClick={false}>
       {/* Форма живёт, пока окно на экране (и во время анимации закрытия);
           при следующем открытии — чистая. */}
-      <CreateForm initial={initial} onClose={onClose} onCreated={onCreated} />
+      {sales
+        ? <SalesLeadCreateForm initial={initial} onClose={onClose} onCreated={onCreated} />
+        : <CreateForm initial={initial} onClose={onClose} onCreated={onCreated} />}
     </Modal>
   )
 }

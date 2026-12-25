@@ -10,7 +10,7 @@ import { CALL_OUTCOMES, CALL_RESULTS, lostReasonLabel, stageMeta } from '@/lib/s
 import type { LeadEvent, LeadEventKind } from '@/types/sales'
 import { afterLeadChange } from '../salesHooks'
 import { errorText, formatAt, formatMoney, relTime } from '../leadUtils'
-import Section from './Section'
+import Section, { LinkButton } from './Section'
 import { leadApiOf, leadKeysOf, useLeadBase } from '../leadBase'
 
 const ICON: Record<LeadEventKind, typeof Plus> = {
@@ -103,11 +103,14 @@ function describe(e: LeadEvent): { title: string; detail?: string; link?: { to: 
  * (GET /sales/leads/:id/events) и комментарий. Каждое действие — звонок,
  * письмо, этап, передача — видно с автором и временем.
  */
-export default function LeadHistory({ leadId, canAct = true }: {
+export default function LeadHistory({ leadId, canAct = true, compact = false }: {
   leadId: string
   /** false — лид коллеги открыт для чтения: комментарий сервер не примет
    *  (403), поэтому поле не показываем (27.11.2026). */
   canAct?: boolean
+  /** Карточка менеджера (решение владельца 25.12.2026): три последние записи
+   *  и «Вся история»; поле комментария — по ссылке «Заметка». */
+  compact?: boolean
 }) {
   const qc = useQueryClient()
   // База экрана (19.12.2026): история и комментарии — по адресам своей базы.
@@ -115,6 +118,7 @@ export default function LeadHistory({ leadId, canAct = true }: {
   const eventsKey = leadKeysOf(base).events(leadId)
   const [text, setText] = useState('')
   const [all, setAll] = useState(false)
+  const [noteOpen, setNoteOpen] = useState(false)
   const q = useQuery({ queryKey: eventsKey, queryFn: () => leadApiOf(base).events(leadId) })
 
   const add = useMutation({
@@ -122,26 +126,34 @@ export default function LeadHistory({ leadId, canAct = true }: {
     onSuccess: ev => {
       qc.setQueryData<LeadEvent[]>(eventsKey, old => [ev, ...(old || [])])
       setText('')
+      setNoteOpen(false)
       afterLeadChange(qc, null, base)
     },
     onError: (e: any) => toast.error(errorText(e, 'Комментарий не добавлен')),
   })
 
   const events = q.data || []
-  const shown = all ? events : events.slice(0, 20)
+  const shown = all ? events : events.slice(0, compact ? 3 : 20)
+  const showForm = canAct && (!compact || noteOpen)
 
   return (
-    <Section title="История">
-      {canAct && (
+    <Section
+      title="История"
+      action={compact && canAct && !noteOpen ? <LinkButton onClick={() => setNoteOpen(true)}>Заметка</LinkButton> : undefined}
+    >
+      {showForm && (
       <form onSubmit={e => { e.preventDefault(); if (text.trim()) add.mutate() }} className="mb-4 flex items-end gap-2">
         <div className="min-w-0 flex-1">
           <label htmlFor={`comment-${leadId}`} className="sr-only">Комментарий</label>
           <textarea id={`comment-${leadId}`} rows={1} maxLength={2000} className="input min-h-[44px] resize-y" value={text}
-            onChange={e => setText(e.target.value)} placeholder="Комментарий для истории" />
+            onChange={e => setText(e.target.value)} placeholder="Комментарий для истории" autoFocus={compact} />
         </div>
         <button type="submit" disabled={!text.trim() || add.isPending} className="btn-secondary min-h-[44px] shrink-0">
           {add.isPending ? 'Отправка…' : 'Добавить'}
         </button>
+        {compact && (
+          <button type="button" onClick={() => { setNoteOpen(false); setText('') }} className="btn-ghost min-h-[44px] shrink-0">Отмена</button>
+        )}
       </form>
       )}
 
@@ -185,11 +197,16 @@ export default function LeadHistory({ leadId, canAct = true }: {
               )
             })}
           </ol>
-          {!all && events.length > shown.length && (
+          {!all && events.length > shown.length && (compact ? (
+            <button type="button" onClick={() => setAll(true)}
+              className="mt-2 inline-flex min-h-[40px] items-center text-sm font-medium text-primary-700 hover:underline dark:text-primary-300 max-lg:min-h-[44px]">
+              Вся история
+            </button>
+          ) : (
             <button type="button" onClick={() => setAll(true)} className="btn-ghost mt-3 min-h-[44px] w-full">
               Показать ещё {events.length - shown.length}
             </button>
-          )}
+          ))}
         </>
       )}
     </Section>

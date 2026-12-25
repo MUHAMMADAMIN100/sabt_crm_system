@@ -23,6 +23,8 @@ import MeetingResultSheet from './MeetingResultSheet'
 import MeetingScheduleModal from './MeetingScheduleModal'
 import LostReasonModal from './LostReasonModal'
 import HandoffModal from './HandoffModal'
+import SalesLeadCard from './drawer/SalesLeadCard'
+import { isSalesMenuUser } from '@/components/layout/navItems'
 import { ClientForm } from './ClientForm'
 import { useLeadUpdate } from './salesHooks'
 import { formatMoney } from './leadUtils'
@@ -120,6 +122,11 @@ function DrawerBody({ leadId, titleId, onClose }: { leadId: string; titleId: str
       </div>
     )
   }
+
+  // Решение владельца 25.12.2026: у менеджера продаж — простая карточка
+  // («Записать итог» вместо четырёх кнопок, этап меняется сам, редкое в «⋯»).
+  // У основателя и руководителей — прежняя карточка ниже.
+  if (isSalesMenuUser(me)) return <SalesLeadCard lead={lead} titleId={titleId} onClose={onClose} />
 
   const canAct = canWorkLeadIn(base, me, lead)
   const meta = [lead.sphere, lead.leadSource].filter(Boolean).join(' · ')

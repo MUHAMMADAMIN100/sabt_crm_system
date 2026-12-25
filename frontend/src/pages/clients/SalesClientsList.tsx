@@ -1,8 +1,11 @@
+import { useState } from 'react'
 import clsx from 'clsx'
 import { Bot, Phone } from 'lucide-react'
 import { stageMeta } from '@/lib/salesStages'
 import type { SalesLead } from '@/types/sales'
 import { phoneHref } from '@/components/sales/leadUtils'
+import ResultSheet from '@/components/sales/ResultSheet'
+import { useLeadBase } from '@/components/sales/leadBase'
 import { salesStepOf } from './salesList'
 
 /**
@@ -15,20 +18,28 @@ import { salesStepOf } from './salesList'
  * Внизу «Показано X из N» и «Показать ещё» вместо номеров страниц.
  */
 export default function SalesClientsList({
-  items, total, fetching, freshId, onOpen, onCall, hasMore, onMore, loadingMore,
+  items, total, fetching, freshId, onOpen, hasMore, onMore, loadingMore,
 }: {
   items: SalesLead[]
   total: number
   fetching: boolean
   freshId?: string | null
   onOpen: (lead: SalesLead) => void
-  onCall: (lead: SalesLead) => void
+  /** Больше не используется: звонок открывает «Записать итог» здесь же (25.12.2026). */
+  onCall?: (lead: SalesLead) => void
   hasMore: boolean
   onMore: () => void
   loadingMore: boolean
 }) {
+  // Решение владельца 25.12.2026: звонок из списка открывает «Записать итог»
+  // (тип «Звонок» уже выбран) — то же окно, что в карточке клиента.
+  const base = useLeadBase()
+  const [resultLead, setResultLead] = useState<SalesLead | null>(null)
   return (
     <div className={clsx('transition-opacity', fetching && !loadingMore && 'opacity-70')}>
+      {resultLead && (
+        <ResultSheet lead={resultLead} base={base} initialKind="call" onClose={() => setResultLead(null)} onDone={() => setResultLead(null)} />
+      )}
       {/* Компьютер — таблица */}
       <div className="card hidden overflow-x-auto p-0 lg:block">
         <table className="w-full text-sm">
@@ -72,7 +83,7 @@ export default function SalesClientsList({
                     {step.text}
                   </td>
                   <td className="w-14 px-3 py-2 text-right align-middle">
-                    <button type="button" onClick={() => onCall(l)} aria-label={`Записать звонок: ${l.name}`} title="Звонок"
+                    <button type="button" onClick={() => setResultLead(l)} aria-label={`Записать итог звонка: ${l.name}`} title="Звонок"
                       className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-surface-300 text-surface-600 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700">
                       <Phone size={16} aria-hidden="true" />
                     </button>
@@ -104,15 +115,15 @@ export default function SalesClientsList({
               </button>
               <span className="shrink-0 pr-3">
                 {l.contactPhone ? (
-                  // Набираем номер и сразу открываем «Записать звонок» — вернулись
+                  // Набираем номер и сразу открываем «Записать итог» — вернулись
                   // из разговора, итог под рукой (как было до упрощения).
-                  <a href={phoneHref(l.contactPhone)} onClick={() => window.setTimeout(() => onCall(l), 400)}
+                  <a href={phoneHref(l.contactPhone)} onClick={() => window.setTimeout(() => setResultLead(l), 400)}
                     aria-label={`Позвонить: ${l.name}`}
                     className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-surface-300 text-primary-700 hover:bg-surface-100 dark:border-surface-600 dark:text-primary-300 dark:hover:bg-surface-700">
                     <Phone size={18} aria-hidden="true" />
                   </a>
                 ) : (
-                  <button type="button" onClick={() => onCall(l)} aria-label={`Записать звонок: ${l.name}`}
+                  <button type="button" onClick={() => setResultLead(l)} aria-label={`Записать итог звонка: ${l.name}`}
                     className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-surface-300 text-surface-600 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-300 dark:hover:bg-surface-700">
                     <Phone size={18} aria-hidden="true" />
                   </button>

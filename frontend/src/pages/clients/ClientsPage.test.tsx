@@ -115,9 +115,11 @@ describe('Карточка лида по базе', () => {
     expect(await screen.findByRole('heading', { name: 'ЖК «Сомон»' })).toBeInTheDocument()
     await waitFor(() => expect(urls()).toEqual(expect.arrayContaining(['/samad-clients/L1', '/samad-clients/leads/L1/events'])))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Выиграно' }))
+    // У менеджера простая карточка (25.12.2026): «Выиграно» — в «⋯ → Сменить этап».
+    fireEvent.click(screen.getByRole('button', { name: 'Действия с клиентом' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Сменить этап' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Выиграно' }))
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith('/samad-clients/L1', { status: 'won' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Выиграно' })).not.toBeInTheDocument())
     expect(screen.queryByText('Передать в работу')).not.toBeInTheDocument()
     expect(urls().filter(u => !u.startsWith('/samad-clients'))).toEqual([])
   })

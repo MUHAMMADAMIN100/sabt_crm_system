@@ -11,6 +11,12 @@ import { leadApiOf, useLeadBase } from '../leadBase'
 type Me = { id: string; role?: string | null; secondaryRole?: string | null } | null
 type Candidate = { id: string; name: string; dir: 'smm' | 'development' | null }
 
+/** Можно ли передать лид (то же правило, что у кнопки «Передать»): в Samad —
+ *  любому с доступом, в WeBrand — руководству и владельцу лида. */
+export function canTransferLeadIn(samad: boolean, me: Me, lead: Pick<SalesLead, 'ownerId'>): boolean {
+  return samad || isTopRole(me) || (!!me && lead.ownerId === me.id)
+}
+
 /**
  * «Ведёте вы / ведёт X» + «Передать» / «Взять себе» (15.11.2026).
  * МП передаёт свой лид менеджеру своего направления, руководство — любому
@@ -20,16 +26,25 @@ type Candidate = { id: string; name: string; dir: 'smm' | 'development' | null }
  * любой с доступом; кандидаты — /samad-clients/owners (основатель и все с
  * правом samad.clients), без направлений.
  */
-export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) {
+export default function OwnerControl({ lead, me, compact = false, pickOnly = false, onDone }: {
+  lead: SalesLead
+  me: Me
+  /** Без кнопки «Передать» в строке (карточка менеджера, 25.12.2026: она в «⋯»). */
+  compact?: boolean
+  /** Только список «Кому передать», сразу открытый (пункт «Передать коллеге»). */
+  pickOnly?: boolean
+  /** Список закрыт — отменой или после передачи. */
+  onDone?: () => void
+}) {
   const qc = useQueryClient()
   const base = useLeadBase()
   const samad = base === 'samad'
   const top = isTopRole(me)
   const myDir = salesDirectionOf(me)
   const mine = !!me && lead.ownerId === me.id
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState(pickOnly)
   const [target, setTarget] = useState('')
-  const canTransfer = samad || top || mine
+  const canTransfer = canTransferLeadIn(samad, me, lead)
   const canClaim = !lead.ownerId && (samad || (!!myDir && (!lead.direction || lead.direction === myDir)))
 
   const empQ = useQuery({
@@ -78,7 +93,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
     const to = candidates.find(c => c.id === target)
     if (!to) return
     update.mutate({ id: lead.id, data: { ownerId: to.id } }, {
-      onSuccess: () => { toast.success(`Лид передан: ${to.name}`); setPicking(false); setTarget('') },
+      onSuccess: () => { toast.success(`Лид передан: ${to.name}`); setPicking(false); setTarget(''); onDone?.() },
     })
   }
 
@@ -86,9 +101,10 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
 
   return (
     <div className="mt-1.5">
+      {!pickOnly && (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-surface-600 dark:text-surface-300">
         <span>{who}</span>
-        {!picking && canTransfer && (
+        {!picking && canTransfer && !compact && (
           <button type="button" onClick={() => setPicking(true)}
             className="inline-flex min-h-[36px] items-center rounded-md px-2 text-xs font-medium text-primary-700 hover:bg-surface-100 dark:text-primary-300 dark:hover:bg-surface-700 max-lg:min-h-[44px]">
             {lead.ownerId ? 'Передать' : 'Назначить'}
@@ -101,6 +117,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
           </button>
         )}
       </div>
+      )}
       {picking && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <label htmlFor={`owner-${lead.id}`} className="sr-only">Кому передать</label>
@@ -114,7 +131,7 @@ export default function OwnerControl({ lead, me }: { lead: SalesLead; me: Me }) 
           <button type="button" onClick={transfer} disabled={!target || update.isPending} className="btn-primary min-h-[44px]">
             {update.isPending ? 'Передаём…' : 'Передать'}
           </button>
-          <button type="button" onClick={() => { setPicking(false); setTarget('') }} className="btn-ghost min-h-[44px]">Отмена</button>
+          <button type="button" onClick={() => { setPicking(false); setTarget(''); onDone?.() }} className="btn-ghost min-h-[44px]">Отмена</button>
           {listQ.isError && <p className="w-full text-xs text-red-600 dark:text-red-300">{samad ? 'Не удалось загрузить список сотрудников' : 'Не удалось загрузить список менеджеров'}</p>}
         </div>
       )}

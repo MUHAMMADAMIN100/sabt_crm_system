@@ -70,10 +70,11 @@ describe('боковое меню менеджера продаж — четыр
   it('основатель: меню прежнее — «Ещё» на месте, уведомления пунктом внутри', () => {
     mocks.user = userOf('founder')
     renderSidebar()
-    expect(menuHrefs()).toContain('/calendar')
     expect(screen.getByRole('button', { name: /Финансы/ })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Уведомления' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Ещё/ }))
+    // У основателя «Календарь» под «Ещё» (FOUNDER_CORE) — виден после раскрытия.
+    expect(menuHrefs()).toContain('/calendar')
     expect(within(screen.getByRole('navigation')).getByRole('link', { name: 'Уведомления' })).toHaveAttribute('href', '/notifications')
   })
 })

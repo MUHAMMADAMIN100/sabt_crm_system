@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { calendarApi, projectsApi, tasksApi, employeesApi, clientsApi } from '@/services/api.service'
@@ -11,11 +11,23 @@ import { useTranslation } from '@/i18n'
 import TaskForm from '@/components/tasks/TaskForm'
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, getDay, isSameDay, isToday, isSameMonth, subDays, addDays, startOfWeek, endOfWeek, addWeeks, subWeeks } from 'date-fns'
 import { ru } from 'date-fns/locale'
-import { ChevronLeft, ChevronRight, ChevronDown, Plus, X, User, Calendar as CalIcon, Flag, FolderKanban, Edit, Trash2, Lock, Briefcase, Globe, Check, Users as UsersIcon, ClipboardList, MapPin, Wallet, Phone } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronDown, Plus, X, User, Calendar as CalIcon, Flag, FolderKanban, Edit, Trash2, Lock, Briefcase, Globe, Check, Users as UsersIcon, ClipboardList, MapPin, Wallet, Phone, CalendarPlus } from 'lucide-react'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import { useUrlState } from '@/lib/urlState'
 import { STATE_TONE } from '@/lib/salesStages'
+import { clientBasesOf } from '@/lib/permissions'
+import { isSalesMenuUser } from '@/components/layout/navItems'
+import { useIsDesktop } from '@/components/sales/salesHooks'
+import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
+import { phoneHref } from '@/components/sales/leadUtils'
+// Только тип: само окно итога грузится лениво (ниже).
+import type { ResultLead } from '@/components/sales/ResultSheet'
+
+// Окна менеджера продаж (25.12.2026) — грузятся только по нажатию.
+const ResultSheet = lazy(() => import('@/components/sales/ResultSheet'))
+const LeadPickerModal = lazy(() => import('@/components/sales/LeadPickerModal'))
+const MeetingScheduleModal = lazy(() => import('@/components/sales/MeetingScheduleModal'))
 
 // Светофорная палитра: 🟢 старт = успех, 🔴 финиш = закрытие/риск, 🟡 задача = в работе.
 const TYPE_COLORS: Record<string, string> = {
@@ -79,6 +91,31 @@ const SCOPE_LABEL: Record<string, string> = {
 
 type ScopeFilter = '' | 'personal' | 'business' | 'general'
 
+/** Спокойные цвета менеджера продаж (решение владельца 25.12.2026: «ничего
+ *  красного»): просроченная и сегодняшняя оплата выглядят как ожидаемая. */
+const calmEventColor = (e: any): string =>
+  e.type === 'client_payment' && (e.payState === 'late' || e.payState === 'today')
+    ? PAYMENT_COLORS.wait
+    : eventColor(e)
+
+/** Прошло и не сделано (25.12.2026) — у менеджера такое событие бледнее.
+ *  Событие без времени (полночь) считается прошедшим со следующего дня. */
+export function isPastEvent(e: any, now: Date = new Date()): boolean {
+  if (e.status === 'done' || e.payState === 'paid') return false
+  const d = new Date(e.date)
+  if (Number.isNaN(d.getTime())) return false
+  if (d.getHours() === 0 && d.getMinutes() === 0) {
+    const start = new Date(now)
+    start.setHours(0, 0, 0, 0)
+    return d.getTime() < start.getTime()
+  }
+  return d.getTime() < now.getTime()
+}
+
+/** Убирает служебную приставку из названия события клиента. */
+const clientNameOf = (e: any): string =>
+  String(e?.title || '').replace(/^(Встреча|Повторно позвонить):\s*/, '')
+
 /** Тумблер «выполнено / не выполнено» — маленький круглый значок слева от
  *  названия события. Залитый зелёный, если задача done; иначе контурный,
  *  зеленеет при наведении. Рендерится внутри карточки-<button> события,
@@ -138,8 +175,6 @@ export default function CalendarPage() {
   // Edit-режим для founder: клик по своей задаче в календаре открывает
   // ту же FounderQuickTaskForm в режиме редактирования.
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
-  // Режим календаря: месяц или неделя (с часовой сеткой).
-  const [calView, setCalView] = useUrlState('view', 'month', ['month', 'week'] as const)
   // День, для которого открыт модал «все задачи дня» (клик по «+N ещё»).
   const [dayModalDate, setDayModalDate] = useState<Date | null>(null)
   // Час выбранного слота в недельном виде — для префилла времени задачи.
@@ -147,6 +182,30 @@ export default function CalendarPage() {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const user = useAuthStore(s => s.user)
+  // Решение владельца 25.12.2026 (макет «Станет: календарь»): у менеджера
+  // продаж календарь проще — по умолчанию неделя, без фильтра «Тип» и съёмок,
+  // без красного; клик по встрече или звонку — панель «Выбрано» с «Записать
+  // итог»; в шапке «Назначить встречу». У остальных ролей всё как было.
+  const salesMenu = isSalesMenuUser(user)
+  const isDesktop = useIsDesktop()
+  // Режим календаря: месяц или неделя (с часовой сеткой).
+  const [calView, setCalView] = useUrlState('view', salesMenu ? 'week' : 'month', ['month', 'week'] as const)
+  const viewOptions: ReadonlyArray<readonly ['month' | 'week', string]> = salesMenu
+    ? [['week', 'Неделя'], ['month', 'Месяц']]
+    : [['month', 'Месяц'], ['week', 'Неделя']]
+  // Выбранная встреча или звонок клиента (панель «Выбрано»).
+  const [salesSel, setSalesSel] = useState<any | null>(null)
+  // Окно «Записать итог» по выбранному событию.
+  const [resultFor, setResultFor] = useState<{
+    lead: ResultLead
+    kind: 'meeting' | 'call'
+    base: LeadBase
+  } | null>(null)
+  // «Назначить встречу»: сначала выбор клиента, потом дата и время.
+  const [meetPick, setMeetPick] = useState(false)
+  const [meetLead, setMeetLead] = useState<any | null>(null)
+  const bases = user ? clientBasesOf(user as any) : { webrand: true, samad: false }
+  const meetBase: LeadBase = !bases.webrand && bases.samad ? 'samad' : 'webrand'
   // Вторая роль тоже даёт управленческий уровень — зеркально RolesGuard бэка.
   const MANAGER_PLUS_ROLES = ['admin', 'founder', 'smm_director', 'dev_director']
   const isManagerPlus = MANAGER_PLUS_ROLES.includes(user?.role || '') || MANAGER_PLUS_ROLES.includes(user?.secondaryRole || '')
@@ -161,7 +220,8 @@ export default function CalendarPage() {
   // с выбором проекта и без пометки «от основателя».
   const ownTasksCreator = isSalesManager || isPmDev
   // «Общие» у этих ролей скрыты — по старой ссылке ?scope=general покажем «Все».
-  const scopeFilter: ScopeFilter = ownTasksCreator && scopeParam === 'general' ? '' : scopeParam
+  // У менеджера продаж фильтра «Тип» нет (25.12.2026) — показываем всё.
+  const scopeFilter: ScopeFilter = salesMenu ? '' : ownTasksCreator && scopeParam === 'general' ? '' : scopeParam
   // Рядовой сотрудник ведёт в календаре СВОЁ расписание: создаёт задачи и
   // встречи себе. Тип «Личная» зафиксирован, поэтому выбора исполнителя в
   // форме нет — раздавать работу коллегам из календаря по-прежнему могут
@@ -386,8 +446,9 @@ export default function CalendarPage() {
     if (isPersonalView) {
       // МП по продажам — встречи с клиентами из онбординга всегда показываем.
       if (e.type === 'client_meeting' || e.type === 'client_repeat_call') return true
-      // Съёмки — общий график, показываем всем (видеографам в т.ч.).
-      if (e.type === 'shoot') return true
+      // Съёмки — общий график, показываем всем (видеографам в т.ч.), кроме
+      // менеджера продаж (25.12.2026): ему съёмки не нужны.
+      if (e.type === 'shoot') return !salesMenu
       // Оплаты клиентов: сервер отдаёт менеджеру только его проекты.
       if (e.type === 'client_payment') return true
       if (e.type !== 'task') return false
@@ -400,6 +461,10 @@ export default function CalendarPage() {
 
   const eventsForDay = (day: Date) =>
     projectEvents.filter((e: any) => isSameDay(new Date(e.date), day))
+
+  // Цвет события: у менеджера — спокойный, прошедшее бледнее (25.12.2026).
+  const colorOf = (e: any): string =>
+    salesMenu ? clsx(calmEventColor(e), isPastEvent(e) && 'opacity-60') : eventColor(e)
 
   const monthStart = startOfMonth(current)
   const monthEnd = endOfMonth(current)
@@ -436,6 +501,11 @@ export default function CalendarPage() {
   // Открытие события: МП по СММ — переход на подробную страницу задачи;
   // своя задача founder'а → edit-форма; иначе → side drawer.
   const openEvent = (e: any) => {
+    // Менеджер продаж (25.12.2026): встреча или звонок — панель «Выбрано».
+    if (salesMenu && (e.type === 'client_meeting' || e.type === 'client_repeat_call') && e.clientId) {
+      setSalesSel(e)
+      return
+    }
     if ((e.type === 'client_meeting' || e.type === 'client_repeat_call') && e.clientId) {
       // Карточка клиента прямо в календаре — без перехода на Базу клиентов.
       setClientCardId(e.clientId)
@@ -462,6 +532,24 @@ export default function CalendarPage() {
       if (/^https?:\/\//.test(e.link)) window.location.href = e.link
       else navigate(e.link)
     }
+  }
+
+  // «Записать итог» и «Открыть карточку» из панели «Выбрано» (25.12.2026).
+  const recordResult = (e: any, c: any) => {
+    if (!isDesktop) setSalesSel(null)
+    setResultFor({
+      lead: { id: e.clientId, name: c?.name || clientNameOf(e), status: c?.status || e.status || 'new', contactPhone: c?.contactPhone ?? null },
+      kind: e.type === 'client_meeting' ? 'meeting' : 'call',
+      base: e.clientBase === 'samad' ? 'samad' : 'webrand',
+    })
+  }
+  const openLeadCard = (e: any) => {
+    setSalesSel(null)
+    navigate(`${e.clientBase === 'samad' ? '/clients/samad' : '/clients'}?id=${e.clientId}`)
+  }
+  const afterResult = () => {
+    setResultFor(null)
+    qc.invalidateQueries({ queryKey: ['calendar'] })
   }
 
   // Drag handlers — переносим задачу на другой день при drop.
@@ -539,9 +627,11 @@ export default function CalendarPage() {
         <div className="flex items-center gap-3 flex-wrap max-sm:w-full">
           {/* Переключатель режима: Месяц / Неделя */}
           <div className="flex gap-1 bg-surface-100 dark:bg-surface-700 p-1 rounded-full">
-            {([['month', 'Месяц'], ['week', 'Неделя']] as const).map(([v, label]) => (
+            {viewOptions.map(([v, label]) => (
               <button
                 key={v}
+                type="button"
+                aria-pressed={calView === v}
                 onClick={() => setCalView(v)}
                 className={clsx(
                   'px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-full transition-colors',
@@ -584,12 +674,19 @@ export default function CalendarPage() {
           >
             Сегодня
           </button>
+          {/* Менеджер продаж (25.12.2026): встречу назначают прямо отсюда. */}
+          {salesMenu && (
+            <button type="button" onClick={() => setMeetPick(true)} className="btn-primary min-h-[36px] max-sm:min-h-[44px] max-sm:w-full">
+              <CalendarPlus size={16} aria-hidden="true" /> Назначить встречу
+            </button>
+          )}
         </div>
       </div>
 
       {/* Фильтр по типу задачи: Личные / Бизнес / Общие.
           Заменил собой старый фильтр по проектам — для founder/co_founder
           именно эта классификация важна, не проекты. */}
+      {!salesMenu && (
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs font-medium text-surface-500 dark:text-surface-400 mr-1">Тип:</span>
         {[
@@ -612,8 +709,22 @@ export default function CalendarPage() {
           </button>
         ))}
       </div>
+      )}
 
-      {calView === 'week' ? (
+      {/* У менеджера на компьютере справа — панель «Выбрано» (25.12.2026). */}
+      <div className={clsx(salesMenu && isDesktop && 'grid grid-cols-[minmax(0,1fr)_320px] items-start gap-4')}>
+      <div className="min-w-0 space-y-5">
+      {calView === 'week' ? (salesMenu && !isDesktop ? (
+        <SalesDayList
+          weekStart={periodStart}
+          current={current}
+          events={projectEvents}
+          colorOf={colorOf}
+          onPickDay={setCurrent}
+          onEventClick={openEvent}
+          onAddTask={() => handleDayClick(current)}
+        />
+      ) : (
         <WeekView
           weekStart={periodStart}
           events={projectEvents}
@@ -629,8 +740,10 @@ export default function CalendarPage() {
           }}
           canToggle={canToggleTask}
           onToggleStatus={(e) => statusMut.mutate({ id: e.taskId, status: e.status === 'done' ? 'in_progress' : 'done' })}
+          colorOf={colorOf}
+          calm={salesMenu}
         />
-      ) : (
+      )) : (
       <>
       {/* ─── DESKTOP: grid 7 columns (sm and up) ─────────────────── */}
       <div className="hidden sm:block">
@@ -685,7 +798,7 @@ export default function CalendarPage() {
                   {/* Показываем ВСЕ события дня (без «+N ещё»). Ячейка
                       растягивается по высоте под содержимое. */}
                   {dayEvents.map((e: any) => {
-                    const colorClass = eventColor(e)
+                    const colorClass = colorOf(e)
                     // Перетаскивать можно задачи и встречи клиентов.
                     const isDraggable = (e.type === 'task' && !!e.taskId)
                       || (e.type === 'client_meeting' && !!e.clientId)
@@ -777,7 +890,7 @@ export default function CalendarPage() {
                 ) : (
                   <div className="flex flex-col gap-1 w-full">
                     {dayEvents.map((e: any) => {
-                      const colorClass = eventColor(e)
+                      const colorClass = colorOf(e)
                       return (
                         <button
                           key={e.id}
@@ -815,12 +928,18 @@ export default function CalendarPage() {
 
       </>
       )}
+      </div>
+      {salesMenu && isDesktop && (
+        <SalesEventPanel event={salesSel} onRecord={recordResult} onOpenCard={openLeadCard} onClose={() => setSalesSel(null)} />
+      )}
+      </div>
 
       {/* ─── Легенда ───────────────────────────────────────────────
           15.11.2026: значки вместо эмодзи; встреча с клиентом — фиолетовая
           (как на «Сегодня»); менеджеру продаж не показываем то, чего в его
           календаре не бывает («Общая», старт и конец проектов), зато
           показываем оплаты клиентов. */}
+      {salesMenu ? <SalesLegend /> : (
       <div className="card p-3 flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className="text-xs font-semibold text-surface-700 dark:text-surface-200">Легенда:</span>
         <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border bg-surface-100 text-surface-700 dark:bg-surface-900/30 dark:text-surface-300 border-surface-200 dark:border-surface-700">
@@ -859,6 +978,7 @@ export default function CalendarPage() {
           Задачи и встречи можно перетаскивать на другой день
         </span>
       </div>
+      )}
 
       {/* Task create modal */}
       {canCreate && showTaskForm && (
@@ -1081,7 +1201,7 @@ export default function CalendarPage() {
         >
           <div className="space-y-1.5">
             {eventsForDay(dayModalDate).map((e: any) => {
-              const colorClass = eventColor(e)
+              const colorClass = colorOf(e)
               return (
                 <button
                   key={e.id}
@@ -1129,6 +1249,222 @@ export default function CalendarPage() {
           }}
         />
       )}
+
+      {/* Менеджер продаж (25.12.2026): на телефоне панель «Выбрано» — окном. */}
+      {salesMenu && !isDesktop && salesSel && (
+        <Modal open onClose={() => setSalesSel(null)} title={salesSel.type === 'client_meeting' ? 'Встреча с клиентом' : 'Звонок клиенту'} size="md">
+          <SalesEventDetails key={salesSel.id} event={salesSel} onRecord={recordResult} onOpenCard={openLeadCard} />
+        </Modal>
+      )}
+      {resultFor && (
+        <Suspense fallback={null}>
+          <LeadBaseContext.Provider value={resultFor.base}>
+            <ResultSheet
+              lead={resultFor.lead}
+              base={resultFor.base}
+              initialKind={resultFor.kind}
+              onClose={afterResult}
+              onDone={() => { afterResult(); setSalesSel(null) }}
+            />
+          </LeadBaseContext.Provider>
+        </Suspense>
+      )}
+      {meetPick && (
+        <Suspense fallback={null}>
+          <LeadBaseContext.Provider value={meetBase}>
+            <LeadPickerModal
+              open
+              title="С кем встреча?"
+              onClose={() => setMeetPick(false)}
+              onPick={lead => { setMeetPick(false); setMeetLead(lead) }}
+            />
+          </LeadBaseContext.Provider>
+        </Suspense>
+      )}
+      {meetLead && (
+        <Suspense fallback={null}>
+          <LeadBaseContext.Provider value={meetBase}>
+            <MeetingScheduleModal
+              lead={meetLead}
+              onClose={() => { setMeetLead(null); qc.invalidateQueries({ queryKey: ['calendar'] }) }}
+            />
+          </LeadBaseContext.Provider>
+        </Suspense>
+      )}
+    </div>
+  )
+}
+
+// ─── Календарь менеджера продаж (решение владельца 25.12.2026) ─────────
+/** Панель «Выбрано» справа: что за дело, клиент, время, телефон, кто ведёт
+ *  и два действия. Пока ничего не выбрано — короткая подсказка. */
+function SalesEventPanel({ event, onRecord, onOpenCard, onClose }: {
+  event: any | null
+  onRecord: (e: any, c: any) => void
+  onOpenCard: (e: any) => void
+  onClose: () => void
+}) {
+  return (
+    <aside aria-label="Выбрано" className="space-y-3">
+      {event && (
+        <div className="card p-4">
+          <SalesEventDetails key={event.id} event={event} onRecord={onRecord} onOpenCard={onOpenCard} onClose={onClose} />
+        </div>
+      )}
+      <p className="px-1 text-xs leading-relaxed text-surface-500 dark:text-surface-400">
+        Нажмите на встречу или звонок — здесь появятся подробности. Нажмите на свободное время — добавите задачу или встречу. Встречу и задачу можно перетащить на другой день.
+      </p>
+    </aside>
+  )
+}
+
+function SalesEventDetails({ event: e, onRecord, onOpenCard, onClose }: {
+  event: any
+  onRecord: (e: any, c: any) => void
+  onOpenCard: (e: any) => void
+  onClose?: () => void
+}) {
+  const samad = e.clientBase === 'samad'
+  const { data: c, isLoading } = useQuery({
+    queryKey: samad ? ['samad-clients', 'calendar-card', e.clientId] : ['client', e.clientId],
+    queryFn: () => (samad ? samadClientsApi.get(e.clientId) : clientsApi.get(e.clientId)) as Promise<any>,
+  })
+  const meeting = e.type === 'client_meeting'
+  const d = new Date(e.date)
+  const when = `${isToday(d) ? 'Сегодня' : format(d, 'EEEEEE, d MMMM', { locale: ru })}, ${format(d, 'HH:mm')}`
+  const name = c?.name || clientNameOf(e)
+  const phone: string | null = c?.contactPhone || null
+  const owner: string | null = c?.owner?.name || e.assigneeName || null
+  const note: string | null = e.description || c?.nextStep || null
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-surface-500 dark:text-surface-400">
+          {meeting ? <UsersIcon size={14} aria-hidden="true" /> : <Phone size={14} aria-hidden="true" />}
+          {meeting ? 'Встреча с клиентом' : 'Звонок клиенту'}
+        </span>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Закрыть" className="ml-auto -mr-1 flex h-8 w-8 items-center justify-center rounded-lg text-surface-400 hover:bg-surface-100 hover:text-surface-700 dark:hover:bg-surface-700 dark:hover:text-surface-200">
+            <X size={16} />
+          </button>
+        )}
+      </div>
+      <div>
+        <h3 className="text-lg font-bold leading-snug text-surface-900 dark:text-surface-100">{name}</h3>
+        <p className="text-sm text-surface-500 dark:text-surface-400">{when}</p>
+      </div>
+      <ul className="space-y-1.5 text-sm text-surface-700 dark:text-surface-200">
+        {c?.address && (
+          <li className="flex gap-2"><MapPin size={15} className="mt-0.5 shrink-0 text-surface-400" aria-hidden="true" />{c.address}</li>
+        )}
+        {phone && (
+          <li className="flex gap-2">
+            <Phone size={15} className="mt-0.5 shrink-0 text-surface-400" aria-hidden="true" />
+            <a href={phoneHref(phone)} className="text-primary-600 hover:underline dark:text-primary-300">{phone}</a>
+          </li>
+        )}
+        {owner && (
+          <li className="flex gap-2"><User size={15} className="mt-0.5 shrink-0 text-surface-400" aria-hidden="true" />Ведёт {owner}</li>
+        )}
+      </ul>
+      {note && <p className="rounded-lg bg-surface-100 p-3 text-sm text-surface-700 dark:bg-surface-700/50 dark:text-surface-200">{note}</p>}
+      {isLoading && <p className="text-xs text-surface-400">Загрузка…</p>}
+      <div className="space-y-2 pt-1">
+        <button type="button" onClick={() => onRecord(e, c)} className="btn-primary min-h-[40px] w-full max-lg:min-h-[48px]">Записать итог</button>
+        <button type="button" onClick={() => onOpenCard(e)} className="btn-secondary min-h-[40px] w-full max-lg:min-h-[48px]">Открыть карточку</button>
+      </div>
+    </div>
+  )
+}
+
+/** Телефон, вид «Неделя»: полоса дней и дела выбранного дня по времени. */
+function SalesDayList({ weekStart, current, events, colorOf, onPickDay, onEventClick, onAddTask }: {
+  weekStart: Date
+  current: Date
+  events: any[]
+  colorOf: (e: any) => string
+  onPickDay: (d: Date) => void
+  onEventClick: (e: any) => void
+  onAddTask: () => void
+}) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
+  const dayEvents = events
+    .filter((e: any) => isSameDay(new Date(e.date), current))
+    .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime())
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label="Дни недели" className="grid grid-cols-7 gap-1">
+        {days.map(d => {
+          const sel = isSameDay(d, current)
+          return (
+            <button
+              key={d.toISOString()}
+              type="button"
+              aria-pressed={sel}
+              aria-label={format(d, 'EEEE, d MMMM', { locale: ru })}
+              onClick={() => onPickDay(d)}
+              className={clsx(
+                'flex min-h-[52px] flex-col items-center justify-center rounded-xl text-xs transition-colors',
+                sel
+                  ? 'bg-primary-600 text-white'
+                  : isToday(d)
+                    ? 'bg-surface-100 text-surface-900 dark:bg-surface-700 dark:text-white'
+                    : 'text-surface-500 dark:text-surface-400',
+              )}
+            >
+              <span>{format(d, 'EEEEEE', { locale: ru })}</span>
+              <span className="text-base font-semibold tabular-nums">{format(d, 'd')}</span>
+            </button>
+          )
+        })}
+      </div>
+      {dayEvents.length === 0 ? (
+        <p className="card p-6 text-center text-sm text-surface-500 dark:text-surface-400">На этот день дел нет.</p>
+      ) : (
+        <ul className="space-y-2">
+          {dayEvents.map((e: any) => {
+            const d = new Date(e.date)
+            const allDay = d.getHours() === 0 && d.getMinutes() === 0
+            return (
+              <li key={e.id}>
+                <button
+                  type="button"
+                  onClick={() => onEventClick(e)}
+                  className={clsx('flex min-h-[56px] w-full items-center gap-3 rounded-xl border px-3 py-2 text-left', colorOf(e))}
+                >
+                  <span className="w-12 shrink-0 text-sm font-semibold tabular-nums">{allDay ? 'день' : format(d, 'HH:mm')}</span>
+                  {(e.kind === 'meeting' || e.type === 'client_meeting') && <UsersIcon className="shrink-0" size={14} aria-hidden="true" />}
+                  {e.type === 'client_repeat_call' && <Phone className="shrink-0" size={14} aria-hidden="true" />}
+                  <PayMark e={e} size={14} />
+                  <span className={clsx('min-w-0 flex-1 truncate text-sm font-medium', e.status === 'done' && 'line-through')}>{e.title}</span>
+                  {e.status === 'done' && <Check size={15} className="shrink-0 text-emerald-500" aria-label="Сделано" />}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <button type="button" onClick={onAddTask} className="btn-ghost min-h-[44px] w-full">
+        <Plus size={16} aria-hidden="true" /> Задача на этот день
+      </button>
+    </div>
+  )
+}
+
+/** Легенда менеджера — одной строкой, без «Личная / Для бизнеса». */
+function SalesLegend() {
+  const item = (cls: string, label: string) => (
+    <span className="inline-flex items-center gap-1.5 text-xs text-surface-600 dark:text-surface-300">
+      <span className={clsx('inline-block h-3 w-3 rounded-sm border', cls)} aria-hidden="true" />
+      {label}
+    </span>
+  )
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
+      {item(TYPE_COLORS.client_meeting, 'Встреча с клиентом')}
+      {item(TYPE_COLORS.client_repeat_call, 'Звонок клиенту')}
+      {item(PAYMENT_COLORS.wait, 'Оплата клиента')}
+      {item(TYPE_COLORS.task, 'Моя задача')}
     </div>
   )
 }
@@ -1196,6 +1532,7 @@ const WK_MAX = 21
 
 function WeekView({
   weekStart, events, canCreate, onSlotClick, onEventClick, onMoveEvent, canToggle, onToggleStatus,
+  colorOf: colorOfProp, calm = false,
 }: {
   weekStart: Date
   events: any[]
@@ -1208,7 +1545,12 @@ function WeekView({
   canToggle?: (e: any) => boolean
   /** Переключить статус задачи (done ↔ in_progress). */
   onToggleStatus?: (e: any) => void
+  /** Цвет события (у менеджера продаж — спокойный, 25.12.2026). */
+  colorOf?: (e: any) => string
+  /** Спокойный вид менеджера: линия «сейчас» без красного, подписи по-русски. */
+  calm?: boolean
 }) {
+  const colorOf = colorOfProp || eventColor
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
   const slotHour = (e: any) => {
     const h = new Date(e.date).getHours()
@@ -1270,7 +1612,7 @@ function WeekView({
         {/* Заголовок — день недели + число (как в референсе) */}
         <div className="grid border-b border-surface-200 dark:border-surface-700 sticky top-0 z-10 bg-surface-50 dark:bg-surface-900" style={cols}>
           <div className="text-[10px] text-surface-400 dark:text-surface-500 px-2 py-2 uppercase tracking-wide flex items-end justify-end">
-            GMT+5
+            {calm ? '' : 'GMT+5'}
           </div>
           {days.map(d => {
             const today = isToday(d)
@@ -1297,7 +1639,7 @@ function WeekView({
         {/* Строка «весь день» */}
         <div className="grid border-b border-surface-100 dark:border-surface-700 bg-surface-50/40 dark:bg-surface-800/30" style={cols}>
           <div className="text-[10px] text-surface-400 dark:text-surface-500 px-2 py-1.5 text-right select-none">
-            All-day
+            {calm ? 'весь день' : 'All-day'}
           </div>
           {days.map(d => {
             const cellEvents = allDay.filter((e: any) => isSameDay(new Date(e.date), d))
@@ -1307,7 +1649,7 @@ function WeekView({
                 className="border-l border-surface-100 dark:border-surface-700 min-h-[28px] p-1 space-y-0.5"
               >
                 {cellEvents.map((e: any) => {
-                  const colorClass = eventColor(e)
+                  const colorClass = colorOf(e)
                   return (
                     <button
                       key={e.id}
@@ -1378,13 +1720,13 @@ function WeekView({
                       style={{ top: `${(nowMinute / 60) * 100}%` }}
                     >
                       <div className="relative">
-                        <div className="absolute -left-1.5 -top-1.5 w-3 h-3 rounded-full bg-red-500 shadow-md" />
-                        <div className="h-[2px] bg-red-500" />
+                        <div className={clsx('absolute -left-1.5 -top-1.5 w-3 h-3 rounded-full shadow-md', calm ? 'bg-primary-500' : 'bg-red-500')} />
+                        <div className={clsx('h-[2px]', calm ? 'bg-primary-500' : 'bg-red-500')} />
                       </div>
                     </div>
                   )}
                   {cellEvents.map((e: any) => {
-                    const colorClass = eventColor(e)
+                    const colorClass = colorOf(e)
                     const eventTime = format(new Date(e.date), 'HH:mm')
                     const draggable = !!onMoveEvent && e.type === 'task' && !!e.taskId
                     return (

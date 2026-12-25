@@ -19,6 +19,23 @@ export function meetingNeedsResult(lead: Pick<SalesLead, 'nextContactAt' | 'meet
   return !isNaN(at.getTime()) && at.getTime() <= endOfToday().getTime()
 }
 
+/** Чат «Директа» этого лида: ищем по Instagram и сверяем привязку. Только
+ *  WeBrand — переписка Instagram есть только там. */
+export function useLeadDirectChat(lead: SalesLead) {
+  const base = useLeadBase()
+  const handle = instagramHandle(lead.contactInstagram)
+  // Отдельный ключ, не под ['sales']: иначе поиск чата повторялся бы после
+  // каждого действия с любым лидом.
+  const chatQ = useQuery({
+    queryKey: ['lead-direct-chat', lead.id, handle],
+    queryFn: () => directApi.list({ search: handle, lead: 'with', limit: 10 }),
+    enabled: !!handle && BASE_FEATURES[base].direct,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  return chatQ.data?.items?.find(c => c.lead?.id === lead.id) ?? null
+}
+
 /**
  * Действия карточки (15.11.2026): Звонок → шторка звонка, Письмо → отметка
  * в истории и KPI, Встреча → назначить/перенести, а если встреча сегодня
@@ -35,17 +52,7 @@ export default function LeadActions({ lead, canAct, onCall, onMeeting, onMeeting
 }) {
   const qc = useQueryClient()
   const base = useLeadBase()
-  const handle = instagramHandle(lead.contactInstagram)
-  // Отдельный ключ, не под ['sales']: иначе поиск чата повторялся бы после
-  // каждого действия с любым лидом.
-  const chatQ = useQuery({
-    queryKey: ['lead-direct-chat', lead.id, handle],
-    queryFn: () => directApi.list({ search: handle, lead: 'with', limit: 10 }),
-    enabled: !!handle && BASE_FEATURES[base].direct,
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
-  const chat = chatQ.data?.items?.find(c => c.lead?.id === lead.id) ?? null
+  const chat = useLeadDirectChat(lead)
 
   const email = useMutation({
     mutationFn: () => leadApiOf(base).logEmail(lead.id),
