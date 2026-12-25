@@ -83,7 +83,7 @@ export default function SalesClientsList({
                     {step.text}
                   </td>
                   <td className="w-14 px-3 py-2 text-right align-middle">
-                    <button type="button" onClick={() => setResultLead(l)} aria-label={`Записать итог звонка: ${l.name}`} title="Звонок"
+                    <button type="button" onClick={() => setResultLead(l)} aria-label={`Записать итог: ${l.name}`} title="Записать итог"
                       className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-surface-300 text-surface-600 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-200 dark:hover:bg-surface-700">
                       <Phone size={16} aria-hidden="true" />
                     </button>
@@ -123,7 +123,7 @@ export default function SalesClientsList({
                     <Phone size={18} aria-hidden="true" />
                   </a>
                 ) : (
-                  <button type="button" onClick={() => setResultLead(l)} aria-label={`Записать итог звонка: ${l.name}`}
+                  <button type="button" onClick={() => setResultLead(l)} aria-label={`Записать итог: ${l.name}`}
                     className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-surface-300 text-surface-600 hover:bg-surface-100 dark:border-surface-600 dark:text-surface-300 dark:hover:bg-surface-700">
                     <Phone size={18} aria-hidden="true" />
                   </button>

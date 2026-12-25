@@ -1,24 +1,25 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
 import { FileText, Mail, Phone, Users } from 'lucide-react'
 import { Modal } from '@/components/ui'
 import { LOST_REASONS, stageMeta } from '@/lib/salesStages'
-import type { LostReason, SalesLead } from '@/types/sales'
+import type { LostReason, NextAction, SalesLead } from '@/types/sales'
 import { afterLeadChange } from './salesHooks'
 import { endOfToday, errorText, formatAt } from './leadUtils'
 import { BASE_FEATURES, leadApiOf, useLeadBase, type LeadBase } from './leadBase'
 import HandoffModal from './HandoffModal'
 import {
   ANSWER_OPTIONS, CALL_OUTCOME_OPTIONS, HELD_OPTIONS, KIND_OPTIONS, MEETING_OUTCOME_OPTIONS, NEXT_TYPE_OPTIONS,
-  apiCallOutcome, apiCallResult, defaultNext, draftOf, isChoiceComplete, isReady, isRefuse, nextAtOf,
-  nextDraftError, nextToApi, nextToPatch, presetOptions, stageAfter, stagePatch,
+  apiCallOutcome, apiCallResult, defaultNext, draftOf, isChoiceComplete, isMeetingDue, isOfflineError, isReady,
+  isRefuse, isRejectedError, nextDraftError, nextToApi, nextToPatch, presetOptions, stageAfter, stagePatch,
+  staleStepClear,
   type NextDraftState, type NextType, type ResultChoice, type ResultKind,
 } from './resultRules'
 
-/** Лид для окна: хватает id, названия и этапа (как у CallSheet); время
- *  встречи нужно, чтобы понять, есть ли встреча «на сегодня или раньше». */
+/** Лид для окна: хватает id, названия и этапа (как у CallSheet). Время
+ *  встречи и шаг окно перед сохранением берёт со свежего лида с сервера. */
 export type ResultLead = Pick<SalesLead, 'id' | 'name' | 'status'> & Partial<Pick<SalesLead, 'contactPhone' | 'nextContactAt'>>
 
 const KIND_ICON: Record<ResultKind, ReactNode> = {
@@ -26,6 +27,22 @@ const KIND_ICON: Record<ResultKind, ReactNode> = {
   meeting: <Users size={20} aria-hidden="true" />,
   email: <Mail size={20} aria-hidden="true" />,
   kp: <FileText size={20} aria-hidden="true" />,
+}
+
+/** Ошибка формы (до запросов) — её текст показываем как есть. */
+class FormError extends Error {}
+
+/** Что уже записано при этой попытке сохранения. Если упал второй запрос
+ *  (этап, шаг), повтор «Сохранить» не пишет звонок/письмо/встречу второй
+ *  раз — иначе задвоились бы история и KPI (25.12.2026). */
+interface Recorded {
+  /** Ответ основного запроса (у комментария — нет). */
+  saved?: SalesLead
+  /** «Звонок записан» — для тоста о частичном сбое. */
+  label: string
+  /** Шаг ушёл вместе с основным запросом (звонок, встреча). */
+  nextIn: boolean
+  next?: NextAction
 }
 
 /**
@@ -50,31 +67,44 @@ export default function ResultSheet({ lead, base: baseProp, initialKind, onClose
   const ctxBase = useLeadBase()
   const base = baseProp ?? ctxBase
   const [handoffLead, setHandoffLead] = useState<SalesLead | null>(null)
+  // Пока идёт сохранение, окно не закрывается ни крестиком, ни Escape:
+  // иначе менеджер не узнал бы, что записалось, а что нет (25.12.2026).
+  const [busy, setBusy] = useState(false)
   return (
     <>
-      <Modal open={!handoffLead} onClose={onClose} title={`Итог · ${lead.name}`} size="md" closeOnBackdropClick={false}>
+      <Modal
+        open={!handoffLead}
+        onClose={() => { if (!busy) onClose() }}
+        title={`Итог · ${lead.name}`}
+        size="md"
+        closeOnBackdropClick={false}
+        closeOnEscape={!busy}
+      >
         <ResultForm
           key={lead.id}
           lead={lead}
           base={base}
           initialKind={initialKind}
+          onBusy={setBusy}
           onCancel={onClose}
           onSaved={(saved, handoff) => {
-            onDone?.()
+            // onDone — только когда всё закончено: родитель по нему часто
+            // размонтирует окно, и «Передать в работу» не успело бы открыться (25.12.2026).
             if (handoff && saved) setHandoffLead(saved)
-            else onClose()
+            else { onDone?.(); onClose() }
           }}
         />
       </Modal>
-      <HandoffModal lead={handoffLead} onClose={() => { setHandoffLead(null); onClose() }} />
+      <HandoffModal lead={handoffLead} onClose={() => { setHandoffLead(null); onDone?.(); onClose() }} />
     </>
   )
 }
 
-function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
+function ResultForm({ lead, base, initialKind, onBusy, onCancel, onSaved }: {
   lead: ResultLead
   base: LeadBase
   initialKind?: ResultKind
+  onBusy: (busy: boolean) => void
   onCancel: () => void
   onSaved: (saved: SalesLead | undefined, handoff: boolean) => void
 }) {
@@ -88,6 +118,11 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
   const [reason, setReason] = useState<LostReason | null>(null)
   const [reasonText, setReasonText] = useState('')
   const [comment, setComment] = useState('')
+  // Основной запрос прошёл, а следующий нет: «Что было?» и ответы больше не
+  // меняются — повтор досохраняет только этап и шаг.
+  const recorded = useRef<Recorded | null>(null)
+  const fresh = useRef<{ due: boolean; meetingAt: string | null; stepAt: string | null } | null>(null)
+  const [locked, setLocked] = useState<{ nextIn: boolean } | null>(null)
 
   // Новый ответ — новый шаг по умолчанию (ручную правку шага делают после выбора).
   const pick = (c: ResultChoice) => {
@@ -103,82 +138,143 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
   const stepOn = !!next && !noStep && !refuse && !ready
   const nextErr = stepOn && next ? nextDraftError(next) : null
   const reasonOk = !refuse || (!!reason && (reason !== 'other' || reasonText.trim().length > 0))
-  const canSave = !!choice && isChoiceComplete(choice) && reasonOk && !nextErr
+  // «Нет, перенесли» без нового времени и без слова — сохранять нечего.
+  const reschedEmpty = choice?.kind === 'meeting' && choice.held === 'no' && !stepOn && !comment.trim()
+  const canSave = !!choice && isChoiceComplete(choice) && reasonOk && !nextErr && !reschedEmpty
   const stageTo = choice ? stageAfter(choice, lead.status) : null
 
   const save = useMutation({
-    mutationFn: async (): Promise<SalesLead | undefined> => {
+    mutationFn: async (): Promise<{ saved: SalesLead | undefined; sent: NextAction | undefined }> => {
       const c = choice!
       const api = leadApiOf(base)
-      const nx = stepOn && next ? nextToApi(next) : undefined
+      const now = new Date()
       const text = comment.trim().slice(0, 2000) || undefined
       const lost = refuse
         ? { status: 'lost' as const, lostReason: reason, rejectionReason: reasonText.trim() || null }
         : null
-      let saved: SalesLead | undefined
+
+      // Шаг, ушедший с основным запросом, повторяем как есть; иначе — по черновику.
+      // Черновик, который к сохранению устарел, не теряем молча (25.12.2026).
+      let nx: NextAction | undefined
+      if (recorded.current?.nextIn) nx = recorded.current.next
+      else if (stepOn && next) {
+        nx = nextToApi(next, now)
+        if (!nx) throw new FormError(nextDraftError(next, now) ?? 'Проверьте следующий шаг')
+      }
+
+      const mark = (saved: SalesLead | undefined, label: string, nextIn: boolean) => {
+        recorded.current = { saved, label, nextIn, next: nextIn ? nx : undefined }
+        setLocked({ nextIn })
+      }
+
+      // Свежий лид: в карточке и календаре время встречи и шаг могли устареть
+      // или не прийти вовсе (25.12.2026).
+      if (!recorded.current) {
+        const f = await api.get(lead.id)
+        fresh.current = {
+          due: isMeetingDue(f?.nextContactAt, endOfToday()),
+          meetingAt: f?.nextContactAt ?? null,
+          stepAt: f?.nextStepAt ?? null,
+        }
+      }
+      const due = !!fresh.current?.due
+      const clear = staleStepClear(nx, fresh.current?.stepAt, now) ?? {}
+      const patchIf = async (patch: Record<string, unknown>, fallback: SalesLead | undefined) =>
+        Object.keys(patch).length ? api.update(lead.id, patch as Partial<SalesLead>) : fallback
 
       if (c.kind === 'call') {
-        const outcome = c.answer === 'yes' ? apiCallOutcome(c.callOutcome) : undefined
-        saved = await api.logCall(lead.id, {
-          result: apiCallResult(c.answer!),
-          ...(outcome ? { outcome } : {}),
-          ...(text ? { comment: text } : {}),
-          ...(nx ? { next: nx } : {}),
-        })
-        if (lost) saved = await api.update(lead.id, lost)
-        return saved
+        if (!recorded.current) {
+          const outcome = c.answer === 'yes' ? apiCallOutcome(c.callOutcome) : undefined
+          mark(await api.logCall(lead.id, {
+            result: apiCallResult(c.answer!),
+            ...(outcome ? { outcome } : {}),
+            ...(text ? { comment: text } : {}),
+            ...(nx ? { next: nx } : {}),
+          }), 'Звонок записан', true)
+        }
+        const saved = await patchIf({ ...(lost ?? {}), ...clear }, recorded.current?.saved)
+        return { saved, sent: recorded.current?.next }
       }
 
       if (c.kind === 'meeting') {
-        // Сервер принимает итог только про встречу «на сегодня или раньше».
-        const at = lead.nextContactAt ? new Date(lead.nextContactAt) : null
-        const due = !!at && !isNaN(at.getTime()) && at.getTime() <= endOfToday().getTime()
         if (c.held === 'yes') {
-          // Встречу не назначали заранее (или она была позже) — значит, она
-          // прошла сейчас: сначала ставим её время, потом итог (решение 25.12.2026).
-          if (!due) await api.update(lead.id, { nextContactAt: new Date().toISOString() })
-          saved = await api.meetingResult(lead.id, { held: true, ...(text ? { comment: text } : {}), ...(nx ? { next: nx } : {}) })
-          const st = stagePatch(c, saved?.status ?? lead.status, base)
-          if (lost) saved = await api.update(lead.id, lost)
-          else if (st) saved = await api.update(lead.id, { status: st })
-          return saved
+          if (!recorded.current) {
+            // Встречу не назначали заранее (или она была позже) — значит, она
+            // прошла сейчас: сначала ставим её время, потом итог (решение 25.12.2026).
+            // Сервер принимает итог только про встречу «на сегодня или раньше».
+            const prevAt = fresh.current?.meetingAt ?? null
+            let moved = false
+            if (!due) { await api.update(lead.id, { nextContactAt: now.toISOString() }); moved = true }
+            try {
+              mark(await api.meetingResult(lead.id, { held: true, ...(text ? { comment: text } : {}), ...(nx ? { next: nx } : {}) }), 'Встреча записана', true)
+            } catch (e) {
+              // Сервер точно отказал — возвращаем прежнее время встречи, чтобы
+              // в календаре не осталась встреча «сейчас» без итога.
+              if (moved && isRejectedError(e)) {
+                await api.update(lead.id, { nextContactAt: prevAt }).catch(() => undefined)
+                fresh.current = null
+              }
+              throw e
+            }
+          }
+          const st = stagePatch(c, recorded.current?.saved?.status ?? lead.status, base)
+          const saved = await patchIf({ ...(lost ?? (st ? { status: st } : {})), ...clear }, recorded.current?.saved)
+          return { saved, sent: recorded.current?.next }
         }
         if (due) {
-          return api.meetingResult(lead.id, { held: false, ...(text ? { comment: text } : {}), ...(nx ? { next: nx } : {}) })
+          if (!recorded.current) {
+            mark(await api.meetingResult(lead.id, { held: false, ...(text ? { comment: text } : {}), ...(nx ? { next: nx } : {}) }), 'Встреча записана', true)
+          }
+          const saved = await patchIf({ ...clear }, recorded.current?.saved)
+          return { saved, sent: recorded.current?.next }
         }
-        // «Перенесли», а встречи на сегодня не было — просто новый шаг.
-        if (text) await api.comment(lead.id, text)
-        return nx ? api.update(lead.id, nextToPatch(nx) as Partial<SalesLead>) : api.get(lead.id)
+        // «Перенесли», а встречи на сегодня не было — комментарий и новый шаг.
+        if (!recorded.current && text) {
+          await api.comment(lead.id, text)
+          mark(undefined, 'Комментарий записан', false)
+        }
+        const saved = await patchIf({ ...(nx ? nextToPatch(nx) : {}), ...clear }, undefined)
+        return { saved: saved ?? await api.get(lead.id), sent: nx }
       }
 
       if (c.kind === 'email') {
-        saved = await api.logEmail(lead.id, text ? { comment: text } : {})
-        if (nx) saved = await api.update(lead.id, nextToPatch(nx) as Partial<SalesLead>)
-        return saved
+        if (!recorded.current) mark(await api.logEmail(lead.id, text ? { comment: text } : {}), 'Письмо записано', false)
+        const saved = await patchIf({ ...(nx ? nextToPatch(nx) : {}), ...clear }, recorded.current?.saved)
+        return { saved, sent: nx }
       }
 
       // «КП отправлено» — письмо (как раньше кнопка «Письмо») и этап «КП».
-      saved = await api.logEmail(lead.id, { comment: text ? `КП отправлено: ${text}` : 'КП отправлено' })
-      const st = stagePatch(c, saved?.status ?? lead.status, base)
-      const patch: Record<string, unknown> = { ...(st ? { status: st } : {}), ...(nx ? nextToPatch(nx) : {}) }
-      if (Object.keys(patch).length) saved = await api.update(lead.id, patch as Partial<SalesLead>)
-      return saved
+      if (!recorded.current) {
+        mark(await api.logEmail(lead.id, { comment: text ? `КП отправлено: ${text}` : 'КП отправлено' }), 'КП записано', false)
+      }
+      const st = stagePatch(c, recorded.current?.saved?.status ?? lead.status, base)
+      const saved = await patchIf({ ...(st ? { status: st } : {}), ...(nx ? nextToPatch(nx) : {}), ...clear }, recorded.current?.saved)
+      return { saved, sent: nx }
     },
-    onSuccess: saved => {
+    onSuccess: ({ saved, sent }) => {
       afterLeadChange(qc, saved, base)
-      const nx = stepOn && next ? nextAtOf(next) : null
       if (refuse) toast.success('Сохранено. Клиент — в «Проиграно»')
       else if (handoff) toast.success('Встреча отмечена. Осталось передать в работу')
-      else if (nx && next) toast.success(`Сохранено. Дальше: ${nextLabel(next)} ${formatAt(nx)}`)
+      // Тост — по тому, что действительно ушло на сервер.
+      else if (sent) toast.success(`Сохранено. Дальше: ${nextLabel(sent)} ${formatAt(new Date(sent.at))}`)
       else toast.success('Сохранено')
       onSaved(saved, handoff)
     },
-    // Часть запросов могла пройти — обновляем экраны и говорим, что не так.
-    onError: (e: any) => {
+    // Часть запросов могла пройти — обновляем экраны и говорим, что именно не так.
+    onError: (e: unknown) => {
       afterLeadChange(qc, null, base)
-      toast.error(errorText(e, 'Не удалось сохранить'))
+      const rec = recorded.current
+      if (e instanceof FormError) toast.error(e.message)
+      else if (isOfflineError(e)) {
+        toast.error('Нет связи с сервером. Часть могла сохраниться — проверьте историю клиента и нажмите «Сохранить» ещё раз', { duration: 8000 })
+      } else if (rec) {
+        const why = errorText(e, 'ошибка сервера').replace(/[.\s]+$/, '')
+        toast.error(`${rec.label}, но этап или шаг не сохранился: ${why}. Нажмите «Сохранить» ещё раз`, { duration: 8000 })
+      } else toast.error(errorText(e, 'Не удалось сохранить'))
     },
   })
+
+  useEffect(() => { onBusy(save.isPending) }, [save.isPending, onBusy])
 
   const setType = (type: NextType) => setNext(n => {
     if (!n) return n
@@ -191,6 +287,7 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
       <Tiles
         label="Что было?"
         value={choice?.kind ?? null}
+        disabled={!!locked}
         onChange={kind => pick({ kind })}
       />
 
@@ -200,6 +297,7 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
           big
           options={ANSWER_OPTIONS}
           value={choice.answer ?? null}
+          disabled={!!locked}
           onChange={answer => pick({ kind: 'call', answer })}
         />
       )}
@@ -208,6 +306,7 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
           label="Чем закончилось?"
           options={CALL_OUTCOME_OPTIONS}
           value={choice.callOutcome ?? null}
+          disabled={!!locked}
           onChange={callOutcome => pick({ ...choice, callOutcome })}
         />
       )}
@@ -217,6 +316,7 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
           big
           options={HELD_OPTIONS}
           value={choice.held ?? null}
+          disabled={!!locked}
           onChange={held => pick({ kind: 'meeting', held })}
         />
       )}
@@ -225,13 +325,14 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
           label="Чем закончилось?"
           options={MEETING_OUTCOME_OPTIONS}
           value={choice.meetingOutcome ?? null}
+          disabled={!!locked}
           onChange={meetingOutcome => pick({ ...choice, meetingOutcome })}
         />
       )}
 
       {refuse && (
         <div className="space-y-3">
-          <RadioChips label="Почему?" options={LOST_REASONS} value={reason} onChange={setReason} />
+          <RadioChips label="Почему?" options={LOST_REASONS} value={reason} onChange={v => setReason(v as LostReason)} />
           {reason === 'other' && (
             <div>
               <label htmlFor={`lost-${lead.id}`} className="label">Опишите причину</label>
@@ -255,10 +356,16 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
           value={next}
           off={noStep}
           error={nextErr}
+          disabled={!!locked?.nextIn}
           onType={setType}
           onChange={patch => setNext(n => (n ? { ...n, ...patch } : n))}
           onToggle={() => setNoStep(v => !v)}
         />
+      )}
+      {reschedEmpty && (
+        <p className="text-xs font-medium text-surface-700 dark:text-surface-200">
+          Укажите новое время встречи или напишите комментарий
+        </p>
       )}
 
       {choice && isChoiceComplete(choice) && (
@@ -272,6 +379,7 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
             maxLength={2000}
             className="input resize-none"
             value={comment}
+            disabled={!!locked}
             onChange={e => setComment(e.target.value)}
             placeholder="О чём договорились"
           />
@@ -286,7 +394,7 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
 
       {/* Кнопки закреплены внизу окна: на телефоне «Сохранить» всегда под пальцем. */}
       <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-2 border-t border-surface-200 bg-surface-50 px-5 pb-5 pt-3 dark:border-surface-700 dark:bg-surface-800">
-        <button type="button" onClick={onCancel} className="btn-secondary min-h-[44px] max-lg:min-h-[48px]">Отмена</button>
+        <button type="button" onClick={onCancel} disabled={save.isPending} className="btn-secondary min-h-[44px] max-lg:min-h-[48px]">Отмена</button>
         <button type="submit" disabled={!canSave || save.isPending} className="btn-primary min-h-[44px] flex-1 max-lg:min-h-[48px]">
           {save.isPending ? 'Сохранение…' : handoff ? 'Дальше: передать в работу' : 'Сохранить'}
         </button>
@@ -295,26 +403,52 @@ function ResultForm({ lead, base, initialKind, onCancel, onSaved }: {
   )
 }
 
-function nextLabel(n: NextDraftState): string {
-  if (n.type === 'call') return 'перезвонить'
-  if (n.type === 'meeting') return 'встреча'
+function nextLabel(n: NextAction): string {
+  if (n.kind === 'callback') return 'перезвонить'
+  if (n.kind === 'meeting') return 'встреча'
   return (n.text || 'шаг').trim()
 }
 
 // ── Части окна ──────────────────────────────────────────────────────
 
+/** Стрелки в радио-группе (25.12.2026, доступность): Tab попадает только на
+ *  выбранный вариант (или первый), стрелки и Home/End выбирают соседний. */
+function useRoving<T>(values: readonly T[], value: T | null, onChange: (v: T) => void) {
+  const refs = useRef<Array<HTMLButtonElement | null>>([])
+  const sel = value === null ? -1 : values.indexOf(value)
+  const stop = sel >= 0 ? sel : 0
+  return (i: number) => ({
+    ref: (el: HTMLButtonElement | null) => { refs.current[i] = el },
+    tabIndex: i === stop ? 0 : -1,
+    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+      const n = values.length
+      const j = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % n
+        : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i - 1 + n) % n
+          : e.key === 'Home' ? 0
+            : e.key === 'End' ? n - 1
+              : -1
+      if (j < 0) return
+      e.preventDefault()
+      onChange(values[j])
+      refs.current[j]?.focus()
+    },
+  })
+}
+
 /** «Что было?» — четыре крупные плитки 2×2 (радио-кнопки). */
-function Tiles({ label, value, onChange }: {
+function Tiles({ label, value, disabled, onChange }: {
   label: string
   value: ResultKind | null
+  disabled?: boolean
   onChange: (v: ResultKind) => void
 }) {
   const id = useId()
+  const item = useRoving(KIND_OPTIONS.map(o => o.value), value, onChange)
   return (
     <div>
       <p className="label" id={id}>{label}</p>
       <div role="radiogroup" aria-labelledby={id} className="grid grid-cols-2 gap-2">
-        {KIND_OPTIONS.map(o => {
+        {KIND_OPTIONS.map((o, i) => {
           const on = value === o.value
           return (
             <button
@@ -322,9 +456,11 @@ function Tiles({ label, value, onChange }: {
               type="button"
               role="radio"
               aria-checked={on}
+              disabled={disabled}
+              {...item(i)}
               onClick={() => onChange(o.value)}
               className={clsx(
-                'flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border px-2 text-sm font-semibold transition-colors',
+                'flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border px-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                 on
                   ? 'border-primary-600 bg-primary-600 text-white'
                   : 'border-surface-300 bg-surface-50 text-surface-800 hover:border-surface-400 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-100',
@@ -342,14 +478,16 @@ function Tiles({ label, value, onChange }: {
 
 /** Выбор одного из вариантов чипами (radiogroup + aria-checked). big — крупные
  *  кнопки во всю ширину (ответ «да/нет»). */
-function RadioChips<T extends string>({ label, options, value, onChange, big }: {
+function RadioChips<T extends string>({ label, options, value, onChange, big, disabled }: {
   label: string
   options: Array<{ value: T; label: string }>
   value: T | null
   onChange: (v: T) => void
   big?: boolean
+  disabled?: boolean
 }) {
   const id = useId()
+  const item = useRoving(options.map(o => o.value), value, onChange)
   return (
     <div>
       <p className="label" id={id}>{label}</p>
@@ -358,7 +496,7 @@ function RadioChips<T extends string>({ label, options, value, onChange, big }: 
         aria-labelledby={id}
         className={big ? clsx('grid gap-2', options.length === 2 ? 'grid-cols-2' : 'grid-cols-3') : 'flex flex-wrap gap-2'}
       >
-        {options.map(o => {
+        {options.map((o, i) => {
           const on = value === o.value
           return (
             <button
@@ -366,9 +504,11 @@ function RadioChips<T extends string>({ label, options, value, onChange, big }: 
               type="button"
               role="radio"
               aria-checked={on}
+              disabled={disabled}
+              {...item(i)}
               onClick={() => onChange(o.value)}
               className={clsx(
-                'border text-sm font-medium transition-colors',
+                'border text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                 big ? 'min-h-[48px] rounded-lg px-2 font-semibold' : 'min-h-[44px] rounded-full px-3.5',
                 on
                   ? 'border-primary-600 bg-primary-600 text-white'
@@ -384,11 +524,13 @@ function RadioChips<T extends string>({ label, options, value, onChange, big }: 
   )
 }
 
-/** «Следующий шаг» — уже подставлен; можно сменить вид, срок или убрать. */
-function NextStep({ value, off, error, onType, onChange, onToggle }: {
+/** «Следующий шаг» — уже подставлен; можно сменить вид, срок или убрать.
+ *  disabled — шаг уже ушёл на сервер вместе со звонком или встречей. */
+function NextStep({ value, off, error, disabled, onType, onChange, onToggle }: {
   value: NextDraftState
   off: boolean
   error: string | null
+  disabled?: boolean
   onType: (t: NextType) => void
   onChange: (patch: Partial<NextDraftState>) => void
   onToggle: () => void
@@ -398,14 +540,14 @@ function NextStep({ value, off, error, onType, onChange, onToggle }: {
     return (
       <div className="flex min-h-[44px] items-center justify-between gap-3 rounded-lg border border-surface-200 px-3 text-sm text-surface-600 dark:border-surface-700 dark:text-surface-300">
         <span>Без следующего шага</span>
-        <button type="button" onClick={onToggle} className="btn-ghost min-h-[40px]">Вернуть шаг</button>
+        <button type="button" onClick={onToggle} disabled={disabled} className="btn-ghost min-h-[40px]">Вернуть шаг</button>
       </div>
     )
   }
   return (
-    <fieldset className="space-y-3">
+    <fieldset className="space-y-3" disabled={disabled}>
       <legend className="label">Следующий шаг</legend>
-      <RadioChips label="Что дальше" big options={NEXT_TYPE_OPTIONS} value={value.type} onChange={onType} />
+      <RadioChips label="Что дальше" big options={NEXT_TYPE_OPTIONS} value={value.type} onChange={onType} disabled={disabled} />
       {value.type === 'step' && (
         <div>
           <label htmlFor={`${id}-text`} className="label">Что сделать</label>
@@ -421,7 +563,7 @@ function NextStep({ value, off, error, onType, onChange, onToggle }: {
       )}
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 flex-1">
-          <RadioChips label="Когда" options={presetOptions(value.type)} value={value.preset} onChange={preset => onChange({ preset })} />
+          <RadioChips label="Когда" options={presetOptions(value.type)} value={value.preset} onChange={preset => onChange({ preset })} disabled={disabled} />
         </div>
         <div className="w-[112px] shrink-0">
           <label htmlFor={`${id}-time`} className="label">Время</label>

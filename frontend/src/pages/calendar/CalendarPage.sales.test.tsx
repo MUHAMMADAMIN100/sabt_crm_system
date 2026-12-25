@@ -16,7 +16,9 @@ vi.mock('@/lib/api', () => ({
 }))
 vi.mock('@/components/tasks/TaskForm', () => ({ default: () => null }))
 vi.mock('@/components/sales/ResultSheet', () => ({
-  default: ({ lead, initialKind }: any) => <div>Окно итога: {initialKind} · {lead.name}</div>,
+  default: ({ lead, initialKind }: any) => (
+    <div>Окно итога: {initialKind} · {lead.name} · этап {lead.status} · {lead.nextContactAt ? 'время встречи передано' : 'без времени'}</div>
+  ),
 }))
 vi.mock('@/components/sales/LeadPickerModal', () => ({
   default: ({ title }: any) => <div>Выбор клиента: {title}</div>,
@@ -82,7 +84,21 @@ describe('Календарь менеджера продаж', () => {
     expect(within(sheet).getByText('Ведёт Сабрина')).toBeInTheDocument()
     expect(within(sheet).getByRole('button', { name: 'Открыть карточку' })).toBeInTheDocument()
     fireEvent.click(within(sheet).getByRole('button', { name: 'Записать итог' }))
-    expect(await screen.findByText('Окно итога: meeting · Клиника «Шифо+»')).toBeInTheDocument()
+    // Этап — лида (meeting), время встречи передано: окно не перепишет nextContactAt.
+    expect(await screen.findByText('Окно итога: meeting · Клиника «Шифо+» · этап meeting · время встречи передано')).toBeInTheDocument()
+  })
+
+  it('клиент не открылся — понятная ошибка, «Записать итог» недоступна', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/calendar/events') return { data: EVENTS() }
+      if (url === '/clients/C1') throw new Error('403')
+      return { data: [] }
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Встреча: Клиника «Шифо\+»/ }))
+    const sheet = await screen.findByRole('dialog', { name: 'Встреча с клиентом' })
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent('Не удалось открыть клиента')
+    expect(within(sheet).getByRole('button', { name: 'Записать итог' })).toBeDisabled()
   })
 
   it('легенда одной строкой — без «Личная» и «Для бизнеса»', async () => {

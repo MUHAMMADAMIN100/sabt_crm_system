@@ -13,6 +13,7 @@ import { Avatar } from '@/components/ui'
 import { tasksApi } from '@/services/api.service'
 import { invalidateSales } from '@/lib/salesQueries'
 import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
+import type { LeadStatus } from '@/types/sales'
 import { useNavItems, isSalesUser, isSalesMenuUser } from './navItems'
 import { GAME_SUBNAV, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
@@ -24,6 +25,8 @@ import useNarrow from '@/hooks/useNarrow'
 const LeadCreateModal = lazy(() => import('@/components/sales/LeadCreateModal'))
 const LeadPickerModal = lazy(() => import('@/components/sales/LeadPickerModal'))
 const CallSheet = lazy(() => import('@/components/sales/CallSheet'))
+// «Записать итог» менеджера (25.12.2026) — одно окно вместо шторки звонка.
+const ResultSheet = lazy(() => import('@/components/sales/ResultSheet'))
 const LeadDrawer = lazy(() => import('@/components/sales/LeadDrawer'))
 
 type SalesFlow = 'lead' | 'pick-call' | 'pick-meet'
@@ -60,7 +63,7 @@ export default function BottomNav() {
   // Продажи: «+» — шторка из трёх действий вместо веера.
   const sales = isSalesUser(user) && userCan(user, 'clients.view')
   const [salesFlow, setSalesFlow] = useState<SalesFlow | null>(null)
-  const [callLead, setCallLead] = useState<{ id: string; name: string; status: string; contactPhone?: string | null } | null>(null)
+  const [callLead, setCallLead] = useState<{ id: string; name: string; status: LeadStatus; contactPhone?: string | null; nextContactAt?: string | null } | null>(null)
   const [drawerLeadId, setDrawerLeadId] = useState<string | null>(null)
   // Шторка «+» закрывается (её шаг истории снимается), окно открывается сразу:
   // окна продаж своих шагов истории при открытии не добавляют.
@@ -137,7 +140,10 @@ export default function BottomNav() {
     // Продажи — первыми: ради них «+» у менеджера и нажимают (15.11.2026).
     if (sales) {
       list.push({ key: 'lead', label: 'Новый лид', hint: 'Компания или человек', icon: UserPlus, run: () => startSales('lead') })
-      list.push({ key: 'call', label: 'Записать звонок', hint: 'Итог разговора и следующий шаг', icon: PhoneCall, run: () => startSales('pick-call') })
+      // У менеджера (короткое меню) действие называется как в карточке — «Записать итог» (25.12.2026).
+      list.push(shortMenu
+        ? { key: 'call', label: 'Записать итог', hint: 'Звонок, встреча, письмо или КП — и следующий шаг', icon: PhoneCall, run: () => startSales('pick-call') }
+        : { key: 'call', label: 'Записать звонок', hint: 'Итог разговора и следующий шаг', icon: PhoneCall, run: () => startSales('pick-call') })
       list.push({ key: 'meet', label: 'Назначить встречу', hint: 'Выберите лида — дату поставите в карточке', icon: CalendarPlus, run: () => startSales('pick-meet') })
     }
     // Окно «отметить сторис» (/?day=today) есть только в кабинете
@@ -555,21 +561,23 @@ export default function BottomNav() {
       )}
       {(salesFlow === 'pick-call' || salesFlow === 'pick-meet') && (
         <Suspense fallback={null}>
-          <LeadPickerModal open title={salesFlow === 'pick-call' ? 'Кому вы звонили?' : 'С кем встреча?'}
+          <LeadPickerModal open title={salesFlow === 'pick-call' ? (shortMenu ? 'С каким клиентом?' : 'Кому вы звонили?') : 'С кем встреча?'}
             onClose={() => setSalesFlow(null)}
             onPick={lead => {
               const flow = salesFlow
               setSalesFlow(null)
               // Звонок — сразу шторка итога; встреча — карточка лида, где
               // ставят дату и время.
-              if (flow === 'pick-call') setCallLead({ id: lead.id, name: lead.name, status: lead.status, contactPhone: lead.contactPhone })
+              if (flow === 'pick-call') setCallLead({ id: lead.id, name: lead.name, status: lead.status, contactPhone: lead.contactPhone, nextContactAt: lead.nextContactAt ?? null })
               else setDrawerLeadId(lead.id)
             }} />
         </Suspense>
       )}
       {callLead && (
         <Suspense fallback={null}>
-          <CallSheet lead={callLead} onClose={() => setCallLead(null)} onSaved={() => invalidateSales(qc)} />
+          {shortMenu
+            ? <ResultSheet lead={callLead} initialKind="call" onClose={() => setCallLead(null)} onDone={() => invalidateSales(qc)} />
+            : <CallSheet lead={callLead} onClose={() => setCallLead(null)} onSaved={() => invalidateSales(qc)} />}
         </Suspense>
       )}
       {drawerLeadId && (

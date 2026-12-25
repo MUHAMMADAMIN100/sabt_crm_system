@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  apiCallOutcome, apiCallResult, defaultNext, isChoiceComplete, isReady, isRefuse, nextAtOf, nextDraftError,
-  nextToApi, nextToPatch, stageAfter, stagePatch, type ResultChoice,
+  apiCallOutcome, apiCallResult, defaultNext, isChoiceComplete, isMeetingDue, isOfflineError, isPastAt, isReady,
+  isRefuse, isRejectedError, nextAtOf, nextDraftError, nextToApi, nextToPatch, stageAfter, stagePatch,
+  staleStepClear, type ResultChoice,
 } from './resultRules'
 
 // Решение владельца 25.12.2026: после «Записать итог» этап и следующий шаг
@@ -149,5 +150,46 @@ describe('время и проверка шага', () => {
     expect(nextToPatch({ kind: 'meeting', at: 'X' })).toEqual({ nextContactAt: 'X' })
     expect(nextToPatch({ kind: 'callback', at: 'X' })).toEqual({ repeatCallAt: 'X' })
     expect(nextToPatch({ kind: 'step', at: 'X', text: 'Узнать решение' })).toEqual({ nextStep: 'Узнать решение', nextStepAt: 'X' })
+  })
+})
+
+describe('сохранение: свежий лид и сбои', () => {
+  const now = new Date(2026, 11, 25, 15, 0)
+  const end = new Date(2026, 11, 25, 23, 59, 59, 999)
+  it('встреча «на сегодня или раньше»', () => {
+    expect(isMeetingDue(new Date(2026, 11, 25, 9, 0).toISOString(), end)).toBe(true)
+    expect(isMeetingDue(new Date(2026, 11, 20, 9, 0).toISOString(), end)).toBe(true)
+    expect(isMeetingDue(new Date(2026, 11, 26, 9, 0).toISOString(), end)).toBe(false)
+    expect(isMeetingDue(null, end)).toBe(false)
+    expect(isMeetingDue('не дата', end)).toBe(false)
+  })
+  it('прошедший срок', () => {
+    expect(isPastAt(new Date(2026, 11, 24).toISOString(), now)).toBe(true)
+    expect(isPastAt(new Date(2026, 11, 26).toISOString(), now)).toBe(false)
+    expect(isPastAt(undefined, now)).toBe(false)
+  })
+  it('просроченный «шаг» снимаем, только когда новый шаг — перезвон или встреча', () => {
+    const old = new Date(2026, 11, 20).toISOString()
+    const later = new Date(2026, 11, 30).toISOString()
+    expect(staleStepClear({ kind: 'callback', at: later }, old, now)).toEqual({ nextStep: null, nextStepAt: null })
+    expect(staleStepClear({ kind: 'meeting', at: later }, old, now)).toEqual({ nextStep: null, nextStepAt: null })
+    // «Другое» перезапишет шаг само; без нового шага старый не трогаем.
+    expect(staleStepClear({ kind: 'step', at: later, text: 'Позвонить' }, old, now)).toBeNull()
+    expect(staleStepClear(undefined, old, now)).toBeNull()
+    // Шаг ещё впереди — оставляем.
+    expect(staleStepClear({ kind: 'callback', at: later }, later, now)).toBeNull()
+  })
+  it('нет связи: ответа нет или 502/503/504; отказ сервера: 4xx', () => {
+    expect(isOfflineError({ isAxiosError: true })).toBe(true)
+    expect(isOfflineError({ isAxiosError: true, response: { status: 502 } })).toBe(true)
+    expect(isOfflineError({ isAxiosError: true, response: { status: 504 } })).toBe(true)
+    expect(isOfflineError({ isAxiosError: true, response: { status: 400 } })).toBe(false)
+    expect(isOfflineError({ isAxiosError: true, response: { status: 500 } })).toBe(false)
+    expect(isOfflineError(new Error('своя ошибка'))).toBe(false)
+    expect(isOfflineError(null)).toBe(false)
+    expect(isRejectedError({ response: { status: 400 } })).toBe(true)
+    expect(isRejectedError({ response: { status: 403 } })).toBe(true)
+    expect(isRejectedError({ response: { status: 502 } })).toBe(false)
+    expect(isRejectedError({ isAxiosError: true })).toBe(false)
   })
 })

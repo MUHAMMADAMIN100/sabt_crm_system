@@ -14,6 +14,7 @@ import type { LeadListParams, LeadStats, LeadStatus, SalesLead } from '@/types/s
 import LeadDrawer from '@/components/sales/LeadDrawer'
 import LeadCreateModal from '@/components/sales/LeadCreateModal'
 import CallSheet from '@/components/sales/CallSheet'
+import ResultSheet from '@/components/sales/ResultSheet'
 import HandoffModal from '@/components/sales/HandoffModal'
 import LostReasonModal from '@/components/sales/LostReasonModal'
 import { useIsDesktop } from '@/components/sales/salesHooks'
@@ -556,7 +557,12 @@ function ClientsBody({ base }: { base: LeadBase }) {
 
       <LeadDrawer leadId={openId} onClose={() => setOpenId(null)} />
       <LeadCreateModal open={showCreate} onClose={() => setShowCreate(false)} onCreated={onCreated} />
-      <CallSheet lead={callLead} onClose={() => setCallLead(null)} />
+      {/* Менеджер продаж: звонок из воронки — то же окно «Записать итог»,
+          что в карточке и списке (проверка 25.12.2026: одно действие —
+          одно название). Остальные роли — прежний CallSheet. */}
+      {sales
+        ? callLead && <ResultSheet lead={callLead} base={base} initialKind="call" onClose={() => setCallLead(null)} />
+        : <CallSheet lead={callLead} onClose={() => setCallLead(null)} />}
       {features.handoff && <HandoffModal lead={handoffLead} onClose={() => setHandoffLead(null)} />}
       <LostReasonModal lead={lostLead} onClose={() => setLostLead(null)} />
       <ConfirmDialog

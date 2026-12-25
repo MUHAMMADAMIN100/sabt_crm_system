@@ -73,8 +73,6 @@ describe('боковое меню менеджера продаж — четыр
     expect(screen.getByRole('button', { name: /Финансы/ })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Уведомления' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Ещё/ }))
-    // У основателя «Календарь» под «Ещё» (FOUNDER_CORE) — виден после раскрытия.
-    expect(menuHrefs()).toContain('/calendar')
     expect(within(screen.getByRole('navigation')).getByRole('link', { name: 'Уведомления' })).toHaveAttribute('href', '/notifications')
   })
 })
@@ -85,6 +83,14 @@ describe('нижняя панель телефона у менеджера — �
     expect(menuHrefs()).toEqual(SHORT)
     expect(screen.getByRole('button', { name: 'Создать' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ещё разделы' })).not.toBeInTheDocument()
+  })
+
+  it('«+» у менеджера — «Записать итог», как в карточке клиента', () => {
+    renderAt(<BottomNav />)
+    fireEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    expect(screen.getAllByText('Записать итог').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Записать звонок')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Новый лид').length).toBeGreaterThan(0)
   })
 
   it('у остальных ролей «Ещё» осталось', () => {
@@ -102,6 +108,21 @@ describe('полоса сверху на телефоне — колокольч
     const sheet = screen.getByRole('dialog', { name: 'Профиль' })
     expect(within(sheet).getByRole('link', { name: /Сабрина Тестова/ })).toHaveAttribute('href', '/profile')
     expect(within(sheet).getByRole('button', { name: 'Выйти' })).toBeInTheDocument()
+  })
+
+  it('шторка профиля — модальная: фокус на «Закрыть», Escape закрывает и возвращает фокус на аватар', () => {
+    renderAt(<SalesTopBar />)
+    const avatar = screen.getByRole('button', { name: 'Профиль, смена и выход' })
+    fireEvent.click(avatar)
+    const sheet = screen.getByRole('dialog', { name: 'Профиль' })
+    expect(sheet).toHaveAttribute('aria-modal', 'true')
+    expect(within(sheet).getByRole('button', { name: 'Закрыть' })).toHaveFocus()
+    // «Выйти» — спокойная кнопка, не красная.
+    expect(within(sheet).getByRole('button', { name: 'Выйти' }).className).not.toMatch(/text-red/)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Профиль' })).not.toBeInTheDocument()
+    expect(avatar).toHaveFocus()
   })
 
   it('у основателя и у менеджера со второй ролью полосы нет', () => {

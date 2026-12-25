@@ -8,7 +8,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // короткая форма — обязательно только название, «Откуда» кнопками, первый
 // шаг «Позвонить · сегодня» сразу, редкое свёрнуто в «Ещё поля», этапа,
 // интереса и направления нет; дубль — спокойная плашка «Похоже, уже есть».
-const mocks = vi.hoisted(() => ({ user: null as any, post: vi.fn() }))
+const mocks = vi.hoisted(() => ({ user: null as any, post: vi.fn(), toastOk: vi.fn() }))
+
+vi.mock('react-hot-toast', () => ({
+  default: Object.assign(vi.fn(), { success: mocks.toastOk, error: vi.fn(), dismiss: vi.fn() }),
+}))
 
 vi.mock('@/store/auth.store', () => ({ useAuthStore: (sel: any) => sel({ user: mocks.user }) }))
 vi.mock('@/lib/api', () => ({
@@ -18,7 +22,7 @@ vi.mock('@/lib/api', () => ({
 
 import LeadCreateModal from './LeadCreateModal'
 import { LeadBaseContext, type LeadBase } from './leadBase'
-import { stepAtOf, defaultStepTime } from './SalesLeadCreateForm'
+import { stepAtOf, stepShifted, defaultStepTime } from './SalesLeadCreateForm'
 
 const SALES = { id: 'm2', name: 'Сабрина', role: 'sales_manager_smm', secondaryRole: null, extraPermissions: [], deniedPermissions: [] }
 
@@ -35,6 +39,7 @@ function renderModal(base: LeadBase = 'webrand', ui: ReactNode = <LeadCreateModa
 beforeEach(() => {
   mocks.user = SALES
   mocks.post.mockReset().mockImplementation(async (_url: string, body: any) => ({ data: { ...body, id: 'L9' } }))
+  mocks.toastOk.mockReset()
 })
 
 describe('Новый лид — короткая форма менеджера', () => {
@@ -92,6 +97,40 @@ describe('Новый лид — короткая форма менеджера',
     expect(new Date(body.nextStepAt).getTime()).toBeGreaterThan(Date.now())
     expect(body).not.toHaveProperty('direction')
     expect(body).not.toHaveProperty('interest')
+    // Срок не сдвигали — обычное «Лид создан».
+    await waitFor(() => expect(mocks.toastOk).toHaveBeenCalledWith('Лид создан'))
+  })
+
+  it('выбранное время уже прошло — срок сдвинут, и сообщение говорит, на когда', async () => {
+    renderModal()
+    fireEvent.change(await screen.findByLabelText('Название *'), { target: { value: 'Кафе «Полночь»' } })
+    const today = within(screen.getByRole('radiogroup', { name: 'Когда' })).getByRole('radio', { name: 'Сегодня' })
+    if (today.getAttribute('aria-checked') !== 'true') fireEvent.click(today)
+    fireEvent.change(screen.getByLabelText('Время шага'), { target: { value: '00:00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Создать' }))
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled())
+    expect(new Date(mocks.post.mock.calls[0][1].nextStepAt).getTime()).toBeGreaterThan(Date.now())
+    await waitFor(() => expect(mocks.toastOk).toHaveBeenCalledWith(expect.stringMatching(/^Лид создан\. Первый шаг — (сегодня|завтра), \d\d:00$/)))
+  })
+
+  it('кнопки «Откуда» — как радиокнопки: одна остановка Tab, стрелки выбирают соседнюю', async () => {
+    renderModal()
+    await screen.findByLabelText('Название *')
+    const group = screen.getByRole('radiogroup', { name: 'Откуда' })
+    const radios = within(group).getAllByRole('radio')
+    expect(radios.map(r => r.tabIndex)).toEqual([0, ...radios.slice(1).map(() => -1)])
+
+    radios[0].focus()
+    fireEvent.keyDown(group, { key: 'ArrowRight' })
+    const rec = within(group).getByRole('radio', { name: 'Рекомендация' })
+    expect(rec).toHaveFocus()
+    expect(rec).toHaveAttribute('aria-checked', 'true')
+    expect(rec.tabIndex).toBe(0)
+    expect(within(group).getByRole('radio', { name: 'Instagram' }).tabIndex).toBe(-1)
+
+    fireEvent.keyDown(group, { key: 'ArrowLeft' })
+    expect(within(group).getByRole('radio', { name: 'Instagram' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('Samad: WhatsApp среди основных кнопок, сфера «Застройка», POST /samad-clients', async () => {
@@ -141,5 +180,12 @@ describe('Срок первого шага', () => {
     const tomorrow = new Date(stepAtOf('tomorrow', '11:00', day))
     expect(tomorrow.getDate()).toBe(26)
     expect(tomorrow.getHours()).toBe(11)
+  })
+
+  it('stepShifted: «сдвинут» только когда выбранное время прошло', () => {
+    const day = new Date(2026, 11, 25, 14, 20)
+    expect(stepShifted('today', '11:00', stepAtOf('today', '11:00', day), day)).toBe(true)
+    expect(stepShifted('today', '16:00', stepAtOf('today', '16:00', day), day)).toBe(false)
+    expect(stepShifted('tomorrow', '11:00', stepAtOf('tomorrow', '11:00', day), day)).toBe(false)
   })
 })

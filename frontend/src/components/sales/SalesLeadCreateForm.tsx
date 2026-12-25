@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
@@ -8,7 +8,7 @@ import { duplicatesOf } from '@/services/sales.api'
 import { ACTIVE_STATUSES } from '@/lib/salesStages'
 import type { LeadStatus, SalesLead } from '@/types/sales'
 import { afterLeadChange } from './salesHooks'
-import { CHANNEL_OPTIONS, contactInfoOf, errorText } from './leadUtils'
+import { CHANNEL_OPTIONS, contactInfoOf, errorText, formatAt } from './leadUtils'
 import StageBadge from './StageBadge'
 import type { DuplicateItem } from './DuplicateNotice'
 import { BASE_FORM, leadApiOf, leadHref, useLeadBase, type LeadBase } from './leadBase'
@@ -58,12 +58,17 @@ export function defaultStepPreset(now = new Date()): StepPreset {
 
 /** Срок шага по кнопке и времени. Если окно провисело и время уже прошло —
  *  ближайший час вперёд, а поздно вечером — завтра в 11:00. */
-export function stepAtOf(preset: StepPreset, time: string, now = new Date()): string {
+function chosenAt(preset: StepPreset, time: string, now: Date): Date {
   const days = PRESETS.find(p => p.value === preset)?.days ?? 0
   const [hh, mm] = (time || '11:00').split(':').map(Number)
   const at = new Date(now)
   at.setDate(at.getDate() + days)
   at.setHours(Number.isFinite(hh) ? hh : 11, Number.isFinite(mm) ? mm : 0, 0, 0)
+  return at
+}
+
+export function stepAtOf(preset: StepPreset, time: string, now = new Date()): string {
+  const at = chosenAt(preset, time, now)
   if (at.getTime() > now.getTime()) return at.toISOString()
   const soon = nextHour(now)
   const fix = new Date(now)
@@ -74,6 +79,12 @@ export function stepAtOf(preset: StepPreset, time: string, now = new Date()): st
     fix.setHours(11, 0, 0, 0)
   }
   return fix.toISOString()
+}
+
+/** Срок шага сдвинут (выбранное время уже прошло) — менеджеру надо сказать,
+ *  на когда он встал, а не молча переносить (проверка 25.12.2026). */
+export function stepShifted(preset: StepPreset, time: string, at: string, now = new Date()): boolean {
+  return chosenAt(preset, time, now).toISOString() !== at
 }
 
 interface Draft {
@@ -138,8 +149,29 @@ function payloadOf(d: Draft, initialStatus?: LeadStatus): Partial<SalesLead> {
   return out
 }
 
-function Chip({ checked, onClick, children }: {
+/** Стрелки в группе кнопок-выборов — как у радиокнопок: фокус и выбор
+ *  переходят на соседнюю; Tab заходит в группу одной остановкой
+ *  (проверка доступности 25.12.2026). */
+function onChipKeys(e: ReactKeyboardEvent<HTMLDivElement>) {
+  const fwd = e.key === 'ArrowRight' || e.key === 'ArrowDown'
+  const back = e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+  if (!fwd && !back && e.key !== 'Home' && e.key !== 'End') return
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+  const i = items.indexOf(document.activeElement as HTMLButtonElement)
+  if (i < 0) return
+  e.preventDefault()
+  const n = items.length
+  const next = items[e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : fwd ? (i + 1) % n : (i - 1 + n) % n]
+  next.focus()
+  if (next.getAttribute('aria-checked') !== 'true') next.click()
+}
+
+/** Одна остановка Tab на группу: выбранная кнопка, а без выбора — первая. */
+const tabOf = (checked: boolean, first: boolean, noneChecked: boolean) => (checked || (first && noneChecked) ? 0 : -1)
+
+function Chip({ checked, tabIndex, onClick, children }: {
   checked: boolean
+  tabIndex?: number
   onClick: () => void
   children: ReactNode
 }) {
@@ -148,6 +180,7 @@ function Chip({ checked, onClick, children }: {
       type="button"
       role="radio"
       aria-checked={checked}
+      tabIndex={tabIndex}
       onClick={onClick}
       className={clsx(
         'inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors max-lg:min-h-[44px]',
@@ -215,6 +248,8 @@ export default function SalesLeadCreateForm({ initial, onClose, onCreated }: {
   const otherPicked = d.leadSource === OTHER || extra.includes(d.leadSource)
   const [showOther, setShowOther] = useState(() => otherPicked)
   const [dups, setDups] = useState<DuplicateItem[] | null>(null)
+  // Срок первого шага, если его пришлось сдвинуть, — для сообщения «Лид создан».
+  const shiftedAt = useRef<string | null>(null)
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
     setD(prev => ({ ...prev, [k]: v }))
@@ -224,10 +259,15 @@ export default function SalesLeadCreateForm({ initial, onClose, onCreated }: {
   const pickSource = (s: string) => set('leadSource', d.leadSource === s ? '' : s)
 
   const create = useMutation({
-    mutationFn: (force: boolean) => leadApiOf(base).create({ ...payloadOf(d, initial?.status), ...(force ? { force: true } : {}) }),
+    mutationFn: (force: boolean) => {
+      const payload = payloadOf(d, initial?.status)
+      shiftedAt.current = d.preset && payload.nextStepAt && stepShifted(d.preset, d.time, payload.nextStepAt) ? payload.nextStepAt : null
+      return leadApiOf(base).create({ ...payload, ...(force ? { force: true } : {}) })
+    },
     onSuccess: lead => {
       afterLeadChange(qc, lead, base)
-      toast.success('Лид создан')
+      const at = shiftedAt.current ? new Date(shiftedAt.current) : null
+      toast.success(at ? `Лид создан. Первый шаг — ${formatAt(at)}` : 'Лид создан')
       onCreated?.(lead)
       onClose()
     },
@@ -267,10 +307,14 @@ export default function SalesLeadCreateForm({ initial, onClose, onCreated }: {
 
       <div>
         <p id="lc-source-label" className="label">Откуда</p>
-        <div role="radiogroup" aria-labelledby="lc-source-label" className="flex flex-wrap gap-2">
-          {main.map(s => <Chip key={s} checked={d.leadSource === s} onClick={() => pickSource(s)}>{s}</Chip>)}
+        <div role="radiogroup" aria-labelledby="lc-source-label" onKeyDown={onChipKeys} className="flex flex-wrap gap-2">
+          {main.map((s, i) => (
+            <Chip key={s} checked={d.leadSource === s} tabIndex={tabOf(d.leadSource === s, i === 0, !d.leadSource)}
+              onClick={() => pickSource(s)}>{s}</Chip>
+          ))}
           <Chip
             checked={otherPicked}
+            tabIndex={tabOf(otherPicked, false, !d.leadSource)}
             onClick={() => {
               // «Другое» — уже выбор; уточнить можно кнопками ниже.
               if (otherPicked) { set('leadSource', ''); setShowOther(false) } else { set('leadSource', OTHER); setShowOther(true) }
@@ -281,9 +325,9 @@ export default function SalesLeadCreateForm({ initial, onClose, onCreated }: {
           </Chip>
         </div>
         {showOther && extra.length > 0 && (
-          <div role="radiogroup" aria-label="Уточнить источник" className="mt-2 flex flex-wrap gap-2">
-            {extra.map(s => (
-              <Chip key={s} checked={d.leadSource === s} onClick={() => set('leadSource', d.leadSource === s ? OTHER : s)}>{s}</Chip>
+          <div role="radiogroup" aria-label="Уточнить источник" onKeyDown={onChipKeys} className="mt-2 flex flex-wrap gap-2">
+            {extra.map((s, i) => (
+              <Chip key={s} checked={d.leadSource === s} tabIndex={tabOf(d.leadSource === s, i === 0, !extra.includes(d.leadSource))} onClick={() => set('leadSource', d.leadSource === s ? OTHER : s)}>{s}</Chip>
             ))}
           </div>
         )}
@@ -301,9 +345,9 @@ export default function SalesLeadCreateForm({ initial, onClose, onCreated }: {
         <input id="lc-step" className="input" maxLength={500} value={d.stepText}
           onChange={e => set('stepText', e.target.value)} placeholder="Позвонить" />
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <div role="radiogroup" aria-label="Когда" className="flex flex-wrap gap-2">
-            {PRESETS.map(p => (
-              <Chip key={p.value} checked={d.preset === p.value} onClick={() => set('preset', d.preset === p.value ? null : p.value)}>
+          <div role="radiogroup" aria-label="Когда" onKeyDown={onChipKeys} className="flex flex-wrap gap-2">
+            {PRESETS.map((p, i) => (
+              <Chip key={p.value} checked={d.preset === p.value} tabIndex={tabOf(d.preset === p.value, i === 0, !d.preset)} onClick={() => set('preset', d.preset === p.value ? null : p.value)}>
                 {p.label}
               </Chip>
             ))}

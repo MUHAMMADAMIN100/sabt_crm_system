@@ -135,6 +135,29 @@ describe('Карточка лида у менеджера продаж', () => {
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith('/clients/L1', { status: 'proposal' }))
   })
 
+  it('пока этап сохраняется — «Сменить этап» и «На паузу» недоступны, «⋯» занят', async () => {
+    let finish: (v: unknown) => void = () => {}
+    mocks.patch.mockReset().mockImplementation(() => new Promise(r => { finish = r }))
+    renderCard()
+    await screen.findByRole('heading', { name: 'Кафе «Роҳат»' })
+    openMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Сменить этап' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'КП' }))
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1))
+
+    const more = screen.getByRole('button', { name: 'Действия с клиентом' })
+    await waitFor(() => expect(more).toHaveAttribute('aria-busy', 'true'))
+    openMenu()
+    expect(screen.getByRole('menuitem', { name: 'Сменить этап' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'На паузу' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'Изменить данные' })).toBeEnabled()
+
+    finish({ data: { ...mocks.lead, status: 'proposal' } })
+    await waitFor(() => expect(more).not.toHaveAttribute('aria-busy'))
+    if (!screen.queryByRole('menu')) openMenu()
+    expect(screen.getByRole('menuitem', { name: 'Сменить этап' })).toBeEnabled()
+  })
+
   it('«Удалить» — только после подтверждения', async () => {
     renderCard()
     await screen.findByRole('heading', { name: 'Кафе «Роҳат»' })

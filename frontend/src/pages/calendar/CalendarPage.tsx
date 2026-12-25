@@ -20,7 +20,7 @@ import { clientBasesOf } from '@/lib/permissions'
 import { isSalesMenuUser } from '@/components/layout/navItems'
 import { useIsDesktop } from '@/components/sales/salesHooks'
 import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
-import { phoneHref } from '@/components/sales/leadUtils'
+import { errorText, phoneHref } from '@/components/sales/leadUtils'
 // Только тип: само окно итога грузится лениво (ниже).
 import type { ResultLead } from '@/components/sales/ResultSheet'
 
@@ -537,8 +537,12 @@ export default function CalendarPage() {
   // «Записать итог» и «Открыть карточку» из панели «Выбрано» (25.12.2026).
   const recordResult = (e: any, c: any) => {
     if (!isDesktop) setSalesSel(null)
+    // Время встречи передаём окну: по нему оно понимает, что встреча
+    // «сегодня или раньше», и не переписывает nextContactAt (25.12.2026).
+    // Этап — этап лида, а не статус события календаря.
+    const meetingAt: string | null = c?.nextContactAt ?? (e.type === 'client_meeting' ? e.date ?? null : null)
     setResultFor({
-      lead: { id: e.clientId, name: c?.name || clientNameOf(e), status: c?.status || e.status || 'new', contactPhone: c?.contactPhone ?? null },
+      lead: { id: e.clientId, name: c?.name || clientNameOf(e), status: c?.status || 'new', contactPhone: c?.contactPhone ?? null, nextContactAt: meetingAt },
       kind: e.type === 'client_meeting' ? 'meeting' : 'call',
       base: e.clientBase === 'samad' ? 'samad' : 'webrand',
     })
@@ -1264,7 +1268,9 @@ export default function CalendarPage() {
               base={resultFor.base}
               initialKind={resultFor.kind}
               onClose={afterResult}
-              onDone={() => { afterResult(); setSalesSel(null) }}
+              // onDone приходит в самом конце (после «Передать в работу»):
+              // здесь только обновляем данные, окно закрывает onClose.
+              onDone={() => { qc.invalidateQueries({ queryKey: ['calendar'] }); setSalesSel(null) }}
             />
           </LeadBaseContext.Provider>
         </Suspense>
@@ -1325,7 +1331,7 @@ function SalesEventDetails({ event: e, onRecord, onOpenCard, onClose }: {
   onClose?: () => void
 }) {
   const samad = e.clientBase === 'samad'
-  const { data: c, isLoading } = useQuery({
+  const { data: c, isLoading, isError, error } = useQuery({
     queryKey: samad ? ['samad-clients', 'calendar-card', e.clientId] : ['client', e.clientId],
     queryFn: () => (samad ? samadClientsApi.get(e.clientId) : clientsApi.get(e.clientId)) as Promise<any>,
   })
@@ -1344,7 +1350,7 @@ function SalesEventDetails({ event: e, onRecord, onOpenCard, onClose }: {
           {meeting ? 'Встреча с клиентом' : 'Звонок клиенту'}
         </span>
         {onClose && (
-          <button type="button" onClick={onClose} aria-label="Закрыть" className="ml-auto -mr-1 flex h-8 w-8 items-center justify-center rounded-lg text-surface-400 hover:bg-surface-100 hover:text-surface-700 dark:hover:bg-surface-700 dark:hover:text-surface-200">
+          <button type="button" onClick={onClose} aria-label="Закрыть" className="ml-auto -mr-1 flex h-8 w-8 max-lg:h-11 max-lg:w-11 items-center justify-center rounded-lg text-surface-400 hover:bg-surface-100 hover:text-surface-700 dark:hover:bg-surface-700 dark:hover:text-surface-200">
             <X size={16} />
           </button>
         )}
@@ -1369,8 +1375,13 @@ function SalesEventDetails({ event: e, onRecord, onOpenCard, onClose }: {
       </ul>
       {note && <p className="rounded-lg bg-surface-100 p-3 text-sm text-surface-700 dark:bg-surface-700/50 dark:text-surface-200">{note}</p>}
       {isLoading && <p className="text-xs text-surface-400">Загрузка…</p>}
+      {isError && (
+        <p role="alert" className="rounded-lg bg-surface-100 p-3 text-sm text-surface-700 dark:bg-surface-700/50 dark:text-surface-200">
+          Не удалось открыть клиента: {errorText(error, 'попробуйте ещё раз')}
+        </p>
+      )}
       <div className="space-y-2 pt-1">
-        <button type="button" onClick={() => onRecord(e, c)} className="btn-primary min-h-[40px] w-full max-lg:min-h-[48px]">Записать итог</button>
+        <button type="button" onClick={() => onRecord(e, c)} disabled={isLoading || isError} className="btn-primary min-h-[40px] w-full max-lg:min-h-[48px]">Записать итог</button>
         <button type="button" onClick={() => onOpenCard(e)} className="btn-secondary min-h-[40px] w-full max-lg:min-h-[48px]">Открыть карточку</button>
       </div>
     </div>
@@ -1437,7 +1448,7 @@ function SalesDayList({ weekStart, current, events, colorOf, onPickDay, onEventC
                   {e.type === 'client_repeat_call' && <Phone className="shrink-0" size={14} aria-hidden="true" />}
                   <PayMark e={e} size={14} />
                   <span className={clsx('min-w-0 flex-1 truncate text-sm font-medium', e.status === 'done' && 'line-through')}>{e.title}</span>
-                  {e.status === 'done' && <Check size={15} className="shrink-0 text-emerald-500" aria-label="Сделано" />}
+                  {e.status === 'done' && (<><Check size={15} className="shrink-0 text-emerald-500" aria-hidden="true" /><span className="sr-only">Сделано</span></>)}
                 </button>
               </li>
             )

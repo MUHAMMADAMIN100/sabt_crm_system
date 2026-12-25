@@ -8,7 +8,7 @@
  */
 import { isActive, normalizeStatus } from '@/lib/salesStages'
 import type { SalesLead } from '@/types/sales'
-import { moneyValue, nextActionOf } from '@/components/sales/leadUtils'
+import { moneyValue, nextUpcomingActionOf } from '@/components/sales/leadUtils'
 import { byCreatedDesc, byNextAction, type ListSort } from './boardFilters'
 
 /** Подпись прошедшего шага и лида без шага. */
@@ -17,14 +17,14 @@ export const STEP_UNDEFINED = 'Не определено'
 /** Шаг «не определён»: лид в работе, а срок прошёл или шага нет совсем. */
 export function isStepUndefined(lead: SalesLead): boolean {
   if (lead.onHold || !isActive(lead.status)) return false
-  const tone = nextActionOf(lead).tone
+  const tone = nextUpcomingActionOf(lead).tone
   return tone === 'late' || tone === 'none'
 }
 
 /** Что показать в колонке «Следующий шаг». muted — приглушённо. */
 export function salesStepOf(lead: SalesLead): { text: string; muted: boolean } {
   if (!isActive(lead.status)) return { text: '—', muted: true }
-  const a = nextActionOf(lead)
+  const a = nextUpcomingActionOf(lead)
   if (a.tone === 'late' || a.tone === 'none') return { text: STEP_UNDEFINED, muted: true }
   return { text: a.label, muted: false }
 }

@@ -7,7 +7,7 @@
 // открывается шторка: профиль, смена, выход.
 //
 // NotifBell — тот же колокольчик в подвале бокового меню на компьютере.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Bell, LogOut, X } from 'lucide-react'
@@ -63,6 +63,21 @@ export default function SalesTopBar() {
   // Шторка — шаг истории, как «Ещё» и «+»: системный «Назад» её закрывает.
   useHistoryOverlay('account', open ? '1' : null, v => setOpen(v === '1'))
   useEffect(() => { setOpen(false) }, [location.pathname])
+  // Доступность (проверка 25.12.2026): при открытии фокус на «Закрыть»,
+  // при закрытии — обратно на аватар; Escape закрывает шторку.
+  const avatarBtn = useRef<HTMLButtonElement>(null)
+  const closeBtn = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (open) {
+      closeBtn.current?.focus()
+      const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+      document.addEventListener('keydown', onKey)
+      wasOpen.current = true
+      return () => document.removeEventListener('keydown', onKey)
+    }
+    if (wasOpen.current) { wasOpen.current = false; avatarBtn.current?.focus() }
+  }, [open])
 
   if (!user || user.vacation || !isSalesMenuUser(user)) return null
 
@@ -76,10 +91,12 @@ export default function SalesTopBar() {
         <span className="flex-1" />
         <NotifBell count={unread} big />
         <button
+          ref={avatarBtn}
           type="button"
           onClick={() => setOpen(v => !v)}
           aria-label="Профиль, смена и выход"
           aria-expanded={open}
+          aria-haspopup="dialog"
           className="w-11 h-11 shrink-0 rounded-lg flex items-center justify-center hover:bg-white/5"
         >
           <Avatar name={user.name} src={user.avatar} size={30} zoomable={false} />
@@ -89,15 +106,15 @@ export default function SalesTopBar() {
       {open && createPortal(
         <div className="lg:hidden fixed inset-0 z-40" onClick={() => setOpen(false)}>
           <div className="absolute inset-0 bg-black/50" />
-          <div role="dialog" aria-label="Профиль"
+          <div role="dialog" aria-modal="true" aria-label="Профиль"
             className="absolute inset-x-0 bottom-0 rounded-t-[20px] bg-white dark:bg-surface-900 pb-[max(16px,env(safe-area-inset-bottom))]"
             onClick={e => e.stopPropagation()}>
             <div className="w-9 h-[5px] rounded-full bg-surface-300 dark:bg-surface-600 mx-auto my-2.5" />
             <div className="flex items-center px-4 pb-2">
               <b className="text-[15px] font-bold text-surface-900 dark:text-surface-100">Профиль</b>
-              <button type="button" onClick={() => setOpen(false)} aria-label="Закрыть"
+              <button ref={closeBtn} type="button" onClick={() => setOpen(false)} aria-label="Закрыть"
                 className="ml-auto -mr-1 w-11 h-11 rounded-xl bg-surface-100 dark:bg-surface-800 text-surface-500 flex items-center justify-center">
-                <X size={17} />
+                <X size={17} aria-hidden />
               </button>
             </div>
             <div className="px-3 pb-1 space-y-2">
@@ -113,7 +130,7 @@ export default function SalesTopBar() {
               {/* Рабочая смена — крупной кнопкой, как раньше в «Ещё». */}
               <ShiftButton variant="sheet" />
               <button type="button" onClick={() => { setOpen(false); logout() }}
-                className="w-full min-h-[48px] rounded-xl flex items-center justify-center gap-2 text-[14px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10">
+                className="w-full min-h-[48px] rounded-xl flex items-center justify-center gap-2 text-[14px] font-semibold text-surface-700 dark:text-surface-200 hover:bg-surface-100 dark:hover:bg-surface-800">
                 <LogOut size={16} aria-hidden />
                 Выйти
               </button>

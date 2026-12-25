@@ -187,6 +187,24 @@ export function nextActionOf(lead: Pick<SalesLead, 'nextContactAt' | 'meetingRes
   }
 }
 
+/**
+ * Ближайшее БУДУЩЕЕ действие для экранов менеджера (25.12.2026): старый
+ * прошедший срок (например, давний nextStepAt) не должен перекрывать только
+ * что поставленный шаг. Если будущих нет — как nextActionOf (прошедшее у
+ * менеджера показывается «Не определено»).
+ */
+export function nextUpcomingActionOf(lead: Pick<SalesLead, 'nextContactAt' | 'meetingResult' | 'repeatCallAt' | 'nextStepAt' | 'nextStep' | 'status'>): NextActionInfo {
+  const now = Date.now()
+  const past = (iso?: string | null) => { const d = validDate(iso); return !!d && d.getTime() < now }
+  const upcoming = nextActionOf({
+    ...lead,
+    nextContactAt: past(lead.nextContactAt) ? null : lead.nextContactAt,
+    repeatCallAt: past(lead.repeatCallAt) ? null : lead.repeatCallAt,
+    nextStepAt: past(lead.nextStepAt) ? null : lead.nextStepAt,
+  })
+  return upcoming.kind ? upcoming : nextActionOf(lead)
+}
+
 /** Фильтр «срок» в духе сервера: просрочено / сегодня / без шага. Пауза,
  *  выигранные и проигранные в эти списки не попадают. */
 export function dueOf(lead: SalesLead): 'overdue' | 'today' | 'none' | null {

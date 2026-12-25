@@ -251,3 +251,43 @@ export function nextToPatch(n: NextAction): Record<string, string> {
   if (n.kind === 'callback') return { repeatCallAt: n.at }
   return { nextStep: n.text || '', nextStepAt: n.at }
 }
+
+// ── Сохранение: свежий лид и сбои (25.12.2026, замечания проверки) ──
+
+/** Встреча «на сегодня или раньше» — только про неё сервер примет итог. */
+export function isMeetingDue(at: string | null | undefined, endOfDay: Date): boolean {
+  const t = at ? new Date(at).getTime() : NaN
+  return Number.isFinite(t) && t <= endOfDay.getTime()
+}
+
+/** Срок уже прошёл. */
+export function isPastAt(at: string | null | undefined, now: Date): boolean {
+  const t = at ? new Date(at).getTime() : NaN
+  return Number.isFinite(t) && t < now.getTime()
+}
+
+/** Новый шаг — перезвон или встреча, а у лида висит просроченный «шаг»:
+ *  снимаем его тем же PATCH, иначе старый шаг остался бы в данных рядом
+ *  с новым. «Другое» (step) перезаписывает эти поля само. */
+export function staleStepClear(
+  next: NextAction | undefined,
+  leadStepAt: string | null | undefined,
+  now: Date,
+): { nextStep: null; nextStepAt: null } | null {
+  return next && next.kind !== 'step' && isPastAt(leadStepAt, now) ? { nextStep: null, nextStepAt: null } : null
+}
+
+/** Нет связи: ответа нет вовсе или прокси ответил 502/503/504 (сервер
+ *  перезапускается). Дошёл ли запрос — неизвестно. */
+export function isOfflineError(e: unknown): boolean {
+  const x = e as { isAxiosError?: boolean; response?: { status?: number } } | null
+  if (!x || typeof x !== 'object' || !x.isAxiosError) return false
+  const s = x.response?.status
+  return !x.response || s === 502 || s === 503 || s === 504
+}
+
+/** Сервер точно отказал (4xx) — запрос не выполнен. */
+export function isRejectedError(e: unknown): boolean {
+  const s = (e as { response?: { status?: number } } | null)?.response?.status
+  return typeof s === 'number' && s >= 400 && s < 500
+}

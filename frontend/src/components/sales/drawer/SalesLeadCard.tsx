@@ -15,7 +15,7 @@ import LostReasonModal from '../LostReasonModal'
 import HandoffModal from '../HandoffModal'
 import { ClientForm } from '../ClientForm'
 import { afterLeadChange, useIsDesktop, useLeadUpdate } from '../salesHooks'
-import { errorText, formatAt, formatMoney, nextActionOf, phoneHref } from '../leadUtils'
+import { errorText, formatAt, formatMoney, nextUpcomingActionOf, phoneHref } from '../leadUtils'
 import { BASE_FEATURES, canWorkLeadIn, leadApiOf, leadHref, useLeadBase } from '../leadBase'
 import OwnerControl, { canTransferLeadIn } from './OwnerControl'
 import { meetingNeedsResult, useLeadDirectChat } from './LeadActions'
@@ -79,6 +79,9 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
     onError: (e: any) => toast.error(errorText(e, 'Не удалось удалить')),
   })
 
+  // Пока этап или пауза сохраняются — пункты меню недоступны, чтобы второй
+  // щелчок не ушёл следом (замечание проверки 25.12.2026).
+  const busy = update.isPending
   const setStage = (s: LeadStatus) => update.mutate(
     { id: lead.id, data: { status: s } },
     { onSuccess: () => toast.success(`Этап: ${stageMeta(s).label}`) },
@@ -140,7 +143,7 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
     }
     document.addEventListener('mousedown', onDown)
     const raf = requestAnimationFrame(() => {
-      menuBox.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
+      menuBox.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus()
     })
     return () => { document.removeEventListener('mousedown', onDown); cancelAnimationFrame(raf) }
   }, [menu])
@@ -154,7 +157,7 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     e.preventDefault()
-    const items = Array.from(menuBox.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
+    const items = Array.from(menuBox.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])
     if (!items.length) return
     const i = items.indexOf(document.activeElement as HTMLElement)
     const next = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length
@@ -162,7 +165,7 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
   }
 
   // Следующий шаг: прошедший или пустой — «Не определено» (без красного).
-  const action = nextActionOf(lead)
+  const action = nextUpcomingActionOf(lead)
   const stepKnown = action.tone === 'today' || action.tone === 'wait'
   const stepWhat = action.kind ? (action.kind === 'step' && action.text ? action.text : KIND_WORD[action.kind]) : null
   const stepWhen = action.at ? formatAt(action.at) : null
@@ -192,6 +195,7 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
             aria-label="Действия с клиентом"
             aria-haspopup="menu"
             aria-expanded={!!menu}
+            aria-busy={busy || undefined}
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-surface-500 hover:bg-surface-100 dark:hover:bg-surface-700"
           >
             <MoreHorizontal size={18} aria-hidden="true" />
@@ -216,9 +220,10 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={busy && (it.key === 'hold' || it.key === 'stage')}
                   onClick={() => { if (it.key !== 'stage') setMenu(null); it.onSelect() }}
                   className={clsx(
-                    'flex min-h-[40px] w-full items-center rounded-lg px-3 text-left text-sm hover:bg-surface-100 focus:bg-surface-100 focus:outline-none dark:hover:bg-surface-700 dark:focus:bg-surface-700 max-lg:min-h-[44px]',
+                    'flex min-h-[40px] w-full items-center rounded-lg px-3 text-left text-sm hover:bg-surface-100 focus:bg-surface-100 focus:outline-none disabled:opacity-50 dark:hover:bg-surface-700 dark:focus:bg-surface-700 max-lg:min-h-[44px]',
                     it.danger ? 'text-red-600 dark:text-red-300' : 'text-surface-800 dark:text-surface-100',
                   )}
                 >
@@ -237,8 +242,9 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
                     type="button"
                     role="menuitemradio"
                     aria-checked={s.value === status}
+                    disabled={busy}
                     onClick={() => pickStage(s.value)}
-                    className="flex min-h-[40px] w-full items-center justify-between rounded-lg px-3 text-left text-sm text-surface-800 hover:bg-surface-100 focus:bg-surface-100 focus:outline-none dark:text-surface-100 dark:hover:bg-surface-700 dark:focus:bg-surface-700 max-lg:min-h-[44px]"
+                    className="flex min-h-[40px] w-full items-center justify-between rounded-lg px-3 text-left text-sm text-surface-800 hover:bg-surface-100 focus:bg-surface-100 focus:outline-none disabled:opacity-50 dark:text-surface-100 dark:hover:bg-surface-700 dark:focus:bg-surface-700 max-lg:min-h-[44px]"
                   >
                     {s.label}
                     {s.value === status && <Check size={15} aria-hidden="true" className="text-primary-600 dark:text-primary-300" />}
@@ -270,7 +276,7 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
             ? <OwnerControl lead={lead} me={me} pickOnly onDone={closeSheet} />
             : <OwnerControl lead={lead} me={me} compact />}
           {lead.previousLeadId && (
-            <Link to={leadHref(base, lead.previousLeadId)} className="mt-1 inline-flex min-h-[32px] items-center text-[12.5px] font-medium text-primary-700 hover:underline dark:text-primary-300">
+            <Link to={leadHref(base, lead.previousLeadId)} className="mt-1 inline-flex min-h-[32px] items-center text-[12.5px] font-medium text-primary-700 hover:underline dark:text-primary-300 max-lg:min-h-[44px]">
               Уже был клиентом — прошлый лид
             </Link>
           )}
@@ -388,7 +394,7 @@ export default function SalesLeadCard({ lead, titleId, onClose }: {
       )}
 
       {sheet === 'result' && (
-        <ResultSheet lead={lead} base={base} initialKind={resultKind} onClose={closeSheet} onDone={closeSheet} />
+        <ResultSheet lead={lead} base={base} initialKind={resultKind} onClose={closeSheet} />
       )}
       <LostReasonModal lead={sheet === 'lost' ? lead : null} onClose={closeSheet} />
       {features.handoff && <HandoffModal lead={sheet === 'handoff' ? lead : null} onClose={closeSheet} />}
