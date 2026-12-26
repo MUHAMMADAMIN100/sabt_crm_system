@@ -6,6 +6,9 @@ import type { LeadListParams, SalesLead } from '@/types/sales'
 import StageBadge from './StageBadge'
 import { nextActionOf, ACTION_TEXT_CLASS } from './leadUtils'
 import { leadApiOf, leadKeysOf, useLeadBase } from './leadBase'
+import { isSalesMenuUser } from '@/components/layout/navItems'
+import { salesStepOf } from '@/pages/clients/salesList'
+import { useAuthStore } from '@/store/auth.store'
 
 /**
  * Выбор своего лида (15.11.2026) — для «+ Звонок / Встреча» с нижней
@@ -42,6 +45,9 @@ function PickerBody({ onPick }: { onPick: (lead: SalesLead) => void }) {
     placeholderData: keepPreviousData,
   })
   const items = data?.items ?? []
+  // Решение владельца 25.12.2026: менеджеру с простым меню прошедший шаг —
+  // серое «Не определено», без красного «просрочено» (как в «Клиентах»).
+  const simple = isSalesMenuUser(useAuthStore(s => s.user))
 
   return (
     <div className="space-y-3">
@@ -68,13 +74,17 @@ function PickerBody({ onPick }: { onPick: (lead: SalesLead) => void }) {
         <ul className={isFetching ? 'opacity-70 transition-opacity' : undefined}>
           {items.map(l => {
             const a = nextActionOf(l)
+            const step = simple ? salesStepOf(l) : null
+            const stepCls = step
+              ? (step.muted ? 'text-surface-500 dark:text-surface-400' : 'text-surface-600 dark:text-surface-300')
+              : ACTION_TEXT_CLASS[a.tone]
             return (
               <li key={l.id}>
                 <button type="button" onClick={() => onPick(l)}
                   className="flex min-h-[52px] w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-100 dark:hover:bg-surface-700/60">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-surface-900 dark:text-surface-50">{l.name}</span>
-                    <span className={`block truncate text-xs ${ACTION_TEXT_CLASS[a.tone]}`}>{a.label}</span>
+                    <span className={`block truncate text-xs ${stepCls}`}>{step ? step.text : a.label}</span>
                   </span>
                   <StageBadge status={l.status} />
                 </button>
