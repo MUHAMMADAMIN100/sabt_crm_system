@@ -7,7 +7,7 @@
 // «Панели», и встречи без итога терялись. Справа — план продаж, KPI с
 // правилами счёта и оплаты клиентов; месяц оплат (прежняя «Панель») — под
 // кнопкой «Календарь оплат», целиком, со своими задачами в днях.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
@@ -29,6 +29,9 @@ import MeetingResultSheet from '@/components/sales/MeetingResultSheet'
 import LeadCreateModal from '@/components/sales/LeadCreateModal'
 import LeadPickerModal from '@/components/sales/LeadPickerModal'
 import StageBadge from '@/components/sales/StageBadge'
+import type { ResultLead } from '@/components/sales/ResultSheet'
+import { isSalesMenuUser } from '@/components/layout/navItems'
+import { useAuthStore } from '@/store/auth.store'
 import { useLeadUpdate } from '@/components/sales/salesHooks'
 import SalesPlanCard from '@/pages/profile/SalesPlanCard'
 import { useOwnTasks, OwnDayTasks, OwnPopover, type OwnTask, type OwnTasksApi } from './OwnTasks'
@@ -84,6 +87,17 @@ function paySum(list: SalesCalPay[]): { sum: number; known: boolean } {
 type CallLead = { id: string; name: string; status: string; contactPhone?: string | null }
 const callLeadOf = (it: AgendaItem): CallLead => ({ id: it.leadId, name: it.leadName, status: it.status, contactPhone: it.phone })
 
+// Решение владельца 26.12.2026: у менеджера с простым меню (isSalesMenuUser)
+// звонок и встреча на «Сегодня» записываются тем же окном «Записать итог», что
+// в карточке, календаре и под «+». У кого продажи — вторая роль, остаются
+// прежние «Записать звонок» и «Состоялась», как и в остальных разделах.
+const ResultSheet = lazy(() => import('@/components/sales/ResultSheet'))
+const resultLeadOf = (it: AgendaItem): ResultLead => ({
+  id: it.leadId, name: it.leadName, status: it.status, contactPhone: it.phone,
+  // У встречи время из ленты; окно перед сохранением всё равно берёт свежее.
+  nextContactAt: it.kind === 'meeting' ? it.at : undefined,
+})
+
 export default function SalesManagerDashboard() {
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -115,7 +129,9 @@ export default function SalesManagerDashboard() {
 
   // ── Окна ──
   const [drawerLeadId, setDrawerLeadId] = useState<string | null>(null)
+  const simple = isSalesMenuUser(useAuthStore(s => s.user))
   const [callLead, setCallLead] = useState<CallLead | null>(null)
+  const [resultFor, setResultFor] = useState<{ lead: ResultLead; kind: 'call' | 'meeting' } | null>(null)
   const [meetingLead, setMeetingLead] = useState<{ id: string; name: string; nextContactAt?: string | null } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [pickCall, setPickCall] = useState(false)
@@ -215,11 +231,17 @@ export default function SalesManagerDashboard() {
     )
   }
 
+  const recordCall = (it: AgendaItem) => simple
+    ? setResultFor({ lead: resultLeadOf(it), kind: 'call' })
+    : setCallLead(callLeadOf(it))
   const handlers: RowHandlers = {
+    simple,
     openLead: id => setDrawerLeadId(id),
     stepDone,
-    call: it => setCallLead(callLeadOf(it)),
-    meeting: it => setMeetingLead({ id: it.leadId, name: it.leadName, nextContactAt: it.at }),
+    call: recordCall,
+    meeting: it => simple
+      ? setResultFor({ lead: resultLeadOf(it), kind: 'meeting' })
+      : setMeetingLead({ id: it.leadId, name: it.leadName, nextContactAt: it.at }),
     remind: p => setRemindPay(p),
     openProject,
   }
@@ -243,7 +265,7 @@ export default function SalesManagerDashboard() {
         </div>
         <div className="hidden lg:flex items-center gap-2">
           <button type="button" onClick={() => setPickCall(true)} className="btn-secondary">
-            <PhoneCall size={15} /> Записать звонок
+            <PhoneCall size={15} /> {simple ? 'Записать итог' : 'Записать звонок'}
           </button>
           <button type="button" onClick={() => setCreateOpen(true)} className="btn-primary">
             <UserPlus size={15} /> Новый лид
@@ -372,7 +394,7 @@ export default function SalesManagerDashboard() {
                       </span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0 max-sm:basis-full max-sm:justify-end" onClick={ev => ev.stopPropagation()}>
-                      {it.phone && <CallLink phone={it.phone} name={it.leadName} onCall={() => setCallLead(callLeadOf(it))} />}
+                      {it.phone && <CallLink phone={it.phone} name={it.leadName} onCall={() => recordCall(it)} />}
                       <button type="button" onClick={ev => { ev.stopPropagation(); setDrawerLeadId(it.leadId) }}
                         className="btn-secondary h-11 sm:h-9 sm:min-h-0">
                         Назначить шаг
@@ -429,11 +451,17 @@ export default function SalesManagerDashboard() {
       <CallSheet lead={callLead} onClose={() => setCallLead(null)} onSaved={saved} />
       <MeetingResultSheet lead={meetingLead} onClose={() => setMeetingLead(null)} onSaved={saved} />
       <LeadCreateModal open={createOpen} onClose={() => setCreateOpen(false)} onCreated={() => saved()} />
-      <LeadPickerModal open={pickCall} title="Кому вы звонили?" onClose={() => setPickCall(false)}
+      <LeadPickerModal open={pickCall} title={simple ? 'С каким клиентом?' : 'Кому вы звонили?'} onClose={() => setPickCall(false)}
         onPick={lead => {
           setPickCall(false)
-          setCallLead({ id: lead.id, name: lead.name, status: lead.status, contactPhone: lead.contactPhone })
+          if (simple) setResultFor({ lead: { id: lead.id, name: lead.name, status: lead.status, contactPhone: lead.contactPhone, nextContactAt: lead.nextContactAt ?? null }, kind: 'call' })
+          else setCallLead({ id: lead.id, name: lead.name, status: lead.status, contactPhone: lead.contactPhone })
         }} />
+      {resultFor && (
+        <Suspense fallback={null}>
+          <ResultSheet lead={resultFor.lead} initialKind={resultFor.kind} onClose={() => setResultFor(null)} onDone={saved} />
+        </Suspense>
+      )}
       {remindPay && <RemindPaymentModal pay={remindPay} onClose={() => setRemindPay(null)} onOpenProject={openProject} />}
       {ownPop && <OwnPopover anchor={ownPop} dayKey={todayKey} todayKey={todayKey} own={own} onClose={() => setOwnPop(null)} />}
       {ownSheet && <OwnTodaySheet own={own} todayKey={todayKey} onClose={() => setOwnSheet(false)} />}
@@ -444,6 +472,8 @@ export default function SalesManagerDashboard() {
 // ── Строка дела ────────────────────────────────────────────────────────
 
 type RowHandlers = {
+  /** Простое меню менеджера: подписи «Записать итог» (26.12.2026). */
+  simple: boolean
   openLead: (leadId: string) => void
   stepDone: (it: AgendaItem) => void
   call: (it: AgendaItem) => void
@@ -452,8 +482,9 @@ type RowHandlers = {
   openProject: (p: SalesCalPay) => void
 }
 
-/** Кнопка звонка: набирает номер (tel:) и сразу открывает шторку «Записать
- *  звонок» — вернулись из разговора, а итог уже можно отметить. */
+/** Кнопка звонка: набирает номер (tel:) и сразу открывает окно записи
+ *  («Записать итог» или прежнюю шторку звонка) — вернулись из разговора,
+ *  а итог уже можно отметить. */
 function CallLink({ phone, name, onCall }: { phone: string; name: string; onCall: () => void }) {
   return (
     <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} onClick={ev => { ev.stopPropagation(); onCall() }}
@@ -534,11 +565,11 @@ function TodoRow({ row, todayKey, own, h }: { row: Row; todayKey: string; own: O
     }
     onRow = () => h.openLead(it.leadId)
     const primary =
-      row.kind === 'callback' ? { label: 'Записать', run: () => h.call(it) }
+      row.kind === 'callback' ? { label: h.simple ? 'Записать итог' : 'Записать', run: () => h.call(it) }
       : row.kind === 'next_step' ? { label: 'Готово', run: () => h.stepDone(it) }
       // «Состоялась» — только для встречи, время которой уже наступает:
       // итог завтрашней сервер не примет (SALES_SPEC §5).
-      : row.group !== 'tomorrow' ? { label: 'Состоялась', run: () => h.meeting(it) }
+      : row.group !== 'tomorrow' ? { label: h.simple ? 'Записать итог' : 'Состоялась', run: () => h.meeting(it) }
       : null
     actions = (
       <>
