@@ -100,6 +100,7 @@ export function useScrollMemory(mainRef: RefObject<HTMLElement>) {
   const navType = useNavigationType()
   const keyRef = useRef(location.key)
   keyRef.current = location.key
+  const viewRef = useRef<{ pathname: string; ov: boolean } | null>(null)
 
   // Стек шагов и адреса.
   useLayoutEffect(() => {
@@ -122,8 +123,21 @@ export function useScrollMemory(mainRef: RefObject<HTMLElement>) {
   // Прокрутка: запоминаем по ходу, восстанавливаем при «Назад»/«Вперёд»,
   // на новой странице — наверх; смена фильтра/месяца (REPLACE) не трогает.
   useLayoutEffect(() => {
+    const prevView = viewRef.current
+    const ov = hasOverlay(location.state)
+    viewRef.current = { pathname: location.pathname, ov }
     const el = mainRef.current
     if (!el) return
+    // Шаг окна на той же странице (карточка клиента, окно дня — отметка
+    // __ov в истории): это не переход, прокрутку не трогаем ни при
+    // открытии, ни при закрытии/«Назад». Владелец 27.12.2026: список
+    // «Клиенты» за открытой справа карточкой улетал наверх, а после
+    // закрытия вставал не туда.
+    if (navType !== 'REPLACE' && prevView && prevView.pathname === location.pathname && (ov || prevView.ov)) {
+      mem.scroll[location.key] = el.scrollTop
+      persist()
+      return
+    }
     if (navType === 'PUSH') { el.scrollTop = 0; return }
     // Страница сразу после «Назад» заменила адрес (дописала параметр) —
     // восстановление продолжаем, иначе оно оборвалось бы на полпути.
@@ -175,6 +189,12 @@ export function useScrollMemory(mainRef: RefObject<HTMLElement>) {
   }, [mainRef])
 
   return navType
+}
+
+/** В шаге истории открыто окно useHistoryOverlay (state.__ov). */
+function hasOverlay(state: unknown): boolean {
+  const ov = (state as { __ov?: Record<string, unknown> } | null)?.__ov
+  return !!ov && Object.values(ov).some(v => typeof v === 'string')
 }
 
 /** «Вы были здесь»: строка, из которой ушли, на секунду подсвечивается. */

@@ -108,6 +108,26 @@ describe('«Назад» — ровно на шаг', () => {
     await waitFor(() => expect((window.history.state as any)?.usr?.__ov?.day).toBeUndefined())
   })
 
+  // Владелец 27.12.2026: список за открытой карточкой улетал наверх.
+  it('открыли и закрыли окно — прокрутка страницы на месте; переход на другую страницу — наверх', async () => {
+    render(<App />)
+    // jsdom не хранит scrollTop — подменяем на простое поле.
+    const main = screen.getByRole('main')
+    let st = 0
+    Object.defineProperty(main, 'scrollTop', { get: () => st, set: (v: number) => { st = v }, configurable: true })
+    st = 300
+    fireEvent.click(screen.getByText('открыть день'))
+    await waitFor(() => expect((window.history.state as any)?.usr?.__ov?.day).toBe('2026-11-09'))
+    expect(st).toBe(300)
+    fireEvent.click(screen.getByText('закрыть'))
+    await waitFor(() => expect((window.history.state as any)?.usr?.__ov?.day).toBeUndefined())
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    expect(st).toBe(300)
+    fireEvent.click(screen.getByText('в проект'))
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/project'))
+    expect(st).toBe(0)
+  })
+
   it('ушли из окна дальше — при возврате окно снова открыто', async () => {
     render(<App />)
     fireEvent.click(screen.getByText('открыть день'))
