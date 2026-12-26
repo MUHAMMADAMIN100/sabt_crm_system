@@ -93,6 +93,7 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
               return (
                 <tr
                   key={l.id}
+                  data-lead-id={l.id}
                   // Мышью — по всей строке; с клавиатуры — кнопка с названием.
                   onClick={e => { if (!(e.target as HTMLElement).closest('button, a, input, select')) h.onOpen(l) }}
                   className={clsx(
@@ -158,7 +159,7 @@ export default function ClientsList({ items, total, page, pageSize, onPage, fetc
           const a = nextActionOf(l)
           const pot = moneyValue(l.dealPotential)
           return (
-            <li key={l.id} className={clsx('card flex items-stretch !p-0',
+            <li key={l.id} data-lead-id={l.id} className={clsx('card flex items-stretch !p-0',
               l.callRequested && 'border-l-4 border-l-amber-500', l.id === freshId && 'ring-2 ring-primary-500', l.onHold && 'opacity-80')}>
               {isBoss && (
                 <span className="flex items-center pl-3">

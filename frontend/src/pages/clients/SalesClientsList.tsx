@@ -59,6 +59,7 @@ export default function SalesClientsList({
               return (
                 <tr
                   key={l.id}
+                  data-lead-id={l.id}
                   // Мышью — по всей строке; с клавиатуры — кнопка с названием.
                   onClick={e => { if (!(e.target as HTMLElement).closest('button, a')) onOpen(l) }}
                   className={clsx(
@@ -101,7 +102,7 @@ export default function SalesClientsList({
           const step = salesStepOf(l)
           const line2 = [stageMeta(l.status).label, l.owner?.name].filter(Boolean).join(' · ')
           return (
-            <li key={l.id} className={clsx('card flex items-center gap-2 !p-0',
+            <li key={l.id} data-lead-id={l.id} className={clsx('card flex items-center gap-2 !p-0',
               l.id === freshId && 'ring-2 ring-primary-500', l.onHold && 'opacity-80')}>
               <button type="button" onClick={() => onOpen(l)} className="min-w-0 flex-1 p-3 text-left">
                 <span className="block break-words font-medium leading-snug text-surface-900 dark:text-surface-50">

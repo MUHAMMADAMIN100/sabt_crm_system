@@ -33,6 +33,7 @@ import { useClientsActions } from './useClientsActions'
 import SalesClientsFilters, { type SalesFilterValue } from './SalesClientsFilters'
 import SalesClientsList from './SalesClientsList'
 import { isStepUndefined, matchStage, sortLeads } from './salesList'
+import { useKeepRowInPlace } from './keepRowInPlace'
 
 // Полная форма лида живёт в components/sales; экспорт отсюда оставлен для
 // старых импортов (Директ импортировал ClientForm со страницы).
@@ -140,7 +141,17 @@ function ClientsBody({ base }: { base: LeadBase }) {
   }, [search])
 
   // ── Карточка лида ──────────────────────────────────────────────────
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openId, setOpenIdRaw] = useState<string | null>(null)
+  // Открытие/закрытие карточки сужает/расширяет список — строка клиента
+  // остаётся на том же месте экрана (27.12.2026, keepRowInPlace.ts).
+  const pageRef = useRef<HTMLDivElement>(null)
+  const keepRow = useKeepRowInPlace(pageRef, openId)
+  const openIdRef = useRef(openId)
+  openIdRef.current = openId
+  const setOpenId = (id: string | null) => {
+    if (id !== openIdRef.current) keepRow(id ?? openIdRef.current)
+    setOpenIdRaw(id)
+  }
   // «Назад» на телефоне закрывает карточку, а не уходит со страницы.
   useHistoryOverlay('lead', openId, v => setOpenId(v))
   // ?lead= / ?id= из уведомлений: сначала убираем параметр из адреса
@@ -419,8 +430,10 @@ function ClientsBody({ base }: { base: LeadBase }) {
   return (
     <>
       {/* Карточка лида на компьютере — панель справа 560 px; страница
-          отступает, чтобы список и доска оставались видны рядом. */}
-      <div className={clsx('space-y-4 transition-[margin] duration-200', openId && 'lg:mr-[552px]')}>
+          отступает, чтобы список и доска оставались видны рядом. Отступ —
+          сразу, без плавного перехода (27.12.2026): иначе строки ползли бы
+          во время анимации и строка клиента не удержалась бы на месте. */}
+      <div ref={pageRef} className={clsx('space-y-4', openId && 'lg:mr-[552px]')}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

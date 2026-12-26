@@ -42,6 +42,7 @@ export default function BoardCard({ lead, onOpen, onAdvance, canMove, draggable,
 
   return (
     <div
+      data-lead-id={lead.id}
       draggable={draggable}
       onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', lead.id); onDragStart(lead) }}
       onDragEnd={onDragEnd}
