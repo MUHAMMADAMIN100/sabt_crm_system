@@ -394,8 +394,9 @@ export default function QuickTaskSheet({ open, onClose, projectId: presetProject
         )}
 
         {/* Кнопка закреплена внизу листа: тело окна прокручивается, а она
-            остаётся на виду. Отрицательные поля — в край окна (тело с p-5). */}
-        <div className="sticky bottom-0 -mx-5 -mb-5 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] bg-surface-50 dark:bg-surface-800 border-t border-surface-100 dark:border-surface-700 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:gap-3">
+            остаётся на виду. Отрицательные поля — в край окна (тело с p-5).
+            -bottom-5 (26.12.2026): с bottom-0 панель вставала на 20px выше края. */}
+        <div className="sticky -bottom-5 -mx-5 -mb-5 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] bg-surface-50 dark:bg-surface-800 border-t border-surface-100 dark:border-surface-700 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:gap-3">
           <span className="text-xs text-surface-500 dark:text-surface-400 text-center sm:text-left sm:flex-1 min-w-0">{hint}</span>
           <button
             type="submit"

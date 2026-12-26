@@ -191,13 +191,13 @@ describe('PersonalReminderScheduler — дела по лидам менедже�
       expect(telegram.sendToUser).toHaveBeenCalledTimes(1);
       const [userId, text] = telegram.sendToUser.mock.calls[0] as any[];
       expect(userId).toBe('SM');
-      expect(text).toContain('Просрочено по клиентам: 3');
+      expect(text).toContain('Не определено по клиентам: 3');
       expect(text).toContain('🤝 <b>12.11 15:00</b> — Встреча без итога: Клиент 1');
       expect(text).toContain('📞 <b>13.11 11:00</b> — Перезвонить: Клиент 2');
       expect(text).toContain('➡️ <b>14.11 08:00</b> — Шаг: Клиент 3 — Отправить &lt;КП&gt;');
       expect(text).toContain('Без касания 7+ дней: <b>4</b>');
       expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({
-        userId: 'SM', message: 'Просрочено по клиентам: 3 · Без касания 7+ дн.: 4', link: '/clients',
+        userId: 'SM', message: 'Не определено по клиентам: 3 · Без касания 7+ дн.: 4', link: '/clients',
       }));
       // Встречи и перезвоны — до начала сегодняшнего дня (сегодняшние уже в плане),
       // шаги — до конца дня (28.11.2026: позже этой минуты — в план дня);
@@ -222,12 +222,12 @@ describe('PersonalReminderScheduler — дела по лидам менедже�
       const text = (telegram.sendToUser.mock.calls[0] as any[])[1] as string;
       expect(text).toContain('➡️ <b>12:00</b> — Шаг: Клиент 7 — Отправить КП');
       expect(text).toContain('➡️ <b>14.11 08:00</b> — Шаг: Клиент 8');
-      expect(text).toContain('Шагов по клиентам: 1 · Просрочено по клиентам: 1');
+      expect(text).toContain('Шагов по клиентам: 1 · Не определено по клиентам: 1');
       expect(text).not.toContain('Задач: 0');
       // План дня — только шаги по клиентам: ссылка в CRM — на клиентов.
       expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'SM', link: '/clients' }));
       // Сегодняшний шаг — строкой плана, выше блока просрочек.
-      expect(text.indexOf('Клиент 7')).toBeLessThan(text.indexOf('Просрочено по клиентам: 1</b>'));
+      expect(text.indexOf('Клиент 7')).toBeLessThan(text.indexOf('Не определено по клиентам: 1</b>'));
     });
 
     it('больше 10 просрочек — первые 10 и «…и ещё N»', async () => {
@@ -247,7 +247,7 @@ describe('PersonalReminderScheduler — дела по лидам менедже�
       await s.morningAgenda();
       expect(telegram.sendToUser).toHaveBeenCalledTimes(1);
       const text = (telegram.sendToUser.mock.calls[0] as any[])[1] as string;
-      expect(text).toContain('Встреч: 1 · Просрочено по клиентам: 1');
+      expect(text).toContain('Встреч: 1 · Не определено по клиентам: 1');
       expect(text.indexOf('Встреча: Кафе «Сафо»')).toBeLessThan(text.indexOf('Встреча без итога: Клиент 5'));
     });
   });

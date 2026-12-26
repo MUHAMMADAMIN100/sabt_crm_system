@@ -306,13 +306,15 @@ export class PersonalReminderScheduler {
         if (calls > 0) parts.push(`Звонков: ${calls}`)
         if (steps.length > 0) parts.push(`Шагов по клиентам: ${steps.length}`)
       }
-      if (late.length) parts.push(`Просрочено по клиентам: ${late.length}`)
+      // Решение владельца 25.12.2026: прошедшие шаги по клиентам (старые базы)
+      // — не «просрочено», а «не определено», без тревожного значка.
+      if (late.length) parts.push(`Не определено по клиентам: ${late.length}`)
       if (staleCount) parts.push(`Без касания ${STALE_DAYS}+ дн.: ${staleCount}`)
       const summary = parts.join(' · ')
 
       // Блок продаж — после плана дня, ограниченного размера.
       const sales: string[] = []
-      if (late.length) sales.push(`⚠️ <b>Просрочено по клиентам: ${late.length}</b>`, ...leadDueLines(late, true))
+      if (late.length) sales.push(`⚪ <b>Не определено по клиентам: ${late.length}</b>`, ...leadDueLines(late, true))
       if (staleCount) sales.push(`💤 Без касания ${STALE_DAYS}+ дней: <b>${staleCount}</b> ${staleCount === 1 ? 'клиент' : 'клиентов'}`)
       const body = [lines, sales.join('\n')].filter(Boolean).join('\n\n')
 

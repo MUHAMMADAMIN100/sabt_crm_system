@@ -1,8 +1,8 @@
 // «Сегодня» — панель менеджера по продажам (Продажи, этап 2, 15.11.2026;
 // макет «Роль менеджера продаж», SALES_SPEC §7).
 //
-// Главное на экране — что сделать сейчас: одна лента «Просрочено / Сегодня /
-// Завтра» из дел по лидам (/sales/agenda), оплат своих клиентов и своих
+// Главное на экране — что сделать сейчас: одна лента «Просрочено (оплаты) /
+// Сегодня / Завтра / Не определено (прошедшие дела по лидам, с 26.12.2026)» из дел по лидам (/sales/agenda), оплат своих клиентов и своих
 // задач. Раньше менеджер собирал это сам из «Базы клиентов», календаря и
 // «Панели», и встречи без итога терялись. Справа — план продаж, KPI с
 // правилами счёта и оплаты клиентов; месяц оплат (прежняя «Панель») — под
@@ -37,7 +37,10 @@ import SalesPayCalendar, { asDate, dk, money, payCalendarKey, payWhat, plural } 
 
 // ── Модель строки ленты ────────────────────────────────────────────────
 
-type Group = 'overdue' | 'today' | 'tomorrow'
+// Решение владельца 25.12.2026: прошедшие дела по клиентам (старые базы) —
+// не «Просрочено» красным, а серым «Не определено»; группа 'unknown' — в конце
+// ленты. Красным «Просрочено» остаются только оплаты клиентов: это долг.
+type Group = 'overdue' | 'today' | 'tomorrow' | 'unknown'
 type Kind = 'meeting' | 'callback' | 'next_step' | 'payment' | 'own'
 type Filter = 'all' | 'calls' | 'meetings' | 'payments'
 
@@ -56,7 +59,8 @@ const KIND_META: Record<Kind, { label: string; dot: string }> = {
   own:       { label: 'Своя задача',               dot: 'bg-surface-400' },
 }
 
-const GROUP_TITLE: Record<Group, string> = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра' }
+const GROUP_TITLE: Record<Group, string> = { overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра', unknown: 'Не определено' }
+const GROUP_ORDER: Group[] = ['overdue', 'today', 'tomorrow', 'unknown']
 
 const FILTERS: Array<{ value: Filter; label: string; kinds: Kind[] | null }> = [
   { value: 'all',      label: 'Все',     kinds: null },
@@ -144,10 +148,11 @@ export default function SalesManagerDashboard() {
   const rows = useMemo(() => {
     const list: Row[] = []
     if (agenda) {
-      for (const g of ['overdue', 'today', 'tomorrow'] as Group[]) {
+      for (const g of ['overdue', 'today', 'tomorrow'] as const) {
         for (const it of agenda[g] || []) {
           if (it.kind !== 'meeting' && it.kind !== 'callback' && it.kind !== 'next_step') continue
-          list.push({ kind: it.kind, key: it.id, group: g, ts: it.at ? Date.parse(it.at) : dayEndTs(todayKey), item: it })
+          const group: Group = g === 'overdue' ? 'unknown' : g
+          list.push({ kind: it.kind, key: it.id, group, ts: it.at ? Date.parse(it.at) : dayEndTs(todayKey), item: it })
         }
       }
     }
@@ -169,6 +174,8 @@ export default function SalesManagerDashboard() {
   const isOpenRow = (r: Row) => !(r.kind === 'own' && r.task.done)
   const actionable = rows.filter(r => r.group !== 'tomorrow' && isOpenRow(r))
   const overdueCount = actionable.filter(r => r.group === 'overdue').length
+  const unknownCount = actionable.filter(r => r.group === 'unknown').length
+  const dueCount = actionable.length - unknownCount
   const countOf = (f: (typeof FILTERS)[number]) => actionable.filter(r => !f.kinds || f.kinds.includes(r.kind)).length
   const activeFilter = FILTERS.find(f => f.value === filter) || FILTERS[0]
   const shown = rows.filter(r => !activeFilter.kinds || activeFilter.kinds.includes(r.kind))
@@ -217,9 +224,7 @@ export default function SalesManagerDashboard() {
     openProject,
   }
 
-  const summary = actionable.length === 0
-    ? 'дел нет'
-    : `${actionable.length} ${plural(actionable.length, 'дело', 'дела', 'дел')}${overdueCount ? ` · ${overdueCount} просрочено` : ''}`
+  const summary = dueCount === 0 ? 'дел нет' : `${dueCount} ${plural(dueCount, 'дело', 'дела', 'дел')}`
 
   return (
     <div className="space-y-4">
@@ -231,7 +236,9 @@ export default function SalesManagerDashboard() {
           <p className="mt-0.5 text-[13px] text-surface-500 dark:text-surface-400">
             <span className="first-letter:uppercase inline-block">{format(now, 'EEEE, d MMMM', { locale: ru })}</span>
             {' · '}
-            <span className={clsx(overdueCount > 0 && 'font-semibold', overdueCount > 0 ? STATE_TONE.late.text : '')}>{summary}</span>
+            <span>{summary}</span>
+            {overdueCount > 0 && <span className={clsx('font-semibold', STATE_TONE.late.text)}>{` · ${overdueCount} просрочено`}</span>}
+            {unknownCount > 0 && <span>{` · ${unknownCount} не определено`}</span>}
           </p>
         </div>
         <div className="hidden lg:flex items-center gap-2">
@@ -317,7 +324,7 @@ export default function SalesManagerDashboard() {
               )
             ) : (
               <div className="space-y-4">
-                {(['overdue', 'today', 'tomorrow'] as Group[]).map(g => {
+                {GROUP_ORDER.map(g => {
                   const list = shown.filter(r => r.group === g)
                   if (list.length === 0) return null
                   return (
@@ -461,6 +468,8 @@ const actionBtn = 'h-11 sm:h-9 sm:min-h-0 whitespace-nowrap'
 
 function TodoRow({ row, todayKey, own, h }: { row: Row; todayKey: string; own: OwnTasksApi; h: RowHandlers }) {
   const late = row.group === 'overdue'
+  // Прошедшее дело по клиенту — серым, но с днём, как у просроченного.
+  const past = late || row.group === 'unknown'
   const meta = KIND_META[row.kind]
 
   // Время: час; у просроченного — ещё и день («вчера», «12 нояб.»).
@@ -518,7 +527,7 @@ function TodoRow({ row, todayKey, own, h }: { row: Row; todayKey: string; own: O
     if (it.at) {
       const at = new Date(it.at)
       time = format(at, 'HH:mm')
-      if (late) {
+      if (past) {
         const d = differenceInCalendarDays(asDate(todayKey), at)
         sub = d <= 0 ? 'сегодня' : d === 1 ? 'вчера' : format(at, 'd MMM', { locale: ru })
       }
@@ -554,7 +563,7 @@ function TodoRow({ row, todayKey, own, h }: { row: Row; todayKey: string; own: O
           : done ? 'bg-green-50/50 dark:bg-green-900/10 border-green-200/60 dark:border-green-800/40'
           : 'bg-surface-50 dark:bg-surface-800/50 border-surface-100 dark:border-surface-700/60')}>
       <span className={clsx('w-12 shrink-0 pt-0.5 sm:pt-0 tabular-nums leading-tight',
-        late ? STATE_TONE.late.text : 'text-surface-700 dark:text-surface-200')}>
+        late ? STATE_TONE.late.text : row.group === 'unknown' ? 'text-surface-500 dark:text-surface-400' : 'text-surface-700 dark:text-surface-200')}>
         <span className="block text-[14px] font-bold">{time}</span>
         {sub && <span className="block text-[11px] font-semibold">{sub}</span>}
       </span>

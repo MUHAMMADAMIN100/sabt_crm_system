@@ -381,7 +381,7 @@ function ResultForm({ lead, base, initialKind, onBusy, onCancel, onSaved }: {
             value={comment}
             disabled={!!locked}
             onChange={e => setComment(e.target.value)}
-            placeholder="О чём договорились"
+            placeholder={refuse ? 'Что ответил клиент' : 'О чём договорились'}
           />
         </div>
       )}
@@ -392,8 +392,10 @@ function ResultForm({ lead, base, initialKind, onBusy, onCancel, onSaved }: {
         </p>
       )}
 
-      {/* Кнопки закреплены внизу окна: на телефоне «Сохранить» всегда под пальцем. */}
-      <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-2 border-t border-surface-200 bg-surface-50 px-5 pb-5 pt-3 dark:border-surface-700 dark:bg-surface-800">
+      {/* Кнопки закреплены внизу окна: на телефоне «Сохранить» всегда под пальцем.
+          -bottom-5 (26.12.2026): у прокрутки Modal отступ p-5, и с bottom-0 панель
+          вставала на 20px выше края — под ней просвечивали поля формы. */}
+      <div className="sticky -bottom-5 -mx-5 -mb-5 flex gap-2 border-t border-surface-200 bg-surface-50 px-5 pb-5 pt-3 dark:border-surface-700 dark:bg-surface-800">
         <button type="button" onClick={onCancel} disabled={save.isPending} className="btn-secondary min-h-[44px] max-lg:min-h-[48px]">Отмена</button>
         <button type="submit" disabled={!canSave || save.isPending} className="btn-primary min-h-[44px] flex-1 max-lg:min-h-[48px]">
           {save.isPending ? 'Сохранение…' : handoff ? 'Дальше: передать в работу' : 'Сохранить'}
