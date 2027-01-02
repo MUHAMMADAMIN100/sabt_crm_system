@@ -16,6 +16,7 @@ import clsx from 'clsx'
 import { useNavItems, isSalesMenuUser, useNotifUnread } from './navItems'
 import { NotifBell } from './SalesTopBar'
 import { GAME_SUBNAV, gameLinkActive, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
+import { FOUNDER_MAIN, FOUNDER_MORE, FOUNDER_SECTIONS, founderLinkVisible, founderSectionActive, pathIn } from './founderMenu'
 import ShiftButton from './ShiftButton'
 
 /** Подпункты раздела «Финансы» (Fin System · WebRand). */
@@ -106,6 +107,17 @@ const SECTION_SUBNAV: Record<string, SubNavItem[]> = {
   '/clients': CLIENTS_SUBNAV,
 }
 
+/** Подменю основателя (02.01.2027, founderMenu.ts): свои «Финансы», «Сотрудники»,
+ *  «СММ», «Разработка», «Управление» и «Продажи». Подпункт виден по правилам
+ *  своей страницы (founderLinkVisible). «Игра» у основателя — одна ссылка в «Ещё»:
+ *  у игры своё меню внутри (GameShell). */
+const FOUNDER_SUBNAV: Record<string, SubNavItem[]> = Object.fromEntries(
+  Object.entries(FOUNDER_SECTIONS).map(([key, sec]) => [key, sec.links.map(l => ({
+    to: l.to, label: l.label, icon: l.icon, exact: l.exact, activeOn: l.activeOn,
+    show: (user: ReturnType<typeof useAuthStore.getState>['user']) => founderLinkVisible(user, l.to),
+  }))]),
+)
+
 /** Разделы, которые раскрываются, только если видно больше одного подпункта;
  *  иначе — обычная ссылка, как раньше (у кого одна база клиентов). */
 const SECTION_NEEDS_TWO = new Set<string>(['/clients'])
@@ -126,6 +138,10 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   // уход мышью — сворачивает обратно. Если закреплён открытым (pinnedOpen) — всегда развёрнут.
   const [hovered, setHovered] = useState(false)
   const open = pinnedOpen || hovered
+  // Меню основателя — своё (02.01.2027): разделы и подменю из founderMenu.ts.
+  // В отпуске у всех один «Профиль» (navItems) — и у основателя тоже.
+  const isFounder = user?.role === 'founder' && !user?.vacation
+  const sections = isFounder ? FOUNDER_SUBNAV : SECTION_SUBNAV
   const financeActive = location.pathname === '/finance' || location.pathname.startsWith('/finance/')
   const [financeOpen, setFinanceOpen] = useState(financeActive)
   // Раскрытость разделов с подменю («СММ», «Разработка») — по одному флагу
@@ -134,6 +150,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   // покрывает и трекерные маршруты /dev-board* (иначе на доске/KPI/отчётах
   // раздел не подсвечен и не раскрыт). openSections-инит подхватит сам.
   const sectionActive = (base: string) => {
+    if (isFounder && FOUNDER_SECTIONS[base]) return founderSectionActive(base, location.pathname)
     if (location.pathname === base || location.pathname.startsWith(base + '/')) return true
     if (base === '/dev' && (location.pathname === '/dev-board' || location.pathname.startsWith('/dev-board/'))) return true
     return false
@@ -141,18 +158,21 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   // «Бизнесы» в подменю «Игры» у сотрудника из команды бизнеса (v3, 05.12.2026)
   const gameBiz = useGameBiz(user, sectionActive('/game'))
   const [openSections, setOpenSections] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(Object.keys(SECTION_SUBNAV).map(base => [base, sectionActive(base)])))
+    Object.fromEntries(Object.keys(sections).map(base => [base, sectionActive(base)])))
   const toggleSection = (base: string) => setOpenSections(prev => ({ ...prev, [base]: !prev[base] }))
   // Пришли внутрь раздела не через меню (ссылка со страницы) — раздел раскрывается сам
   // (04.12.2026: «Игра» — на любом /game/*), свёрнутый вручную остальной список не трогаем.
   useEffect(() => {
-    Object.keys(SECTION_SUBNAV).forEach(base => {
+    Object.keys(sections).forEach(base => {
       if (sectionActive(base)) setOpenSections(prev => (prev[base] ? prev : { ...prev, [base]: true }))
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
-  // «Ещё» — свёрнутая нижняя группа навбара (только у основателя).
-  const [moreOpen, setMoreOpen] = useState(false)
+  // «Ещё» — свёрнутая нижняя группа навбара (только у основателя). Страница
+  // из «Ещё» (Игра, ИИ-помощник) — группа раскрыта, иначе пункт не виден.
+  const moreActive = isFounder && FOUNDER_MORE.some(b => pathIn(location.pathname, b))
+  const [moreOpen, setMoreOpen] = useState(moreActive)
+  useEffect(() => { if (moreActive) setMoreOpen(true) }, [moreActive])
 
   const handleNavClick = () => {
     if (window.innerWidth < 993) onClose()
@@ -169,23 +189,11 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
   const salesMenu = isSalesMenuUser(user)
   const notifUnread = useNotifUnread()
 
-  // Навбар основателя: основные пункты на виду, остальные — под кнопкой «Ещё».
-  // Прочие роли видят полный список без изменений.
-  const isFounder = role === 'founder'
-  // «Продажи» (15.11.2026) — на виду: аналитика и заявки от продаж.
-  // «Компас» (16.11.2026) — тоже на виду: цели компании ставит основатель.
-  const FOUNDER_CORE = new Set<string>([
-    '/', '/direct', '/finance', '/smm', '/dev', '/calendar', '/compass',
-    '/employees', '/clients', '/clients/samad', '/sales', '/ai',
-    // «Кабинет CEO» (28.11.2026) — на виду: вход в кабинет по решению владельца.
-    '/ceo',
-    // «Схемы бизнеса» (18.12.2026) — на виду рядом с кабинетом.
-    '/schemes',
-    // «Игра» (04.12.2026) — на виду: взгляд сверху на все проекты и энергию команды.
-    '/game',
-  ])
-  const coreItems = isFounder ? filtered.filter(i => FOUNDER_CORE.has(i.to)) : filtered
-  const moreItems = isFounder ? filtered.filter(i => !FOUNDER_CORE.has(i.to)) : []
+  // Навбар основателя (решение владельца 02.01.2027): восемь разделов на виду —
+  // Панель, Директ, Финансы, Сотрудники, СММ, Разработка, Управление, Продажи;
+  // под «Ещё» — Игра и ИИ-помощник. Прочие роли видят полный список без изменений.
+  const coreItems = isFounder ? filtered.filter(i => FOUNDER_MAIN.includes(i.to)) : filtered
+  const moreItems = isFounder ? filtered.filter(i => FOUNDER_MORE.includes(i.to)) : []
   // Список для рендера: у основателя вставляем маркер «Ещё» и (если раскрыто)
   // остальные пункты; у прочих ролей — просто отфильтрованный список.
   const renderList: any[] = !isFounder
@@ -272,7 +280,8 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
               )
             }
             // «Финансы» — раскрывающийся раздел с подпунктами (Fin System).
-            if (item.to === '/finance') {
+            // У основателя — общим блоком ниже, со своими шестью подпунктами.
+            if (item.to === '/finance' && !isFounder) {
               return (
                 <li key={item.to}>
                   <button
@@ -336,7 +345,7 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
             }
             // «СММ» / «Разработка» / «Сотрудники» / «Игра» / «База клиентов» —
             // раскрывающиеся разделы с подпунктами. Один блок на все.
-            const subs = (salesMenu && item.to === '/clients' ? undefined : SECTION_SUBNAV[item.to])?.filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz })))
+            const subs = (salesMenu && item.to === '/clients' ? undefined : sections[item.to])?.filter(sub => (!sub.perm || userCan(user, sub.perm)) && (!sub.roles || hasAnyRole(role, secondaryRole, sub.roles)) && (!sub.show || sub.show(user, { gameBiz })))
             if (subs && (subs.length > 1 || !SECTION_NEEDS_TWO.has(item.to))) {
               const isSecActive = sectionActive(item.to)
               const isSecOpen = !!openSections[item.to]
@@ -478,9 +487,9 @@ export default function Sidebar({ open: pinnedOpen, onClose, onToggle }: Sidebar
                 </p>
               </div>
             </NavLink>
-            {/* Колокольчик менеджера (25.12.2026) — и в свёрнутом меню: пункта
-                «Уведомления» у него нет. */}
-            {salesMenu && !user.vacation && <NotifBell count={notifUnread} onClick={handleNavClick} />}
+            {/* Колокольчик менеджера (25.12.2026) и основателя (02.01.2027) — и в
+                свёрнутом меню: пункта «Уведомления» у них нет. */}
+            {(salesMenu || isFounder) && !user.vacation && <NotifBell count={notifUnread} onClick={handleNavClick} />}
             {open && (
               <div className="flex items-center gap-0.5 shrink-0">
                 <button

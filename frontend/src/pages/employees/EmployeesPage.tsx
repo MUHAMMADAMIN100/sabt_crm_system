@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { employeesApi, usersApi, financeApi } from '@/services/api.service'
 import { useAuthStore } from '@/store/auth.store'
 import { getRoleLabel, userCan } from '@/lib/permissions'
 import { useTranslation } from '@/i18n'
 import { PageLoader, EmptyState, Modal, Avatar, ConfirmDialog, Pagination } from '@/components/ui'
-import { Plus, Search, Trash2, Edit, Mail, Phone, List, LayoutGrid, ShieldCheck, Send, Lock, Unlock, Ban, Key, Copy, Check, Camera, MoreHorizontal, LogIn } from 'lucide-react'
+import { Plus, Search, Trash2, Edit, Mail, Phone, List, LayoutGrid, ShieldCheck, Send, Lock, Unlock, Ban, Key, Copy, Check, Camera, MoreHorizontal, LogIn, Network } from 'lucide-react'
 import { startImpersonation } from '@/lib/impersonation'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { DatePicker } from '@/components/ui/DatePicker'
@@ -302,6 +302,11 @@ export default function EmployeesPage() {
       <div className="flex items-center justify-between">
         <h1 className="page-title">Все сотрудники</h1>
         <div className="flex gap-2">
+          {/* Оргструктура (решение владельца 02.01.2027): у основателя пункта в
+              меню нет — открывается отсюда. */}
+          <Link to="/employees/org" className="btn-ghost inline-flex items-center gap-1.5 min-h-[40px]" title="Оргструктура">
+            <Network size={16} aria-hidden="true" /> <span className="max-sm:sr-only">Оргструктура</span>
+          </Link>
           <div className="flex gap-1 bg-surface-100 dark:bg-surface-700 p-1 rounded-xl">
             <button onClick={() => setView('cards')} title="Карточки" className={clsx('p-1.5 rounded-lg', view==='cards' ? 'bg-surface-50 dark:bg-surface-600 shadow-sm':'text-surface-500 dark:text-surface-400')}><LayoutGrid size={16}/></button>
             <button onClick={() => setView('table')} title="Таблица" className={clsx('p-1.5 rounded-lg', view==='table' ? 'bg-surface-50 dark:bg-surface-600 shadow-sm':'text-surface-500 dark:text-surface-400')}><List size={16}/></button>

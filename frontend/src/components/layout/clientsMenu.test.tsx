@@ -32,8 +32,9 @@ const userOf = (role: string, extra: string[] = [], denied: string[] = []): Test
   id: 'u1', name: 'Тест', role, secondaryRole: null, extraPermissions: extra, deniedPermissions: denied,
 })
 
-/** Обе базы — основатель (samad.clients у него по умолчанию). */
-const BOTH = userOf('founder')
+/** Обе базы — админ, которому владелец включил базу Samad. У основателя
+ *  с 02.01.2027 своё меню: базы — в «Продажах» (founderMenu.test.tsx). */
+const BOTH = userOf('admin', ['samad.clients'])
 /** Только Samad — монтажёр, которому владелец включил базу Samad. */
 const ONLY_SAMAD = userOf('video_editor', ['samad.clients'])
 /** Только WeBrand — админ (clients.view по роли, без Samad). */
@@ -118,10 +119,11 @@ describe('боковое меню — «База клиентов»', () => {
     expect(hrefs()).not.toContain('/clients/samad')
   })
 
-  it('запрет samad.clients у основателя — меню как у одной базы WeBrand', () => {
+  it('запрет samad.clients у основателя — в «Продажах» только «Клиенты WeBrand»', () => {
     mocks.user = userOf('founder', [], ['samad.clients'])
     renderSidebar('/')
-    expect(screen.getByRole('link', { name: 'База клиентов' })).toHaveAttribute('href', '/clients')
+    fireEvent.click(screen.getByRole('button', { name: 'Продажи' }))
+    expect(screen.getByRole('link', { name: 'Клиенты WeBrand' })).toHaveAttribute('href', '/clients')
     expect(hrefs()).not.toContain('/clients/samad')
   })
 })

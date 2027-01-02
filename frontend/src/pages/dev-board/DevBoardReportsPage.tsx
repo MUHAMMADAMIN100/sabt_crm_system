@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  FileText, Copy, Download, Printer, Loader2,
+  FileText, Copy, Download, Printer, Loader2, BarChart3,
   ListTodo, CheckCircle2, Clock, AlarmClock, Ban, FolderOpen, ShieldAlert,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -243,6 +243,10 @@ export default function DevBoardReportsPage() {
           <h1 className="page-title min-w-0 flex-1 break-words">
             Отчёты для руководства
           </h1>
+          {/* «KPI и отчёты» — один пункт меню основателя (02.01.2027). */}
+          <Link to="/dev-board/kpi" className="btn-ghost inline-flex items-center gap-1.5 min-h-[40px] shrink-0">
+            <BarChart3 size={16} aria-hidden="true" /> KPI
+          </Link>
         </div>
       </div>
 

@@ -1,18 +1,18 @@
 // Обзор (дашборд) раздела «Финансы». Порт fin-webrand/src/pages/Dashboard.tsx (Этап 1 ТЗ).
 // Данные: financeApi.overview(ym) через react-query вместо Dexie-хуков эталона.
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
-import { money, apiErr, INCOME_GROUPS, EXPENSE_GROUPS, BANK_GROUP, OTHER_GROUP, useYmParam, withYm, todayISO, currentYm, shiftYm } from './finlib';
+import { money, apiErr, INCOME_GROUPS, EXPENSE_GROUPS, BANK_GROUP, OTHER_GROUP, useYmParam, withYm, todayISO, currentYm, shiftYm, pluralRu } from './finlib';
 import FinIcon, { CatIcon } from './FinIcon';
 import BreakdownHover from './BreakdownHover';
 import MonthNav from './MonthNav';
 import TxTable from './TxTable';
 import TransactionModal from './TransactionModal';
 import { keepMonth, FinLoading, FinLoadError, invalidateFinance } from './FinKit';
-import { financeApi } from '@/services/api.service';
+import { financeApi, transportApi } from '@/services/api.service';
 import { MonthlyFlowComparison, OverviewCashFlowChart } from './FinanceCharts';
 import { AccountLabel } from './AccountIdentity';
 
@@ -51,6 +51,16 @@ export default function FinanceOverviewPage() {
     queryFn: () => financeApi.overview(ym),
     ...keepMonth,
   });
+  // Заявки на транспорт (02.01.2027): пункта «Транспорт» в меню больше нет — ждущие
+  // оплаты заявки видны строкой здесь. Ключ — как у страницы транспорта за текущий
+  // месяц (общий кэш); ждущие сервер отдаёт все, за любой месяц.
+  const transportQ = useQuery<{ totals?: { pendingCount?: number; pendingSum?: number } }>({
+    queryKey: ['transport-list', currentYm()],
+    queryFn: () => transportApi.list(currentYm()),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const transportPending = Number(transportQ.data?.totals?.pendingCount) || 0;
   const prefetch = (m: string) => qc.prefetchQuery({ queryKey: ['finance', 'overview', m], queryFn: () => financeApi.overview(m) });
 
   const ov: any = data || {};
@@ -150,6 +160,14 @@ export default function FinanceOverviewPage() {
           <button className="btn primary" onClick={() => setModal({ open: true })}><FinIcon name="plus" size={16} /> Операция</button>
         </div>
       </div>
+
+      {transportPending > 0 && (
+        <Link to="/finance/transport" className="card fin-transport-due">
+          <FinIcon name="car" size={18} />
+          <span><b>Транспорт сотрудникам</b> — {pluralRu(transportPending, 'заявка ждёт', 'заявки ждут', 'заявок ждут')} оплаты, {money(Number(transportQ.data?.totals?.pendingSum) || 0)}</span>
+          <span className="fin-transport-due-go">Открыть</span>
+        </Link>
+      )}
 
       <div className="cards grid-balances" style={{ marginBottom: 14 }}>
         {balances.map((a) => (

@@ -14,7 +14,9 @@ import { tasksApi } from '@/services/api.service'
 import { invalidateSales } from '@/lib/salesQueries'
 import { LeadBaseContext, type LeadBase } from '@/components/sales/leadBase'
 import type { LeadStatus } from '@/types/sales'
-import { useNavItems, isSalesUser, isSalesMenuUser } from './navItems'
+import { useNavItems, isSalesUser, isSalesMenuUser, useNotifUnread } from './navItems'
+import { FOUNDER_SECTIONS, founderLinkVisible, founderSectionActive } from './founderMenu'
+import { NotifBell } from './SalesTopBar'
 import { GAME_SUBNAV, gameLinkVisible, useGameBiz } from '@/lib/game/gameNav'
 import ShiftButton from './ShiftButton'
 import { useHistoryOverlay } from '@/lib/navMemory'
@@ -54,6 +56,8 @@ export default function BottomNav() {
   const navigate = useNavigate()
   const location = useLocation()
   const items = useNavItems()
+  // Колокольчик основателя в шторке «Ещё» (02.01.2027) — тот же запрос, что у меню.
+  const notifUnread = useNotifUnread()
 
   const [more, setMore] = useState(false)
   const [q, setQ] = useState('')
@@ -120,11 +124,13 @@ export default function BottomNav() {
   // (15.11.2026).
   const narrow = useNarrow(992)
   // Красный кружок на «Задачах»: сколько поручений просрочено. Берём тот же
-  // запрос, что и главная, поэтому лишнего обращения к серверу нет.
+  // запрос, что и главная, поэтому лишнего обращения к серверу нет. Без
+  // пункта «Задачи» (у основателя) не спрашиваем (02.01.2027).
+  const hasTasksTab = items.some(i => i.to === '/tasks')
   const { data: myTasks } = useQuery({
     queryKey: ['my-tasks'],
     queryFn: tasksApi.my,
-    enabled: !!user && narrow,
+    enabled: !!user && narrow && hasTasksTab,
     staleTime: 60_000,
   })
   const overdue = useMemo(() => {
@@ -273,14 +279,23 @@ export default function BottomNav() {
     location.pathname === '/dev' || location.pathname.startsWith('/dev/') ||
     location.pathname === '/dev-board' || location.pathname.startsWith('/dev-board/')
   const isOn = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const groups = [
+  // Основателю — свои группы (02.01.2027, founderMenu.ts): Финансы · Сотрудники ·
+  // СММ · Разработка · Управление · Продажи, как в боковом меню. «Игра» у него —
+  // одной строкой в «Разделах»: у игры своё меню внутри.
+  const founder = user?.role === 'founder'
+  type SheetGroupDef = { key: string; title: string; icon: any; root: string; links: { to: string; label: string; icon: any; exact?: boolean; on?: boolean }[]; end: boolean; on: boolean }
+  const founderGroups: SheetGroupDef[] = !founder ? [] : Object.entries(FOUNDER_SECTIONS).map(([root, sec]) => ({
+    key: root, title: sec.label, icon: sec.icon, root, end: false, on: founderSectionActive(root, location.pathname),
+    links: sec.links.filter(l => founderLinkVisible(user, l.to)).map(l => ({ to: l.to, label: l.label, icon: l.icon, exact: !!l.exact, on: !!l.activeOn?.(location.pathname) })),
+  }))
+  const groups: SheetGroupDef[] = (founder ? founderGroups : [
     { key: 'finance', title: 'Финансы', icon: Wallet, root: '/finance', links: financeLinks, end: true, on: isOn('/finance') },
     { key: 'employees', title: 'Сотрудники', icon: Users, root: '/employees', links: employeeLinks, end: true, on: isOn('/employees') },
     { key: 'clients', title: 'База клиентов', icon: Contact, root: '/clients', links: clientLinks, end: true, on: isOn('/clients') },
     { key: 'smm', title: 'СММ', icon: Megaphone, root: '/smm', links: smmLinks, end: true, on: isOn('/smm') },
     { key: 'dev', title: 'Разработка', icon: Code2, root: '/dev', links: devLinks, end: false, on: isDevRoute },
     { key: 'game', title: 'Игра', icon: Castle, root: '/game', links: gameLinks, end: true, on: isOn('/game') },
-  ].filter(g => g.links.length > 0)
+  ]).filter(g => g.links.length > 0)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   useEffect(() => {
     if (!more) return
@@ -440,6 +455,8 @@ export default function BottomNav() {
                         <span className="block truncate text-[11.5px] text-surface-500 dark:text-surface-400">{getRoleLabel(user?.role)}</span>
                       </span>
                     </NavLink>
+                    {/* Уведомления основателя — колокольчик (02.01.2027): пункта в меню больше нет. */}
+                    {founder && <NotifBell big count={notifUnread} onClick={() => setMore(false)} replace={more} />}
                     <button type="button" onClick={() => { setMore(false); logout() }}
                       className="min-h-[40px] shrink-0 rounded-xl px-3 text-[13px] font-semibold text-red-600 dark:text-red-400">
                       Выйти
@@ -492,7 +509,7 @@ export default function BottomNav() {
                         {open && (
                           <div className="mb-2 ml-4 border-l border-surface-200 pl-2.5 dark:border-surface-700">
                             {g.shown.map(l => (
-                              <SheetLink key={l.to} to={l.to} icon={l.icon} label={l.label} onGo={() => setMore(false)} end={g.end} compact replace={more} />
+                              <SheetLink key={l.to} to={l.to} icon={l.icon} label={l.label} onGo={() => setMore(false)} end={l.exact ?? g.end} active={l.on} compact replace={more} />
                             ))}
                           </div>
                         )}
@@ -545,7 +562,13 @@ export default function BottomNav() {
           <button type="button" onClick={() => { setFan(false); setMore(v => !v) }} aria-expanded={more} aria-label="Ещё разделы"
             className={clsx(tabCls, more ? 'text-white' : 'text-white/45')}>
             {more && <span className="absolute top-0.5 w-9 h-[26px] rounded-[9px] bg-primary-500/20" />}
-            <span className="relative"><MoreHorizontal size={20} /></span>
+            <span className="relative">
+              <MoreHorizontal size={20} />
+              {/* Новые уведомления основателя — точкой: колокольчик внутри «Ещё». */}
+              {founder && notifUnread > 0 && (
+                <span aria-hidden className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-white border-2 border-[rgb(var(--sidebar-bg))]" />
+              )}
+            </span>
             <span className="relative max-w-full truncate px-0.5 text-[11px] font-semibold">Ещё</span>
           </button>
         )}
@@ -602,8 +625,10 @@ function SheetGroup({ title }: { title: string }) {
 /** Строка-ссылка в шторке. Высота 48 — по ней попадают пальцем не целясь;
  *  текущий раздел подсвечен, иначе в списке из двадцати пунктов не понять,
  *  где ты находишься. */
-function SheetLink({ to, icon: Icon, label, onGo, end, compact, replace }: {
+function SheetLink({ to, icon: Icon, label, onGo, end, compact, replace, active }: {
   to: string; icon: any; label: string; onGo: () => void; end?: boolean
+  /** Подсветить и на связанных страницах (карточка сотрудника → «Все сотрудники»). */
+  active?: boolean
   /** Переход из открытой шторки заменяет её шаг в истории. */
   replace?: boolean
   /** Подпункт раскрытой группы — строка ниже и без стрелки. */
@@ -613,13 +638,13 @@ function SheetLink({ to, icon: Icon, label, onGo, end, compact, replace }: {
     <NavLink to={to} end={end} onClick={onGo} replace={replace}
       className={({ isActive }) => clsx(
         'flex items-center gap-3 px-3 rounded-xl', compact ? 'min-h-[42px]' : 'min-h-[48px]',
-        isActive
+        isActive || active
           ? 'bg-primary-50 dark:bg-primary-500/10 text-primary-700 dark:text-primary-300'
           : 'text-surface-800 dark:text-surface-200',
       )}>
       {({ isActive }) => (
         <>
-          <Icon size={compact ? 16 : 18} className={clsx('shrink-0', isActive ? 'text-primary-600 dark:text-primary-400' : 'text-surface-400')} />
+          <Icon size={compact ? 16 : 18} className={clsx('shrink-0', isActive || active ? 'text-primary-600 dark:text-primary-400' : 'text-surface-400')} />
           <b className={clsx('flex-1', compact ? 'text-[13.5px] font-medium' : 'text-[14px] font-semibold')}>{label}</b>
           {!compact && <span className="text-surface-300 dark:text-surface-600">›</span>}
         </>

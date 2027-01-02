@@ -3780,3 +3780,11 @@
   .fin-root .fin-first-opts .fin-inst-link { min-height: 44px; }
   .fin-root .fin-first-check input[type="checkbox"] { width: 20px; height: 20px; }
 }
+
+/* «Обзор»: заявки на транспорт ждут оплаты (02.01.2027) — пункта «Транспорт»
+   в меню нет, поэтому строка видна только когда есть что оплатить. */
+.fin-root .fin-transport-due { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 12px 16px; min-height: 44px; color: var(--text); }
+.fin-root .fin-transport-due > .fin-icon { color: var(--muted); flex-shrink: 0; }
+.fin-root .fin-transport-due > span:first-of-type { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.4; }
+.fin-root .fin-transport-due-go { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--accent); }
+.fin-root .fin-transport-due:hover { background: var(--surface-2); }

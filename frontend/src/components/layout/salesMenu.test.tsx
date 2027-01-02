@@ -67,13 +67,15 @@ describe('боковое меню менеджера продаж — четыр
     expect(menuHrefs().length).toBeGreaterThan(SHORT.length)
   })
 
-  it('основатель: меню прежнее — «Ещё» на месте, уведомления пунктом внутри', () => {
+  // Меню основателя с 02.01.2027 (founderMenu.test.tsx): «Ещё» на месте, а
+  // уведомления — колокольчиком, как у менеджера, а не пунктом меню.
+  it('основатель: «Ещё» на месте, уведомления — колокольчик, не пункт меню', () => {
     mocks.user = userOf('founder')
     renderSidebar()
     expect(screen.getByRole('button', { name: /Финансы/ })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Уведомления' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Ещё/ }))
-    expect(within(screen.getByRole('navigation')).getByRole('link', { name: 'Уведомления' })).toHaveAttribute('href', '/notifications')
+    expect(within(screen.getByRole('navigation')).queryByRole('link', { name: 'Уведомления' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Уведомления' })).toHaveAttribute('href', '/notifications')
   })
 })
 

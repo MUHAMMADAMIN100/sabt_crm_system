@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useDirectUnread } from '@/hooks/useDirectUnread'
 import { notificationsApi, tasksApi } from '@/services/api.service'
+import { FOUNDER_MAIN, FOUNDER_MORE, FOUNDER_SECTIONS } from './founderMenu'
 
 /** Роли менеджера продаж. */
 export const SALES_ROLES = ['sales_manager_smm', 'sales_manager_dev'] as const
@@ -192,6 +193,7 @@ export function useNavItems(): NavItem[] {
     if (item.to === '/test-new') return hasAnyRole(role, secondaryRole, ['founder', 'admin'])
     return userCan(user, item.permission)
   })
+  if (isTopExec) return founderNav(visible)
   if (!isSales) return visible
   // «Клиенты» у менеджера только с базой Samad — пункт /clients/samad: в порядке
   // и в коротком меню он стоит на месте «Клиентов».
@@ -201,4 +203,18 @@ export function useNavItems(): NavItem[] {
   // Менеджеру продаж — свой порядок; сортировка устойчивая, прочее как было.
   const rank = (to: string) => { const i = SALES_NAV_ORDER.indexOf(slot(to)); return i < 0 ? SALES_NAV_ORDER.length : i }
   return list.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item.to) - rank(b.item.to) || a.i - b.i).map(x => x.item)
+}
+
+/** Меню основателя (решение владельца 02.01.2027, founderMenu.ts): только
+ *  разделы FOUNDER_MAIN и FOUNDER_MORE, в их порядке; у разделов с подпунктами —
+ *  своё название и значок («Компас» → «Управление», «Продажи» с клиентами).
+ *  Права прежние: пункт есть, только если его пускает фильтр выше. */
+function founderNav(visible: NavItem[]): NavItem[] {
+  const byPath = new Map(visible.map(i => [i.to, i]))
+  return [...FOUNDER_MAIN, ...FOUNDER_MORE].flatMap(to => {
+    const item = byPath.get(to)
+    if (!item) return []
+    const sec = FOUNDER_SECTIONS[to]
+    return [sec ? { ...item, label: sec.label, icon: sec.icon } : item]
+  })
 }

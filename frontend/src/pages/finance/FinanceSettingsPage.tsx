@@ -1,7 +1,7 @@
 // Настройки Fin System: счета, справочники, снимки данных, резервные копии.
 // Порт fin-webrand/src/pages/Settings.tsx (Dexie → financeApi + react-query).
 import { useRef, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import './finance.css';
@@ -287,7 +287,16 @@ export default function FinanceSettingsPage() {
 
   return (
     <div className="fin-root">
-      <div className="page-head"><div><h1 className="flex"><FinIcon name="settings" size={22} /> Настройки</h1><p>Счета, справочники, снимки данных</p></div></div>
+      <div className="page-head">
+        <div><h1 className="flex"><FinIcon name="settings" size={22} /> Настройки</h1><p>Счета, справочники, снимки данных</p></div>
+        {/* Решение владельца 02.01.2027: транспорт, инвентарь и активность ушли
+            из меню финансов — открываются отсюда (и транспорт — с «Обзора»). */}
+        <nav className="flex" aria-label="Другие страницы финансов">
+          <Link className="btn ghost" to="/finance/transport"><FinIcon name="car" size={15} /> Транспорт</Link>
+          <Link className="btn ghost" to="/finance/inventory"><FinIcon name="box" size={15} /> Инвентарь</Link>
+          <Link className="btn ghost" to="/finance/activity"><FinIcon name="activity" size={15} /> Активность</Link>
+        </nav>
+      </div>
 
       <nav className="fin-settings-tabs" role="tablist" aria-label="Разделы настроек финансов">
         {SETTINGS_TABS.map(([key, label]) => (

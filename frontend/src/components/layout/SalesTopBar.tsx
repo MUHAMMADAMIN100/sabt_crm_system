@@ -22,13 +22,16 @@ import { isSalesMenuUser, useNotifUnread } from './navItems'
 /** Колокольчик уведомлений: неяркий, число — нейтральное, без красного
  *  (владелец 25.12.2026: «кнопка маленькая, не так уведомление большое»).
  *  big — 44×44 для пальца на телефоне; иначе 32×32 в подвале меню. */
-export function NotifBell({ count, big, onClick, className }: {
+export function NotifBell({ count, big, onClick, className, replace }: {
   count: number; big?: boolean; onClick?: () => void; className?: string
+  /** Из открытой шторки — заменить её шаг истории (как SheetLink в BottomNav). */
+  replace?: boolean
 }) {
   return (
     <NavLink
       to="/notifications"
       onClick={onClick}
+      replace={replace}
       title="Уведомления"
       aria-label={count > 0 ? `Уведомления: ${count} новых` : 'Уведомления'}
       className={({ isActive }) => clsx(

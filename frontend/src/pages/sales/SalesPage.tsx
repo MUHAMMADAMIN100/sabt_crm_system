@@ -6,9 +6,10 @@
 // «/sales?tab=handoffs» открывает нужное сразу.
 import { useRef, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
-import { BarChart2, Inbox, Settings2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { BarChart2, ChevronRight, Inbox, Settings2, Tag, Target } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
-import { canSeeSalesAnalytics, canSeeSalesHandoffs } from '@/lib/permissions'
+import { canAccessRoute, canSeeSalesAnalytics, canSeeSalesHandoffs } from '@/lib/permissions'
 import { useUrlState } from '@/lib/urlState'
 import { EmptyState } from '@/components/ui'
 import SalesAnalyticsTab from './SalesAnalyticsTab'
@@ -84,8 +85,35 @@ export default function SalesPage() {
         aria-labelledby={visible.length > 1 ? `sales-tab-${tab}` : undefined}>
         {tab === 'analytics' && <SalesAnalyticsTab />}
         {tab === 'handoffs' && <SalesHandoffsTab />}
-        {tab === 'settings' && <SalesSettingsTab />}
+        {tab === 'settings' && <><SalesMoreLinks /><SalesSettingsTab /></>}
       </div>
     </div>
+  )
+}
+
+/** «План продаж» и «SMM-тарифы» (решение владельца 02.01.2027): у основателя
+ *  этих пунктов в меню нет — открываются из настроек продаж. Каждая ссылка —
+ *  по правилу своей страницы. */
+function SalesMoreLinks() {
+  const user = useAuthStore(s => s.user)
+  const links = [
+    { to: '/employees/sales-plan', label: 'План продаж', hint: 'Сумма на месяц каждому менеджеру', icon: Target },
+    { to: '/tariffs', label: 'SMM-тарифы', hint: 'Пакеты: что входит и сколько стоит', icon: Tag },
+  ].filter(l => !!user && canAccessRoute(user.role, l.to, user.secondaryRole, user.extraPermissions, user.deniedPermissions, user.isStoryMaker))
+  if (!links.length) return null
+  return (
+    <nav aria-label="Другие настройки продаж" className="grid gap-2 sm:grid-cols-2 mb-4">
+      {links.map(l => (
+        <Link key={l.to} to={l.to}
+          className="card flex items-center gap-3 min-h-[56px] !py-3 hover:border-surface-300 dark:hover:border-surface-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">
+          <l.icon size={18} aria-hidden="true" className="shrink-0 text-surface-400" />
+          <span className="min-w-0 flex-1">
+            <b className="block text-[14px] font-semibold text-surface-900 dark:text-surface-100">{l.label}</b>
+            <span className="block text-[12.5px] text-surface-500 dark:text-surface-400">{l.hint}</span>
+          </span>
+          <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-surface-400" />
+        </Link>
+      ))}
+    </nav>
   )
 }

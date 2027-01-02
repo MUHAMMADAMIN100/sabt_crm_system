@@ -2,8 +2,11 @@ import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ListTodo, Loader2, AlarmClock, Timer, Gauge, RefreshCw, BarChart3, ShieldAlert,
+  ListTodo, Loader2, AlarmClock, Timer, Gauge, RefreshCw, BarChart3, ShieldAlert, FileText,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { useAuthStore } from '@/store/auth.store'
+import { userCan } from '@/lib/permissions'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend, AreaChart, Area,
@@ -210,6 +213,8 @@ const CHART_TIP = {
  * Данные: GET /dev-tracker/kpi.
  */
 export default function DevBoardKpiPage() {
+  // «KPI и отчёты» — один пункт меню основателя (02.01.2027): отчёты — кнопкой здесь.
+  const canReports = userCan(useAuthStore(s => s.user), 'dev-tracker.manage')
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['dev-tracker', 'kpi'],
     queryFn: fetchDevKpi,
@@ -380,6 +385,11 @@ export default function DevBoardKpiPage() {
           <h1 className="page-title min-w-0 flex-1 break-words">
             KPI команды разработки
           </h1>
+          {canReports && (
+            <Link to="/dev-board/reports" className="btn-ghost inline-flex items-center gap-1.5 min-h-[40px] shrink-0">
+              <FileText size={16} aria-hidden="true" /> Отчёты
+            </Link>
+          )}
         </div>
       </div>
 
